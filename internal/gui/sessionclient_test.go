@@ -113,7 +113,9 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 
 			switch op, _ := line["op"].(string); op {
 			case proto.OpConfigGet:
-				resp.Data = json.RawMessage(`{}`)
+				resp.Data = json.RawMessage(`{"rev":1,"hosts":{},"ai":{"enabled":true,"endpoint":"http://provider.invalid/v1","active_model":"m1","models":[{"id":"m1"}]}}`)
+			case "ai_models":
+				resp.Data = json.RawMessage(`{"ok":true,"count":2,"models":["m1","m2"]}`)
 			case "session_open":
 				f.mu.Lock()
 				f.sid = "s-test1"
@@ -152,6 +154,10 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 				resp.Data = json.RawMessage(`{"id":"s1","title":"one","messages":[{"role":"user","text":"hi"}]}`)
 			case "ops_status_get":
 				resp.Data = json.RawMessage(`{"version":3,"hosts":{"web1":{}}}`)
+			case "script_list":
+				resp.Data = json.RawMessage(`{"ok":true,"count":2,"scripts":[{"id":"rb1","kind":"runbook","title":"自定义","description":"desc","source":"user","steps":2,"custom":true},{"id":"builtin-rb","kind":"runbook","title":"内嵌","source":"embedded","steps":1,"custom":false}]}`)
+			case "script_show":
+				resp.Data = json.RawMessage(`{"id":"rb1","kind":"runbook","source":"user","custom":true,"document":{"schema":1,"id":"rb1","title":"自定义","steps":[{"name":"a","safe":"uptime"},{"name":"b","safe":"df -h"}]}}`)
 			case "copilot_send":
 				f.mu.Lock()
 				reply, cerr, delay := f.copilotReply, f.copilotErr, f.copilotDelay

@@ -6,8 +6,6 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/onagent"
-	"github.com/nonex-code/hufu-ssh/internal/version"
-	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
 // This file is the local half of the connection layer: the window as a mux
@@ -16,22 +14,11 @@ import (
 // started on demand when nothing answers locally (onagent.Ensure, below) —
 // speak the very same frames and the same op table.
 
-// dialLocalMuxSession opens the mux session on the local IPC endpoint. It is
-// the one place a local session is opened, and a package variable so a test
-// can hand in a session without a socket.
-//
-// The hello names this window: the daemon reads hello.client.name on the local
-// transport to record the window's requests as source=gui
-// (opcap.SourceForLocal; "hufu-gui" and "hufu-gui/…" are accepted).
-var dialLocalMuxSession = func(ctx context.Context, ep ipc.Endpoint) (*ipc.MuxSession, error) {
-	return ipc.DialMuxAs(ctx, ep, wire.ClientInfo{Name: "hufu-gui", Version: version.Value})
-}
-
-// dialMuxTLS opens a mux session to a paired server: TLS 1.3, the pinned SPKI,
-// the device certificate and the hello all happen inside ipc.DialMux.
-var dialMuxTLS = func(ctx context.Context, addr string) (*ipc.MuxSession, error) {
-	return ipc.DialMux(ctx, ipc.FromAddr(ipc.NetworkTLS+"://"+addr))
-}
+// dialLocalMuxSession opens the mux session on the local IPC endpoint and
+// dialMuxTLS opens one to a paired server. Both are package variables so a
+// test can hand in a session without a socket, and both are defined per
+// platform: the desktop dials the local endpoint (or TLS), the browser dials
+// the web gateway (webconn_js.go).
 
 // dialLocalMux dials this machine's server on ep, starting one when nothing is
 // listening there. That is the third of the three ways the window reaches a
