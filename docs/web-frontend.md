@@ -11,7 +11,8 @@ daemon 侧终端的人。源码位置均指 `github.com/egoist/mygo@v0.11.1`（`
 前置事实（都是实测，不是推断）：
 
 - `GOOS=js GOARCH=wasm go build ./...` 能全绿（`internal/gui/available_js.go`、`internal/onagent/*_js.go` 补齐之后）。
-- `make wasm` 产出的主程序 wasm 能在浏览器里实例化，但主程序自身的 js 启动路径还没通（见第三部分末尾两条卡点）。
+- `make wasm` 产出的主程序 wasm 能在浏览器里实例化；浏览器传输已经接上（`internal/gui/webconn_js.go` →
+  `ipc.DialMuxConn` → WebSocket `/mux`），但浏览器里的终端视图还没做，浏览器端到端也没在真浏览器里验证过。
 - mygo 的 js 后端本身是可用的：用一个只开 mygo 窗口的探针 wasm + `internal/webui/dist/index.html`，
   在 headless Edge（`--disable-gpu`）里截图成功，窗口被画进了 `id="mygo"` 的元素里，文案正确。
 
@@ -216,12 +217,33 @@ daemon 正好在这些平台上；`docs/plugins/terminal.md:597`「A server's te
   `GET /sessions/3` → 200 `text/html` 且外壳引用的是 `/wasm_exec.js` 与 `/hufu-ssh.wasm`；
   `GET /` → 200 且带 `id="mygo"`；`GET /sessions/wasm_exec.js` → 404（这正是相对路径会踩的坑）。
 
-- 主程序在浏览器里还差两步（都会 panic/报错，已实测）：
+- 原先主程序在浏览器里差的两步（都已实测修好）：
 
-  1. `internal/update/update.go:302` `os.Executable()` → `find executable: Executable not implemented for js`
-     （main.go 对这条只打印、继续）。
-  2. `internal/ipc/endpoint_unix.go:22` `os.Getuid()` → `syscall_js.go:297` 的 js 全局没有 `getuid` → **panic**
-     （栈：`gui.Run` → `ipc.Default` → `defaultEndpoint`）。这属于 `internal/ipc`，是 wire 的地盘。
+  1. `internal/update/update_js.go`：浏览器构建没有更新器，`StartupCheck` 直接返回 `ErrUnsupported`（不碰网络、磁盘与
+     `os.Executable()`）。
+  2. `internal/ipc/endpoint_js.go`：`defaultEndpoint` / `listen` / `dial` 都返回 `ErrNoLocalEndpoint`（浏览器里没有本地端点，
+     也不去调 `os.Getuid` / `os.TempDir`），浏览器的 mux 连接走 `internal/webgate` 而不是本地 socket。
 
-  两条都是 3~5 行的 js 分支（`StartupCheck` 在 js 返回 nil；`ipc` 补一个 js 的默认 endpoint），
-  补完浏览器里才谈得上开窗口。
+  浏览器里仍缺的是**终端视图**（第一节）与真正的浏览器端到端验证，详见第四节。
+
+---
+
+## 四、`serve --web` 怎么连
+
+前提：跑过 `make wasm`（否则二进制能起、页面会告诉你前端未构建）。
+
+1. 服务端机器上起 `hufu-ssh serve --web`（默认监听 `127.0.0.1:7444`；换地址用 `--web-addr`，非回环地址要再加
+   `--allow-remote`，启动日志会警告 token 在 `ws://` 上是明文，请在前面套 TLS）。`--web-addr` 不给 `--web` 会被拒绝。
+2. 给浏览器签一个令牌：`hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR]`。
+   它把设备写进台账（`server.json`），只把 token 的 SHA-256 存进 `<data-dir>/web-tokens.json`（0600），token 只在
+   签发时打印一次；同名设备再签发就是轮换（旧 token 失效）。`hufu-ssh server device revoke <id>` 吊销后，下
+   一次 WebSocket 升级就拒。
+3. 浏览器打开 `http://127.0.0.1:7444/?access_token=<token>`（静态页面不需要 token，页面再拿地址上的
+   `?access_token=` 去连 `/mux`；非浏览器客户端也可以用 `Authorization: Bearer <token>` 或 `?token=`）。
+4. 服务端对每条浏览器连接做的事：解析 token → 回台账查设备 → 拿台账里的 kind / caps 当身份（**永远不是本地 socket 的
+   `kind=local`**）→ 以 `local=false` 服务这条 mux 连接。后果：`unlock` 受 `allow_remote_unlock` 管（没有本地例外）、
+   `create` 被拒；来源按设备 kind 算（`desktop` → `gui`，其余 → `cli`），hello 里的客户端名字不参与。
+5. 浏览器里现在能走通的是页面加载 + WebSocket `/mux` 的传输与 mux 客户端；**终端视图还没做**（第一节的路 A），
+   桌面能力（对话框 / 本地 shell / 本地文件 / 自更新）在 `internal/gui/clientenv_js.go` 里明确报错。
+
+静态页面的探针结果见第三节末尾（不是真浏览器端到端）；真浏览器里的端到端还没验证。

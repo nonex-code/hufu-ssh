@@ -8,11 +8,13 @@
 
 hufu-ssh — Hufu, the tiger tally — is a single-binary SSH client: a desktop
 window, an embedded AI Copilot, a script-facing CLI, an MCP server and the
-credential-holding agent are one program. A tiger tally only worked when its two
+server (`hufu-ssh serve`) are one program. A tiger tally only worked when its two
 halves matched; here the AI side gets nothing but policy-checked limited
 operations, while the master password, private keys, login passwords and sudo
-passwords live only in the local agent and in an Argon2id + AES-256-GCM
-encrypted vault.
+passwords live only in the server process and in an Argon2id + AES-256-GCM
+encrypted vault. The desktop window is itself a mux client of the server and
+holds no credentials: local IPC, remote TLS and the browser WebSocket all send
+the same wire frames (hello + NDJSON mux) and use the same op table.
 
 > Pre-1.0. The CLI's JSON shapes and exit codes are already treated as a
 > stable contract.
@@ -25,9 +27,14 @@ encrypted vault.
   own tab, and keeps the conversation across turns; everything it may do is
   bounded by host policy and approvals.
 - **One binary**: no arguments opens the window; arguments run the CLI, MCP or
-  agent.
-- **Credentials stay local**: AI processes never read the master password or a
+  the server (`serve`).
+- **Credentials live only in the server**: the desktop window, CLI, MCP and
+  browser are all clients of the server and never read the master password or a
   private key.
+- **One protocol, three connections**: local IPC (unix socket / named pipe),
+  remote TLS and the browser WebSocket (`serve --web`) send the same wire frames
+  and use the same op table; the window starts the embedded server on demand
+  when nothing answers on the local endpoint.
 - **Real terminal**: the GUI embeds Ghostty's libghostty-vt with alternate
   screen, mouse reporting, bracketed paste, hyperlinks, IME, zoom and
   scrollback. Every release embeds the native library for its platform.
@@ -69,10 +76,17 @@ make build-dev      # fast build; terminal library is fetched at runtime
 make run            # build and run
 make test           # unit + in-process SSH/SFTP e2e + headless UI tests
 make vet
+make wasm           # browser front end (wasm, ~11.35 MiB gzipped), embedded in the binary
 ```
 
 `make build` downloads and embeds libghostty-vt for the target platform on the
 first run (`MYGO_MIRROR=https://ghproxy.net` if GitHub is blocked).
+
+`make wasm` compiles the program for `GOOS=js GOARCH=wasm` and, with Go's own
+`wasm_exec.js`, gzips both into `internal/webui/dist/` (~11.35 MiB, embedded in
+the binary); `hufu-ssh serve --web` is what serves that page to a browser. A
+checkout that has not run `make wasm` still builds and runs — the page then says
+the front end was not built.
 
 ## CLI
 
@@ -82,7 +96,9 @@ hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # MCP on stdin/stdout, no credentials
 hufu-ssh mcp --flat-tools     # flat tool surface: the old 113 separate tools
 hufu-ssh serve [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock]
+               [--listen ADDR [--allow-remote]] [--web [--web-addr ADDR] [--allow-remote]]
                               # server form: foreground, holds the vault (same as the old daemon)
+                              # --listen adds TLS 1.3; --web adds the browser entry (127.0.0.1:7444 by default)
 hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
                               # embedded server: zero-config single machine, started on demand
 hufu-ssh daemon               # alias (= serve), old scripts keep working
@@ -92,6 +108,9 @@ hufu-ssh connect <pair-url> [--name NAME] [--data-dir DIR]
 hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent
                               --caps a,b --addr HOST:PORT [--data-dir DIR]
                               # server side: issue a one-time pairing URL (10 minute expiry)
+hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b
+                              [--data-dir DIR] [--vault PATH] [--json]
+                              # server side: issue a browser bearer token (only its SHA-256 is stored; re-issuing for the same device rotates it)
 hufu-ssh server device list | revoke <id> [--data-dir DIR]
                               # server side: the device ledger / revoke one device (live at its next handshake)
 hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint ADDR]
@@ -262,7 +281,7 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   detects PowerShell 7, Windows PowerShell, cmd, Git Bash/MSYS and installed
   WSL distributions; macOS/Linux detect `$SHELL`, zsh, bash, fish, nushell,
   elvish and xonsh. `HUFU_LOCAL_SHELLS` adds custom entries. Local sessions
-  never touch the agent or the vault. Local shell tabs also intercept and draw
+  never touch the server or the vault. Local shell tabs also intercept and draw
   `mdview` / `xup` / `xdn` in the terminal (paths are read as that shell sees
   them; cmd / PowerShell cannot report their working directory, so relative
   paths are refused), and they have command completion too.
@@ -539,8 +558,10 @@ fills the content area. Without an engine or an API key the menu row shows no AI
 button at all, and an AI Copilot page that is already open says 「AI 未启用：…」
 with an 「打开 AI 设置」 button.
 
-- **Chat**: streamed replies, with the model's thinking folded to one line you
-  can expand; the conversation carries over across turns.
+- **Chat**: one whole turn back per request (the server's `copilot_send`, no
+  token-by-token streaming any more), with the model's thinking folded to one
+  line you can expand; the conversation carries over across turns (stored on
+  the server as `ai_session_*`).
 - **Model**: switch between the models enabled in your configuration, just above
   the input row.
 - **Commands**: a separate tab listing the commands the model actually ran (or
@@ -565,8 +586,13 @@ with an 「打开 AI 设置」 button.
   (only `terminal_fill`); `execute` adds `terminal_exec` and asks for
   confirmation before the Enter is sent; `off` turns both off.
 - **Asking the AI in the terminal**: type `ai <plain-language request>` in a
-  remote terminal and the answer is drawn above the prompt; it shares the same
-  conversation as the panel (ask again for another round; Ctrl+C interrupts).
+  remote terminal and the answer is drawn above the prompt (landed in one go
+  once the whole turn comes back); it shares the same conversation as the panel
+  (ask again for another round; Ctrl+C interrupts).
+- **The Copilot runs on the server**: the model call, the tool calls and the
+  transcript are server-side (`copilot_send` answers one whole turn); MCP tool
+  approvals go through the server's approval gate; the settings page lists
+  models with `ai_models` (using the server's key).
 - **Ops and read-only system tools**: the panel and `ai` can also call
   `facts_get`, `check_run`, `runbook_list` / `runbook_show` / `runbook_run`
   (`dry_run` defaults to true; a real run needs `confirm=true` and
@@ -681,19 +707,51 @@ One binary, two forms, chosen by the subcommand:
 - **Server form**: `hufu-ssh serve`, in the foreground, holding the vault and the credentials (that is the local agent of earlier releases). The zero-configuration single-machine shape is `hufu-ssh server embedded`: started on demand by the CLI / MCP when nothing answers on the local endpoint, diagnostics in `~/.hufu-ssh/agent.log`, and it takes no `--listen`.
 - **The old names still work**: `hufu-ssh daemon` is `serve`, `hufu-ssh agent --auto` is `server embedded` (an older client still spawns it under that name); `HUFU_NO_AUTOSTART` still means probe only, never spawn.
 
+**One protocol, three connections.** The desktop window, the CLI, MCP and the browser are all clients of the server: same wire frames (hello + NDJSON mux) and the same op table (`internal/opcap` maps every op to its capabilities, and an unknown op is refused). The window is no longer an in-process agent host (`agent.Open` / `ag.Serve` / `a.ag` / `OpLock` are no longer in the window — the headless `hufu-ssh agent --auto` path still uses `agent.Open` / `ag.Serve`): the connection layer is `internal/gui/serverclient.go` and `localconn.go`, and the three ways to reach a server are:
+
+- **Local IPC** (unix socket / named pipe): the window dials this machine's server with `ipc.DialMuxAs` and a hello carrying `client.name=hufu-gui`, so the server records the connection's requests as `source=gui`; when nothing answers on the local endpoint (`ErrNoDaemon`) the window starts the same binary's embedded server on demand through `internal/onagent.Ensure` (`hufu-ssh agent --auto`).
+- **Remote TLS**: a paired window and server speak the same mux frames (`tls://host:port`) and the window reconnects on its own.
+- **Browser WebSocket**: `serve --web` adds the static page and `/mux` in the same process (see below).
+
+On local IPC the hello may declare a client name, and the server accepts only the two human sources: `hufu-gui` / `hufu-gui/<version>` becomes `source=gui`, anything else `cli`. On TLS and browser connections the source is derived from the ledger device's kind and the request's `source` field is ignored.
+
+**The window holds no credentials.** The server (`serve` / `server embedded`) holds the vault key and every credential; the window sends the master passphrase to the server once when unlocking and neither keeps it, logs it nor audits it. A local IPC connection may always `unlock` (the socket's file mode or the named pipe's SDDL is the authentication, so `allow_remote_unlock` does not apply) and may send `create:true` to make the first vault; a paired TLS device's `unlock` is still governed by `server.json`'s `allow_remote_unlock` (off by default, and needs a human device with `admin`). A browser connection gets no local exception: `allow_remote_unlock` applies to it too, and `create` is refused.
+
+**Lock semantics.** The title-bar lock button and the idle lock send `vault_lock` (admin, human-only): it only drops the key from the server's memory, the process and its listeners stay up, and unlocking goes through `unlock` (local IPC) or a server restart. The `lock` op is gone from the protocol (it answers `unsupported`; the legacy one-shot local path still honours it, see Version compatibility). `vault_passwd` re-seals the vault under a new master passphrase (admin, human-only; neither passphrase is logged or audited).
+
+**Browser entry (`serve --web`).** `hufu-ssh serve --web [--web-addr 127.0.0.1:7444]` starts HTTP in the same daemon: `/` serves the embedded static page (`internal/webui`, built by `make wasm`) and `/mux` is a WebSocket (`internal/webgate`, its own RFC 6455) forwarding the very same mux byte stream. A browser connects with a bearer token: `Authorization: Bearer …` or the `?access_token=…` query parameter (`?token=` is accepted as a shorter name for it; a browser WebSocket cannot set headers, so the `?access_token=` on the page URL is the path actually taken). Tokens are issued by `hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR] [--json]`: it adds the device to the ledger (re-issuing for the same device rotates the token and the old one stops working), stores only the token's SHA-256 in `<data-dir>/web-tokens.json` (0600; on POSIX a wrong mode makes the whole store untrusted, fail closed) and prints the token once; logs and the audit trail never record it. Every WebSocket upgrade re-derives the device from the hash and the ledger, so `server device revoke` takes effect at the next upgrade. A browser connection's identity always comes from the ledger (kind / caps) and is **never the local socket's kind=local** — that rule lives in `internal/daemon/webmux.go`, and the same flag stops it from `unlock`ing (unless `allow_remote_unlock`) and from `create`ing a vault. The static page needs no token. A non-loopback `--web-addr` also needs `--allow-remote` (the startup log warns that the token travels in cleartext on `ws://`; put TLS in front); `--web-addr` without `--web` is refused so a typo cannot silently serve nothing.
+
+The honest state of the browser front end: **the browser's terminal view does not exist yet** (libghostty-vt has no js build, so it needs server-side rendering, which is being designed; details in `docs/web-frontend.md`), and the browser path has not been verified end to end in a real browser. Desktop capabilities (file dialogs, local shell, local file writes, self-update) answer with an explicit error in the browser via `internal/gui/clientenv_js.go` instead of pretending; the desktop implementation `internal/gui/clientenv_desktop.go` behaves as before.
+
+**The ops the server gained.** Now that the window is a mux client, everything it used to do against an in-process agent is a server op (capabilities in `internal/opcap`):
+
+- `config_get`: the sanitized read-only catalogue view (defaults, hosts, ai.*, mcp.*, notify.*, monitor.*) plus the catalogue `rev`; a literal secret comes back as `""` with `<key>_set=true`, and only `env:` / `file:` references are returned as written (see Save semantics below);
+- new `config_edit` actions: `ai_save` / `mcp_save` / `defaults_save` / `notify_save` / `monitor_save` / `policy_save` / `policy_delete`; `host_save` gained `host_key` / `ai` / `ai_confirm` / `ai_confirm_window` / `passphrase_ref` / `elevate`; plus `host_set_secret` (stores a literal secret — it never appears in logs, the audit trail or an approval summary) and `host_import_sshconfig` (imports the server machine's `~/.ssh/config`). These actions pass the same approval gate as the other catalogue edits, are audited and honour `if_rev`;
+- `temp_host_save` / `temp_host_get` / `temp_host_forget` / `temp_host_set_password` / `temp_host_trust` (the window's temporary connections, which live only in the server's memory), `vault_passwd` and `host_test` (dials a host that has not been saved yet);
+- `ops_status_get` / `ops_status_save` (the ops workbench state), `ai_session_read` / `ai_session_save` / `ai_session_list` / `ai_session_delete` (AI conversations), `ai_memory_save` and `ai_models`;
+- `upload_dir` / `download_dir` / `write_string` / `fs_home` (whole-directory transfers, writing a text file and the session's home on a session — the same session-capability, human-only family as `fs_*`);
+- `script_list` / `script_save` / `script_delete` / `script_import` / `script_export` (the script library, the same shared implementation MCP and the AI use), `script_show` (a daemon-side read op returning one whole script document; read + human-only), `completer_state` / `completer_import` / `completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`, `policy_list` / `policy_save` / `policy_delete`, `device_list` / `device_revoke` and `settings_get` / `settings_set`;
+- `copilot_send` (one whole turn, see below).
+
+Save semantics: `ai_save` / `policy_save` / `defaults_save` / `notify_save` / `monitor_save` are **patches** — objects merge key by key recursively, arrays and scalars replace the old value whole, omitted keys keep their value, and `null` or `""` clears (in `config_get` a literal secret comes back as `""` with `<key>_set=true`, so echoing the snapshot back does not wipe it). `mcp_save` replaces the **whole** block: `{}` clears it, `servers[]` and `permissions` are not merged key by key, and the one carry-over is that a header or env value sent as `""` for a server of the same name keeps the live literal — an omitted key deletes.
+
+**State moved to the server, with a one-time migration.** AI conversations (`ai-sessions/`), the ops workbench state (`ops-status.json`) and the script library (`runbooks/`) now live on the server: the first two through `ai_session_*` / `ops_status_*`, the library through `script_*`. On upgrade the old local files are **imported once**: only when the server has none yet and the local ones exist is anything imported, and afterwards the old directory is renamed to `.imported` (`ai-sessions.imported` / `runbooks.imported`) so it never happens twice; `ops-status` is saved into the server once when the server's copy is empty. The window's own preferences (`gui.json`: theme, language, window geometry, update switch) and the command completer's data (`~/.hufu-ssh/complete/`) stay on the client machine — the completer panel says 「仅本机」 (this machine only).
+
+**`ClientEnv`.** The capabilities that belong to the human's own machine only (file dialogs, local shell, local files, self-update, old-update cleanup, app directory) sit behind the interface in `internal/gui/clientenv.go`: `clientenv_desktop.go` is the desktop implementation (same behaviour as before) and `clientenv_js.go` is the browser one (every method answers an explicit error). What belongs to the server (the vault, the catalogue, sessions, a host's files) is not here — those are mux ops.
+
 **Network listening (TLS 1.3).** `hufu-ssh serve --listen 127.0.0.1:7443` adds a TLS 1.3 listener next to the server's own IPC endpoint; without `--listen` it serves the local endpoint only, so binding a port is an explicit opt-in. A non-loopback address (including `:7443` and `0.0.0.0:7443`) needs `--allow-remote` on top — exposing the credential holder to the network is a decision, not a default. A paired device reaches it with `--endpoint tls://host:port`, while the local IPC endpoint keeps serving as before; a `tls://` endpoint never autostarts an agent: the server on the other end of the network is somebody else's machine, so a failed dial is reported as such.
 
 **Pairing and devices.** On the server machine, `hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent --caps a,b --addr HOST:PORT [--data-dir DIR]` prints one JSON object (`pair_url` / `pin` / `expires_at`); the pairing URL looks like `hufu-pair://host:port#<base32(pin‖secret)>`, is one-time and expires after 10 minutes. On the client machine, `hufu-ssh connect <pair-url> [--name NAME] [--data-dir DIR]` checks the server's pin first (a mismatch fails, exit code 2), sends the one-time secret, and only on success writes `device.key` and `servers.json` (both 0600). `hufu-ssh server device list` shows the ledger; `hufu-ssh server device revoke <id>` revokes one device — it takes effect immediately, at that device's next handshake.
 
 **Seven capabilities.** `read` / `exec` / `session` / `forward` / `approve` / `audit` / `admin`. The `mcp` and `ai` kinds are machine kinds and can never hold `approve` / `audit` / `session` / `forward` / `admin`: refused at pairing time, and refused again on every call even if the ledger says otherwise.
 
-**`server_info` / `unlock` / `vault_lock`.** While the vault is locked only those three ops are served; everything else answers `locked`. `unlock` works only when the server's `server.json` has `allow_remote_unlock` set to `true` (off by default) and the device holds `admin`; the passphrase is read from the request and never written to the log or the audit trail. `vault_lock` drops the key from memory — the process and its listeners stay up. The permission check on `server.json` is strict on POSIX: a mode other than 0600 means neither the device ledger nor the remote-unlock switch is trusted (with a warning); on Windows the mode cannot be verified, so `serve` logs a `warning:` and forces remote unlock off (the device ledger is still taken from the file; the ACL check is still to come).
+**`server_info` / `unlock` / `vault_lock`.** While the vault is locked only those three ops are served; everything else answers `locked`. `unlock` is always available on a local IPC connection (the socket's file mode / the named pipe's SDDL is the authentication, `allow_remote_unlock` does not apply, and `create:true` may make the first vault; see "The window holds no credentials" above); a remote TLS or browser connection requires the server's `server.json` to have `allow_remote_unlock` set to `true` (off by default) and a human device holding `admin`. The passphrase is read from the request and never written to the log or the audit trail. `vault_lock` drops the key from memory — the process and its listeners stay up. The permission check on `server.json` is strict on POSIX: a mode other than 0600 means neither the device ledger nor the remote-unlock switch is trusted (with a warning); on Windows the mode cannot be verified, so `serve` logs a `warning:` and forces remote unlock off (the device ledger is still taken from the file; the ACL check is still to come).
 
 **Service units.** `hufu-ssh server --print-unit systemd|launchd|windows` prints the unit, plist or Windows service definition to stdout (print only, nothing is written); redirect it wherever you like.
 
-**Protocol capabilities (what a client can use).** The network path is NDJSON `hello` plus multiplexed frames, with 8 subscribable topics: `approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config` (each topic also needs the matching capability). Publishing today: `approvals`, `sessions`, `forwards`, `jobs` and `config` carry events, and `alerts` and `audit` come with the alert and audit stores; `monitor` is reserved — subscribing to it is accepted but nothing publishes to it yet. Interactive sessions are protocol operations: `session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close` — available over the client protocol only; the CLI has no command for them yet.
+**Protocol capabilities (what a client can use).** The network path is NDJSON `hello` plus multiplexed frames, with 8 subscribable topics: `approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config` (each topic also needs the matching capability). Publishing today: `approvals`, `sessions`, `forwards`, `jobs` and `config` carry events, and `alerts` and `audit` come with the alert and audit stores; `monitor` is reserved — subscribing to it is accepted but nothing publishes to it yet. Interactive sessions are protocol operations: `session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close` — the desktop window opens its terminals through exactly this set (local IPC, remote TLS and the browser alike); the CLI has no command for them yet. The `session` capability is human-only and machine kinds (`mcp` / `ai`) never hold it, so the AI has no operation that opens a terminal.
 **Read queries and concurrent edits.** `audit_query` reads the audit trail: `{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}`, where `format` is `json` / `jsonl` / `csv` (the CSV is still 19 columns); `alerts_query` reads the recorded alert events (`read` capability, filtered by `host` / `severity` / `state` / `since` / `until`, 200 rows by default and at most 1000). A `config_edit` may carry `if_rev`: if the catalogue moved on since that read, the server answers `config_stale` (exit code 1, the current `rev` beside the error, **nothing applied**). Successful reads and writes carry `rev`, and a save broadcasts `config_changed`.
-**Monitoring and alerts live on the server.** `monitor.mode` decides when it samples: `while_session` (the default, the old behaviour — only while a session is open), `always` (a server-side worker, nobody has to be connected) or `off`. Samples still land in `~/.hufu-ssh/monitor/` (`raw-<day>.<pid>.jsonl.gz`), and `monitor.retain_days` above 0 prunes them by day. Alert state changes are recorded one line per Fresh / Cleared event in `alerts-YYYY-MM-DD.jsonl.gz` (sharing `retain_days` with the samples). The webhook is off by default: `notify.webhook{url, enabled, min_severity}` with `min_severity` either `warning` (default) or `critical`; a 4xx is final, a 5xx is retried three times and then gives up with **one** audit record (`op=notify`, `tool=webhook`, `actor=system`). The URL lives in the vault: `config show` prints `***` and `doctor` never unlocks the vault, so its webhook line always reads `webhook: unknown` (and points you at `notify.webhook` in the config). No op and no AI tool can change the webhook — it is edited on the server machine.
+**Monitoring and alerts live on the server.** `monitor.mode` decides when it samples: `while_session` (the default, the old behaviour — only while a session is open), `always` (a server-side worker, nobody has to be connected) or `off`. Samples still land in `~/.hufu-ssh/monitor/` (`raw-<day>.<pid>.jsonl.gz`), and `monitor.retain_days` above 0 prunes them by day. Alert state changes are recorded one line per Fresh / Cleared event in `alerts-YYYY-MM-DD.jsonl.gz` (sharing `retain_days` with the samples). The webhook is off by default: `notify.webhook{url, enabled, min_severity}` with `min_severity` either `warning` (default) or `critical`; a 4xx is final, a 5xx is retried three times and then gives up with **one** audit record (`op=notify`, `tool=webhook`, `actor=system`). The URL lives in the vault: `config show` prints `***` and `doctor` never unlocks the vault, so its webhook line always reads `webhook: unknown` (and points you at `notify.webhook` in the config). The webhook can only be changed by an admin `config_edit` `notify_save` (approval gate + audit); paired machine kinds (`ai` / `mcp`) never hold admin, so no AI tool can change it.
 **The server-side scheduler.** `schedule_list` / `schedule_save` / `schedule_delete` keep a timed read-only check on the server: there are only two targets — `health` (take one health snapshot) and `runbook` (run a library runbook as a dry run) — so a scheduled run **never changes a host**. `schedule_list` needs the `read` capability; saving and deleting need `admin`. The cadence is either `every` (a duration such as `5m`, counted from the last planned run or from creation) or `at` (`HH:MM` in the server's local time zone), never both. Each entry reports `state` (`pending` / `ok` / `failed` / `missed`), the `job` it started, `last_planned_at` / `last_run_at` / `next_at` and `error`; a slot that passed while the server was not running is **recorded as `missed` and not made up** (the next run is the next slot), and editing `every` / `at` does not turn an unrun slot into `missed`. The table lives in `schedules.json` in the data directory and is written atomically.
 **Backup and restore.** `hufu-ssh server backup --out FILE [--data-dir DIR] [--no-ai-sessions] [--no-facts] [--monitor-days N]` packs a server data directory into one tar.gz, and `hufu-ssh server restore FILE --data-dir DIR [--force]` brings it back. The archive holds the vault (as ciphertext, so packing never needs the master passphrase), `server.json`, `jobs.json`, `schedules.json`, the audit trail and its rotated files, `policies/`, `runbooks/`, `ops-status.json`, `scheduler/jobs.json` (the legacy location), `scheduler/runs/` when it exists, `ai-sessions/`, `facts/` and `monitor/`; it never holds `server-state.json` (disposable runtime state — restoring it would resurrect stale locks). Restore is strict: every file is checked against the sha256 in the manifest before a byte lands, a schema newer than this build is refused, a non-empty target needs `--force`, a directory a server is using is refused outright, and the extracted tree is rebuilt as 0700 directories and 0600 files. **`server.key` is not in the backup**: restored onto a machine (or an empty directory) that has no `server.key`, the new `serve` generates a fresh server key, so a client that pinned the old fingerprint has to pair again; a restore never deletes a `server.key` already in the target, so an in-place restore on the original machine usually keeps the pin. Keep the key by backing it up separately, mode 0600. The restore reply carries a `server_key` field saying exactly that (and the backup MANIFEST records `not_carried: ["server.key"]`; `excluded` still lists only `server-state.json`).
 
@@ -701,7 +759,7 @@ One binary, two forms, chosen by the subcommand:
 
 **The shape of `audit query`.** Like every CLI command it prints one JSON object: `{ok, action, audit:{format, entries[] | csv, next_cursor, truncated}, duration_ms}` — so `--format csv` puts the text in `audit.csv` (`jq -r .audit.csv`) and JSONL in `audit.entries`; ask for a bare file with `--out FILE` (written 0600).
 
-**AI Copilot lives on the server.** `copilot_send` (`{"text": "…", "conversation_id"?: "…"}`) hands one conversation turn to the server: the model call, the tool calls and the transcript are all server-side, and the whole turn comes back in one reply (`copilot{conversation_id, reply, tool_calls[], messages}`; stream frames `copilot.delta` etc. come in a later version); the turn itself is recorded in the audit trail as `copilot_send`.
+**AI Copilot lives on the server.** `copilot_send` (`{"text": "…", "conversation_id"?: "…"}`) hands one conversation turn to the server: the model call, the tool calls and the transcript are all server-side, and the whole turn comes back in one reply (`copilot{conversation_id, reply, tool_calls[], messages}` — no token-by-token streaming any more; stream frames `copilot.delta` etc. come in a later version); the turn itself is recorded in the audit trail as `copilot_send`. MCP tool approvals go through the server's approval gate, the terminal's `ai` command lands one whole turn at a time, and the settings page lists models with `ai_models` (using the server's key).
 
 **One server per endpoint.** A file lock (`agent.lock`) sits in the endpoint directory: when a live server is already listening there, a second `serve` refuses to start instead of deleting the socket of the one that is running; only a socket nobody answers on (left by an unclean shutdown) is replaced. On Windows the named pipe itself cannot be created twice, which gives the same result.
 
@@ -1005,18 +1063,27 @@ Changing the master password:
 hufu-ssh passwd           # lock the window or stop the daemon first
 ```
 
-In the window, Settings → Security re-encrypts through the in-process agent
-without locking.
+In the window, Settings → Security sends the current and new master passphrase
+to the server (`vault_passwd`, admin + human-only) and it re-seals the vault
+without locking; `hufu-ssh passwd` still edits the file offline and needs the
+window locked or the server stopped first.
 
 ## Security model
 
 Implemented:
 
 - Argon2id (3 passes, 64 MiB, 4 lanes) + AES-256-GCM vault;
-- the master password only enters the local agent; the CLI, MCP and AI
-  processes hold no credentials;
-- interactive shells exist only inside the GUI process, never on the AI
-  socket;
+- the master password only enters the server process (`serve` / the embedded server); the
+desktop window, CLI, MCP, AI and browser are clients and hold no credentials
+  (the window sends the master passphrase to the server once when unlocking,
+  keeps it nowhere and neither logs nor audits it);
+- interactive shells are opened by the server through the `session_*` ops, and
+  the window is just a mux client; the `session` capability is human-only and
+  machine kinds (`mcp` / `ai`) never hold it, so the AI has no operation that
+  opens a terminal;
+- a browser connection is a ledger device (kind / caps come from the ledger)
+  and never `kind=local`; it cannot `unlock` (unless `allow_remote_unlock`) and
+  cannot `create` the first vault;
 - AI operations are limited to specific actions (exec, upload, download, state
   reads and safe wrappers) and checked by the global command policy (the
   built-in policies plus `block` / `review`), `ai.policy.approval`, optional
@@ -1041,7 +1108,10 @@ Not implemented:
   and `~/.ssh`, an AI may upload or download any local file; set
   `upload_roots` / `download_roots` to confine it;
 - update checks require GitHub; before the first release the settings page
-  says there is no release yet.
+  says there is no release yet;
+- the browser's terminal view does not exist yet (libghostty-vt has no js build,
+  so it needs server-side rendering, which is being designed), and the browser
+  path has not been verified end to end in a real browser.
 
 ## Environment
 
@@ -1074,6 +1144,7 @@ there.
 ```bash
 make build                      # self-contained build/hufu-ssh(.exe)
 make build-dev                  # fast build, terminal library at runtime
+make wasm                       # browser front end (wasm, ~11.35 MiB gzipped) → internal/webui/dist/, embedded in the binary
 make package VERSION=0.1.0      # one platform's archive in build/
 make checksums                  # build/SHA256SUMS.txt
 make icon                       # logo.svg → ico/icns/png (+ Windows syso)
@@ -1155,7 +1226,12 @@ internal/update         GitHub Releases, checksums, executable replacement
 internal/vtlib          embed libghostty-vt and extract it
 internal/mcp            MCP stdio server (thin, no credentials)
 internal/client         the AI-side client
-internal/ipc            named pipe / unix socket
+internal/ipc            named pipe / unix socket, mux sessions (DialMux / DialMuxAs / DialMuxConn)
+internal/wire           hello frames and NDJSON mux frames
+internal/opcap          op → capability table (fail closed; machine kinds hold no human-only capability)
+internal/onagent        starts the embedded server when nothing answers on the local endpoint
+internal/webui          embedded browser front end (wasm, gzip)
+internal/webgate        browser gateway: static page + WebSocket /mux + bearer token check
 internal/proto          requests, responses, error codes
 scripts/buildtool       cross-platform staging, zip/tar.gz, checksums
 scripts/fetchnative     fetch the terminal library for a target
@@ -1233,14 +1309,23 @@ packaging/              Linux desktop files, macOS Info.plist
   edit the `forwards` config), the AI / MCP settings themselves (`ai.*` /
   `mcp.*`, self-widening, hard-denied), pinning a host key, temporary hosts and
   starting a live conversation in the panel (`ai_session_delete` only deletes
-  saved conversation files); the local file writes (`script_save` /
+  saved conversation files); the script library's local file writes (`script_save` /
   `script_delete` / `script_import` / `script_export`, `completer_abbr_add` /
   `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`,
-  `settings_set`, `ai_session_delete`) never reach the daemon, so they have no
-  approval prompt and no daemon audit entry (a known limit);
+  `settings_set`, `ai_session_delete`): on the MCP / AI face the shared
+  implementation runs them in place, so they never reach the daemon and have no
+  approval prompt and no daemon audit entry; when the desktop window goes
+  through mux the same op is run by the server (capability gate + audit), but
+  the shared implementation itself still has no approval prompt (a known limit);
 - the shell's own history files are read once per host; two session tabs opened
   at almost the same moment may each read them once (one extra read, harmless);
 - a remote session sets only `TERM`, not `LANG` / `LC_ALL`: when the remote
   account's locale is not UTF-8, non-ASCII input such as Chinese is sent
   correctly but may echo back as `?` or garbled text; set `LANG=...UTF-8` in the
   remote shell's profile (e.g. `~/.bashrc`).
+- the browser's terminal view does not exist yet (libghostty-vt has no js build,
+  so it needs server-side rendering, which is being designed), and the browser
+  path has not been verified end to end in a real browser; a browser connection
+  cannot `unlock` (unless `allow_remote_unlock`) or `create` a vault, and
+  desktop capabilities (file dialogs, local shell, local file writes,
+  self-update) answer with an explicit error in the browser.
