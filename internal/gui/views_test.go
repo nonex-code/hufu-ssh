@@ -450,10 +450,16 @@ func TestApprovalQueueShowsCount(t *testing.T) {
 		t.Fatalf("queue size not shown: %v", tt.Texts())
 	}
 
-	// Answering the head moves the next one up.
+	// Answering the head moves the next one up (the answer travels on the
+	// connection off the main thread).
 	if err := tt.Click("拒绝"); err != nil {
 		t.Fatal(err)
 	}
+	waitGone(t, "the head approval to leave", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.pending) == 1
+	})
 	tt.Frame()
 	if !tt.HasText("staging · 上传文件") {
 		t.Fatalf("next approval not shown: %v", tt.Texts())

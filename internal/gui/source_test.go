@@ -160,8 +160,8 @@ func muxRecorder(t *testing.T) (ipc.Endpoint, func() []string, func() string) {
 }
 
 // refreshHosts backs the catalogue used by the editor, groups, servers and
-// sessions panes. It is a mux request on the server's connection now (the
-// source is settled at hello — see the TODO on the client name).
+// sessions panes. It is a mux request on the server's connection (the source
+// is settled at hello: TestRefreshHostsSendsTheHostsOp checks the client name).
 func TestRefreshHostsOnTheMuxConnection(t *testing.T) {
 	ep, ops, client := muxRecorder(t)
 	a := readyApp()
@@ -174,11 +174,11 @@ func TestRefreshHostsOnTheMuxConnection(t *testing.T) {
 	}
 	t.Cleanup(rc.Close)
 
-	// The hello names the window as the client once internal/ipc exports the
-	// client-named dial (TODO(#54), DialMuxAs): the daemon reads it to record
-	// this window's requests as source=gui (opcap.SourceForLocal).
+	// The hello names the window as the client: the daemon reads it on the local
+	// transport to record this window's requests as source=gui
+	// (opcap.SourceForLocal accepts "hufu-gui" and "hufu-gui/…").
 	if got := client(); got != "hufu-gui" {
-		t.Logf("hello client name = %q (hufu-gui needs ipc.DialMuxAs)", got)
+		t.Fatalf("hello client name = %q, want hufu-gui (source=gui)", got)
 	}
 
 	a.refreshHosts()

@@ -32,9 +32,7 @@ import (
 // It is the one seam onto internal/ipc's raw-line entry point and a package
 // variable so a test can answer without a server.
 var doLine = func(ctx context.Context, sess *ipc.MuxSession, line map[string]any) (proto.Response, error) {
-	// TODO(#54): internal/ipc's DoLine (wire 7f6b9dc) is not merged into this
-	// tree yet; until it is, session ops cannot carry their top-level fields.
-	return proto.Response{}, errors.New("session ops need internal/ipc.DoLine (pending merge)")
+	return sess.DoLine(ctx, line)
 }
 
 // sessionShell is mygo's terminal.Options.Conn for one server session: it
