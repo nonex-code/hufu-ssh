@@ -67,7 +67,7 @@ func focusTab(t *testing.T, a *App, id int, host string, live bool) (*terminalTa
 		sh.closeBlock()
 		term.Close()
 	})
-	tb.term = term
+	tb.term = asTermWidget(term)
 	tb.status = tabLive
 	if tb.cmdHost != nil {
 		tb.cmdHost.w = term

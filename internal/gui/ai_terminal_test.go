@@ -34,7 +34,7 @@ func newAITerminalApp(t *testing.T, handlers ...termcmd.Handler) (*App, *termina
 	var opts terminal.Options
 	a.wireCommands(tb, sh, &opts)
 	tb.cmdHost.w = scr
-	tb.term = newTestTerminal(t)
+	tb.term = asTermWidget(newTestTerminal(t))
 	a.tabs = []*terminalTab{tb}
 	a.activeTab = 0
 	a.aiTermMode = aiTerminalFill

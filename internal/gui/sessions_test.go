@@ -250,7 +250,7 @@ func TestToolbarIsAboveTerminal(t *testing.T) {
 
 	a := readyApp(demoHosts...)
 	a.tabs = []*terminalTab{{
-		id: 1, host: "demo", term: term, forwardPane: newForwardPane(),
+		id: 1, host: "demo", term: asTermWidget(term), forwardPane: newForwardPane(),
 	}}
 	a.activeTab = 0
 	tt := ui.NewTester(a.view, 1200, 700)

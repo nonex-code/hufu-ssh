@@ -2,7 +2,6 @@ package gui
 
 import (
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -238,7 +237,7 @@ func (a *App) detachedSessionView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	switch {
 	case tb.term != nil:
 		ui.Column(c.Key("detached:term")).Grow(1).FillWidth().Children(func() {
-			terminal.View(c.Key("term"), tb.term).Grow(1).FillWidth().AutoFocus()
+			tb.term.View(c, "term")
 		})
 	case tb.err != "":
 		a.connectFailureView(c, t, tb)
