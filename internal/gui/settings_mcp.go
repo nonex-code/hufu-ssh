@@ -165,10 +165,8 @@ func (a *App) mcpSettings(c *ui.Context, t *ui.Theme) {
 }
 
 // saveMCPServers writes a copy of the server list and restarts the AI engine so
-// the new tool set is discovered. The whole block is one config_edit (mcp_save,
-// which replaces cfg.MCP): the snapshot's permissions and limits travel with
-// it, and the save is refused while config_get hid a literal MCP secret, since
-// echoing the redacted value back would store "" where a token was.
+// the new tool set is discovered. The whole block is one config_edit (mcp_save
+// replaces cfg.MCP whole).
 func (a *App) saveMCPServers(servers []config.MCPServer) {
 	cfg := a.config()
 	if cfg == nil {
@@ -189,29 +187,15 @@ func (a *App) saveMCPPermissions(perms map[string]string) {
 	a.saveMCPBlock(mcp)
 }
 
-// saveMCPBlock sends the whole mcp.* block as one mcp_save.
+// saveMCPBlock sends the whole mcp.* block as one mcp_save (the op replaces the
+// block, so an empty list is a real "no servers").
+//
+// A literal header or env value that config_get redacted comes back as "" with
+// a headers_set/env_set marker; the payload therefore carries "" for that key,
+// and the server keeps the stored value for it (an omitted key deletes the row,
+// a non-empty value replaces it).
 func (a *App) saveMCPBlock(mcp config.MCPConfig) {
-	rc := a.client()
-	if rc == nil {
-		return
-	}
-	// TODO(server): mcp_save replaces the whole block, so a literal header/env
-	// value that config_get redacted ("" with headers_set/env_set) cannot be
-	// sent back without clearing it. Refuse rather than wipe the secret.
-	if rc.mcpSecrets() {
-		a.mcpMsg = tr("保存失败：") + tr("这个服务端的 MCP 配置里有口令，config_get 只回脱敏后的空值；mcp_save 整块替换会把它写成空。等 mcp_save 支持按 key 合并后再改。")
-		a.invalidate()
-		return
-	}
-	data, err := json.Marshal(map[string]any{
-		// Explicit, even when empty: the server decodes the payload onto the
-		// live block, and an omitted key would leave the old list in place
-		// (deleting the last server would not take).
-		"servers":        mcpServersOrEmpty(mcp.Servers),
-		"permissions":    mcp.Permissions,
-		"max_bytes":      mcp.MaxBytes,
-		"max_concurrent": mcp.MaxConcurrent,
-	})
+	data, err := json.Marshal(mcp)
 	if err != nil {
 		return
 	}
@@ -221,14 +205,6 @@ func (a *App) saveMCPBlock(mcp config.MCPConfig) {
 		return
 	}
 	a.updateAIConfig(func(*AIConfigUpdate) {})
-}
-
-// mcpServersOrEmpty keeps an empty server list as [] rather than null/absent.
-func mcpServersOrEmpty(servers []config.MCPServer) []config.MCPServer {
-	if servers == nil {
-		return []config.MCPServer{}
-	}
-	return servers
 }
 
 // deleteMCPServer drops one server from the MCP list once its card asked

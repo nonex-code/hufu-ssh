@@ -78,35 +78,48 @@ func (a *App) syncAIHostForm(form *aiHostForm, h proto.HostInfo) {
 // out-of-range window) is put in the manager's error strip instead of passing
 // silently.
 func (a *App) updateHostAI(alias string, edit func(h *config.Host) error) {
-	cfg := a.config()
-	if cfg == nil {
+	if a.client() == nil {
 		a.setServersErr(tr("agent 未就绪"))
 		return
 	}
-	cur := cfg.Hosts[alias]
-	if cur == nil {
-		a.setServersErr(fmt.Sprintf(tr("连接 %s 已经不存在"), alias))
-		return
-	}
-	// The edit is worked out on a copy of the snapshot and sent as one
-	// host_save carrying the three AI fields (G2/G3).
-	cp := *cur
-	if err := edit(&cp); err != nil {
-		a.setServersErr(tr("保存失败：") + err.Error())
-		return
-	}
-	ai := cp.AI
-	confirm := cp.AIConfirm
-	window := ""
-	if cp.AIConfirmWindow != 0 {
-		window = time.Duration(cp.AIConfirmWindow).String()
-	}
 	a.setServersErr("")
 	go func() {
-		err := a.configEdit(proto.ConfigEdit{
-			Action: proto.ConfigHostSave, Alias: alias, From: alias,
-			Host: &proto.HostEdit{AI: &ai, AIConfirm: &confirm, AIConfirmWindow: &window},
-		})
+		var err error
+		// The edit is worked out on a copy of the snapshot and sent as one
+		// host_save carrying the three AI fields. A stale snapshot (another
+		// writer saved first, or this window's own previous save had not been
+		// reread yet) is refused with config_stale: rebuild from the reread
+		// snapshot and try again.
+		for attempt := 0; attempt < 3; attempt++ {
+			cfg := a.client().Config()
+			if cfg == nil {
+				err = errNotReady()
+				break
+			}
+			cur := cfg.Hosts[alias]
+			if cur == nil {
+				err = fmt.Errorf(tr("连接 %s 已经不存在"), alias)
+				break
+			}
+			cp := *cur
+			if eerr := edit(&cp); eerr != nil {
+				err = eerr
+				break
+			}
+			ai := cp.AI
+			confirm := cp.AIConfirm
+			window := ""
+			if cp.AIConfirmWindow != 0 {
+				window = time.Duration(cp.AIConfirmWindow).String()
+			}
+			err = a.configEdit(proto.ConfigEdit{
+				Action: proto.ConfigHostSave, Alias: alias, From: alias,
+				Host: &proto.HostEdit{AI: &ai, AIConfirm: &confirm, AIConfirmWindow: &window},
+			})
+			if err == nil || !isConfigStale(err) {
+				break
+			}
+		}
 		a.onMain(func() {
 			if err != nil {
 				a.setServersErr(tr("保存失败：") + err.Error())
