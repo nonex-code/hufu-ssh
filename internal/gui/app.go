@@ -655,11 +655,11 @@ func (a *App) unlock() {
 			}
 			if cfg.AI != nil && cfg.AI.Enabled {
 				// The Copilot runs on the server now (copilot_send): the window
-				// only records that it is available.
-				a.mu.Lock()
+				// only records that it is available. a.mu is already held here
+				// (the lock above): locking it again deadlocks the main thread
+				// and the window freezes on "deriving the key…".
 				a.copilotOn = true
 				a.aiErr = ""
-				a.mu.Unlock()
 			}
 			a.mu.Unlock()
 			a.password, a.confirm = "", ""
