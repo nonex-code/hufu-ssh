@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/checks"
 	"github.com/nonex-code/hufu-ssh/internal/facts"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
 	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
@@ -210,18 +212,102 @@ func saveOpsStatusFile(f opsStatusFile) {
 // touches it.
 type opsStore struct {
 	loaded    bool
+	app       *App // the window whose server holds the document (nil in tests)
 	statuses  map[string]opsHostStatus
 	sceneRuns map[string]map[string]opsSceneRun
 }
 
-// opsStore returns the window-wide status store, loading the file once.
+// loadOpsStatus reads the ops workbench's per-host memory from the server
+// (ops_status_get). The first time the server has nothing yet and this machine
+// carries a pre-mux ops-status.json, that file is imported (saved through
+// ops_status_save) so an upgrade does not look like lost history. Without a
+// connection (a headless window) the local file is read directly.
+func (a *App) loadOpsStatus() opsStatusFile {
+	rc := a.client()
+	if rc == nil {
+		return loadOpsStatusFile()
+	}
+	resp, err := rc.DoTimeout(proto.Request{Op: proto.OpOpsStatusGet})
+	if err != nil || resp.Error != nil {
+		return emptyOpsStatusFile()
+	}
+	f := parseOpsStatus(resp.Data)
+	if opsStatusEmpty(f) {
+		if local := loadOpsStatusFile(); !opsStatusEmpty(local) {
+			a.saveOpsStatus(local)
+			return local
+		}
+	}
+	return f
+}
+
+// saveOpsStatus writes the document to the server (ops_status_save); without
+// a connection it writes the local file.
+func (a *App) saveOpsStatus(f opsStatusFile) {
+	rc := a.client()
+	if rc == nil {
+		saveOpsStatusFile(f)
+		return
+	}
+	data, err := json.Marshal(f)
+	if err != nil {
+		return
+	}
+	if resp, derr := rc.DoTimeout(proto.Request{Op: proto.OpOpsStatusSave, Args: data}); derr != nil || resp.Error != nil {
+		if derr == nil {
+			derr = errors.New(resp.Error.Message)
+		}
+		log.Printf("hufu-ssh: save ops status: %v", derr)
+	}
+}
+
+// emptyOpsStatusFile is the zero document.
+func emptyOpsStatusFile() opsStatusFile {
+	return opsStatusFile{
+		Version: opsStatusVersion,
+		Hosts:   map[string]opsHostStatus{},
+		Scenes:  map[string]map[string]opsSceneRun{},
+	}
+}
+
+// parseOpsStatus turns the document ops_status_get answered with into the store
+// shape, migrating an older version on the way.
+func parseOpsStatus(data []byte) opsStatusFile {
+	out := emptyOpsStatusFile()
+	if len(data) == 0 {
+		return out
+	}
+	var f opsStatusFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return out
+	}
+	if f.Hosts == nil {
+		f.Hosts = map[string]opsHostStatus{}
+	}
+	if f.Scenes == nil {
+		f.Scenes = map[string]map[string]opsSceneRun{}
+	}
+	if f.Version == 0 {
+		f.Version = opsStatusVersion
+	}
+	f.migrateHistory()
+	return f
+}
+
+// opsStatusEmpty reports a document that holds no host and no scene run.
+func opsStatusEmpty(f opsStatusFile) bool {
+	return len(f.Hosts) == 0 && len(f.Scenes) == 0
+}
+
+// opsStore returns the window-wide status store, loading it once.
 func (a *App) opsStore() *opsStore {
 	s := &a.ensureOps().store
 	if s.loaded {
 		return s
 	}
 	s.loaded = true
-	f := loadOpsStatusFile()
+	s.app = a
+	f := a.loadOpsStatus()
 	s.statuses = f.Hosts
 	s.sceneRuns = f.Scenes
 	if s.statuses == nil {
@@ -233,13 +319,18 @@ func (a *App) opsStore() *opsStore {
 	return s
 }
 
-// save writes the store back to ~/.hufu-ssh/ops-status.json.
+// save writes the store back through the server (ops_status_save).
 func (s *opsStore) save() {
-	saveOpsStatusFile(opsStatusFile{
+	doc := opsStatusFile{
 		Version: opsStatusVersion,
 		Hosts:   s.statuses,
 		Scenes:  s.sceneRuns,
-	})
+	}
+	if s.app != nil {
+		s.app.saveOpsStatus(doc)
+		return
+	}
+	saveOpsStatusFile(doc)
 }
 
 // status returns the last remembered conclusion of one host.

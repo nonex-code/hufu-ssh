@@ -147,7 +147,7 @@ func (a *App) exportActivity(format string) {
 
 	path, filter, parent := s.auditPath, st.filter, a.pageWindow(pageActivity)
 	go func() {
-		dst, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		dst, err := a.saveDialog(mygo.SaveDialogOptions{
 			Parent:      parent,
 			Title:       tr("导出审计日志"),
 			DefaultPath: auditExportName(format),

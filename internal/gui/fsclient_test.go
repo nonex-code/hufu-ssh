@@ -19,6 +19,14 @@ func TestFSClientOverMux(t *testing.T) {
 	rc := attachTestServer(t, a, f.ep)
 	cli := newFsClient(rc, "prod", "s-test1")
 
+	// Home is the server's fs_home answer (the workdir, else the login home).
+	if got := cli.Home(); got != "/home/ops" {
+		t.Fatalf("Home = %q, want the fs_home answer /home/ops", got)
+	}
+	if c, _ := f.callFor("fs_home"); c.Args["session"] != "s-test1" {
+		t.Fatalf("fs_home args = %v, want the session", c.Args)
+	}
+
 	entries, err := cli.List("/home")
 	if err != nil {
 		t.Fatalf("List: %v", err)

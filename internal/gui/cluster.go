@@ -803,7 +803,7 @@ func (a *App) exportCluster(format string) {
 	name := fmt.Sprintf("cluster-%s-%s.%s", st.sel, time.Now().Format("20060102-150405"), format)
 	filters := []mygo.FileFilter{{Name: strings.ToUpper(format), Extensions: []string{format}}}
 	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		path, err := a.saveDialog(mygo.SaveDialogOptions{
 			Parent:      a.window(),
 			Title:       tr("导出集群监控"),
 			DefaultPath: name,
@@ -1186,7 +1186,7 @@ func (a *App) exportClusterRun(format string) {
 	name := fmt.Sprintf("cluster-run-%s-%s.%s", st.sel, time.Now().Format("20060102-150405"), format)
 	filters := []mygo.FileFilter{{Name: strings.ToUpper(format), Extensions: []string{format}}}
 	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		path, err := a.saveDialog(mygo.SaveDialogOptions{
 			Parent:      a.window(),
 			Title:       tr("导出运行结果"),
 			DefaultPath: name,

@@ -55,7 +55,7 @@ func aiContextApp(t *testing.T, feed string) *App {
 	}
 	tb := &terminalTab{id: 1, host: "prod", term: term}
 	a := readyApp(demoHosts...)
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.tabs = []*terminalTab{tb}
 	a.activeTab = 0
 	cfg := &config.AIConfig{Context: config.AIContext{

@@ -173,7 +173,7 @@ func validateForwards(list []config.Forward) error {
 func (a *App) pickKeyFile() {
 	win := a.editor
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		paths, err := a.openDialog(mygo.OpenDialogOptions{
 			Parent: win,
 			Title:  tr("选择私钥"),
 			Filters: []mygo.FileFilter{
@@ -479,9 +479,6 @@ func (a *App) saveEditor() {
 // one forward_save / forward_delete per tunnel row the form changed, and one
 // host_set_secret per literal secret the human typed.
 func (a *App) saveDraftHost(alias, editAlias string, existing *config.Host, d editorDraft, h *config.Host) error {
-	if err := draftUnsupported(existing, d); err != nil {
-		return err
-	}
 	edit := proto.ConfigEdit{Action: proto.ConfigHostSave, Alias: alias, From: editAlias, Host: hostEditOf(h)}
 	if err := a.configEdit(edit); err != nil {
 		return err
@@ -492,24 +489,11 @@ func (a *App) saveDraftHost(alias, editAlias string, existing *config.Host, d ed
 	return a.saveDraftSecrets(alias, d)
 }
 
-// draftUnsupported refuses the fields the host_save op cannot carry on this
-// tree instead of dropping the human's change silently.
-func draftUnsupported(existing *config.Host, d editorDraft) error {
-	// TODO: HostEdit carries no elevate block, so a change of the form's
-	// 提权 section cannot be sent yet (an unchanged one is left alone by
-	// host_save).
-	curElev, curUser := "none", ""
-	if existing != nil && existing.Elevate != nil && existing.Elevate.Mode != "" {
-		curElev, curUser = existing.Elevate.Mode, existing.Elevate.User
-	}
-	if d.elev != curElev || strings.TrimSpace(d.elevUsr) != curUser {
-		return errors.New(tr("服务端暂不支持从表单保存提权设置（host_save 尚无 elevate 字段），请用 hufu-ssh config edit"))
-	}
-	return nil
-}
-
 // hostEditOf renders one host as the HostEdit a host_save carries: every field
 // the form shows, with the pointer fields set so clearing them travels too.
+// The elevate block replaces the host's whole, and only a reference (env:/
+// file:) of either password rides it — a literal secret goes through
+// host_set_secret (saveDraftSecrets).
 func hostEditOf(h *config.Host) *proto.HostEdit {
 	group := h.Group
 	tags := append([]string(nil), h.Tags...)
@@ -524,12 +508,38 @@ func hostEditOf(h *config.Host) *proto.HostEdit {
 	if h.Auth.Key != "" {
 		ed.Key = h.Auth.Key
 	}
-	// A reference (env:NAME / file:PATH) travels as written; a literal secret
-	// never goes into a host_save (see saveDraftSecrets).
 	if ref := strings.TrimSpace(h.Auth.PasswordRef()); ref != "" && config.IsSecretRef(ref) {
 		ed.PasswordRef = ref
 	}
+	if ref := strings.TrimSpace(h.Auth.PassphraseRef()); ref != "" && config.IsSecretRef(ref) {
+		ed.PassphraseRef = ref
+	}
+	ed.Elevate = elevateEditOf(h.Elevate)
 	return ed
+}
+
+// elevateEditOf renders a host's privilege block for host_save.
+//
+// A host without an elevate block still sends `mode: "none"`: the field is a
+// pointer with omitempty, so returning nil would leave it out of the payload,
+// the daemon would read it as "not given" and keep the old block — clearing the
+// form's 提权 section would silently do nothing. "none" is the wire's word for
+// "remove the block" (internal/daemon applyHostSave).
+//
+// The elevate password only travels as a reference — a literal typed in the
+// form goes through host_set_secret.
+func elevateEditOf(e *config.Elevate) *proto.ElevateEdit {
+	if e == nil || e.Mode == "" || e.Mode == "none" {
+		return &proto.ElevateEdit{Mode: "none"}
+	}
+	ev := &proto.ElevateEdit{
+		Mode: e.Mode, User: e.User, Nopasswd: e.Nopasswd,
+		WrapShell: e.WrapShell, PTY: e.PTY, Always: e.Always,
+	}
+	if ref := strings.TrimSpace(e.PasswordRef()); ref != "" && config.IsSecretRef(ref) {
+		ev.PasswordRef = ref
+	}
+	return ev
 }
 
 // saveDraftForwards brings the host's tunnel rows to what the form shows: a

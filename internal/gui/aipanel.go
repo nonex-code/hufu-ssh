@@ -34,6 +34,10 @@ type aiPanelState struct {
 	input         string
 	streaming     bool
 	activeSession *ai.Session // non-nil while streaming
+	// turnCancel stops the one Copilot turn in flight (copilot_send): the
+	// answer is one round trip now, so "停止" cancels the request and the
+	// late answer is dropped.
+	turnCancel context.CancelFunc
 	// termBusy is set while the terminal's `ai` command is answering. It
 	// holds the panel's send button: the two share one transcript, and two
 	// turns at once would each restore the same history.
@@ -216,11 +220,11 @@ func (a *App) aiPanelView(c *ui.Context, t *ui.Theme) { a.aiPanelBody(c, t, aiPa
 // (停靠为侧栏 / 取消侧栏), so one entry never does two different things.
 func (a *App) openCopilot() { a.openPage(pageCopilot) }
 
-// aiPageView is the AI Copilot page's body: the panel itself, or — with no AI
-// engine behind it (the copilot is switched off, or its start failed) — the
-// hint the sidebar has no room for.
+// aiPageView is the AI Copilot page's body: the panel itself, or — with no
+// Copilot behind it (the copilot is switched off on the server, or setting it
+// up failed) — the hint the sidebar has no room for.
 func (a *App) aiPageView(c *ui.Context, t *ui.Theme) {
-	if a.aiEng == nil {
+	if !a.copilotReady() {
 		a.aiPageEmpty(c, t)
 		return
 	}
@@ -638,7 +642,7 @@ func (a *App) aiInputRow(c *ui.Context, t *ui.Theme) {
 func (a *App) aiSend() {
 	p := &a.aiPanel
 	text := strings.TrimSpace(p.input)
-	if text == "" || a.aiEng == nil {
+	if text == "" || !a.copilotReady() {
 		return
 	}
 	if p.streaming || p.termBusy {
@@ -654,44 +658,27 @@ func (a *App) aiSend() {
 	// Add user message.
 	p.messages = append(p.messages, aiPanelMsg{role: "user", text: text, done: true})
 
-	// Add placeholder AI message.
+	// Add placeholder AI message; the answer lands in it when the turn is over
+	// (copilot_send answers once per turn).
 	p.messages = append(p.messages, aiPanelMsg{role: "ai"})
 	aiIdx := len(p.messages) - 1
 	p.streaming = true
 
-	session := a.aiEng.RestoreSession(p.transcript, p.compaction)
-	p.activeSession = session
 	sendSID := p.sessionID
-	if err := session.Send(context.Background(), text); err != nil {
-		// The turn never started: surface the error and keep the transcript
-		// clean so the next send can retry from the same history.
-		session.Close()
-		p.activeSession = nil
-		p.streaming = false
-		p.messages[aiIdx].appendText("\n\n❌ " + err.Error())
-		return
-	}
-
-	// Consume deltas on a goroutine, apply via win.Update. A failed turn is its
-	// own frame (delta.Err, no Done, no text): aiPanelDelta draws it wherever
-	// it arrives, Done or not.
+	ctx, cancel := context.WithCancel(context.Background())
+	p.turnCancel = cancel
+	convID := a.aiConversationID
 	go func() {
-		defer session.Close()
-		for delta := range session.Deltas() {
-			if delta.Done {
-				// Snapshot and Checkpoint are taken here, before Close, and
-				// only for the Done frame: it is the turn's end.
-				snap := session.Snapshot()
-				cp := session.Checkpoint()
-				a.window().Update(func() {
-					aiPanelDelta(p, aiIdx, sendSID, delta, snap, cp)
-				})
+		turn, err := a.copilotSend(ctx, convID, text)
+		cancel()
+		a.window().Update(func() {
+			if a.aiPanel.sessionID != sendSID {
+				// The human moved to another conversation while the turn ran:
+				// the answer belongs to the old one.
 				return
 			}
-			a.window().Update(func() {
-				aiPanelDelta(p, aiIdx, sendSID, delta, nil, nil)
-			})
-		}
+			a.aiApplyTurn(p, aiIdx, sendSID, turn, err)
+		})
 	}()
 }
 
@@ -775,6 +762,10 @@ func (a *App) aiStop() {
 	p := &a.aiPanel
 	if !p.streaming {
 		return
+	}
+	if p.turnCancel != nil {
+		p.turnCancel()
+		p.turnCancel = nil
 	}
 	if p.activeSession != nil {
 		p.activeSession.Stop()
@@ -1001,7 +992,7 @@ func (a *App) aiContextTab(c *ui.Context, t *ui.Theme) {
 
 		// AI config summary.
 		section(c, t, tr("AI 配置"))
-		if a.aiEng != nil {
+		if a.copilotReady() {
 			ui.Text(c, tr("已启用 · 模型由设置页配置")).FontSize(fontSmall).TextColor(t.TextMuted)
 			if cfg := a.config(); cfg != nil && cfg.AI != nil && cfg.AI.Memory.Enabled {
 				ui.Text(c, tr("长期记忆：")+cfg.AI.Memory.Path).FontSize(fontMicro).TextColor(t.TextMuted)

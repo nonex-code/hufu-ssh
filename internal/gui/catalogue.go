@@ -61,6 +61,14 @@ func (a *App) refreshCatalogue() {
 	_ = rc.loadCatalogue(ctx, a)
 }
 
+// isConfigStale reports whether err is the server refusing an edit built from
+// an old revision (proto.ErrConfigStale). The window reloaded the snapshot
+// beside that answer, so rebuilding the edit and sending it again applies it.
+func isConfigStale(err error) bool {
+	var re *remoteOpError
+	return errors.As(err, &re) && re.code() == proto.ErrConfigStale
+}
+
 // call sends one request on the current server's mux connection. It is the
 // replacement of the legacy one-shot client.Call, which only ever reached the
 // in-process agent on the local endpoint: every page that used it (bulk exec,
@@ -136,7 +144,7 @@ func (a *App) configEditResult(edit proto.ConfigEdit) (string, error) {
 			// so the next attempt starts from what is stored.
 			_ = rc.loadCatalogue(ctx, a)
 		}
-		return "", errors.New(resp.Error.Message)
+		return "", &remoteOpError{resp: resp}
 	}
 	_ = rc.loadCatalogue(ctx, a)
 	summary := ""

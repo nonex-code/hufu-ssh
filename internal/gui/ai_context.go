@@ -16,7 +16,7 @@ const screenTailMax = 120
 // aiContextText is the dynamic context handed to the model on every turn. The
 // blocks come from aiContextFor; this only supplies the window's settings.
 func (a *App) aiContextText() string {
-	if a.aiEng == nil {
+	if !a.copilotReady() {
 		return ""
 	}
 	aiCfg, secrets, ok := a.aiContextSettings()
@@ -104,10 +104,6 @@ func (a *App) aiContextFor(aiCfg *config.AIConfig, secrets []string) string {
 
 	if aiCfg.Context.IncludeServerInfo && tb != nil && tb.term != nil {
 		blocks = append(blocks, terminalStateBlock(tb))
-	}
-
-	if last := a.aiEng.LastExecSummary(); last != "" {
-		blocks = append(blocks, "## 最近一次命令\n"+last)
 	}
 
 	if aiCfg.Context.IncludeHealth && tb != nil && tb.health != nil {

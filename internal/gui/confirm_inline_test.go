@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
-	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -259,7 +258,7 @@ func aiHistoryApp(t *testing.T) (*App, *aiSessionStore) {
 	a := readyApp()
 	a.aiPanel.open = true
 	a.aiPanel.tab = "history"
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.aiStore = st
 	return a, st
 }

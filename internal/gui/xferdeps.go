@@ -116,7 +116,7 @@ func (d *xferDeps) Confirm(text string) (bool, error) {
 }
 
 func (d *xferDeps) PickSave(defaultName string) (string, error) {
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+	path, err := d.a.saveDialog(mygo.SaveDialogOptions{
 		Parent:      d.a.window(),
 		Title:       tr("保存到"),
 		DefaultPath: defaultName,
@@ -128,7 +128,7 @@ func (d *xferDeps) PickSave(defaultName string) (string, error) {
 }
 
 func (d *xferDeps) PickDir() (string, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := d.a.openDialog(mygo.OpenDialogOptions{
 		Parent:    d.a.window(),
 		Title:     tr("选择目录"),
 		Directory: true,
@@ -147,7 +147,7 @@ func (d *xferDeps) PickRemote(cwd string, entries []xfer.FileInfo) ([]string, er
 
 // PickLocalFiles is the bare `xup`: the system's multi-select open dialog.
 func (d *xferDeps) PickLocalFiles() ([]string, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := d.a.openDialog(mygo.OpenDialogOptions{
 		Parent:   d.a.window(),
 		Title:    tr("选择要上传的文件"),
 		Multiple: true,

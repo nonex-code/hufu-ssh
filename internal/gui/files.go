@@ -191,7 +191,7 @@ func (a *App) toggleFiles(tb *terminalTab) {
 	fp.open = true
 
 	if fp.local.root == "" {
-		fp.local.root = localHome()
+		fp.local.root = a.env().Home()
 		fp.local.addr = fp.local.root
 		// Headless tests have no window to post a frame to: they seed the
 		// panes themselves, so only a real window lists the disk.
@@ -311,7 +311,7 @@ func (a *App) loadTree(tb *terminalTab, s side, dir string, expand bool) {
 		run(func() ([]agent.FileEntry, error) { return f.List(dir) })
 		return
 	}
-	run(func() ([]agent.FileEntry, error) { return localList(dir) })
+	run(func() ([]agent.FileEntry, error) { return a.env().ListLocal(dir) })
 }
 
 // toggleDir opens or closes one folder of the tree.
@@ -402,7 +402,7 @@ func (a *App) paneCreate(tb *terminalTab, s side, name string) {
 		go func() { done(f.Mkdir(target)) }()
 		return
 	}
-	go func() { done(localMkdir(target)) }()
+	go func() { done(a.env().MkdirLocal(target)) }()
 }
 
 // paneRenameTo renames one entry; name comes from the inline input.
@@ -435,7 +435,7 @@ func (a *App) paneRenameTo(tb *terminalTab, s side, from, name string) {
 		go func() { done(f.Rename(from, to)) }()
 		return
 	}
-	go func() { done(localRename(from, to)) }()
+	go func() { done(a.env().RenameLocal(from, to)) }()
 }
 
 // paneDelete asks before deleting the selection of one pane: the confirmation
@@ -495,7 +495,7 @@ func (a *App) paneDeleteNow(tb *terminalTab, s side) {
 	}
 	go func() {
 		for _, target := range targets {
-			if err := localRemove(target, true); err != nil {
+			if err := a.env().RemoveLocal(target, true); err != nil {
 				a.onMain(func() { p.err = err.Error() })
 				break
 			}

@@ -651,7 +651,7 @@ func (a *App) exportHealth(tb *terminalTab, format string) {
 	name := fmt.Sprintf("health-%s-%s.%s", tb.host, time.Now().Format("20060102-150405"), format)
 	filters := []mygo.FileFilter{{Name: strings.ToUpper(format), Extensions: []string{format}}}
 	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		path, err := a.saveDialog(mygo.SaveDialogOptions{
 			Parent:      a.window(),
 			Title:       tr("导出采样"),
 			DefaultPath: name,

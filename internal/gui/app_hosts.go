@@ -374,7 +374,7 @@ func (a *App) exportBatchReport() {
 		if save != nil {
 			path, err = save()
 		} else {
-			path, err = mygo.Dialog.Save(mygo.SaveDialogOptions{
+			path, err = a.saveDialog(mygo.SaveDialogOptions{
 				Parent:      win,
 				Title:       tr("导出批量结果"),
 				DefaultPath: "batch-report.json",

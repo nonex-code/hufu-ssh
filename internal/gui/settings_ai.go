@@ -4,17 +4,14 @@ package gui
 // generic settings shell. The page is registered from settings.go.
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/opstools"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -442,24 +439,27 @@ func (a *App) saveAIMemory(path string) {
 // models into the config. Existing models keep their parameters; new ones
 // get sensible defaults.
 func (a *App) detectAndSaveModels() {
-	if a.aiEng == nil {
-		return
-	}
-	ids, err := a.aiEng.ListModels(context.Background())
-	a.window().Update(func() {
-		if err != nil {
-			a.modelDetectMsg = "无法获取模型列表: " + err.Error()
-			a.modelDetectOK = false
-			a.invalidateSettings()
+	// The model list comes from the provider with the server's configured key.
+	// That probe is a server op (ai_models) which is not on this tree yet, so
+	// the button says so instead of pretending; saveDetectedModels is the half
+	// that stays once it is.
+	// TODO(ai_models): ids, err := a.aiModelsOp(ctx); a.saveDetectedModels(ids)
+	a.modelDetectMsg = "无法获取模型列表: 服务端暂未提供模型探测（ai_models）"
+	a.modelDetectOK = false
+	a.invalidateSettings()
+}
+
+// saveDetectedModels merges the probed model ids into the config: existing
+// models keep their parameters, new ones get sensible defaults.
+func (a *App) saveDetectedModels(ids []string) {
+	a.onMain(func() {
+		cfg := a.config()
+		if cfg == nil || cfg.AI == nil {
 			return
 		}
-
-		cfg := a.config()
 		existing := map[string]config.AIModel{}
-		if cfg.AI != nil {
-			for _, m := range cfg.AI.Models {
-				existing[m.ID] = m
-			}
+		for _, m := range cfg.AI.Models {
+			existing[m.ID] = m
 		}
 
 		merged := make([]config.AIModel, 0, len(ids))
@@ -473,11 +473,7 @@ func (a *App) detectAndSaveModels() {
 			}
 		}
 
-		currentActive := ""
-		if cfg.AI != nil {
-			currentActive = cfg.AI.ActiveModel
-		}
-		newActive := currentActive
+		newActive := cfg.AI.ActiveModel
 		if newActive == "" || !hasModel(merged, newActive) {
 			if len(merged) > 0 {
 				newActive = merged[0].ID
@@ -630,24 +626,11 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 	}
 	a.opsReloadScenesIfLoaded()
 
-	// Restart AI engine with new config.
-	if a.aiEng != nil {
-		a.aiEng.Close()
-		a.aiEng = nil
-		a.aiErr = ""
-	}
-	if newCfg.AI != nil && newCfg.AI.Enabled {
-		// The tool set is merged when the engine is built; registerAITools is
-		// a sync.Once, so restarting the engine does not pile providers up.
-		a.registerAITools()
-		eng, err := ai.NewEngineWithMCP(*newCfg.AI, newCfg.MCP, newCfg.MCPPermission, a.opts.Endpoint, a.approveMCPTool)
-		if err != nil {
-			log.Printf("hufu-ssh: AI copilot: %v", err)
-			a.aiErr = err.Error()
-		} else {
-			eng.SetContextProvider(a.aiContextText)
-			a.aiEng = eng
-		}
-	}
+	// The Copilot runs on the server now (copilot_send): refresh whether it is
+	// available rather than restarting a client-side engine.
+	a.mu.Lock()
+	a.copilotOn = newCfg.AI != nil && newCfg.AI.Enabled
+	a.aiErr = ""
+	a.mu.Unlock()
 	a.invalidateSettings()
 }
