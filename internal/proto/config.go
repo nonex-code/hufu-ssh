@@ -82,11 +82,27 @@ type ConfigEdit struct {
 	// defaults_save, notify_save, monitor_save, policy_save): the JSON object
 	// exactly as it appears in the vault under that key (config.AIConfig,
 	// config.MCPConfig, config.Defaults, config.NotifyConfig,
-	// config.MonitorSettings, config.Policy). It is merged onto the live block
-	// — a key the payload omits keeps its current value, a key present with
-	// null or an empty value clears it — so a caller does not have to resend
-	// the whole block (and never has to resend a secret it did not read: see
-	// config_get, which returns a literal secret as "" with <key>_set=true).
+	// config.MonitorSettings, config.Policy).
+	//
+	// Semantics differ per action, matching how its callers write it:
+	//
+	//   - ai_save, policy_save, defaults_save, notify_save, monitor_save are
+	//     PATCHES merged onto the live block: two objects merge key by key
+	//     (recursively), while an array or a scalar replaces the old value
+	//     whole — so a sent list (policy rules, servers inside defaults, …)
+	//     never inherits a field from the element it displaced. A key the
+	//     payload omits keeps its current value; a key sent as null or "" clears
+	//     it. That is what lets a caller that read config_get (where a literal
+	//     secret comes back as "" with <key>_set=true) save the other fields
+	//     without having to resend a secret.
+	//   - mcp_save is the WHOLE mcp.* block and replaces the live one: "{}"
+	//     clears it, servers[] and permissions are not merged key by key. The
+	//     one carry-over is a redacted secret: for a server of the same name, a
+	//     headers or env value sent as "" keeps the live value (config_get
+	//     returns a literal as "" with headers_set/env_set, so echoing the
+	//     snapshot back does not wipe it); a key the payload omits is deleted,
+	//     a non-empty value replaces the old one. Clearing a header/env secret
+	//     is removing the row.
 	Data json.RawMessage `json:"data,omitempty"`
 	// IfRev is the catalogue revision the caller read before building this
 	// edit (the rev field of the hosts / config_edit reply). When set and the
@@ -111,6 +127,16 @@ type HostEdit struct {
 	Notes       *string   `json:"notes,omitempty"`
 	Favorite    *bool     `json:"favorite,omitempty"`
 	Workdir     *string   `json:"workdir,omitempty"`
+	// PassphraseRef is an env:NAME / file:PATH reference for the key
+	// passphrase (a literal typed by the human goes through the
+	// host_set_secret action, so no plaintext secret rides a host_save).
+	PassphraseRef string `json:"passphrase_ref,omitempty"`
+	// Elevate replaces the host's privilege block whole (mode, user, the
+	// password reference, nopasswd, wrap_shell, pty, always); mode "none" (or
+	// "") removes the block. The elevate password is only accepted as a
+	// reference here — a literal goes through host_set_secret's
+	// elevate_password.
+	Elevate *ElevateEdit `json:"elevate,omitempty"`
 	// HostKey pins (or changes) the host key: a SHA256 fingerprint, "tofu",
 	// "known_hosts" or "insecure". Set by the trust dialog (first use or a
 	// key that changed) and by the editor.
@@ -141,6 +167,20 @@ type ForwardEdit struct {
 	Kind   string `json:"kind"` // local | remote | dynamic
 	Listen string `json:"listen"`
 	Target string `json:"target,omitempty"`
+}
+
+// ElevateEdit is the whole privilege block of one host as host_save stores it
+// (elevate.mode, .user, .password, .nopasswd, .wrap_shell, .pty, .always).
+// PasswordRef is an env:NAME / file:PATH reference; a literal elevate password
+// is written by the host_set_secret action instead.
+type ElevateEdit struct {
+	Mode        string `json:"mode"` // none | sudo | su
+	User        string `json:"user,omitempty"`
+	PasswordRef string `json:"password_ref,omitempty"`
+	Nopasswd    bool   `json:"nopasswd,omitempty"`
+	WrapShell   bool   `json:"wrap_shell,omitempty"`
+	PTY         string `json:"pty,omitempty"` // auto | always | never
+	Always      bool   `json:"always,omitempty"`
 }
 
 // ConfigEditResult is what the daemon answers for OpConfigEdit: the action

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -91,6 +92,10 @@ func cmdServe(args []string) int {
 		"vault": true, "endpoint": true,
 		"idle-lock": true, "no-idle-lock": false, "audit-log": true,
 		"listen": true, "allow-remote": false,
+		// --web adds the browser entry: the embedded front end and the
+		// WebSocket /mux bridge. --web-addr defaults to 127.0.0.1:7444; any
+		// other interface takes the same --allow-remote opt-in as --listen.
+		"web": false, "web-addr": true,
 	}
 	f, err := parseFlags(args, spec)
 	if err != nil {
@@ -102,7 +107,43 @@ func cmdServe(args []string) int {
 	if err := checkServeListen(f.str("listen", ""), f.bool("allow-remote")); err != nil {
 		fatalf("%v", err)
 	}
+	if _, err := checkServeWeb(f.bool("web"), f.str("web-addr", ""), f.bool("allow-remote")); err != nil {
+		fatalf("%v", err)
+	}
 	return runServe(f)
+}
+
+// defaultWebAddr is where --web listens when --web-addr is not given: this
+// machine only, like the local endpoint.
+const defaultWebAddr = "127.0.0.1:7444"
+
+// errWebAddrNeedsAllowRemote is the refusal for a browser entry bound beyond
+// loopback: exposing the credential holder to the network takes the same
+// explicit opt-in as --listen.
+var errWebAddrNeedsAllowRemote = errors.New("a non-loopback --web-addr needs --allow-remote")
+
+// checkServeWeb validates --web / --web-addr and returns the address the HTTP
+// entry binds ("" when --web is off). --web-addr without --web is refused so a
+// typo cannot silently serve nothing.
+func checkServeWeb(web bool, addr string, allowRemote bool) (string, error) {
+	if !web {
+		if strings.TrimSpace(addr) != "" {
+			return "", errors.New("--web-addr needs --web")
+		}
+		return "", nil
+	}
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		addr = defaultWebAddr
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return "", fmt.Errorf("--web-addr %q: want host:port", addr)
+	}
+	if !isLoopbackHost(host) && !allowRemote {
+		return "", fmt.Errorf("--web-addr %s: %w", addr, errWebAddrNeedsAllowRemote)
+	}
+	return addr, nil
 }
 
 // errListenNeedsAllowRemote is the refusal for a network bind without the
@@ -145,6 +186,7 @@ func isLoopbackHost(host string) bool {
 func cmdServer(args []string) int {
 	if len(args) == 0 {
 		fatalf("usage: hufu-ssh server embedded [--vault PATH] [--endpoint ADDR]\n" +
+			"       hufu-ssh server web-token --device NAME --kind K --caps a,b [--data-dir DIR]\n" +
 			"       hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint ADDR]")
 	}
 	if args[0] == "--print-unit" || strings.HasPrefix(args[0], "--print-unit=") {
@@ -153,10 +195,70 @@ func cmdServer(args []string) int {
 	switch args[0] {
 	case "embedded":
 		return cmdServerEmbedded(args[1:])
+	case "web-token":
+		return cmdServerWebToken(args[1:])
 	default:
-		fatalf("unknown server subcommand %q (want \"embedded\", or --print-unit systemd|launchd|windows)", args[0])
+		fatalf("unknown server subcommand %q (want \"embedded\", \"web-token\" or --print-unit systemd|launchd|windows)", args[0])
 		return proto.ExitUsage
 	}
+}
+
+// cmdServerWebToken issues (or rotates) the bearer token a browser device
+// holds: it adds the device to the ledger (server.json) if it is new and
+// stores the token's SHA-256 in web-tokens.json, printing the token once.
+//
+//	hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp \
+//	    --caps read,exec,... [--data-dir DIR] [--vault PATH] [--json]
+func cmdServerWebToken(args []string) int {
+	spec := map[string]bool{
+		"device": true, "kind": true, "caps": true,
+		"data-dir": true, "vault": true, "json": false,
+	}
+	f, err := parseFlags(args, spec)
+	if err != nil {
+		fatalf("server web-token: %v", err)
+	}
+	if len(f.pos) > 0 {
+		fatalf("server web-token: unexpected argument %q", f.pos[0])
+	}
+	name := strings.TrimSpace(f.str("device", ""))
+	kind := strings.TrimSpace(f.str("kind", ""))
+	capsRaw := strings.TrimSpace(f.str("caps", ""))
+	if name == "" || kind == "" || capsRaw == "" {
+		fatalf("usage: hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR] [--vault PATH] [--json]")
+	}
+	dir := strings.TrimSpace(f.str("data-dir", ""))
+	if dir == "" {
+		vp, verr := agent.DefaultVaultPath(f.str("vault", ""))
+		if verr != nil {
+			fatalf("server web-token: %v", verr)
+		}
+		dir = filepath.Dir(vp)
+	}
+	var caps []string
+	for _, c := range strings.Split(capsRaw, ",") {
+		if c = strings.TrimSpace(c); c != "" {
+			caps = append(caps, c)
+		}
+	}
+	issue, err := daemon.IssueWebToken(dir, name, kind, caps)
+	if err != nil {
+		fatalf("server web-token: %v", err)
+	}
+	if f.bool("json") {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(issue)
+		return 0
+	}
+	fmt.Printf("device %s (%s) kind=%s caps=%s\n", issue.DeviceID, issue.DeviceName, issue.Kind, strings.Join(issue.Caps, ","))
+	if issue.ExistingDevice {
+		fmt.Println("the device was already in the ledger: its token was rotated (the old one no longer works)")
+	}
+	fmt.Printf("token: %s\n", issue.Token)
+	fmt.Printf("the token is shown once and stored only as a SHA-256 in %s\n", filepath.Join(issue.DataDir, "web-tokens.json"))
+	fmt.Println("revoke the device with: hufu-ssh server device revoke " + issue.DeviceID)
+	return 0
 }
 
 // cmdServerEmbedded is the single-machine form (zero config): the client
@@ -550,7 +652,11 @@ func runServe(f *flags) int {
 	}
 	lg := log.New(os.Stderr, "hufu-ssh: ", log.LstdFlags)
 
-	netOpts, err := buildNetworkOptions(vp, f.str("listen", ""), lg)
+	webAddr, werr := checkServeWeb(f.bool("web"), f.str("web-addr", ""), f.bool("allow-remote"))
+	if werr != nil {
+		fatalf("%v", werr)
+	}
+	netOpts, err := buildServerOptions(vp, f.str("listen", ""), webAddr != "", lg)
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -593,14 +699,41 @@ func runServe(f *flags) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// The browser entry: the embedded front end and the WebSocket /mux bridge
+	// in this same process (so a browser connection is served as the ledger
+	// device its token names, never as the local socket).
+	var webSrv *http.Server
+	if webAddr != "" {
+		webLn, lerr := net.Listen("tcp", webAddr)
+		if lerr != nil {
+			fatalf("--web-addr %s: %v", webAddr, lerr)
+		}
+		webSrv = &http.Server{
+			Handler:           srv.NewWebHandler(func(format string, args ...any) { lg.Printf(format, args...) }),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			if serr := webSrv.Serve(webLn); serr != nil && !errors.Is(serr, http.ErrServerClosed) {
+				lg.Printf("web: %v", serr)
+			}
+		}()
+		defer func() { _ = webSrv.Close() }()
+	}
+
 	lg.Printf("vault %s unlocked", vp)
 	lg.Printf("endpoint %s", ep)
-	if netOpts != nil {
+	if netOpts != nil && netOpts.Addr != "" {
 		lg.Printf("listening on tls://%s (server_id %s)", netOpts.Addr, netOpts.ServerID)
 		if netOpts.RemoteUnlock {
 			lg.Printf("remote unlock: enabled (allow_remote_unlock=true)")
 		} else {
 			lg.Printf("remote unlock: disabled (allow_remote_unlock=false)")
+		}
+	}
+	if webSrv != nil {
+		lg.Printf("web: http://%s (browser entry: static front end + ws /mux; tokens: hufu-ssh server web-token)", webAddr)
+		if host, _, herr := net.SplitHostPort(webAddr); herr == nil && !isLoopbackHost(host) {
+			lg.Printf("warning: --web-addr %s is not loopback: the bearer token travels in cleartext on ws://; put TLS in front of it", webAddr)
 		}
 	}
 	lg.Printf("%d host(s) available", len(cfg.Aliases()))
@@ -614,12 +747,15 @@ func runServe(f *flags) int {
 	return 0
 }
 
-// buildNetworkOptions wires the network side of serve from the server's own
-// files: server.json (device ledger, remote-unlock switch, server id) and
-// server.key (the server's identity; generated on first use). It returns nil
-// when --listen was not given: the local endpoint only.
-func buildNetworkOptions(vaultPath, listen string, lg *log.Logger) (*daemon.NetworkOptions, error) {
-	if strings.TrimSpace(listen) == "" {
+// buildServerOptions wires the server's own files for the network side of
+// serve: server.json (device ledger, remote-unlock switch, server id) and —
+// when a TLS listener is asked for — server.key (the server's identity,
+// generated on first use). withFiles is true when the daemon needs the data
+// directory even without a TLS listener (--web reads the ledger and
+// web-tokens.json from there). It returns nil when neither is the case.
+func buildServerOptions(vaultPath, listen string, withFiles bool, lg *log.Logger) (*daemon.NetworkOptions, error) {
+	withTLS := strings.TrimSpace(listen) != ""
+	if !withTLS && !withFiles {
 		return nil, nil
 	}
 	dir := filepath.Dir(vaultPath)
@@ -644,6 +780,28 @@ func buildNetworkOptions(vaultPath, listen string, lg *log.Logger) (*daemon.Netw
 		}
 		lg.Printf("created %s (server_id %s)", servconf.ServerPath(dir), srv.ServerID)
 	}
+	// The ledger is shared with the pairing handler and the web entry: a
+	// device that pairs (or a web token that is issued) is seen at once.
+	ledger := daemon.NewDeviceLedger(dir, load.TrustedDevices())
+	remote := load.RemoteUnlockAllowed()
+	if runtime.GOOS == "windows" && remote {
+		// Until the Windows ACL check exists, a server.json mode cannot be
+		// verified, so the remote-unlock switch is never honoured there.
+		remote = false
+		lg.Printf("warning: allow_remote_unlock is ignored on windows until the ACL check exists")
+	}
+	if !withTLS {
+		// --web only: no TLS listener, but the data directory (server.json,
+		// web-tokens.json) and the remote-unlock switch still apply.
+		return &daemon.NetworkOptions{
+			Lookup:       ledger.Lookup,
+			ServerID:     srv.ServerID,
+			Schema:       srv.Schema,
+			RemoteUnlock: remote,
+			DataDir:      dir,
+			Ledger:       ledger,
+		}, nil
+	}
 	key, keyLoad, created, err := serverauth.LoadOrGenerateServerKey(servconf.KeyPath(dir))
 	if err != nil {
 		return nil, fmt.Errorf("server key: %w", err)
@@ -658,19 +816,9 @@ func buildNetworkOptions(vaultPath, listen string, lg *log.Logger) (*daemon.Netw
 	if err != nil {
 		return nil, err
 	}
-	// The ledger is shared with the pairing handler: a device that pairs over
-	// this listener is added to it and accepted on its next connection.
-	ledger := daemon.NewDeviceLedger(dir, load.TrustedDevices())
 	tlsCfg, err := serverauth.ServerTLSConfigPairing(id, ledger.Lookup)
 	if err != nil {
 		return nil, err
-	}
-	remote := load.RemoteUnlockAllowed()
-	if runtime.GOOS == "windows" && remote {
-		// Until the Windows ACL check exists, a server.json mode cannot be
-		// verified, so the remote-unlock switch is never honoured there.
-		remote = false
-		lg.Printf("warning: allow_remote_unlock is ignored on windows until the ACL check exists")
 	}
 	return &daemon.NetworkOptions{
 		Addr:         listen,
