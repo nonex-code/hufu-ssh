@@ -44,6 +44,13 @@ type Options struct {
 	// NoAutostart only probes; it never spawns. HUFU_NO_AUTOSTART does the
 	// same for scripts and tests.
 	NoAutostart bool
+	// Locked spawns `server embedded --no-unlock` instead of `agent --auto`:
+	// the server starts locked and opens no passphrase window of its own,
+	// because the caller (the desktop window) sends `unlock` over the local
+	// endpoint it just dialled. Without it, a window that is itself asking
+	// for the master password spawns a second prompt and waits for a listener
+	// that cannot come up until someone types into it.
+	Locked bool
 }
 
 // Ensure returns when an agent is listening on o.Endpoint, starting one when
@@ -257,6 +264,11 @@ func openAgentLog() *os.File {
 // agentArgs is how the client starts the very same binary in agent mode.
 func agentArgs(o Options) []string {
 	args := []string{"agent", "--auto"}
+	if o.Locked {
+		// The caller unlocks it over the local IPC; a passphrase window here
+		// would be a second prompt nobody asked for.
+		args = []string{"server", "embedded", "--no-unlock"}
+	}
 	if o.VaultPath != "" {
 		args = append(args, "--vault", o.VaultPath)
 	}

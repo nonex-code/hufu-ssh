@@ -102,6 +102,18 @@ func TestAgentArgs(t *testing.T) {
 			t.Fatalf("args[%d] = %q, want %q", i, got[i], want[i])
 		}
 	}
+	// A locked start (the desktop window's own unlock screen is the prompt):
+	// the embedded server must not open a passphrase window of its own.
+	got = agentArgs(Options{VaultPath: "/tmp/v", Endpoint: ep, Locked: true})
+	want = []string{"server", "embedded", "--no-unlock", "--vault", "/tmp/v", "--endpoint", ep.Addr}
+	if len(got) != len(want) {
+		t.Fatalf("locked args = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("locked args[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
 }
 
 // fakeSpawn replaces spawn for one test: it records that Ensure tried to start

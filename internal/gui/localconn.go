@@ -51,14 +51,16 @@ func dialLocalMux(ctx context.Context, ep ipc.Endpoint, a *App) (*ipc.MuxSession
 // ensureLocalServer starts the server when the endpoint has no listener. The
 // lock file onagent takes keeps two windows from opening two unlock prompts.
 //
-// TODO(G6): the spawned `agent --auto` still opens its own unlock window on
-// this tree; with `server embedded --no-unlock` and `unlock create:true` (the
-// server-side follow-up) the window's own unlock screen is the only one.
+// The server is started locked (`server embedded --no-unlock`): the window is
+// itself asking for the master password and sends `unlock` (with create:true on
+// a first run) over the endpoint as soon as it listens. Spawning `agent --auto`
+// here would open a second passphrase window, and the one the user typed into
+// would wait for a listener that cannot come up.
 func ensureLocalServer(ctx context.Context, ep ipc.Endpoint, vaultPath string) error {
 	if onagent.Listening(ctx, ep) {
 		return nil
 	}
-	return onagent.Ensure(ctx, onagent.Options{VaultPath: vaultPath, Endpoint: ep})
+	return onagent.Ensure(ctx, onagent.Options{VaultPath: vaultPath, Endpoint: ep, Locked: true})
 }
 
 // localClient is the window's connection to this machine's server. It exists
