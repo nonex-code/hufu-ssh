@@ -122,9 +122,10 @@ func (sub *Subscription) Close() error {
 // a reader goroutine dispatches every frame, and requests, stream chunks and
 // subscriptions share the connection.
 type MuxSession struct {
-	conn net.Conn
-	rd   *wire.Reader
-	Info wire.ServerInfo
+	conn   net.Conn
+	rd     *wire.Reader
+	Info   wire.ServerInfo
+	client wire.ClientInfo // what the hello declared (see DialMuxAs)
 
 	mu      sync.Mutex
 	next    int
@@ -430,6 +431,43 @@ func (s *MuxSession) DoID(ctx context.Context, id string, req proto.Request) (pr
 		s.mu.Unlock()
 		return proto.Response{}, ctx.Err()
 	}
+}
+
+// DoLine sends one hand-built NDJSON request line under a fresh request id and
+// waits for its answer. It is the escape hatch for ops whose parameters are
+// not fields of proto.Request — the session_* ops read session, cols, rows,
+// data, since_seq and take from the top level of the request line: the map is
+// sent as the line itself, with "op" required and "id" supplied by this method.
+//
+// The line is copied before "id" is set, so the caller's map is never
+// modified (an "id" in it is ignored). A caller that needs the id before the
+// send — to register OpenStream(id) for the request's stream frames — uses
+// DoLineID and picks the id itself.
+func (s *MuxSession) DoLine(ctx context.Context, line map[string]any) (proto.Response, error) {
+	return s.DoLineID(ctx, s.NextID(), line)
+}
+
+// DoLineID is DoLine under a caller-chosen id, the way DoID is Do under a
+// caller-chosen id: pair it with OpenStream(id) before the call and every
+// stream frame carrying that id (or that sub) reaches the channel.
+func (s *MuxSession) DoLineID(ctx context.Context, id string, line map[string]any) (proto.Response, error) {
+	if id == "" {
+		return proto.Response{}, errors.New("DoLineID needs a request id")
+	}
+	if line == nil {
+		return proto.Response{}, errors.New("DoLine needs the request line")
+	}
+	if op, _ := line["op"].(string); op == "" {
+		return proto.Response{}, errors.New("the request line needs an op")
+	}
+	req := make(map[string]any, len(line)+1)
+	for k, v := range line {
+		req[k] = v
+	}
+	// Requests and answers are matched by id: the line's own "id" (if any) is
+	// replaced so the answer cannot be waited for under another key.
+	req["id"] = id
+	return s.requestWithLine(ctx, id, req)
 }
 
 func (s *MuxSession) sessionErr() error {
