@@ -19,6 +19,8 @@ daemon 侧终端的人。源码位置均指 `github.com/egoist/mygo@v0.11.1`（`
 
 ## 一、浏览器里的终端
 
+> 落地设计与分期见 **`docs/web-term.md`**（选型、接缝、序列范围、备选契约、估时）。本节是当时的调研底账。
+
 ### 1. 事实
 
 **libghostty-vt 在 js/wasm 上不存在。**

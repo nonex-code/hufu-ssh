@@ -1,0 +1,37 @@
+[33macf4bf3[m docs: the browser terminal (web-term) — design, contract and phases
+ docs/web-frontend.md |   2 [32m+[m
+ docs/web-term.md     | 377 [32m+++++++++++++++++++++++++++++++++++++++++++++++++++[m
+ 2 files changed, 379 insertions(+)
+[33m2c5608e[m webui: FS() answers Encoding by interface; the shell loads its files from the root
+ docs/web-frontend.md           | 22 [32m+++++++++++++++++++++[m[31m-[m
+ internal/webui/dist/index.html |  7 [32m+++++[m[31m--[m
+ internal/webui/webui.go        | 29 [32m+++++++++++++++++++++++[m[31m------[m
+ internal/webui/webui_test.go   | 32 [32m++++++++++++++++++++++++++++[m[31m----[m
+ 4 files changed, 77 insertions(+), 13 deletions(-)
+[33m98cfd3b[m webui: embed the front end gzipped (45 MiB -> 11.35 MiB), and write up the browser front end
+ .gitignore                   |   6 [32m+[m[31m-[m
+ Makefile                     |  13 [32m+[m[31m--[m
+ docs/web-frontend.md         | 205 [32m+++++++++++++++++++++++++++++++++++++++++++[m
+ internal/webui/webui.go      | 177 [32m+++++++++++++++++++++++++++++++++[m[31m----[m
+ internal/webui/webui_test.go | 165 [32m++++++++++++++++++++++++++++++++[m[31m--[m
+ scripts/buildwasm/main.go    | 145 [32m+++++++++++++++++++++++[m[31m-------[m
+ 6 files changed, 649 insertions(+), 62 deletions(-)
+[33m2f7bbd3[m wasm: build the browser front end (GOOS=js GOARCH=wasm green, make wasm, internal/webui embed)
+ .gitignore                     |   5 [32m++[m
+ Makefile                       |  11 [32m++[m[31m-[m
+ internal/gui/available_js.go   |   8 [32m++[m
+ internal/onagent/lock_js.go    |  15 [32m++++[m
+ internal/onagent/lock_unix.go  |   2 [32m+[m[31m-[m
+ internal/onagent/spawn_js.go   |  12 [32m+++[m
+ internal/onagent/spawn_unix.go |   2 [32m+[m[31m-[m
+ internal/webui/dist/index.html |  61 [32m+++++++++++++[m
+ internal/webui/webui.go        |  56 [32m++++++++++++[m
+ internal/webui/webui_test.go   |  51 [32m+++++++++++[m
+ scripts/buildwasm/main.go      | 189 [32m+++++++++++++++++++++++++++++++++++++++++[m
+ 11 files changed, 409 insertions(+), 3 deletions(-)
+[33m00c7848[m merge agent/w8-daemon-fix: regression test for schedules in the mux response frame
+[33m3145914[m Merge branch 'main' into agent/w8-daemon-fix
+[33m400c2ac[m daemon tests: the mux response frame carries schedules[] (regression test for the tester probe finding)
+ internal/daemon/schedules_test.go | 91 [32m+++++++++++++++++++++++++++++++++++++++[m
+ 1 file changed, 91 insertions(+)
+[33m8d05b65[m merge agent/w10d-docs: the backup list names jobs.json, schedules.json and scheduler/runs when present (W8-D1 docs)

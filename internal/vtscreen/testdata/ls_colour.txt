@@ -1,0 +1,12 @@
+total 84
+        drwxr-xr-x 1 nonex 197121     0 Jan  3 14:59 .
+                                                      drwxr-xr-x 1 nonex 197121     0 Jan  3 14:55 ..
+ -rw-r--r-- 1 nonex 197121   830 Jan  3 14:57 charset.go
+                                                        -rw-r--r-- 1 nonex 197121  3061 Jan  3 14:55 color.go
+         -rw-r--r-- 1 nonex 197121 12352 Jan  3 14:57 parser.go
+                                                               -rw-r--r-- 1 nonex 197121 19471 Jan  3 14:59 screen.go
+                 -rw-r--r-- 1 nonex 197121 12570 Jan  3 14:58 screen_test.go
+                                                                            -rw-r--r-- 1 nonex 197121  3356 Jan  3 14:57 sgr.go
+                           -rw-r--r-- 1 nonex 197121  4065 Jan  3 14:56 style.go
+                                                                                drwxr-xr-x 1 nonex 197121     0 Jan  3 14:59 testdata
+                                 -rw-r--r-- 1 nonex 197121  3463 Jan  3 14:55 width.go

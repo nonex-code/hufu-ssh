@@ -20,3 +20,7 @@ Makefile       text eol=lf
 *.dll   binary
 *.dylib binary
 *.so    binary
+
+# Terminal recordings and their golden text are compared byte for byte: a
+# CRLF checkout would fail internal/vtscreen's tests on Windows.
+internal/vtscreen/testdata/** -text
