@@ -518,12 +518,19 @@ func hostEditOf(h *config.Host) *proto.HostEdit {
 	return ed
 }
 
-// elevateEditOf renders a host's privilege block for host_save: mode "none"
-// removes it. The elevate password only travels as a reference — a literal
-// typed in the form goes through host_set_secret.
+// elevateEditOf renders a host's privilege block for host_save.
+//
+// A host without an elevate block still sends `mode: "none"`: the field is a
+// pointer with omitempty, so returning nil would leave it out of the payload,
+// the daemon would read it as "not given" and keep the old block — clearing the
+// form's 提权 section would silently do nothing. "none" is the wire's word for
+// "remove the block" (internal/daemon applyHostSave).
+//
+// The elevate password only travels as a reference — a literal typed in the
+// form goes through host_set_secret.
 func elevateEditOf(e *config.Elevate) *proto.ElevateEdit {
 	if e == nil || e.Mode == "" || e.Mode == "none" {
-		return nil
+		return &proto.ElevateEdit{Mode: "none"}
 	}
 	ev := &proto.ElevateEdit{
 		Mode: e.Mode, User: e.User, Nopasswd: e.Nopasswd,

@@ -7,6 +7,49 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
+// TestEditorClearsElevateWithNone: clearing the form's 提权 section really
+// removes the privilege block from the vault. host_save reads an absent
+// Elevate as "not given", so the edit must carry mode "none".
+func TestEditorClearsElevateWithNone(t *testing.T) {
+	dir := t.TempDir()
+	ep := testEndpoint(t)
+	ag := openTestAgent(t, dir, ep)
+	a := readyApp()
+	attachTestServer(t, a, ep)
+	t.Setenv("SUDO_PW", "x")
+
+	// First: save the host with sudo.
+	a.draft = editorDraft{
+		alias: "prod", addr: "10.0.0.5:22", user: "deploy", auth: "key", key: "/k",
+		hostKey: config.HostKeyTOFU, elev: "sudo", elevUsr: "root", elevPwd: "env:SUDO_PW",
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		a.saveEditor()
+		if h := ag.Config().Hosts["prod"]; h != nil && h.Elevate != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if h := ag.Config().Hosts["prod"]; h == nil || h.Elevate == nil || h.Elevate.Mode != "sudo" {
+		t.Fatalf("the sudo block was not stored: %+v", h)
+	}
+
+	// Then: save it again with the 提权 section cleared (mode none). The form is
+	// editing prod (a new alias would be refused as "already taken").
+	a.editAlias = "prod"
+	a.draft.elev, a.draft.elevUsr, a.draft.elevPwd = "none", "", ""
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		a.saveEditor()
+		if h := ag.Config().Hosts["prod"]; h != nil && h.Elevate == nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("saving with 提权 cleared did not remove the block: %+v", ag.Config().Hosts["prod"])
+}
+
 // TestEditorSavesElevateAndPassphraseRef: the form's 提权 section and a key
 // passphrase reference travel in host_save (HostEdit.Elevate / PassphraseRef),
 // and a literal elevate password goes through host_set_secret instead — never
