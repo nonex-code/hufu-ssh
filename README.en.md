@@ -71,7 +71,9 @@ subsystem, so double-clicking does not open a console.
 Go 1.27+ (see `go.mod`) and Git. Linux builds need no cgo.
 
 ```bash
-make build          # build/hufu-ssh(.exe), self-contained (embedded terminal library)
+make build          # build/hufu-ssh(.exe): GUI subsystem, self-contained (embedded terminal library); same as make desktop
+make desktop        # same as make build: the window (Windows: GUI subsystem, double-click opens it, no console)
+make cli            # build/hufu-ssh-cli(.exe): console subsystem, for the CLI / MCP / serve (same embedded terminal library)
 make build-dev      # fast build; terminal library is fetched at runtime
 make run            # build and run
 make test           # unit + in-process SSH/SFTP e2e + headless UI tests
@@ -81,6 +83,13 @@ make wasm           # browser front end (wasm, ~11.6 MiB gzipped), embedded in t
 
 `make build` downloads and embeds libghostty-vt for the target platform on the
 first run (`MYGO_MIRROR=https://ghproxy.net` if GitHub is blocked).
+
+The program comes in two forms: **`make build` (= `make desktop`) is the GUI
+subsystem** (on Windows: double-click opens the window, no console), and
+**`make cli` is the console subsystem** (`build/hufu-ssh-cli(.exe)`; stdout/stderr and the master
+passphrase prompt work in cmd / PowerShell / mintty, and it embeds the terminal
+library too) — use it for the CLI, MCP and `serve`. On other platforms the two
+are the same program under a different file name.
 
 `make wasm` compiles the program for `GOOS=js GOARCH=wasm` and, with Go's own
 `wasm_exec.js`, gzips both into `internal/webui/dist/` (wasm 45.96 MiB raw /
@@ -724,7 +733,7 @@ On local IPC the hello may declare a client name, and the server accepts only th
 
 The honest state of the browser front end: **the browser's terminal is implemented** — `internal/vtscreen` (the browser-side VT parser, pure Go, with differential tests against ghostty under `//go:build !js`) parses the `session.out` bytes, and the `termWidget` seam in `internal/gui` paints the grid with mygo's `ui` in the browser (`termweb_js.go`; `termwidget_desktop.go` still wraps mygo's terminal, so the desktop rendering path is untouched; the platform-neutral key encoding and style mapping live in `termkeys.go` / `termview.go`). v1 is rendering + keyboard + resize only: no selection / copy, no mouse reporting, no hyperlinks, no paste (`bracketedPaste` helper is ready, `InputCommand "paste"` is not wired), no cursor blink, scrollback capped at 2000 lines. **The browser path has still not been verified end to end in a real browser** (unlocking, typing including capitals / digits / CJK / Ctrl+C / arrows, `:q` in vim, resize all still need a real run). Desktop capabilities (file dialogs, local shell, local file writes, self-update) answer with an explicit error in the browser via `internal/gui/clientenv_js.go` instead of pretending; the desktop implementation `internal/gui/clientenv_desktop.go` behaves as before.
 
-**Running the CLI and `serve --web` on Windows.** The `hufu-ssh.exe` built by `make build` / `make package` (and `make build-dev` on Windows) uses the **windowsgui subsystem**, so double-clicking opens no console — and in Git Bash (mintty), PowerShell or cmd the **stdout of `hufu-ssh server web-token …`, `hufu-ssh serve …`, `hufu-ssh -h` is invisible** (the command did run; its output went to a process with no console). Two ways out: ① redirect to a file and read it — `hufu-ssh server web-token --device web --kind desktop --caps read,exec,session,approve,admin > token.txt 2>&1` then `cat token.txt`; for `serve`, `hufu-ssh serve --web > serve.log 2>&1 &` then `tail -f serve.log`. ② For anything interactive (above all the master passphrase `serve --web` asks for at startup) build the same program with the **console subsystem**: `go build -o build/hufu-cli.exe .` (no `-H=windowsgui`), and use that for the CLI and `serve`. A windowsgui build cannot read the passphrase from mintty / cmd (`term.ReadPassword` fails with `read passphrase: Access is denied`), so either use the console build or pass it through the environment: `HUFU_MASTER_PASSWORD=… hufu-ssh serve --web > serve.log 2>&1 &` then `tail -f serve.log`.
+**Running the CLI and `serve --web` on Windows.** The `hufu-ssh.exe` built by `make build` / `make desktop` / `make package` (and `make build-dev` on Windows) uses the **windowsgui subsystem**, so double-clicking opens no console — and in Git Bash (mintty), PowerShell or cmd the **stdout of `hufu-ssh server web-token …`, `hufu-ssh serve …`, `hufu-ssh -h` is invisible** (the command did run; its output went to a process with no console). To use the CLI, MCP or `serve` from a terminal, build the same program with the **console subsystem**: `make cli` → `build/hufu-ssh-cli.exe` (stdout/stderr and the master passphrase prompt work in cmd / PowerShell / mintty; it embeds the terminal library too). A manual `go build -o build/hufu-cli.exe .` (no `-H=windowsgui`, no embedded terminal library) also works as a fallback. With the windowsgui `hufu-ssh.exe` two workarounds remain: ① redirect to a file and read it — `hufu-ssh server web-token --device web --kind desktop --caps read,exec,session,approve,admin > token.txt 2>&1` then `cat token.txt`; for `serve`, `hufu-ssh serve --web > serve.log 2>&1 &` then `tail -f serve.log`; ② pass the passphrase through the environment: `HUFU_MASTER_PASSWORD=… hufu-ssh serve --web > serve.log 2>&1 &` then `tail -f serve.log` (a windowsgui build cannot read the passphrase from mintty / cmd: `term.ReadPassword` fails with `read passphrase: Access is denied`).
 
 **The ops the server gained.** Now that the window is a mux client, everything it used to do against an in-process agent is a server op (capabilities in `internal/opcap`):
 
@@ -1143,7 +1152,9 @@ staging, fetched terminal libraries, release archives and checksums all live
 there.
 
 ```bash
-make build                      # self-contained build/hufu-ssh(.exe)
+make build                      # self-contained build/hufu-ssh(.exe) (= make desktop, GUI subsystem)
+make desktop                    # same as make build: GUI subsystem (Windows: double-click opens, no console)
+make cli                        # build/hufu-ssh-cli(.exe): console subsystem for CLI / MCP / serve (same embedded terminal library)
 make build-dev                  # fast build, terminal library at runtime
 make wasm                       # browser front end (wasm, ~11.6 MiB gzipped) → internal/webui/dist/, embedded in the binary
 make package VERSION=0.1.0      # one platform's archive in build/
@@ -1160,7 +1171,8 @@ the platform and version:
 
 ```text
 build/
-├── hufu-ssh(.exe)                                  # make build
+├── hufu-ssh(.exe)                                  # make build / make desktop (GUI subsystem)
+├── hufu-ssh-cli(.exe)                                  # make cli (console subsystem)
 ├── hufu-ssh-0.1.0-windows-amd64.zip
 ├── hufu-ssh-0.1.0-linux-amd64.tar.gz
 ├── hufu-ssh-0.1.0-linux-arm64.tar.gz
@@ -1334,10 +1346,10 @@ packaging/              Linux desktop files, macOS Info.plist
   cannot `unlock` (unless `allow_remote_unlock`) or `create` a vault, and
   desktop capabilities (file dialogs, local shell, local file writes,
   self-update) answer with an explicit error in the browser;
-- the Windows `hufu-ssh.exe` (`make build` / `make package`) uses the windowsgui
-  subsystem: in mintty / PowerShell / cmd the stdout of `server web-token`,
-  `serve` and `-h` is invisible (redirect to a file, or build a console-subsystem
-  copy with `go build -o build/hufu-cli.exe .`); when `serve --web` cannot read
-  the master passphrase from the terminal (`read passphrase: Access is denied`),
-  use the console build or the `HUFU_MASTER_PASSWORD=…` environment
-  variable.
+- the Windows `hufu-ssh.exe` (`make build` / `make desktop` / `make package`)
+  uses the windowsgui subsystem: in mintty / PowerShell / cmd the stdout of
+  `server web-token`, `serve` and `-h` is invisible and the passphrase prompt
+  cannot read the terminal (`read passphrase: Access is denied`) — use `make cli`
+  (`build/hufu-ssh-cli.exe`, console subsystem) for the CLI / MCP / `serve` in a
+  terminal, or redirect the windowsgui output to a file and pass
+  `HUFU_MASTER_PASSWORD=…` in the environment.
