@@ -134,6 +134,9 @@ func (rc *serverClient) Version() string {
 // It is never nil once the connection has finished its hello (an empty
 // catalogue before the first answer).
 func (rc *serverClient) Config() *config.Config {
+	if rc == nil {
+		return &config.Config{}
+	}
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 	if rc.cfg == nil {

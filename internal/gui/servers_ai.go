@@ -91,7 +91,10 @@ func (a *App) updateHostAI(alias string, edit func(h *config.Host) error) {
 		// reread yet) is refused with config_stale: rebuild from the reread
 		// snapshot and try again.
 		for attempt := 0; attempt < 3; attempt++ {
-			cfg := a.client().Config()
+			// a.config() is the nil-safe snapshot: the connection can drop
+			// while this goroutine runs (lock, server exit), and
+			// a.client().Config() would dereference a nil client.
+			cfg := a.config()
 			if cfg == nil {
 				err = errNotReady()
 				break
