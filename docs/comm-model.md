@@ -430,11 +430,11 @@
 
   | 组 | 代表 op |
   |---|---|
-  | read | `hosts`/`ping`/`health`/`sample`/`server_info`/`subscribe`/`unsubscribe`/`alerts_query`/`job_get`/`job_list`/`monitor_history`/`fs_*`(部分)/`config_get`/`runbook_list`/`script_list`/`policy_list`/`cluster_*`/`temp_host_get` … |
+  | read | `hosts`/`ping`/`health`/`sample`/`server_info`/`subscribe`/`unsubscribe`/`alerts_query`/`job_get`/`job_list`/`monitor_history`/`config_get`/`ops_status_get`/`runbook_list`/`script_list`/`policy_list`/`cluster_*`/`ssh_*` 的只读 … |
   | exec | `exec`/`upload`/`download`/`job_cancel`/`runbook_run`/`cluster_run`/`ssh_*` 的安全写/容器/服务/定时器 … |
   | approve（human-only） | `decide`/`approval_list`/`attach`（legacy 前端流） |
   | audit（human-only） | `audit_query`/`ai_session_list`/`ai_session_read`/`ai_session_save`/`ai_session_delete` |
-  | session（human-only） | `session_open`/`attach_session`/`session_input`/`session_resize`/`session_lease`/`session_close` + `fs_list/stat/rename/mkdir/rm` |
+  | session（human-only） | `session_open`/`attach_session`/`session_input`/`session_resize`/`session_lease`/`session_close`、`fs_list`/`fs_stat`/`fs_rename`/`fs_mkdir`/`fs_rm`/`fs_home`、`upload_dir`/`download_dir`/`write_string`、`host_test`、`temp_host_*`（save / get / forget / set / trust 五个） |
   | forward | `forward_list`；`forward_start`/`forward_stop`（human-only） |
   | admin | `config_edit`/`host_save`/…/`settings_set`/`completer_*`/`ops_status_save`/`ai_memory_save`/`policy_save`/`script_save`/`schedule_save` |
   | admin（human-only） | `unlock`/`vault_lock`/`vault_passwd`/`monitor_purge`/`device_list`/`device_revoke` |
