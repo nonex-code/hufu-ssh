@@ -177,13 +177,48 @@ type opsCatalogue struct {
 	packTitles map[string]string
 	profTitles map[string]string
 	rbInfo     map[string]opsRunbookInfo
-	// userRunbooks is the current server's user runbook list (script_list),
-	// injected by the App before load(); a headless window leaves it nil and
-	// reads the local directory instead.
-	userRunbooks []runbook.Entry
+	// localRunbooks is runbook.List() read once (embedded + this machine's
+	// files); userRunbooks is the current server's list (script_list),
+	// injected by the App before load(). runbooks is the merge of both and
+	// runbooksKey is its signature, so a change rebuilds the derived parts.
+	localRunbooks []runbook.Entry
+	userRunbooks  []runbook.Entry
+	runbooksKey   string
 	// scripts is the catalogue the lists read: one entry per pack, profile
 	// and runbook (ops.go, buildScenes).
 	scripts []opsScene
+}
+
+// mergeRunbooks is the local (embedded + file) runbooks plus the current
+// server's user ones, one entry per id: an id the server also holds takes the
+// server's entry (that is the stored copy).
+func mergeRunbooks(local, user []runbook.Entry) []runbook.Entry {
+	out := append([]runbook.Entry(nil), local...)
+	idx := make(map[string]int, len(local))
+	for i, e := range local {
+		idx[e.ID] = i
+	}
+	for _, e := range user {
+		if i, ok := idx[e.ID]; ok {
+			out[i] = e
+			continue
+		}
+		idx[e.ID] = len(out)
+		out = append(out, e)
+	}
+	return out
+}
+
+// runbookListKey is a cheap signature of a runbook list (ids and step counts).
+func runbookListKey(list []runbook.Entry) string {
+	var b strings.Builder
+	for _, e := range list {
+		b.WriteString(e.ID)
+		b.WriteByte(':')
+		b.WriteByte(byte('0' + e.Steps%10))
+		b.WriteByte(',')
+	}
+	return b.String()
 }
 
 // load fills the catalogue once from the local directories; none of it touches
@@ -195,23 +230,21 @@ func (c *opsCatalogue) load() {
 	if c.profiles == nil {
 		c.profiles = checks.ListProfiles()
 	}
-	if c.runbooks == nil {
-		// The embedded runbooks and any local file (a headless window, a test);
-		// the current server's user runbooks are merged in by the App before
-		// load() (userRunbooks).
-		c.runbooks = runbook.List()
-		for _, e := range c.userRunbooks {
-			found := false
-			for _, have := range c.runbooks {
-				if have.ID == e.ID {
-					found = true
-					break
-				}
-			}
-			if !found {
-				c.runbooks = append(c.runbooks, e)
-			}
-		}
+	if c.localRunbooks == nil {
+		// The embedded runbooks plus any local file (a headless window, a test);
+		// read once.
+		c.localRunbooks = runbook.List()
+	}
+	// The current server's user runbooks (injected by the App from its cache)
+	// are merged on EVERY load, so a background refresh shows up without
+	// rebuilding the catalogue.
+	c.runbooks = mergeRunbooks(c.localRunbooks, c.userRunbooks)
+	if key := runbookListKey(c.runbooks); key != c.runbooksKey {
+		// The list changed (a save, a delete, a refreshed server list): the
+		// per-runbook info and the scene list are derived from it.
+		c.runbooksKey = key
+		c.rbInfo = nil
+		c.scripts = nil
 	}
 	if c.packTitles == nil {
 		c.packTitles = map[string]string{}
@@ -686,10 +719,14 @@ func (a *App) opsSceneToggle(id string) {
 func (a *App) opsReloadScenes() {
 	op := a.ensureOps()
 	op.opsCatalogue = opsCatalogue{}
+	// The fresh catalogue starts empty: the cached server list has to be put
+	// back before load() merges it (ensureOps injected it into the old one).
+	op.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
 	op.load()
 	for _, tb := range a.tabs {
 		if tb != nil && tb.scriptPane != nil && tb.scriptPane.st != nil {
 			tb.scriptPane.st.opsCatalogue = opsCatalogue{}
+			tb.scriptPane.st.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
 		}
 	}
 }
