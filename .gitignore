@@ -10,6 +10,8 @@
 /vault
 /vault.tmp
 /vault.edit
+.openidea
+.gocel
 
 # terminal library embedded into release builds (fetched by `make embed`)
 internal/vtlib/*.dll
