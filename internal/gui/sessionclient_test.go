@@ -152,6 +152,10 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 				resp.Data = json.RawMessage(`{"id":"s1","title":"one","messages":[{"role":"user","text":"hi"}]}`)
 			case "ops_status_get":
 				resp.Data = json.RawMessage(`{"version":3,"hosts":{"web1":{}}}`)
+			case "script_list":
+				resp.Data = json.RawMessage(`{"ok":true,"count":2,"scripts":[{"id":"rb1","kind":"runbook","title":"自定义","description":"desc","source":"user","steps":2,"custom":true},{"id":"builtin-rb","kind":"runbook","title":"内嵌","source":"embedded","steps":1,"custom":false}]}`)
+			case "script_show":
+				resp.Data = json.RawMessage(`{"id":"rb1","kind":"runbook","source":"user","custom":true,"document":{"schema":1,"id":"rb1","title":"自定义","steps":[{"name":"a","safe":"uptime"},{"name":"b","safe":"df -h"}]}}`)
 			case "copilot_send":
 				f.mu.Lock()
 				reply, cerr, delay := f.copilotReply, f.copilotErr, f.copilotDelay
