@@ -352,16 +352,25 @@ func usage(w *os.File) {
         copy, so a resumed file is never spliced together from two contents.
 
   hufu-ssh serve [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock]
+                 [--listen HOST:PORT] [--web] [--web-addr ADDR] [--allow-remote]
         The server form: hold the vault and serve clients in the foreground, on
-        a server or a jump host. Behaves like "hufu-ssh daemon" today.
-        --listen HOST:PORT is validated (anything but loopback needs
-        --allow-remote) but refused in this build: the network transport is not
-        implemented yet, so only the local endpoint is served.
+        a server or a jump host. --listen HOST:PORT adds the TLS listener for
+        paired devices; --web adds the browser entry (the embedded front end
+        and the WebSocket /mux bridge, --web-addr defaults to 127.0.0.1:7444).
+        Anything but a loopback address on either takes --allow-remote.
+
+  hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b
+                 [--data-dir DIR] [--vault PATH] [--json]
+        Issue (or rotate) the bearer token a browser device holds: adds the
+        device to the ledger and stores only its SHA-256; the token is printed
+        once. Revoke it with "server device revoke <id>".
 
   hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-unlock]
         The single-machine form: the local server a desktop client starts for
         itself when nothing is listening. Same program as "agent --auto"; never
         listens on the network; diagnostics go to ~/.hufu-ssh/agent.log.
+        --no-unlock starts it locked, waiting for a local client's unlock
+        (create:true seals the first vault).
 
   hufu-ssh daemon [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
         Alias of "hufu-ssh serve": run the server in the foreground yourself,

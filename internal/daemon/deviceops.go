@@ -53,6 +53,9 @@ type deviceListRow struct {
 	Created  time.Time  `json:"created"`
 	Revoked  bool       `json:"revoked"`
 	LastSeen *time.Time `json:"last_seen,omitempty"`
+	// WebToken is true when the device has a browser bearer token on file
+	// (web-tokens.json): the row says a browser can reach it, never the token.
+	WebToken bool `json:"web_token,omitempty"`
 }
 
 // handleDeviceOp answers device_list and device_revoke.
@@ -81,10 +84,12 @@ func (s *Server) deviceList(dir string, req proto.Request) proto.Response {
 	rows := []deviceListRow{}
 	if sl.Exists {
 		state, _ := servconf.LoadState(dir) // best effort: missing or corrupt is not an error
+		webtokens := s.webTokenDevices()
 		for _, d := range sl.TrustedDevices() {
 			row := deviceListRow{
 				ID: d.ID, Name: d.Name, Kind: d.Kind,
 				Caps: append([]string(nil), d.Caps...), Created: d.Created, Revoked: d.Revoked,
+				WebToken: webtokens[d.ID],
 			}
 			if row.Caps == nil {
 				row.Caps = []string{}
@@ -163,6 +168,9 @@ func (s *Server) deviceRevoke(ctx context.Context, dir string, req proto.Request
 		}
 		return fail(proto.ErrConfig, "device_revoke: "+err.Error(), req.Host)
 	}
+	// A browser token of this device dies with it (best effort: the ledger
+	// already refuses the device, so a token left behind would still fail).
+	s.revokeWebToken(id)
 	data, _ := json.Marshal(map[string]any{"id": id, "already": false})
 	resp := proto.Response{OK: true, Host: req.Host, Approval: approval, Data: data}
 	return resp

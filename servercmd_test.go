@@ -78,3 +78,32 @@ func TestEmbeddedServerAcceptsNoUnlock(t *testing.T) {
 		t.Fatal("--listen must stay rejected with --no-unlock")
 	}
 }
+
+// --web / --web-addr follow the --listen rule: loopback by default, anything
+// else takes --allow-remote; --web-addr without --web is refused.
+func TestCheckServeWeb(t *testing.T) {
+	addr, err := checkServeWeb(false, "", false)
+	if err != nil || addr != "" {
+		t.Fatalf("--web off = %q %v, want none", addr, err)
+	}
+	if _, err := checkServeWeb(false, "127.0.0.1:1", false); err == nil {
+		t.Fatal("--web-addr without --web must be refused")
+	}
+	if addr, err := checkServeWeb(true, "", false); err != nil || addr != defaultWebAddr {
+		t.Fatalf("--web default = %q %v, want %q", addr, err, defaultWebAddr)
+	}
+	if addr, err := checkServeWeb(true, "127.0.0.1:9000", false); err != nil || addr != "127.0.0.1:9000" {
+		t.Fatalf("loopback --web-addr = %q %v", addr, err)
+	}
+	for _, bad := range []string{"0.0.0.0:7444", ":7444", "10.0.0.5:7444"} {
+		if _, err := checkServeWeb(true, bad, false); err == nil {
+			t.Errorf("--web-addr %s must need --allow-remote", bad)
+		}
+		if _, err := checkServeWeb(true, bad, true); err != nil {
+			t.Errorf("--web-addr %s with --allow-remote: %v", bad, err)
+		}
+	}
+	if _, err := checkServeWeb(true, "nope", false); err == nil {
+		t.Error("a malformed --web-addr must be refused")
+	}
+}
