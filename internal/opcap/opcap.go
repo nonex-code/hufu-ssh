@@ -240,7 +240,9 @@ func buildTable() map[string]rule {
 	// a human reader's right, never a machine's. completer_state is the same
 	// kind of read (the stored command history is the user's own), and
 	// script_show reads one of the user's own script documents whole.
-	add(readHuman(), "copilot_send", "settings_get", "completer_state", "script_show")
+	// ai_models spends the server's model key on a listing, so it sits beside
+	// copilot_send: read, human-only.
+	add(readHuman(), "copilot_send", "settings_get", "completer_state", "script_show", "ai_models")
 
 	return t
 }
