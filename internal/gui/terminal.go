@@ -54,7 +54,7 @@ type terminalTab struct {
 	// shell is the server-side session this tab shows (sessionclient.go):
 	// the PTY lives with the server, not in this process.
 	shell *sessionShell
-	term  *terminal.Terminal
+	term  termWidget
 	err   string
 	// temp is the spec of a connection the human typed on the start page
 	// without saving it: the daemon holds the same record under tb.host. The
@@ -212,7 +212,7 @@ func (a *App) attachTerminal(tb *terminalTab, opts terminal.Options) bool {
 		})
 	}
 
-	term, err := terminal.New(opts)
+	term, err := newTermWidget(opts, a.invalidate)
 	if err != nil {
 		tb.status = tabFailed
 		tb.err = err.Error()
@@ -643,7 +643,7 @@ func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		// with the old one went the keyboard focus; now the column holds the
 		// terminal alone, whatever the completer does.
 		ui.Column(c.Key("term-body")).Grow(1).FillWidth().Children(func() {
-			el := terminal.View(c.Key("term"), tb.term).Grow(1).FillWidth().AutoFocus()
+			el := tb.term.View(c, "term")
 			// Only the active pane takes the requested keyboard: in a split
 			// every pane is built, and the last one to call Focus would win.
 			if a.refocusTerm && a.activeTerminal() == tb {

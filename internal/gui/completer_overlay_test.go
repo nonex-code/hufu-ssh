@@ -552,7 +552,7 @@ func TestCompleterOverlayOverTheRealTerminal(t *testing.T) {
 		close(sh.block)
 		term.Close()
 	})
-	tb.term = term
+	tb.term = asTermWidget(term)
 	tb.status = tabLive
 	if tb.cmdHost != nil {
 		tb.cmdHost.w = term
@@ -625,7 +625,7 @@ func TestCompleterOverlayClickAcceptsOnTheRealTerminal(t *testing.T) {
 		close(sh.block)
 		term.Close()
 	})
-	tb.term = term
+	tb.term = asTermWidget(term)
 	tb.status = tabLive
 	if tb.cmdHost != nil {
 		tb.cmdHost.w = term

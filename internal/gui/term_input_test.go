@@ -157,7 +157,7 @@ func waitShellGot(t *testing.T, sh *echoShell, want string) string {
 // waitScreen waits until the terminal's screen ends with want (trailing blank
 // cells trimmed): the shell's echo has to come back down Read and into the VT
 // before it is there.
-func waitScreen(t *testing.T, term *terminal.Terminal, want string) string {
+func waitScreen(t *testing.T, term termWidget, want string) string {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {

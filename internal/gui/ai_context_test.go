@@ -53,7 +53,7 @@ func aiContextApp(t *testing.T, feed string) *App {
 	if feed != "" {
 		term.Feed([]byte(feed))
 	}
-	tb := &terminalTab{id: 1, host: "prod", term: term}
+	tb := &terminalTab{id: 1, host: "prod", term: asTermWidget(term)}
 	a := readyApp(demoHosts...)
 	a.copilotOn = true
 	a.tabs = []*terminalTab{tb}
