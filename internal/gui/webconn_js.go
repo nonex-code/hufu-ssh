@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/version"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
 // webConn is the browser's connection to the gateway: one WebSocket used as a
@@ -213,17 +215,10 @@ var dialMuxTLS = func(context.Context, string) (*ipc.MuxSession, error) {
 	return nil, errors.New("浏览器只能连接提供本页的服务端（web 网关）")
 }
 
-// newWebMuxSession runs the same hello exchange and reader the desktop dial
-// does, on an already-open connection (the WebSocket above).
-//
-// TODO(wire: internal/ipc.DialMuxConn): internal/ipc has no exported entry
-// that turns a caller-dialled net.Conn into a MuxSession yet. Once it lands
-// this is one line:
-//
-//	return ipc.DialMuxConn(ctx, conn, wire.ClientInfo{Name: "hufu-gui", Version: version.Value})
-//
-// Until then the browser reports the gap instead of pretending to connect.
+// newWebMuxSession runs the same hello exchange (with this window's client
+// name) and reader the desktop dial does, on the WebSocket connection above:
+// internal/ipc.DialMuxConn takes an already-dialled net.Conn, exactly as
+// DialMuxAs does after its own dial.
 var newWebMuxSession = func(ctx context.Context, conn net.Conn) (*ipc.MuxSession, error) {
-	_ = conn.Close()
-	return nil, errors.New("浏览器连接待服务端内部接口 ipc.DialMuxConn 合入")
+	return ipc.DialMuxConn(ctx, conn, wire.ClientInfo{Name: "hufu-gui", Version: version.Value})
 }
