@@ -103,6 +103,7 @@ func TestRequiredTable(t *testing.T) {
 		{"temp_host_set_password", []string{"session"}, true},
 		{"temp_host_trust", []string{"session"}, true},
 		{"fs_list", []string{"session"}, true},
+		{"fs_home", []string{"session"}, true},
 		{"fs_stat", []string{"session"}, true},
 		{"fs_rename", []string{"session"}, true},
 		{"fs_mkdir", []string{"session"}, true},
@@ -131,6 +132,8 @@ func TestRequiredTable(t *testing.T) {
 		{"completer_abbr_add", []string{"admin"}, false},
 		{"completer_abbr_delete", []string{"admin"}, false},
 		{"completer_clear_host", []string{"admin"}, false},
+		{"completer_import", []string{"admin"}, false},
+		{"completer_state", []string{"read"}, true},
 		{"vault_passwd", []string{"admin"}, true},
 		{"device_list", []string{"admin"}, true},
 		{"device_revoke", []string{"admin"}, true},
@@ -169,14 +172,14 @@ func TestRequiredTable(t *testing.T) {
 func TestGroupCounts(t *testing.T) {
 	want := map[string]int{
 		"read":          36,
-		"read+human":    2,
+		"read+human":    3,
 		"exec":          70,
 		"approve+human": 3,
 		"audit+human":   5,
-		"session+human": 20,
+		"session+human": 21,
 		"forward":       1,
 		"forward+human": 2,
-		"admin":         24,
+		"admin":         25,
 		"admin+human":   6,
 	}
 	got := map[string]int{}

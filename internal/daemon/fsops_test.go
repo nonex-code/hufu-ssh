@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
 	"github.com/nonex-code/hufu-ssh/internal/xfer"
@@ -270,5 +271,74 @@ func TestFSAuditRecordsWritesWithDevice(t *testing.T) {
 	}
 	if details["fs_list"] != "" {
 		t.Fatalf("a listing wrote a Detail: %q", details["fs_list"])
+	}
+}
+
+// fs_home answers the directory the file panel opens at, the way *Files.Home
+// did in the window process: the host's workdir when it has one, else the
+// SFTP channel's Home(), else "/". Same session key and gate as fs_*.
+func TestFSHome(t *testing.T) {
+	s, _ := fsTestServer(t)
+	mc := fsConn("conn-1")
+	home := func(t *testing.T) string {
+		t.Helper()
+		resp, _ := fsOp(t, s, mc, proto.OpFSHome, map[string]any{"session": "s-fs"})
+		if !resp.OK {
+			t.Fatalf("fs_home = %+v", resp.Error)
+		}
+		var got struct {
+			Session string `json:"session"`
+			Home    string `json:"home"`
+		}
+		if err := json.Unmarshal(resp.Data, &got); err != nil {
+			t.Fatalf("fs_home data %s: %v", resp.Data, err)
+		}
+		if got.Session != "s-fs" {
+			t.Fatalf("fs_home session = %q, want s-fs", got.Session)
+		}
+		return got.Home
+	}
+
+	// No workdir, channel without a Home(): "/" is the fallback, never an error.
+	if h := home(t); h != "/" {
+		t.Fatalf("fs_home without a workdir or channel home = %q, want /", h)
+	}
+	// The SFTP channel's Home() answers when it can.
+	s.fsOpen = func(se *session) (xfer.Remote, error) {
+		return xfer.NewLocalRemote(xfer.LocalOptions{Home: func() (string, error) { return "/home/tester", nil }}), nil
+	}
+	if h := home(t); h != "/home/tester" {
+		t.Fatalf("fs_home from the channel = %q, want /home/tester", h)
+	}
+	// The host's workdir wins over the channel (what *Files.Home did).
+	cfg, err := config.Parse([]byte(`{"hosts": {"h1": {
+	  "addr": "10.0.0.1", "port": 22, "user": "root", "workdir": "/srv/app",
+	  "auth": {"type": "key", "key": "~/.ssh/id_ed25519"}}}}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetConfig(cfg)
+	if h := home(t); h != "/srv/app" {
+		t.Fatalf("fs_home with a host workdir = %q, want /srv/app", h)
+	}
+
+	// Refusals: session is required, an unknown session is session_gone.
+	if r, _ := fsOp(t, s, mc, proto.OpFSHome, map[string]any{}); r.Error == nil || r.Error.Code != proto.ErrUsage {
+		t.Fatalf("fs_home without session = %+v, want usage", r.Error)
+	}
+	if r, _ := fsOp(t, s, mc, proto.OpFSHome, map[string]any{"session": "s-nope"}); r.Error == nil || r.Error.Code != codeSessionGone {
+		t.Fatalf("fs_home of an unknown session = %+v, want session_gone", r.Error)
+	}
+	// Capability: session, human-only (a machine device is blocked at the gate).
+	machine := wire.DeviceIdentity{ID: "m1", Kind: wire.DeviceMCP, Caps: allCapsForTest()}
+	if perr := s.muxGate(machine, proto.OpFSHome); perr == nil || perr.Code != proto.ErrBlocked {
+		t.Fatalf("fs_home for a machine device = %+v, want blocked", perr)
+	}
+	reader := wire.DeviceIdentity{ID: "d1", Kind: wire.DeviceCLI, Caps: []string{"read"}}
+	if perr := s.muxGate(reader, proto.OpFSHome); perr == nil || perr.Code != proto.ErrBlocked {
+		t.Fatalf("fs_home without the session capability = %+v, want blocked", perr)
+	}
+	if perr := s.muxGate(wire.DeviceIdentity{ID: "d2", Kind: wire.DeviceCLI, Caps: []string{"session"}}, proto.OpFSHome); perr != nil {
+		t.Fatalf("fs_home with the session capability = %+v", perr)
 	}
 }
