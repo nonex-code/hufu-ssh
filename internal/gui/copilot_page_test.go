@@ -21,12 +21,9 @@ func TestCopilotOpensAsAPageTab(t *testing.T) {
 	a.copilotOn = true
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
-	// 新建标签 → 页面 → AI Copilot: the menu row is the title bar now.
-	if err := tt.Click("新建标签"); err != nil {
-		t.Fatalf("click 新建标签: %v", err)
-	}
-	if err := tt.ChooseMenuItem(tr("页面"), tr("AI Copilot")); err != nil {
-		t.Fatalf("choose 页面 → AI Copilot: %v", err)
+	// AI Copilot is a button on the menu row (the title bar).
+	if err := tt.Click(tr("AI Copilot")); err != nil {
+		t.Fatalf("click AI Copilot: %v", err)
 	}
 	tt.Frame()
 	if a.activePage != pageCopilot || !a.pageOpen(pageCopilot) {

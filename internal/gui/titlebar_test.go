@@ -9,13 +9,21 @@ import (
 )
 
 // menu row button labels in the order they must read from left to right (#25).
-// AI Copilot is absent from these tests (no AI engine), so it is not listed.
+// AI Copilot is absent from these tests (it is offered only when the Copilot
+// is usable, and readyApp has no AI engine), so it is not listed.
 //
-// The pages (活动日志 / 命令补全 / 脚本库 / 命令策略 / AI Copilot) are not buttons
-// on this row any more: the row is the window's title bar, and every page is
-// opened from the new-tab menu's 页面 submenu (design #109 D2).
+// The pages are buttons on this row again, grouped: 服务器 (服务器管理 + 总览),
+// 工作台 (脚本库 / 命令策略 / 监控), 记录与审批 (审计 / 命令补全 / 审批收件箱),
+// then the Copilot (when offered), 集成, 外观 and 系统.
 var titleBarMenuLabels = []string{
 	"服务器管理",
+	"总览",
+	"脚本库",
+	"命令策略",
+	"监控",
+	"审计",
+	"命令补全",
+	"审批收件箱",
 	"复制 MCP 配置",
 	"设置",
 	"帮助",
@@ -106,11 +114,11 @@ func TestTitleBarMenuOrderAndGroups(t *testing.T) {
 				titleBarMenuLabels[i], rects[i].X, titleBarMenuLabels[i-1], rects[i-1].X, rects[i-1].X+rects[i-1].W)
 		}
 	}
-	// Gaps: 设置→帮助→锁定 are one group (the system group); 服务器管理→复制 MCP
-	// 配置 crosses a group boundary.
+	// Gaps: 服务器管理→总览 are one group (the server group); 总览→脚本库
+	// crosses a group boundary (into the workbench group).
 	gap := func(i int) float32 { return rects[i].X - (rects[i-1].X + rects[i-1].W) }
-	inGroup := gap(3) // 设置 → 帮助
-	between := gap(1) // 服务器管理 → 复制 MCP 配置
+	inGroup := gap(1) // 服务器管理 → 总览
+	between := gap(2) // 总览 → 脚本库
 	if between <= inGroup {
 		t.Errorf("the group boundary gap (%.0f) must exceed the in-group gap (%.0f)", between, inGroup)
 	}
@@ -246,36 +254,30 @@ func TestTabsStillClickAndSwitch(t *testing.T) {
 }
 
 // TestCompleterEntryIsInTheMenuRow (#27): command completion is a window-wide
-// tool now. Its button lives on the menu row, and the session toolbar no
-// longer carries one.
-// TestCompleterEntryIsInTheNewTabMenu (#27, #109 D2): command completion is a
-// window-wide page. Its button left the menu row (that row is the title bar),
-// and the session toolbar no longer carries one either: the page opens from the
-// new-tab menu's 页面 submenu.
-func TestCompleterEntryIsInTheNewTabMenu(t *testing.T) {
+// page. Its button is on the menu row (the title bar), the session toolbar
+// does not carry one, and the new-tab menu no longer has a 页面 submenu.
+func TestCompleterEntryIsInTheMenuRow(t *testing.T) {
 	a := readyApp(demoHosts...)
 	a.tabs = []*terminalTab{{id: 1, host: "prod", forwardPane: newForwardPane()}}
 	a.activeTab = 0
 	tt := ui.NewTester(a.view, 1000, 700)
 
-	n := 0
-	for _, txt := range tt.Texts() {
-		if strings.Contains(txt, "命令补全") {
-			n++
-		}
+	if _, ok := tt.Find(tr("命令补全")); !ok {
+		t.Fatalf("命令补全 is not on the menu row: %v", tt.Texts())
 	}
-	if n != 0 {
-		t.Fatalf("命令补全 still appears %d times in the window, want 0 (the menu row is the title bar now): %v", n, tt.Texts())
+	if err := tt.Click(tr("命令补全")); err != nil {
+		t.Fatalf("click 命令补全: %v", err)
 	}
-	// The entry is reachable: 新建标签 → 页面 → 命令补全 opens the page as a tab.
+	tt.Frame()
+	if a.activePage != pageCompleter || !a.pageOpen(pageCompleter) {
+		t.Fatalf("the 命令补全 page did not open as a tab: active=%q pages=%v", a.activePage, a.pages)
+	}
+	// The new-tab menu has no 页面 submenu any more: the pages are on the row.
 	if err := tt.Click("新建标签"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem(tr("页面"), tr("命令补全")); err != nil {
-		t.Fatal(err)
-	}
-	if a.activePage != pageCompleter || !a.pageOpen(pageCompleter) {
-		t.Fatalf("the 命令补全 page did not open as a tab: active=%q pages=%v", a.activePage, a.pages)
+	if err := tt.ChooseMenuItem(tr("页面"), tr("命令补全")); err == nil {
+		t.Fatal("the new-tab menu still has a 页面 submenu")
 	}
 
 	// Global: with no active session the panel still renders.

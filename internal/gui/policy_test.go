@@ -34,13 +34,9 @@ func TestPolicyPageMovedOutOfSettingsOntoTheTitleBar(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
-	// It is a page opened from the new-tab menu now: the menu row is the
-	// window's title bar (design #109 D2).
-	if err := tt.Click("新建标签"); err != nil {
-		t.Fatalf("click 新建标签: %v", err)
-	}
-	if err := tt.ChooseMenuItem(tr("页面"), tr("命令策略")); err != nil {
-		t.Fatalf("choose 页面 → 命令策略: %v", err)
+	// 命令策略 is a button on the menu row (the title bar) now.
+	if err := tt.Click(tr("命令策略")); err != nil {
+		t.Fatalf("click 命令策略: %v", err)
 	}
 	tt.Frame()
 	if a.activePage != pagePolicy || !a.pageOpen(pagePolicy) {

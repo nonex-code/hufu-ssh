@@ -13,27 +13,21 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 )
 
-// TestPagesOpenFromTheNewTabMenuNotTheMenuRow: the page buttons left the menu
-// row (design #109 D2: that row is the window's title bar). A page is opened
-// from the new-tab menu's 页面 submenu, and it still becomes a tab of the main
-// window.
-func TestPagesOpenFromTheNewTabMenuNotTheMenuRow(t *testing.T) {
+// TestPagesAreMenuRowButtons: the pages are buttons on the menu row again
+// (grouped), and each opens its page as a tab of the main window.
+func TestPagesAreMenuRowButtons(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
-	for _, gone := range []string{"审计", "命令补全", "脚本库", "命令策略"} {
-		for _, txt := range tt.Texts() {
-			if txt == gone {
-				t.Fatalf("%q is still a button on the menu row: %v", gone, tt.Texts())
-			}
+	for _, want := range []string{"审计", "命令补全", "脚本库", "命令策略", "监控", "审批收件箱", "总览"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("%q is not a button on the menu row: %v", want, tt.Texts())
 		}
 	}
-	if err := tt.Click(tr("新建标签")); err != nil {
-		t.Fatal(err)
+	if err := tt.Click(tr("审计")); err != nil {
+		t.Fatalf("click 审计: %v", err)
 	}
-	if err := tt.ChooseMenuItem(tr("页面"), tr("审计")); err != nil {
-		t.Fatalf("choose 页面 → 活动日志: %v", err)
-	}
+	tt.Frame()
 	if a.activePage != pageActivity || !a.pageOpen(pageActivity) {
 		t.Fatalf("the audit page did not open as a tab: active=%q pages=%v", a.activePage, a.pages)
 	}

@@ -216,14 +216,20 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 		a.serverPicker(c, t)
 		ui.Spacer(c)
 		// The menu items, one stripGroup per kind so the hairline separates
-		// them: sessions | tools | integration | appearance | system.
+		// them: 服务器 | 工作台 | 记录与审批 | AI | 集成 | 外观 | 系统.
+		//
+		// The pages are buttons on this row again: they open a page tab
+		// (openPageByID, the same opener the new-tab menu used), and each one
+		// is drawn only when this device may open it (pageOffered).
 		a.stripGroup(c, t, func() {
 			a.stripButton(c, t, "servers", "server", tr("服务器管理"), t.TextMuted, func() { a.openServers() })
+			if a.pageOffered(pageOverview) {
+				a.stripPageButton(c, t, pageOverview)
+			}
 		})
-		// The pages (活动日志 / 命令补全 / 脚本库 / 命令策略 / AI Copilot) are not
-		// buttons on this row any more: the row is the window's title bar, and
-		// its jobs are the server, the theme and the window (design #109 D2).
-		// Every page is one entry of the new-tab menu (views.go newTabButton).
+		a.stripPageGroup(c, t, pageOps, pagePolicy, pageMonitor)
+		a.stripPageGroup(c, t, pageActivity, pageCompleter, pageInbox)
+		a.stripPageGroup(c, t, pageCopilot)
 		a.stripGroup(c, t, func() {
 			copyIcon := "mcp"
 			if s.copied {
@@ -605,23 +611,8 @@ func (a *App) newTabButton(c *ui.Context, t *ui.Theme, s uiState) {
 				a.openLocalTerminal(sh)
 			}
 		}
-		// The pages: the menu row is the window's title bar now, so this is
-		// where a page is opened from (design #109 D2). One submenu, one entry
-		// per page, the same titles the page tabs carry.
-		m.Submenu(tr("页面"), func(sub *ui.Menu) {
-			for _, id := range a.pageMenuIDs() {
-				title := pageTitle(id)
-				// The key that opens it still works after the button left the
-				// menu row: show it beside the entry (W8 UI-8).
-				item := sub.Item(title)
-				if key := shortcutHint(pageShortcutID(id)); key != "" {
-					item = item.Trailing(key)
-				}
-				if item.Chosen() {
-					a.openPageByID(id)
-				}
-			}
-		})
+		// The pages are not in this menu: they are buttons on the title bar
+		// (views.go tabStrip, grouped), so this menu stays the connections.
 		m.Separator()
 		if m.Item(tr("添加服务器…")).Chosen() {
 			a.openEditor("")
@@ -672,6 +663,62 @@ func (a *App) stripButton(c *ui.Context, t *ui.Theme, id, name, label string, co
 		// in front the request simply lapses at the end of the frame.
 		a.askTerminalFocus()
 	}
+}
+
+// pageOffered reports whether the menu row draws a button for the page: the
+// same gate the page list always had (pageMenuIDs: the device's caps, and the
+// Copilot only when it is usable).
+func (a *App) pageOffered(id string) bool {
+	for _, pid := range a.pageMenuIDs() {
+		if pid == id {
+			return true
+		}
+	}
+	return false
+}
+
+// stripPageKey is the strip button's id for a page: the id its shortcut uses
+// (strip:ops, strip:audit, ...), so the tooltip names the same key.
+func stripPageKey(id string) string {
+	if k := pageShortcutID(id); k != "" {
+		const p = "strip:"
+		if len(k) > len(p) && k[:len(p)] == p {
+			return k[len(p):]
+		}
+		return k
+	}
+	return id
+}
+
+// stripPageButton is one page's button on the menu row: the page's icon and
+// title, the accent colour while the page is in front, and openPageByID — the
+// same opener the new-tab menu's page list called.
+func (a *App) stripPageButton(c *ui.Context, t *ui.Theme, id string) {
+	color := t.TextMuted
+	if a.activePage == id {
+		color = t.Accent
+	}
+	a.stripButton(c, t, stripPageKey(id), pageIcon(id), pageTitle(id), color, func() { a.openPageByID(id) })
+}
+
+// stripPageGroup draws one group of page buttons on the menu row: only the
+// pages this device may open, hairline-separated from their neighbours. A
+// group with nothing to show draws nothing (no stray divider).
+func (a *App) stripPageGroup(c *ui.Context, t *ui.Theme, ids ...string) {
+	show := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if a.pageOffered(id) {
+			show = append(show, id)
+		}
+	}
+	if len(show) == 0 {
+		return
+	}
+	a.stripGroup(c, t, func() {
+		for _, id := range show {
+			a.stripPageButton(c, t, id)
+		}
+	})
 }
 
 // homeTab is the pinned first tab: it always exists, cannot be closed, and
