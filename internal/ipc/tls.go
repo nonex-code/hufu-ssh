@@ -156,6 +156,22 @@ func DialMuxAs(ctx context.Context, ep Endpoint, client wire.ClientInfo) (*MuxSe
 		// which must not trigger the local autostart).
 		return nil, err
 	}
+	return DialMuxConn(ctx, conn, client)
+}
+
+// DialMuxConn is DialMuxAs on a connection the caller already opened: it
+// performs the hello exchange (declaring client) and starts the reader that
+// dispatches the frames from there on. It is how a transport that is not an
+// ipc endpoint joins the mux protocol — the browser's WebSocket (GOOS=js)
+// speaks it over the web gateway (internal/webgate), which is a plain net.Conn.
+//
+// The connection is owned by the session from here on: a refused hello (or any
+// error during the handshake) closes it before the error is returned, the same
+// way DialMuxAs does.
+func DialMuxConn(ctx context.Context, conn net.Conn, client wire.ClientInfo) (*MuxSession, error) {
+	if conn == nil {
+		return nil, errors.New("DialMuxConn needs a connection")
+	}
 	if d, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(d)
 	} else {
