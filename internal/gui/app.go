@@ -23,7 +23,6 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/config"
 
 	"github.com/nonex-code/hufu-ssh/internal/ai"
-	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/completer"
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
@@ -284,6 +283,11 @@ type App struct {
 	// local registry entry when the window has one. Main thread only.
 	local *serverClient
 
+	// clientEnv is the machine-side half of the window (dialogs, local shells,
+	// local files, the updater). nil means the desktop (defaultClientEnv), or
+	// the browser stubs on js; a test may hand in its own.
+	clientEnv ClientEnv
+
 	aiEng   *ai.Engine
 	aiErr   string // non-empty when AI init failed
 	aiPanel aiPanelState
@@ -349,7 +353,7 @@ func Run(opts Options) error {
 
 	state := loadWindowState(statePath(opts.VaultPath))
 	a.prefs = state.themePrefs()
-	if dir, err := appdir.Dir(); err == nil {
+	if dir, err := a.env().AppDir(); err == nil {
 		// The conversations live with the server now (ai_session_* ops); the
 		// local directory is only read once to import an older install.
 		a.aiStore = a.newAISessionOpStore(filepath.Join(dir, "ai-sessions"))
@@ -391,7 +395,7 @@ func Run(opts Options) error {
 	// A crash record from the last run is news worth one line on the start page.
 	a.noteCrashAtStart()
 
-	update.CleanupOld()
+	a.env().CleanupOldUpdate()
 	mygo.App.WhenReady(func() {
 		// The app's locale is available now; resolve "follow system" again.
 		setLanguage(a.prefs.Language)

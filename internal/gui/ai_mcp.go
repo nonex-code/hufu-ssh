@@ -14,7 +14,7 @@ func (a *App) approveMCPTool(server, tool string, args json.RawMessage) bool {
 	if len([]rune(detail)) > 1200 {
 		detail = string([]rune(detail)[:1200]) + "…"
 	}
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+	res, err := a.messageDialog(mygo.MessageOptions{
 		Parent:        a.window(),
 		Type:          mygo.MessageQuestion,
 		Title:         tr("MCP 工具审批"),

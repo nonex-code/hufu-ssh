@@ -173,7 +173,7 @@ func validateForwards(list []config.Forward) error {
 func (a *App) pickKeyFile() {
 	win := a.editor
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		paths, err := a.openDialog(mygo.OpenDialogOptions{
 			Parent: win,
 			Title:  tr("选择私钥"),
 			Filters: []mygo.FileFilter{

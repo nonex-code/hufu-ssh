@@ -10,7 +10,7 @@ import (
 // WSL for its distributions, which can take a moment. The window repaints when
 // the list is ready.
 func (a *App) detectLocalShells() {
-	shells := localshell.Detect()
+	shells := a.env().DetectShells()
 	a.onMain(func() {
 		a.localShells = shells
 		a.invalidate()
@@ -23,7 +23,7 @@ func (a *App) localShellChoices() []localshell.Shell {
 	if len(a.localShells) > 0 {
 		return a.localShells
 	}
-	return []localshell.Shell{localshell.Default()}
+	return []localshell.Shell{a.env().DefaultShell()}
 }
 
 // openLocalTerminal starts a shell on this machine in a new tab. It is the one

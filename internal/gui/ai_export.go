@@ -30,7 +30,7 @@ func (a *App) exportAISession(format string) {
 	}
 	name := safeExportName(title) + ext
 	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		path, err := a.saveDialog(mygo.SaveDialogOptions{
 			Title:       tr("导出 AI 会话"),
 			DefaultPath: name,
 			Filters:     []mygo.FileFilter{{Name: strings.ToUpper(format), Extensions: []string{strings.TrimPrefix(ext, ".")}}},

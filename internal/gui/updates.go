@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/update"
 )
 
@@ -47,7 +46,7 @@ func (a *App) checkUpdates(auto bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		rel, err := update.Check(ctx, current)
+		rel, err := a.env().CheckForUpdate(ctx, current)
 		a.onMain(func() {
 			a.updChecking = false
 			a.updLastCheck = time.Now()
@@ -83,14 +82,14 @@ func (a *App) installUpdate() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		dir, err := appdir.Dir()
+		dir, err := a.env().AppDir()
 		if err != nil {
 			a.finishInstall(err)
 			return
 		}
-		archive, err := update.Download(ctx, &rel, filepath.Join(dir, "update"))
+		archive, err := a.env().DownloadUpdate(ctx, &rel, filepath.Join(dir, "update"))
 		if err == nil {
-			err = update.Install(archive)
+			err = a.env().InstallUpdate(archive)
 			_ = os.Remove(archive)
 		}
 		a.finishInstall(err)

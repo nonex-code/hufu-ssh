@@ -306,7 +306,7 @@ func parsePermissionLines(s string) map[string]string {
 
 // importMCPConfig reads the common {"mcpServers":{...}} JSON.
 func (a *App) importMCPConfig() {
-	path, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+	path, err := a.openDialog(mygo.OpenDialogOptions{
 		Title:   tr("导入 MCP 配置"),
 		Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
 	})
@@ -370,7 +370,7 @@ func (a *App) exportMCPConfig() {
 		}
 	}
 	b, _ := json.MarshalIndent(doc, "", "  ")
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+	path, err := a.saveDialog(mygo.SaveDialogOptions{
 		Title:       tr("导出 MCP 配置"),
 		DefaultPath: "mcp.json",
 		Filters:     []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},

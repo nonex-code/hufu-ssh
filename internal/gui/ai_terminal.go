@@ -158,7 +158,7 @@ func resetAIHostLeases() {
 // posts the question to the window thread. It is a variable so a headless test
 // can pin the answer without a dialog.
 var confirmTerminalHost = func(a *App, host, window string) bool {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+	res, err := a.messageDialog(mygo.MessageOptions{
 		Parent:        a.window(),
 		Type:          mygo.MessageQuestion,
 		Title:         tr("AI 连接需要确认"),
@@ -689,7 +689,7 @@ func aiTerminalBoundOutput(s string) (string, bool) {
 // It runs on the AI tool goroutine, as approveMCPTool does: mygo posts the
 // question to the window thread.
 func (a *App) approveTerminalWrite(host, command string) bool {
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+	res, err := a.messageDialog(mygo.MessageOptions{
 		Parent:        a.window(),
 		Type:          mygo.MessageQuestion,
 		Title:         tr("AI 请求在终端中执行"),
