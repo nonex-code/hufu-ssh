@@ -93,18 +93,18 @@ func clonePolicy(p *config.Policy) *config.Policy {
 	return &cp
 }
 
-// policyData renders a policy as the JSON payload of policy_save. Every rule
-// carries cmd, arg and path explicitly (even when empty): the server decodes
-// the payload onto the live policy, and a field an older rule had set would
-// otherwise survive in the rule that replaced it at the same index (arg and
-// path are omitempty, so a plain marshal drops the empty ones).
+// policyData renders a policy as the payload of policy_save.
+//
+// block and review are always present, even when empty: policy_save merges the
+// payload onto the live block, so an omitted list (the struct's omitempty
+// drops an empty one) would leave the old rules in place and deleting the last
+// rule would not take. enabled stays null for "the default set".
 func policyData(p *config.Policy) (json.RawMessage, error) {
-	rules := func(list []config.PolicyRule) []map[string]string {
-		out := make([]map[string]string, 0, len(list))
-		for _, r := range list {
-			out = append(out, map[string]string{"cmd": r.Cmd, "arg": r.Arg, "path": r.Path})
+	rules := func(list []config.PolicyRule) []config.PolicyRule {
+		if list == nil {
+			return []config.PolicyRule{}
 		}
-		return out
+		return list
 	}
 	doc := map[string]any{
 		"enabled": p.Enabled,

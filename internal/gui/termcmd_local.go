@@ -40,7 +40,7 @@ func (a *App) startLocalPane(tb *terminalTab) bool {
 	if tb == nil || tb.closed || tb.localShell == nil {
 		return false
 	}
-	shell, err := startLocalShell(*tb.localShell)
+	shell, err := a.env().StartLocalShell(*tb.localShell)
 	if err != nil {
 		tb.status = tabFailed
 		tb.err = tr("无法启动本地终端") + "：" + err.Error()

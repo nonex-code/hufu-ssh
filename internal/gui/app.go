@@ -22,8 +22,6 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 
-	"github.com/nonex-code/hufu-ssh/internal/ai"
-	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/completer"
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
@@ -284,10 +282,19 @@ type App struct {
 	// local registry entry when the window has one. Main thread only.
 	local *serverClient
 
-	aiEng   *ai.Engine
-	aiErr   string // non-empty when AI init failed
-	aiPanel aiPanelState
-	aiStore *aiSessionStore // saved conversations, nil in tests
+	// clientEnv is the machine-side half of the window (dialogs, local shells,
+	// local files, the updater). nil means the desktop (defaultClientEnv), or
+	// the browser stubs on js; a test may hand in its own.
+	clientEnv ClientEnv
+
+	// The Copilot: the server holds the model key and the engine, so the
+	// window only remembers whether it is available and which server-side
+	// conversation the next turn continues (copilot_send).
+	copilotOn        bool
+	aiConversationID string
+	aiErr            string // non-empty when AI init failed
+	aiPanel          aiPanelState
+	aiStore          aiSessionSaver // saved conversations, nil in tests
 	// The AI cockpit's writes into the terminal the human is looking at
 	// (issue #10). The policy comes from ai.policy.terminal; these three are
 	// the seams a headless window needs — it has no agent to read the policy
@@ -349,8 +356,10 @@ func Run(opts Options) error {
 
 	state := loadWindowState(statePath(opts.VaultPath))
 	a.prefs = state.themePrefs()
-	if dir, err := appdir.Dir(); err == nil {
-		a.aiStore = newAISessionStore(filepath.Join(dir, "ai-sessions"))
+	if dir, err := a.env().AppDir(); err == nil {
+		// The conversations live with the server now (ai_session_* ops); the
+		// local directory is only read once to import an older install.
+		a.aiStore = a.newAISessionOpStore(filepath.Join(dir, "ai-sessions"))
 	}
 	setLanguage(a.prefs.Language)
 	// The server registry: servers.json (pairing.LoadServers) plus the embedded
@@ -389,7 +398,7 @@ func Run(opts Options) error {
 	// A crash record from the last run is news worth one line on the start page.
 	a.noteCrashAtStart()
 
-	update.CleanupOld()
+	a.env().CleanupOldUpdate()
 	mygo.App.WhenReady(func() {
 		// The app's locale is available now; resolve "follow system" again.
 		setLanguage(a.prefs.Language)
@@ -634,18 +643,12 @@ func (a *App) unlock() {
 				_ = opstools.SetAIParticipation(cfg.AI.Policy.Participation)
 			}
 			if cfg.AI != nil && cfg.AI.Enabled {
-				// The tool set is merged when the engine is built, so the
-				// window's own tools have to be registered first.
-				a.registerAITools()
-				eng, aiErr := ai.NewEngineWithMCP(*cfg.AI, cfg.MCP, cfg.MCPPermission, a.opts.Endpoint, a.approveMCPTool)
-				if aiErr != nil {
-					log.Printf("hufu-ssh: AI copilot: %v", aiErr)
-					a.aiErr = aiErr.Error()
-				} else {
-					eng.SetContextProvider(a.aiContextText)
-					a.aiEng = eng
-					a.aiErr = ""
-				}
+				// The Copilot runs on the server now (copilot_send): the window
+				// only records that it is available.
+				a.mu.Lock()
+				a.copilotOn = true
+				a.aiErr = ""
+				a.mu.Unlock()
 			}
 			a.mu.Unlock()
 			a.password, a.confirm = "", ""
@@ -663,10 +666,10 @@ func (a *App) lock() {
 	a.denyAllPending()
 
 	a.mu.Lock()
-	aiEng := a.aiEng
 	qcancel := a.queueCancel
 	a.queueCancel = nil
-	a.aiEng = nil
+	a.copilotOn = false
+	a.aiConversationID = ""
 	a.aiErr = ""
 	a.phase = phaseLocked
 	a.hosts = nil
@@ -692,9 +695,6 @@ func (a *App) lock() {
 			rc.cfg = nil
 			rc.mu.Unlock()
 		}
-	}
-	if aiEng != nil {
-		aiEng.Close()
 	}
 
 	// Sessions are the human's, not the agent's: locking drops the keys and

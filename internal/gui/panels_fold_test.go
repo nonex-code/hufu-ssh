@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
-	"github.com/nonex-code/hufu-ssh/internal/ai"
 )
 
 // One fold language (audit P2-2): every disclosure in the window speaks what
@@ -104,7 +102,7 @@ func TestAIPanelFoldsUseTheSameMarker(t *testing.T) {
 	a.tabs = []*terminalTab{{id: 1, host: "prod", status: tabLive, forwardPane: newForwardPane()}}
 	a.activeTab = 0
 	a.aiPanel.open = true
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.aiPanel.messages = []aiPanelMsg{
 		{role: "ai", done: true, parts: []aiPanelPart{
 			{kind: "reasoning", text: "先确认主机。"},

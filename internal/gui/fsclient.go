@@ -32,14 +32,18 @@ func newFsClient(rc *serverClient, host, sid string) *fsClient {
 	return &fsClient{rc: rc, host: host, sid: sid}
 }
 
-// Home is the directory the pane opens at: the host's workdir when the
-// catalogue names one, else the root.
+// Home is the directory the pane opens at: the server's fs_home, which is the
+// host's workdir when the catalogue names one, else the SFTP channel's working
+// directory (the login home), else "/".
 //
-// TODO(server): the window used to ask the SFTP channel for its working
-// directory (the login home). The fs_* family has no such op and no tilde
-// expansion, so a host without a workdir opens at "/" now; an fs_home op (or a
-// "home" field in the fs_list answer) would restore the old start directory.
+// Without a session (or when the op fails) it falls back to the catalogue's
+// workdir and then "/", so the pane still opens somewhere sensible.
 func (f *fsClient) Home() string {
+	if f != nil && f.rc != nil && f.sid != "" {
+		if h := f.fsHome(); h != "" {
+			return h
+		}
+	}
 	if f != nil && f.rc != nil {
 		if cfg := f.rc.Config(); cfg != nil {
 			if h := cfg.Hosts[f.host]; h != nil && strings.TrimSpace(h.Workdir) != "" {
@@ -48,6 +52,26 @@ func (f *fsClient) Home() string {
 		}
 	}
 	return "/"
+}
+
+// fsHome asks the server for the directory the panel opens at (fs_home).
+func (f *fsClient) fsHome() string {
+	ctx, cancel := context.WithTimeout(context.Background(), socketTimeout)
+	defer cancel()
+	resp, err := f.fsCall(ctx, "fs_home", nil)
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		Home string `json:"home"`
+	}
+	if len(resp.Data) == 0 {
+		return ""
+	}
+	if err := json.Unmarshal(resp.Data, &doc); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(doc.Home)
 }
 
 // fsCall sends one fs_* op with its JSON arguments (proto.Request.Args). The

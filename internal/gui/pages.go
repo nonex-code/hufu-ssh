@@ -321,7 +321,7 @@ func (a *App) pageMenuIDs() []string {
 		if !a.pageAllowed(id) {
 			continue
 		}
-		if id == pageCopilot && a.aiEng == nil {
+		if id == pageCopilot && !a.copilotReady() {
 			continue
 		}
 		out = append(out, id)

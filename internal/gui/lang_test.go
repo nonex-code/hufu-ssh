@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -172,7 +171,7 @@ func TestEnglishAIPanelHasNoChinese(t *testing.T) {
 	a := readyApp()
 	setLanguage("en")
 	t.Cleanup(func() { setLanguage("zh") })
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.aiStore = st
 	a.aiPanel.open = true
 	a.aiPanel.messages = []aiPanelMsg{

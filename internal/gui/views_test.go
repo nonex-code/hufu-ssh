@@ -363,6 +363,12 @@ func TestApprovalAllowButton(t *testing.T) {
 	if d := waitDecisions(t, 1, func() []proto.Decision { return got }); len(d) != 1 || !d[0].Allow || d[0].ID != "ap-1" || d[0].Op != proto.OpDecide {
 		t.Fatalf("decision = %+v", got)
 	}
+	waitGone(t, "the approval to leave the list", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.pending) == 0
+	})
+	tt.Frame()
 	if len(a.pending) != 0 {
 		t.Fatalf("pending not cleared: %+v", a.pending)
 	}
@@ -384,6 +390,11 @@ func TestApprovalDenyButton(t *testing.T) {
 	if d := waitDecisions(t, 1, func() []proto.Decision { return got }); len(d) != 1 || d[0].Allow {
 		t.Fatalf("decision = %+v", got)
 	}
+	waitGone(t, "the approval to leave the list", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.pending) == 0
+	})
 	if len(a.pending) != 0 {
 		t.Fatalf("pending not cleared")
 	}

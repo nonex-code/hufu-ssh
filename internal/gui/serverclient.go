@@ -55,11 +55,6 @@ type serverClient struct {
 	// the revision it was read at. Guarded by mu; nil before the first answer.
 	cfg    *config.Config
 	cfgRev int64
-	// mcpRedacted records whether config_get hid a literal secret inside the
-	// mcp.servers block (headers_set / env_set markers): mcp_save replaces the
-	// whole block, so a redacted snapshot cannot be sent back without storing
-	// "" where a token was.
-	mcpRedacted bool
 
 	sess *ipc.MuxSession
 	sub  *ipc.Subscription
@@ -139,6 +134,9 @@ func (rc *serverClient) Version() string {
 // It is never nil once the connection has finished its hello (an empty
 // catalogue before the first answer).
 func (rc *serverClient) Config() *config.Config {
+	if rc == nil {
+		return &config.Config{}
+	}
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 	if rc.cfg == nil {
@@ -321,9 +319,8 @@ func (rc *serverClient) loadCatalogue(ctx context.Context, a *App) error {
 	if err != nil {
 		return err
 	}
-	redacted := mcpSecretsRedacted(resp.Data)
 	rc.mu.Lock()
-	rc.cfg, rc.cfgRev, rc.mcpRedacted = cfg, rev, redacted
+	rc.cfg, rc.cfgRev = cfg, rev
 	rc.mu.Unlock()
 	if a != nil {
 		// The audit trail is still the local file the window tails (the
@@ -336,38 +333,6 @@ func (rc *serverClient) loadCatalogue(ctx context.Context, a *App) error {
 		a.refreshHostList(ctx, rc)
 	}
 	return nil
-}
-
-// mcpSecretsRedacted reports whether a config_get document carries the
-// headers_set / env_set markers: a literal secret of an MCP server was hidden.
-func mcpSecretsRedacted(data json.RawMessage) bool {
-	if len(data) == 0 {
-		return false
-	}
-	var doc struct {
-		MCP struct {
-			Servers []struct {
-				HeadersSet map[string]any `json:"headers_set"`
-				EnvSet     any            `json:"env_set"`
-			} `json:"servers"`
-		} `json:"mcp"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return false
-	}
-	for _, s := range doc.MCP.Servers {
-		if len(s.HeadersSet) > 0 || s.EnvSet != nil {
-			return true
-		}
-	}
-	return false
-}
-
-// mcpSecrets reports whether the last config_get hid a literal MCP secret.
-func (rc *serverClient) mcpSecrets() bool {
-	rc.mu.Lock()
-	defer rc.mu.Unlock()
-	return rc.mcpRedacted
 }
 
 // parseConfigGet turns the sanitized config_get document into the read model

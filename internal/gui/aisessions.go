@@ -1,7 +1,9 @@
 package gui
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -14,6 +16,8 @@ import (
 
 	"github.com/go-gocel/gocel/model"
 	"github.com/go-gocel/gocel/window"
+
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // A conversation is saved with two views of the same turn: the panel messages
@@ -95,8 +99,160 @@ func (m aiStoredMessage) panel() aiPanelMsg {
 	return out
 }
 
+// aiSessionSaver is what the AI panel needs from the conversation store. Two
+// implementations exist: the file store below (an older install, and the
+// tests) and aiSessionOpStore (the server's ai_session_* ops).
+type aiSessionSaver interface {
+	List() ([]aiSessionSummary, error)
+	Save(f *aiSessionFile) error
+	Delete(ids ...string) error
+	Load(id string) (*aiSessionFile, error)
+}
+
+// aiSessionOpStore keeps the AI panel's conversations in the server's store:
+// ai_session_list / ai_session_read / ai_session_save / ai_session_delete.
+//
+// An older build wrote them into ~/.hufu-ssh/ai-sessions on this machine; that
+// directory is read ONCE and imported when the server has none yet, so an
+// upgrade does not look like a wiped history (then it is renamed to
+// "ai-sessions.imported" so it is never imported twice).
+type aiSessionOpStore struct {
+	a     *App
+	dir   string // the pre-mux local directory, only read for the one-time import
+	mu    sync.Mutex
+	built bool
+}
+
+func (a *App) newAISessionOpStore(dir string) *aiSessionOpStore {
+	return &aiSessionOpStore{a: a, dir: dir}
+}
+
+func (s *aiSessionOpStore) call(op string, args any) (proto.Response, error) {
+	rc := s.a.client()
+	if rc == nil {
+		return proto.Response{}, errNotReady()
+	}
+	var raw []byte
+	if args != nil {
+		var err error
+		raw, err = json.Marshal(args)
+		if err != nil {
+			return proto.Response{}, err
+		}
+	} else {
+		raw = []byte(`{}`)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), socketTimeout)
+	defer cancel()
+	resp, err := rc.Do(ctx, proto.Request{Op: op, Args: raw})
+	if err != nil {
+		return proto.Response{}, err
+	}
+	if resp.Error != nil {
+		return proto.Response{}, errors.New(resp.Error.Message)
+	}
+	return resp, nil
+}
+
+// List is ai_session_list; a server without the op (or no connection) answers
+// an error the panel shows in its own strip.
+func (s *aiSessionOpStore) List() ([]aiSessionSummary, error) {
+	resp, err := s.call("ai_session_list", nil)
+	if err != nil {
+		return nil, err
+	}
+	s.migrateOnce(resp)
+	var doc struct {
+		Sessions []aiSessionSummary `json:"sessions"`
+	}
+	if len(resp.Data) > 0 {
+		if err := json.Unmarshal(resp.Data, &doc); err != nil {
+			return nil, err
+		}
+	}
+	sortSessions(doc.Sessions)
+	return doc.Sessions, nil
+}
+
+// migrateOnce imports the local directory when the server has no conversation
+// yet and the directory holds some.
+func (s *aiSessionOpStore) migrateOnce(resp proto.Response) {
+	s.mu.Lock()
+	if s.built {
+		s.mu.Unlock()
+		return
+	}
+	s.built = true
+	s.mu.Unlock()
+	if s.dir == "" {
+		return
+	}
+	var doc struct {
+		Sessions []aiSessionSummary `json:"sessions"`
+	}
+	if len(resp.Data) > 0 && json.Unmarshal(resp.Data, &doc) == nil && len(doc.Sessions) > 0 {
+		return // the server already holds conversations: nothing to import
+	}
+	local := newAISessionStore(s.dir)
+	list, err := local.List()
+	if err != nil || len(list) == 0 {
+		return
+	}
+	imported := 0
+	for _, sum := range list {
+		f, lerr := local.Load(sum.ID)
+		if lerr != nil {
+			continue
+		}
+		if serr := s.Save(f); serr != nil {
+			break
+		}
+		imported++
+	}
+	if imported == 0 {
+		return
+	}
+	// Leave a marker: the directory is renamed so the import happens once.
+	_ = os.Rename(s.dir, s.dir+".imported")
+}
+
+// Save stores one conversation (ai_session_save takes the document itself).
+func (s *aiSessionOpStore) Save(f *aiSessionFile) error {
+	if f == nil || f.ID == "" {
+		return errors.New("ai_session_save needs a conversation id")
+	}
+	_, err := s.call("ai_session_save", f)
+	return err
+}
+
+// Load reads one conversation (ai_session_read answers the document).
+func (s *aiSessionOpStore) Load(id string) (*aiSessionFile, error) {
+	resp, err := s.call("ai_session_read", map[string]any{"id": id})
+	if err != nil {
+		return nil, err
+	}
+	var f aiSessionFile
+	if err := json.Unmarshal(resp.Data, &f); err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
+// Delete removes one or more conversations (ai_session_delete; the shared op
+// wants the execution confirmed explicitly).
+func (s *aiSessionOpStore) Delete(ids ...string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := s.call("ai_session_delete", map[string]any{
+		"ids": ids, "confirm": true, "dry_run": false,
+	})
+	return err
+}
+
 // aiSessionStore keeps one JSON file per conversation plus an index for the
-// history tab. It lives under the app directory, beside the vault.
+// history tab. It lives under the app directory, beside the vault; it is the
+// pre-mux store an older install wrote, and the tests' stand-in.
 type aiSessionStore struct {
 	dir string
 	mu  sync.Mutex
@@ -411,9 +567,7 @@ func (a *App) deleteAISessions(ids []string) {
 		p.streaming = false
 		p.activeSession = nil
 		p.scroll.Y = 0
-		if a.aiEng != nil {
-			a.aiEng.NewSession()
-		}
+		a.aiConversationID = ""
 	}
 	for _, id := range ids {
 		delete(p.selected, id)
@@ -497,9 +651,7 @@ func (a *App) newAISession() {
 	p.selected = nil
 	p.tab = "chat"
 	p.scroll.Y = 0
-	if a.aiEng != nil {
-		a.aiEng.NewSession()
-	}
+	a.aiConversationID = ""
 }
 
 // restoreAISession replaces the panel with a saved conversation. Both the
@@ -545,9 +697,9 @@ func (a *App) restoreAISession(id string) {
 	p.tab = "chat"
 	p.scroll.Y = math.MaxFloat32
 	p.sessionsErr = ""
-	if a.aiEng != nil {
-		a.aiEng.RestoreSession(p.transcript, p.compaction)
-	}
+	// The server holds the Copilot's own transcript per conversation; a
+	// restored panel conversation starts a fresh server conversation.
+	a.aiConversationID = ""
 }
 
 // aiSessionTitle makes a compact history label from the first user message.
