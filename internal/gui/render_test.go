@@ -135,7 +135,8 @@ func historyApp() *App {
 func (a *App) iconSheet(c *ui.Context) {
 	t := a.applyTheme(c)
 	names := []string{
-		"home", "server", "newtab", "duplicate", "log", "mcp",
+		"home", "server", "newtab", "duplicate", "bot", "mcp",
+		"stack", "script", "keyboard", "inbox", "download",
 		"check", "appearance", "gear", "sun", "moon", "lock", "terminal", "folder", "forward",
 		"gauge", "pencil", "arrow-right", "plus", "x",
 		"chevron-left", "chevron-right", "chevron-down", "arrow-up", "refresh",
