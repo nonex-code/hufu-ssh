@@ -245,7 +245,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 - **服务端形态**：`hufu-ssh serve`，前台常驻、持有 vault 与凭据（也就是以前的本地 agent）。同一台机器零配置用的「客户端自带服务端」是 `hufu-ssh server embedded`——CLI / MCP 在本地端点没人应答时按需拉起它，诊断写 `~/.hufu-ssh/agent.log`，不接受 `--listen`。
 - **旧名字保留**：`hufu-ssh daemon` 等价 `serve`，`hufu-ssh agent --auto` 等价 `server embedded`（旧客户端仍按这个名字拉起它）；`HUFU_NO_AUTOSTART` 语义不变——设了它只探测、不自动拉起。
 
-**一套协议，三种连接。** 桌面窗口、CLI、MCP 与浏览器都是服务端的客户端：发同一套 wire 帧（hello + NDJSON mux）与同一张 op 表（`internal/opcap` 的 op → 权能表，未知 op 一律拒绝）。窗口不再是进程内 agent 宿主（`agent.Open` / `ag.Serve` / `a.ag` / `OpLock` 都删了）：连接层在 `internal/gui/serverclient.go` 与 `localconn.go`，三种到达服务端的方式是：
+**一套协议，三种连接。** 桌面窗口、CLI、MCP 与浏览器都是服务端的客户端：发同一套 wire 帧（hello + NDJSON mux）与同一张 op 表（`internal/opcap` 的 op → 权能表，未知 op 一律拒绝）。窗口不再是进程内 agent 宿主（`agent.Open` / `ag.Serve` / `a.ag` / `OpLock` 在窗口里都不再有；headless 的 `hufu-ssh agent --auto` 路径仍用 `agent.Open` / `ag.Serve`）：连接层在 `internal/gui/serverclient.go` 与 `localconn.go`，三种到达服务端的方式是：
 
 - **本地 IPC**（unix socket / named pipe）：窗口用 `ipc.DialMuxAs` 连本机服务端，hello 带 `client.name=hufu-gui`，服务端把这条连接的请求记成 `source=gui`；本地端点没人应答（`ErrNoDaemon`）时经 `internal/onagent.Ensure` 按需拉起同一个二进制的内嵌服务端（`hufu-ssh agent --auto`）。
 - **远程 TLS**：配对过的窗口与服务端走同一套 mux 帧（`tls://host:port`），断了会自己重连。
@@ -257,18 +257,18 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 **锁定语义。** 标题栏的锁按钮与空闲锁都发 `vault_lock`（admin，human-only）：只丢掉服务端内存里的密钥，进程与监听都不退，解锁走 `unlock`（本地 IPC）或重启服务端；`lock` 这个 op 已从协议里废除（收到回 `unsupported`，本地那条老的一次性路径仍认它，见「版本兼容」）。`vault_passwd` 是重设主密码的 op（admin，human-only；新旧口令都不落日志 / 审计）。
 
-**浏览器入口（`serve --web`）。** `hufu-ssh serve --web [--web-addr 127.0.0.1:7444]` 在同一 daemon 里起 HTTP：`/` 回内嵌的静态页面（`internal/webui`，`make wasm` 产出），`/mux` 是 WebSocket（`internal/webgate`，自己做 RFC 6455），转发的是同一条 mux 字节流。浏览器拿 bearer token 连 `/mux`：`Authorization: Bearer …` 或查询参数 `?access_token=…`（浏览器 WebSocket 不能设头，所以页面地址上的 `?access_token=` 是实际走的那条）。令牌由 `hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR] [--json]` 签发：它把设备写进台账（同名设备再签发就是轮换，旧令牌失效），只把令牌的 SHA-256 存进 `<data-dir>/web-tokens.json`（0600；POSIX 上权限不对就整份不采信，fail closed），令牌只在签发时打印一次，日志与审计从不记它。每次 WebSocket 升级都按哈希 + 台账重新解析设备，所以 `server device revoke` 在下一次升级就生效。浏览器连接的 identity 永远来自台账（kind / caps），**不会是本地 socket 的 kind=local**——这条规则写在 `internal/daemon/webmux.go` 里，同一个开关也让它不能 `unlock`（除非 `allow_remote_unlock`）、不能 `create`。静态页面不需要令牌。`--web-addr` 不是回环地址要再加 `--allow-remote`（启动日志会提示 token 在 `ws://` 上是明文，请在前面套 TLS）；只给 `--web-addr` 不给 `--web` 会被拒绝（避免拼错时什么都没起）。
+**浏览器入口（`serve --web`）。** `hufu-ssh serve --web [--web-addr 127.0.0.1:7444]` 在同一 daemon 里起 HTTP：`/` 回内嵌的静态页面（`internal/webui`，`make wasm` 产出），`/mux` 是 WebSocket（`internal/webgate`，自己做 RFC 6455），转发的是同一条 mux 字节流。浏览器拿 bearer token 连 `/mux`：`Authorization: Bearer …` 或查询参数 `?access_token=…`（`?token=` 是同一个东西的短名，也认；浏览器 WebSocket 不能设头，所以页面地址上的 `?access_token=` 是实际走的那条）。令牌由 `hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR] [--json]` 签发：它把设备写进台账（同名设备再签发就是轮换，旧令牌失效），只把令牌的 SHA-256 存进 `<data-dir>/web-tokens.json`（0600；POSIX 上权限不对就整份不采信，fail closed），令牌只在签发时打印一次，日志与审计从不记它。每次 WebSocket 升级都按哈希 + 台账重新解析设备，所以 `server device revoke` 在下一次升级就生效。浏览器连接的 identity 永远来自台账（kind / caps），**不会是本地 socket 的 kind=local**——这条规则写在 `internal/daemon/webmux.go` 里，同一个开关也让它不能 `unlock`（除非 `allow_remote_unlock`）、不能 `create`。静态页面不需要令牌。`--web-addr` 不是回环地址要再加 `--allow-remote`（启动日志会提示 token 在 `ws://` 上是明文，请在前面套 TLS）；只给 `--web-addr` 不给 `--web` 会被拒绝（避免拼错时什么都没起）。
 
 浏览器端目前的真实状态：**浏览器里的终端视图还没做**（libghostty-vt 没有 js 构建，需要服务端渲染，正在设计；细节见 `docs/web-frontend.md`），浏览器端到端也还没有在真浏览器里验证过。桌面能力（文件对话框、本地 shell、本地文件写、自更新）在浏览器里由 `internal/gui/clientenv_js.go` 明确报错而不是假装成功；桌面实现 `internal/gui/clientenv_desktop.go` 行为不变。
 
 **服务端新增的 op。** 窗口变成 mux 客户端以后，原来连着进程内 agent 直接做的事都成了服务端 op（能力门与权能见 `internal/opcap`）：
 
-- `config_get`：脱敏的只读目录视图（defaults、hosts 的密钥只给引用、ai.*、mcp.*、notify.*、monitor.*）与目录 `rev`；
+- `config_get`：脱敏的只读目录视图（defaults、hosts、ai.*、mcp.*、notify.*、monitor.*）与目录 `rev`；字面量密钥回 `""` 并带 `<key>_set=true`，只有 `env:` / `file:` 引用原样回（见下「保存语义」）；
 - `config_edit` 新增动作：`ai_save` / `mcp_save` / `defaults_save` / `notify_save` / `monitor_save` / `policy_save` / `policy_delete`；`host_save` 新增 `host_key` / `ai` / `ai_confirm` / `ai_confirm_window` / `passphrase_ref` / `elevate`；另有 `host_set_secret`（存字面量口令，口令不进日志 / 审计 / 审批摘要）与 `host_import_sshconfig`（导入服务端机器的 `~/.ssh/config`）。这些动作和原有目录编辑一样过审批门、写审计、认 `if_rev`；
 - `temp_host_save` / `temp_host_get` / `temp_host_forget` / `temp_host_set_password` / `temp_host_trust`（窗口的临时连接，只活在服务端内存）、`vault_passwd`、`host_test`（拨号一个还没保存的草稿主机）；
 - `ops_status_get` / `ops_status_save`（巡检工作台状态）、`ai_session_read` / `ai_session_save` / `ai_session_list` / `ai_session_delete`（AI 对话）、`ai_memory_save`、`ai_models`；
 - `upload_dir` / `download_dir` / `write_string` / `fs_home`（会话上的整目录传输、写文本文件与主目录，与 `fs_*` 同属 session 权能、human-only）；
-- `script_list` / `script_show` / `script_save` / `script_delete` / `script_import` / `script_export`（脚本库，与 MCP / AI 同一份共享实现）、`completer_state` / `completer_import` / `completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`、`policy_list` / `policy_save` / `policy_delete`、`device_list` / `device_revoke`、`settings_get` / `settings_set`；
+- `script_list` / `script_save` / `script_delete` / `script_import` / `script_export`（脚本库，与 MCP / AI 同一份共享实现）、`script_show`（服务端侧的只读 op：把一份脚本文档整份读出来，read + human-only）、`completer_state` / `completer_import` / `completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`、`policy_list` / `policy_save` / `policy_delete`、`device_list` / `device_revoke`、`settings_get` / `settings_set`；
 - `copilot_send`（整轮对话，见下）。
 
 保存语义：`ai_save` / `policy_save` / `defaults_save` / `notify_save` / `monitor_save` 是**补丁**——按对象深合并，数组与标量整表替换，没写到的键保持原值，写 `null` 或 `""` 清空（`config_get` 里字面量密钥回 `""` 并带 `<key>_set=true`，回写快照不会抹掉密钥）；`mcp_save` 是**整块替换**——`{}` 清空整块，`servers[]` 与 `permissions` 不逐键合并，唯一的保留是同一个 server 的 header / env 键写成 `""` 时保留旧字面值，省略的键等于删除。
