@@ -128,6 +128,96 @@ func TestMCPSaveIsAWholeBlockReplace(t *testing.T) {
 	}
 }
 
+// A `mcp_save` snapshot round trip must not wipe the secrets `config_get`
+// redacted: a header/env value sent as "" keeps the live value for the same
+// server and key, a missing key is deleted, a non-empty value replaces, and a
+// cleared block has nothing to carry over.
+func TestMCPSaveKeepsMaskedSecrets(t *testing.T) {
+	s, cur := configEditServer(t, `{"defaults": {}, "hosts": {}}`)
+	save := func(data string) {
+		t.Helper()
+		resp, _ := editOn(t, s, "", &proto.ConfigEdit{Action: proto.ConfigMCPSave, Data: []byte(data)})
+		if !resp.OK {
+			t.Fatalf("mcp_save = %+v", resp.Error)
+		}
+	}
+
+	save(`{"servers": [
+	  {"name": "http1", "enabled": true, "transport": "http", "url": "https://mcp.example",
+	   "headers": {"Authorization": "Bearer literal-token-xyz", "X-Plain": "v"}},
+	  {"name": "stdio1", "enabled": true, "transport": "stdio", "command": "srv",
+	   "env": ["TOKEN=env-secret-value", "MODE=prod"]}]}`)
+
+	// ① echoing the snapshot back: the masked values arrive as "".
+	save(`{"servers": [
+	  {"name": "http1", "enabled": true, "transport": "http", "url": "https://mcp.example",
+	   "headers": {"Authorization": "", "X-Plain": "v"}},
+	  {"name": "stdio1", "enabled": true, "transport": "stdio", "command": "srv",
+	   "env": ["TOKEN=", "MODE=prod"]}]}`)
+	m := cur().MCP
+	if got := m.Servers[0].Headers["Authorization"]; got != "Bearer literal-token-xyz" {
+		t.Fatalf("the masked header secret was wiped: %q", got)
+	}
+	if got := m.Servers[0].Headers["X-Plain"]; got != "v" {
+		t.Fatalf("a non-secret header changed: %q", got)
+	}
+	if env := strings.Join(m.Servers[1].Env, ","); !strings.Contains(env, "TOKEN=env-secret-value") || !strings.Contains(env, "MODE=prod") {
+		t.Fatalf("the masked env secret was wiped: %v", m.Servers[1].Env)
+	}
+
+	// ② deleting the row (the key is absent from the payload) really deletes it.
+	save(`{"servers": [
+	  {"name": "http1", "enabled": true, "transport": "http", "url": "https://mcp.example",
+	   "headers": {"X-Plain": "v"}},
+	  {"name": "stdio1", "enabled": true, "transport": "stdio", "command": "srv",
+	   "env": ["MODE=prod"]}]}`)
+	m = cur().MCP
+	if _, ok := m.Servers[0].Headers["Authorization"]; ok {
+		t.Fatalf("a deleted header row came back: %v", m.Servers[0].Headers)
+	}
+	if env := strings.Join(m.Servers[1].Env, ","); strings.Contains(env, "TOKEN") {
+		t.Fatalf("a deleted env row came back: %v", m.Servers[1].Env)
+	}
+
+	// ③ a non-empty value replaces the old secret.
+	save(`{"servers": [
+	  {"name": "http1", "enabled": true, "transport": "http", "url": "https://mcp.example",
+	   "headers": {"Authorization": "Bearer new-token"}},
+	  {"name": "stdio1", "enabled": true, "transport": "stdio", "command": "srv",
+	   "env": ["TOKEN=new-env-value"]}]}`)
+	m = cur().MCP
+	if got := m.Servers[0].Headers["Authorization"]; got != "Bearer new-token" {
+		t.Fatalf("a new header value did not replace the old one: %q", got)
+	}
+	if env := strings.Join(m.Servers[1].Env, ","); env != "TOKEN=new-env-value" {
+		t.Fatalf("a new env value did not replace the old one: %v", m.Servers[1].Env)
+	}
+
+	// A server with another name never inherits the old one's secrets.
+	save(`{"servers": [
+	  {"name": "http2", "enabled": true, "transport": "http", "url": "https://mcp.example",
+	   "headers": {"Authorization": ""}}]}`)
+	if got := cur().MCP.Servers[0].Headers["Authorization"]; got != "" {
+		t.Fatalf("a renamed server inherited a secret: %q", got)
+	}
+
+	// ④ "{}" clears the block — and nothing is carried over into a later
+	// server of the old name.
+	save(`{"servers": [
+	  {"name": "http1", "enabled": true, "transport": "http", "url": "https://mcp.example",
+	   "headers": {"Authorization": "Bearer will-be-cleared"}}]}`)
+	save(`{}`)
+	if m := cur().MCP; len(m.Servers) != 0 {
+		t.Fatalf("mcp after {} = %+v", m)
+	}
+	save(`{"servers": [
+	  {"name": "http1", "enabled": true, "transport": "http", "url": "https://mcp.example",
+	   "headers": {"Authorization": ""}}]}`)
+	if got := cur().MCP.Servers[0].Headers["Authorization"]; got != "" {
+		t.Fatalf("a cleared block resurrected a secret: %q", got)
+	}
+}
+
 func TestDefaultsSaveMergesNestedObjects(t *testing.T) {
 	s, cur := configEditServer(t, `{
   "defaults": {"bookmarks": ["a"], "reconnect": {"enabled": true, "attempts": 3},

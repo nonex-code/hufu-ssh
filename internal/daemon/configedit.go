@@ -691,6 +691,13 @@ func applyAISave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 // is replaced rather than merged. Callers save the whole block (the window's
 // MCP page marshals it), and a key-by-key merge would make removing a server
 // or a permission impossible to express.
+//
+// The one thing carried over from the live block is a literal secret the
+// caller could not have read back: for a server of the same name, a header or
+// env value sent as "" keeps the old value (config_get redacts a literal to ""
+// with headers_set/env_set, so echoing the snapshot back does not wipe it).
+// A key the payload does NOT contain is deleted, and a non-empty value
+// replaces the old one — clearing a secret is deleting the row.
 func applyMCPSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 	data, err := sectionPayload(e, proto.ConfigMCPSave)
 	if err != nil {
@@ -703,8 +710,57 @@ func applyMCPSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 	if err := json.Unmarshal(data, &next); err != nil {
 		return "", usageErr("mcp_save: %v", err)
 	}
+	keepMcpSecrets(cfg.MCP.Servers, next.Servers)
 	cfg.MCP = next
 	return "saved mcp settings", nil
+}
+
+// keepMcpSecrets carries a redacted header or env value over from the live
+// block when the payload sends "" for the same server (matched by name) and
+// the same key: "" means "unchanged" (the caller only ever saw a masked value
+// from config_get), a missing key means the row was deleted, and a non-empty
+// value is the new secret.
+func keepMcpSecrets(oldServers, nextServers []config.MCPServer) {
+	if len(oldServers) == 0 || len(nextServers) == 0 {
+		return
+	}
+	old := make(map[string]*config.MCPServer, len(oldServers))
+	for i := range oldServers {
+		old[oldServers[i].Name] = &oldServers[i]
+	}
+	for i := range nextServers {
+		o := old[nextServers[i].Name]
+		if o == nil {
+			continue
+		}
+		s := &nextServers[i]
+		for k, v := range s.Headers {
+			if v != "" {
+				continue
+			}
+			if ov := o.Headers[k]; ov != "" {
+				s.Headers[k] = ov
+			}
+		}
+		if len(s.Env) == 0 {
+			continue
+		}
+		oldEnv := map[string]string{}
+		for _, kv := range o.Env {
+			if k, v, ok := cutEnvEntry(kv); ok && k != "" && v != "" {
+				oldEnv[k] = v
+			}
+		}
+		for j, kv := range s.Env {
+			k, v, ok := cutEnvEntry(kv)
+			if !ok || k == "" || v != "" {
+				continue
+			}
+			if ov := oldEnv[k]; ov != "" {
+				s.Env[j] = k + "=" + ov
+			}
+		}
+	}
 }
 
 // applyDefaultsSave saves the defaults.* block, merged field by field onto the

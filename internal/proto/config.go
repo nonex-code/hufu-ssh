@@ -96,7 +96,13 @@ type ConfigEdit struct {
 	//     secret comes back as "" with <key>_set=true) save the other fields
 	//     without having to resend a secret.
 	//   - mcp_save is the WHOLE mcp.* block and replaces the live one: "{}"
-	//     clears it, servers[] and permissions are not merged key by key.
+	//     clears it, servers[] and permissions are not merged key by key. The
+	//     one carry-over is a redacted secret: for a server of the same name, a
+	//     headers or env value sent as "" keeps the live value (config_get
+	//     returns a literal as "" with headers_set/env_set, so echoing the
+	//     snapshot back does not wipe it); a key the payload omits is deleted,
+	//     a non-empty value replaces the old one. Clearing a header/env secret
+	//     is removing the row.
 	Data json.RawMessage `json:"data,omitempty"`
 	// IfRev is the catalogue revision the caller read before building this
 	// edit (the rev field of the hosts / config_edit reply). When set and the
