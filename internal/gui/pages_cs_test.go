@@ -33,7 +33,7 @@ func withCurrentServer(a *App, e serverEntry) *App {
 // row's own panel under it with the way to make it current (MEMORY #2).
 func TestOverviewPageShowsTheCurrentServerAndEveryServer(t *testing.T) {
 	a := readyApp(demoHosts...)
-	local := localServerEntry()
+	local := a.localServerEntry()
 	remote := pairedServer(capRead, capExec, capApprove)
 	a.servers = []serverEntry{local, remote}
 	a.curServer = local.ID
@@ -83,6 +83,12 @@ func TestInboxRowOpensItsAnswersUnderIt(t *testing.T) {
 	}
 	a.mu.Unlock()
 	a.activePage = pageInbox
+	// The approvals came in on the local server's connection, which answers
+	// them (the answer travels on that connection off the main thread).
+	a.servers = []serverEntry{{ID: localServerID, Name: tr("本机内嵌"), Kind: "local",
+		conn: &decisionRecorder{placeholderConn: placeholderConn{state: ConnConnected},
+			owns: map[string]bool{"ap-1": true, "ap-2": true}}}}
+	a.curServer = localServerID
 	tt := ui.NewTester(a.view, 1100, 800)
 
 	if !tt.HasText("审批收件箱 · 2") {
@@ -113,6 +119,11 @@ func TestInboxRowOpensItsAnswersUnderIt(t *testing.T) {
 	if err := tt.Click("批准"); err != nil {
 		t.Fatalf("clicking 批准: %v", err)
 	}
+	waitGone(t, "the approval to leave the list", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.pending) == 1
+	})
 	a.mu.Lock()
 	left := len(a.pending)
 	first := a.pending[0].ID

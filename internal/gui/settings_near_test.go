@@ -6,12 +6,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
 // settingsAgentApp opens the settings page of one section on a real (temp)
 // vault, so the config the page edits is the one the page reads back.
-func settingsAgentApp(t *testing.T, tab string, edit func(cfg *config.Config) error) *App {
+func settingsAgentApp(t *testing.T, tab string, edit func(cfg *config.Config) error) (*App, *agent.Agent) {
 	t.Helper()
 	dir := t.TempDir()
 	ep := testEndpoint(t)
@@ -20,19 +21,16 @@ func settingsAgentApp(t *testing.T, tab string, edit func(cfg *config.Config) er
 		t.Fatal(err)
 	}
 	a := readyApp()
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
+	attachTestServer(t, a, ep)
 	a.settingsTab = tab
-	return a
+	return a, ag
 }
 
 // #507 P1-2⑦: 测试连接 said what it found in a line at the top of the MCP
 // settings page, away from the button — and away from the card it was about.
 // The answer now lands inside that server's own card.
 func TestMCPSettingsTestAnswerLandsInItsCard(t *testing.T) {
-	a := settingsAgentApp(t, "mcp", func(cfg *config.Config) error {
+	a, ag := settingsAgentApp(t, "mcp", func(cfg *config.Config) error {
 		cfg.MCP.Servers = []config.MCPServer{{
 			Name: "alpha", Enabled: true, Transport: "stdio", Command: "npx",
 			Timeout: config.Duration(30 * time.Second),
@@ -62,7 +60,7 @@ func TestMCPSettingsTestAnswerLandsInItsCard(t *testing.T) {
 
 	// An answer for another server is not this card's: with two servers the
 	// answer names the one it belongs to and only that card draws it.
-	if err := a.ag.UpdateConfig(func(cfg *config.Config) error {
+	if err := ag.UpdateConfig(func(cfg *config.Config) error {
 		cfg.MCP.Servers = append(cfg.MCP.Servers, config.MCPServer{
 			Name: "beta", Enabled: true, Transport: "stdio", Command: "npx",
 			Timeout: config.Duration(30 * time.Second),
@@ -71,6 +69,9 @@ func TestMCPSettingsTestAnswerLandsInItsCard(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The embedded test agent publishes no config topic event (only the serve
+	// form does), so the window rereads the catalogue itself.
+	a.refreshCatalogue()
 	a.mcpTestAnswer("beta", 2)
 	tt.Frame()
 	if tt.HasText(note) {
@@ -88,7 +89,7 @@ func TestMCPSettingsTestAnswerLandsInItsCard(t *testing.T) {
 // #510 P2-4: ✕ dropped an MCP server on one press. It now asks once more in
 // the card of that server, and 取消 leaves the configuration as it was.
 func TestMCPSettingsDeleteAsksOnceMore(t *testing.T) {
-	a := settingsAgentApp(t, "mcp", func(cfg *config.Config) error {
+	a, ag := settingsAgentApp(t, "mcp", func(cfg *config.Config) error {
 		cfg.MCP.Servers = []config.MCPServer{{
 			Name: "alpha", Enabled: true, Transport: "stdio", Command: "npx",
 			Timeout: config.Duration(30 * time.Second),
@@ -99,7 +100,7 @@ func TestMCPSettingsDeleteAsksOnceMore(t *testing.T) {
 	tt.Frame()
 	names := func() []string {
 		var out []string
-		for _, s := range a.ag.Config().MCP.Servers {
+		for _, s := range ag.Config().MCP.Servers {
 			out = append(out, s.Name)
 		}
 		return out
@@ -151,7 +152,7 @@ func TestMCPSettingsDeleteAsksOnceMore(t *testing.T) {
 // #510 P2-4: ✕ dropped an AI model on one press. It now asks once more inside
 // the model's own card, and 取消 leaves the model list alone.
 func TestAIModelDeleteAsksOnceMore(t *testing.T) {
-	a := settingsAgentApp(t, "ai", func(cfg *config.Config) error {
+	a, ag := settingsAgentApp(t, "ai", func(cfg *config.Config) error {
 		cfg.AI.Models = []config.AIModel{{ID: "m1"}, {ID: "m2"}}
 		cfg.AI.ActiveModel = "m1"
 		return nil
@@ -160,7 +161,7 @@ func TestAIModelDeleteAsksOnceMore(t *testing.T) {
 	tt.Frame()
 	ids := func() []string {
 		var out []string
-		for _, m := range a.ag.Config().AI.Models {
+		for _, m := range ag.Config().AI.Models {
 			out = append(out, m.ID)
 		}
 		return out
@@ -209,7 +210,7 @@ func TestAIModelDeleteAsksOnceMore(t *testing.T) {
 	if got := ids(); len(got) != 1 || got[0] != "m2" {
 		t.Fatalf("models after 确认删除 = %v, want m2 only", got)
 	}
-	if got := a.ag.Config().AI.ActiveModel; got != "m2" {
+	if got := ag.Config().AI.ActiveModel; got != "m2" {
 		t.Fatalf("active model = %q, want m2", got)
 	}
 }

@@ -61,10 +61,7 @@ func TestChangePasswordWritesBackAndPersists(t *testing.T) {
 	}
 
 	a := readyApp()
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
+	attachTestServer(t, a, ep)
 	tb := &terminalTab{id: 1, host: "pw", status: tabFailed, err: "boom", errCode: proto.ErrAuth, forwardPane: newForwardPane()}
 	a.tabs = []*terminalTab{tb}
 	a.activeTab = 0

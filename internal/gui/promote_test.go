@@ -103,10 +103,7 @@ func TestPromoteTempSavesIntoTheCatalogueAndKeepsTheSession(t *testing.T) {
 	ag := openTestAgent(t, dir, ep)
 
 	a := readyApp()
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
+	attachTestServer(t, a, ep)
 
 	spec := &config.Host{User: "ops", Addr: "127.0.0.1:1", Auth: config.Auth{Type: "password"}}
 	spec.Auth.SetPassword("s3cret")
@@ -127,7 +124,9 @@ func TestPromoteTempSavesIntoTheCatalogueAndKeepsTheSession(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if h := ag.Config().Hosts["127.0.0.1"]; h != nil {
+		// The save is two edits (host_save, then host_set_secret for the
+		// literal password): wait for the whole thing.
+		if h := ag.Config().Hosts["127.0.0.1"]; h != nil && h.Auth.PasswordRef() == "s3cret" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)

@@ -6,12 +6,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
 // policyAgentApp opens the 命令策略 page on a real (temp) vault, so the policy
 // the page edits is the one it reads back.
-func policyAgentApp(t *testing.T, edit func(cfg *config.Config) error) *App {
+func policyAgentApp(t *testing.T, edit func(cfg *config.Config) error) (*App, *agent.Agent) {
 	t.Helper()
 	dir := t.TempDir()
 	ep := testEndpoint(t)
@@ -22,12 +23,9 @@ func policyAgentApp(t *testing.T, edit func(cfg *config.Config) error) *App {
 		}
 	}
 	a := readyApp()
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
+	attachTestServer(t, a, ep)
 	a.openPolicy()
-	return a
+	return a, ag
 }
 
 // TestPolicyPageMovedOutOfSettingsOntoTheTitleBar: 命令策略 left the settings
@@ -81,8 +79,8 @@ func TestPolicyPageMovedOutOfSettingsOntoTheTitleBar(t *testing.T) {
 // which means the default set; the first toggle has to write that set as an
 // explicit list before flipping one box, and 恢复默认 puts nil back.
 func TestPolicyBuiltinTogglesWriteAnExplicitList(t *testing.T) {
-	a := policyAgentApp(t, nil)
-	if p := a.ag.Config().Defaults.Policy; p != nil && p.Enabled != nil {
+	a, ag := policyAgentApp(t, nil)
+	if p := ag.Config().Defaults.Policy; p != nil && p.Enabled != nil {
 		t.Fatalf("the fresh vault already has an enabled list: %+v", p)
 	}
 	tt := ui.NewTester(a.policyView, 1200, 1600)
@@ -94,7 +92,7 @@ func TestPolicyBuiltinTogglesWriteAnExplicitList(t *testing.T) {
 		t.Fatalf("click wipefs: %v", err)
 	}
 	tt.Frame()
-	p := a.ag.Config().Defaults.Policy
+	p := ag.Config().Defaults.Policy
 	if p == nil || p.Enabled == nil {
 		t.Fatalf("the first toggle did not write an explicit list: %+v", p)
 	}
@@ -115,7 +113,7 @@ func TestPolicyBuiltinTogglesWriteAnExplicitList(t *testing.T) {
 		t.Fatalf("click chmod: %v", err)
 	}
 	tt.Frame()
-	if got := a.ag.Config().Defaults.Policy.EnabledPolicyIDs(); len(got) != 4 || !containsString(got, "chmod-777") {
+	if got := ag.Config().Defaults.Policy.EnabledPolicyIDs(); len(got) != 4 || !containsString(got, "chmod-777") {
 		t.Fatalf("after checking chmod-777 the enabled set = %v", got)
 	}
 
@@ -125,7 +123,7 @@ func TestPolicyBuiltinTogglesWriteAnExplicitList(t *testing.T) {
 		t.Fatalf("click 恢复默认: %v", err)
 	}
 	tt.Frame()
-	if p := a.ag.Config().Defaults.Policy; p != nil {
+	if p := ag.Config().Defaults.Policy; p != nil {
 		t.Fatalf("恢复默认 left a policy behind: %+v", p)
 	}
 }
@@ -134,7 +132,7 @@ func TestPolicyBuiltinTogglesWriteAnExplicitList(t *testing.T) {
 // rule on the page (it would match every command), and a real one lands in the
 // list the segmented control chose.
 func TestPolicyAddRuleRefusesEmptyAndWritesTheRule(t *testing.T) {
-	a := policyAgentApp(t, nil)
+	a, ag := policyAgentApp(t, nil)
 	tt := ui.NewTester(a.policyView, 1200, 1600)
 	tt.Frame()
 
@@ -145,7 +143,7 @@ func TestPolicyAddRuleRefusesEmptyAndWritesTheRule(t *testing.T) {
 	if !tt.HasText("规则的命令、参数、路径不能全为空") {
 		t.Fatalf("the empty rule was not refused on the page: %v", tt.Texts())
 	}
-	if p := a.ag.Config().Defaults.Policy; p != nil {
+	if p := ag.Config().Defaults.Policy; p != nil {
 		t.Fatalf("an empty rule was written to the config: %+v", p)
 	}
 
@@ -156,7 +154,7 @@ func TestPolicyAddRuleRefusesEmptyAndWritesTheRule(t *testing.T) {
 		t.Fatalf("click 添加: %v", err)
 	}
 	tt.Frame()
-	p := a.ag.Config().Defaults.Policy
+	p := ag.Config().Defaults.Policy
 	if p == nil || len(p.Block) != 1 || p.Block[0] != (config.PolicyRule{Cmd: "chown", Arg: "-R", Path: "/srv"}) {
 		t.Fatalf("the added rule is not in the block list: %+v", p)
 	}
@@ -175,7 +173,7 @@ func TestPolicyAddRuleRefusesEmptyAndWritesTheRule(t *testing.T) {
 		t.Fatalf("click 添加 (审阅): %v", err)
 	}
 	tt.Frame()
-	p = a.ag.Config().Defaults.Policy
+	p = ag.Config().Defaults.Policy
 	if p == nil || len(p.Review) != 1 || p.Review[0].Cmd != "shred" {
 		t.Fatalf("the review rule is not in the review list: %+v", p)
 	}
@@ -187,7 +185,7 @@ func TestPolicyAddRuleRefusesEmptyAndWritesTheRule(t *testing.T) {
 // TestPolicyRuleDeleteRemovesIt: the ✕ of a rule removes that rule and writes
 // the list back; deleting the last one leaves nothing to store.
 func TestPolicyRuleDeleteRemovesIt(t *testing.T) {
-	a := policyAgentApp(t, func(cfg *config.Config) error {
+	a, ag := policyAgentApp(t, func(cfg *config.Config) error {
 		cfg.Defaults.Policy = &config.Policy{
 			Block:  []config.PolicyRule{{Cmd: "chown", Arg: "-R", Path: "/srv"}, {Cmd: "shred"}},
 			Review: []config.PolicyRule{{Arg: "TRUNCATE TABLE"}},
@@ -206,7 +204,7 @@ func TestPolicyRuleDeleteRemovesIt(t *testing.T) {
 		t.Fatalf("click delete: %v", err)
 	}
 	tt.Frame()
-	p := a.ag.Config().Defaults.Policy
+	p := ag.Config().Defaults.Policy
 	if p == nil || len(p.Block) != 1 || p.Block[0].Cmd != "shred" {
 		t.Fatalf("the block list after the delete is %+v", p)
 	}
@@ -223,7 +221,7 @@ func TestPolicyRuleDeleteRemovesIt(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	if p := a.ag.Config().Defaults.Policy; p != nil {
+	if p := ag.Config().Defaults.Policy; p != nil {
 		t.Fatalf("the empty policy is still stored: %+v", p)
 	}
 	if !tt.HasText("（空）") {
@@ -235,7 +233,7 @@ func TestPolicyRuleDeleteRemovesIt(t *testing.T) {
 // matches and what happens to a command nothing matches, lists every built-in
 // policy with its mode, and is fully translated.
 func TestPolicyPageShowsSemanticsAndEveryBuiltin(t *testing.T) {
-	a := policyAgentApp(t, nil)
+	a, _ := policyAgentApp(t, nil)
 	tt := ui.NewTester(a.policyView, 1200, 1600)
 	tt.Frame()
 	for _, want := range []string{
@@ -274,7 +272,7 @@ func TestPolicyPageShowsSemanticsAndEveryBuiltin(t *testing.T) {
 // TestPolicyPageFitsANarrowWindow: the add form and the buttons stay inside
 // the page at the narrowest page width.
 func TestPolicyPageFitsANarrowWindow(t *testing.T) {
-	a := policyAgentApp(t, nil)
+	a, _ := policyAgentApp(t, nil)
 	tt := ui.NewTester(a.policyView, 820, 1500)
 	tt.Frame()
 	for _, label := range []string{"添加", "恢复默认", "命令策略"} {

@@ -187,18 +187,23 @@ func (a *App) connectTemp(t quickTarget) {
 		Addr: net.JoinHostPort(t.host, t.port),
 		Auth: config.Auth{Type: "key", Key: defaultQuickKey},
 	}
-	alias, err := a.registerTempHost(t.name(), h)
+	// The server prepared the record (default port, TOFU host key): the tab
+	// carries that one, not the raw spec the human typed.
+	spec, alias, err := a.registerTempHost(t.name(), h)
 	if err != nil {
 		a.flash = err.Error()
 		a.flashStyle = flashWarning
 		a.invalidate()
 		return
 	}
+	if spec == nil {
+		spec = h
+	}
 	a.quick = ""
 	a.flash = ""
 	a.flashStyle = flashInfo
 	a.invalidate()
-	a.openTerminalWith(alias, h)
+	a.openTerminalWith(alias, spec)
 }
 
 // quickFail reports text that cannot be read as a connection.

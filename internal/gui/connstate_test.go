@@ -150,7 +150,7 @@ func TestOfflineBandShowsTheReason(t *testing.T) {
 // switch, and the server side is read-only facts about the current server.
 func TestSettingsScopeSwitch(t *testing.T) {
 	a := readyApp()
-	a.servers = []serverEntry{localServerEntry()}
+	a.servers = []serverEntry{a.localServerEntry()}
 	a.curServer = localServerID
 	a.activePage = pageSettings
 	tt := ui.NewTester(a.view, 1200, 800)

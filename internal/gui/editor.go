@@ -495,17 +495,9 @@ func (a *App) saveDraftHost(alias, editAlias string, existing *config.Host, d ed
 // draftUnsupported refuses the fields the host_save op cannot carry on this
 // tree instead of dropping the human's change silently.
 func draftUnsupported(existing *config.Host, d editorDraft) error {
-	// TODO(G2): HostEdit carries no host_key here; once it does, the value
-	// travels in hostEditOf and this guard goes away.
-	hk := strings.TrimSpace(d.hostKey)
-	curHK := ""
-	if existing != nil {
-		curHK = existing.HostKey
-	}
-	if hk != "" && hk != curHK && hk != config.HostKeyTOFU {
-		return errors.New(tr("服务端暂不支持从表单保存主机的固定指纹（host_save 尚无 host_key 字段），请用 hufu-ssh config edit"))
-	}
-	// TODO(G2): HostEdit carries no elevate block either.
+	// TODO: HostEdit carries no elevate block, so a change of the form's
+	// 提权 section cannot be sent yet (an unchanged one is left alone by
+	// host_save).
 	curElev, curUser := "none", ""
 	if existing != nil && existing.Elevate != nil && existing.Elevate.Mode != "" {
 		curElev, curUser = existing.Elevate.Mode, existing.Elevate.User
@@ -526,7 +518,8 @@ func hostEditOf(h *config.Host) *proto.HostEdit {
 	workdir := h.Workdir
 	ed := &proto.HostEdit{
 		Addr: h.Addr, Port: h.Port, User: h.User, AuthType: h.Auth.Type,
-		Group: &group, Tags: &tags, Notes: &notes, Favorite: &fav, Workdir: &workdir,
+		HostKey: h.HostKey,
+		Group:   &group, Tags: &tags, Notes: &notes, Favorite: &fav, Workdir: &workdir,
 	}
 	if h.Auth.Key != "" {
 		ed.Key = h.Auth.Key
@@ -593,16 +586,12 @@ func (a *App) saveDraftForwards(alias string, existing *config.Host, d editorDra
 // not a secret to write — host_save carries the password reference already
 // and the other two stay as they are.
 func (a *App) saveDraftSecrets(alias string, d editorDraft) error {
-	// TODO(G1): the action name lives in proto.ConfigHostSetSecret once the
-	// server-side action is on main; until then the server refuses it with a
-	// clear "unknown config edit action" message.
-	const actSetSecret = "host_set_secret"
 	send := func(field, value string) error {
 		data, err := json.Marshal(map[string]any{field: value})
 		if err != nil {
 			return err
 		}
-		return a.configEdit(proto.ConfigEdit{Action: actSetSecret, Alias: alias, Data: data})
+		return a.configEdit(proto.ConfigEdit{Action: proto.ConfigHostSetSecret, Alias: alias, Data: data})
 	}
 	if d.auth == "password" {
 		secret := strings.TrimSpace(d.secret)

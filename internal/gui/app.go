@@ -599,13 +599,11 @@ func (a *App) unlock() {
 			return
 		}
 		// A vault that is already open (the server was unlocked by another
-		// front end) needs no passphrase; a locked one is opened here.
+		// front end) needs no passphrase; a locked one is opened here. A vault
+		// that does not exist yet is created with create:true (G6, local
+		// transport only).
 		if !rc.isUnlocked() {
-			// TODO(G6): a vault that does not exist yet is created with
-			// unlock{create:true} on the local transport; on this tree the
-			// server started by onagent.Ensure creates it with its own
-			// prompt, the same way the in-process agent used to.
-			if err := rc.Unlock(pw); err != nil {
+			if err := rc.UnlockCreate(pw, a.needsVault); err != nil {
 				a.onMain(func() {
 					a.setPhase(phaseLocked)
 					a.setErr(humanError(err))

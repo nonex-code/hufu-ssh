@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -15,9 +16,9 @@ import (
 // aiHostApp is the server manager on a real (temp) vault whose prod host
 // carries the given per-host AI switches, with the listed HostInfo the daemon
 // reports for it (the effective values).
-func aiHostApp(t *testing.T, edit func(h *config.Host), info proto.HostInfo) *App {
+func aiHostApp(t *testing.T, edit func(h *config.Host), info proto.HostInfo) (*App, *agent.Agent) {
 	t.Helper()
-	a := confirmAgentApp(t, func(cfg *config.Config) error {
+	a, ag := confirmAgentApp(t, func(cfg *config.Config) error {
 		h := &config.Host{
 			Addr: "10.0.0.5:22", User: "deploy",
 			Auth: config.Auth{Type: "key", Key: "/k"},
@@ -29,7 +30,7 @@ func aiHostApp(t *testing.T, edit func(h *config.Host), info proto.HostInfo) *Ap
 		return nil
 	})
 	a.hosts = []proto.HostInfo{info}
-	return a
+	return a, ag
 }
 
 // wideServersApp selects the host in the wide manager's right-hand pane.
@@ -48,7 +49,7 @@ func wideServersApp(t *testing.T, a *App, w, h int) *ui.Tester {
 // the host's AI section — the two switches, the confirmation window showing
 // the effective minutes, and the badges that make a host stand out.
 func TestServerAIPanelInTheDetailPane(t *testing.T) {
-	a := aiHostApp(t, func(h *config.Host) { h.AIConfirm = true },
+	a, ag := aiHostApp(t, func(h *config.Host) { h.AIConfirm = true },
 		proto.HostInfo{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key",
 			AIConfirm: true, AIConfirmWindow: 900})
 	tt := wideServersApp(t, a, 1200, 900)
@@ -77,7 +78,7 @@ func TestServerAIPanelInTheDetailPane(t *testing.T) {
 		t.Fatalf("uncheck 允许 AI 操作: %v", err)
 	}
 	waitGone(t, "Host.AI = deny", func() bool {
-		h := a.ag.Config().Hosts["prod"]
+		h := ag.Config().Hosts["prod"]
 		return h != nil && h.AI == config.HostAIDeny
 	})
 	waitGone(t, "the AI 不可见 mark", func() bool {
@@ -91,7 +92,7 @@ func TestServerAIPanelInTheDetailPane(t *testing.T) {
 		t.Fatalf("re-check 允许 AI 操作: %v", err)
 	}
 	waitGone(t, "Host.AI back to the default", func() bool {
-		h := a.ag.Config().Hosts["prod"]
+		h := ag.Config().Hosts["prod"]
 		return h != nil && h.AI == ""
 	})
 
@@ -101,7 +102,7 @@ func TestServerAIPanelInTheDetailPane(t *testing.T) {
 		t.Fatalf("uncheck AI 连接时需要确认: %v", err)
 	}
 	waitGone(t, "Host.AIConfirm = false", func() bool {
-		h := a.ag.Config().Hosts["prod"]
+		h := ag.Config().Hosts["prod"]
 		return h != nil && !h.AIConfirm
 	})
 }
@@ -110,7 +111,7 @@ func TestServerAIPanelInTheDetailPane(t *testing.T) {
 // (seconds inside), an empty box goes back to inheriting the global default
 // (0), and a number the config would refuse is stopped on the page.
 func TestServerAIWindowSavesMinutes(t *testing.T) {
-	a := aiHostApp(t, func(h *config.Host) { h.AIConfirm = true },
+	a, ag := aiHostApp(t, func(h *config.Host) { h.AIConfirm = true },
 		proto.HostInfo{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key",
 			AIConfirm: true, AIConfirmWindow: 900})
 	tt := wideServersApp(t, a, 1200, 900)
@@ -121,7 +122,7 @@ func TestServerAIWindowSavesMinutes(t *testing.T) {
 		t.Fatalf("click 保存: %v", err)
 	}
 	waitGone(t, "a 30 minute window", func() bool {
-		h := a.ag.Config().Hosts["prod"]
+		h := ag.Config().Hosts["prod"]
 		return h != nil && time.Duration(h.AIConfirmWindow) == 30*time.Minute
 	})
 
@@ -133,7 +134,7 @@ func TestServerAIWindowSavesMinutes(t *testing.T) {
 		t.Fatalf("click 保存 (empty): %v", err)
 	}
 	waitGone(t, "the window back to the global default", func() bool {
-		h := a.ag.Config().Hosts["prod"]
+		h := ag.Config().Hosts["prod"]
 		return h != nil && h.AIConfirmWindow == 0
 	})
 
@@ -154,7 +155,7 @@ func TestServerAIWindowSavesMinutes(t *testing.T) {
 		if !tt.HasText(tc.want) {
 			t.Fatalf("%q: the page does not say %q: %v", tc.text, tc.want, tt.Texts())
 		}
-		if h := a.ag.Config().Hosts["prod"]; h.AIConfirmWindow != 0 {
+		if h := ag.Config().Hosts["prod"]; h.AIConfirmWindow != 0 {
 			t.Fatalf("%q was written to the config: %v", tc.text, h.AIConfirmWindow)
 		}
 	}
@@ -163,7 +164,7 @@ func TestServerAIWindowSavesMinutes(t *testing.T) {
 // TestServerAIWindowNeedsConfirmOn: with 「AI 连接时需要确认」off the window box
 // and 保存 do nothing — no window applies to a host that never asks.
 func TestServerAIWindowNeedsConfirmOn(t *testing.T) {
-	a := aiHostApp(t, nil, proto.HostInfo{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22",
+	a, ag := aiHostApp(t, nil, proto.HostInfo{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22",
 		Auth: "key", AIConfirm: false, AIConfirmWindow: 900})
 	tt := wideServersApp(t, a, 1200, 900)
 	a.aiHostForm().window = "45"
@@ -173,7 +174,7 @@ func TestServerAIWindowNeedsConfirmOn(t *testing.T) {
 	}
 	tt.Frame()
 	time.Sleep(150 * time.Millisecond)
-	if h := a.ag.Config().Hosts["prod"]; h.AIConfirmWindow != 0 {
+	if h := ag.Config().Hosts["prod"]; h.AIConfirmWindow != 0 {
 		t.Fatalf("the window was written while 需要确认 is off: %v", h.AIConfirmWindow)
 	}
 }
@@ -182,7 +183,7 @@ func TestServerAIWindowNeedsConfirmOn(t *testing.T) {
 // panel carries the same two switches and the same window box, under the row's
 // own key prefix.
 func TestServerAIPanelInTheNarrowRow(t *testing.T) {
-	a := aiHostApp(t, func(h *config.Host) { h.AIConfirm = true },
+	a, ag := aiHostApp(t, func(h *config.Host) { h.AIConfirm = true },
 		proto.HostInfo{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key",
 			AIConfirm: true, AIConfirmWindow: 900})
 	tt := ui.NewTester(a.serversView, 900, 800)
@@ -201,7 +202,7 @@ func TestServerAIPanelInTheNarrowRow(t *testing.T) {
 		t.Fatalf("uncheck 允许 AI 操作: %v", err)
 	}
 	waitGone(t, "Host.AI = deny from the narrow row", func() bool {
-		h := a.ag.Config().Hosts["prod"]
+		h := ag.Config().Hosts["prod"]
 		return h != nil && h.AI == config.HostAIDeny
 	})
 	waitGone(t, "the AI 不可见 mark in the narrow row", func() bool {
@@ -213,7 +214,7 @@ func TestServerAIPanelInTheNarrowRow(t *testing.T) {
 // TestServerAIEnglishHasNoChinese: the AI section is translated like the rest
 // of the window.
 func TestServerAIEnglishHasNoChinese(t *testing.T) {
-	a := aiHostApp(t, func(h *config.Host) { h.AIConfirm = true },
+	a, _ := aiHostApp(t, func(h *config.Host) { h.AIConfirm = true },
 		proto.HostInfo{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key",
 			AIConfirm: true, AIConfirmWindow: 900})
 	old := currentLanguage()
@@ -254,9 +255,7 @@ func aiHostAgent(t *testing.T, edit func(h *config.Host)) (*App, *fakeShell) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
+	attachTestServer(t, a, ep)
 	return a, sh
 }
 

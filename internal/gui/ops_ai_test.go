@@ -145,10 +145,7 @@ func TestAISettingsParticipationPersists(t *testing.T) {
 	ag := openTestAgent(t, dir, ep)
 
 	a := readyApp()
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
+	attachTestServer(t, a, ep)
 	a.settingsTab = "ai"
 
 	tt := ui.NewTester(a.settingsView, 840, 2000)
@@ -217,7 +214,7 @@ func TestMCPSnippetCarriesParticipation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	a.ag = ag
+	attachTestServer(t, a, ep)
 	s = a.mcpSnippet()
 	if !strings.Contains(s, `"HUFU_AI_PARTICIPATION": "allow"`) {
 		t.Fatalf("snippet does not carry the configured participation: %s", s)

@@ -21,7 +21,7 @@ import (
 
 // confirmAgentApp is the window on a real (temp) vault, so a delete that goes
 // through UpdateConfig really changes the stored configuration.
-func confirmAgentApp(t *testing.T, edit func(cfg *config.Config) error) *App {
+func confirmAgentApp(t *testing.T, edit func(cfg *config.Config) error) (*App, *agent.Agent) {
 	t.Helper()
 	dir := t.TempDir()
 	ep := testEndpoint(t)
@@ -30,11 +30,8 @@ func confirmAgentApp(t *testing.T, edit func(cfg *config.Config) error) *App {
 		t.Fatal(err)
 	}
 	a := readyApp()
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
-	return a
+	attachTestServer(t, a, ep)
+	return a, ag
 }
 
 // waitGone polls until cond holds: the delete runs in a goroutine.
@@ -52,7 +49,7 @@ func waitGone(t *testing.T, what string, cond func() bool) {
 
 // TestServerRowDeleteAsksInPlace: 删除 in the row's panel asks in that panel.
 func TestServerRowDeleteAsksInPlace(t *testing.T) {
-	a := confirmAgentApp(t, func(cfg *config.Config) error {
+	a, ag := confirmAgentApp(t, func(cfg *config.Config) error {
 		cfg.Hosts["prod"] = &config.Host{
 			Addr: "10.0.0.5:22", User: "deploy",
 			Auth: config.Auth{Type: "key", Key: "/k"},
@@ -77,7 +74,7 @@ func TestServerRowDeleteAsksInPlace(t *testing.T) {
 	if a.hostsUI.delAlias != "prod" {
 		t.Fatalf("delAlias = %q, want prod armed", a.hostsUI.delAlias)
 	}
-	if _, ok := a.ag.Config().Hosts["prod"]; !ok {
+	if _, ok := ag.Config().Hosts["prod"]; !ok {
 		t.Fatal("删除 deleted the host before 确认")
 	}
 	if a.confirmWin != nil || a.confirmReq != nil {
@@ -92,7 +89,7 @@ func TestServerRowDeleteAsksInPlace(t *testing.T) {
 	if _, ok := tt.Find(ask); ok || a.hostsUI.delAlias != "" {
 		t.Fatalf("取消 left the confirmation armed: %q %v", a.hostsUI.delAlias, tt.Texts())
 	}
-	if _, ok := a.ag.Config().Hosts["prod"]; !ok {
+	if _, ok := ag.Config().Hosts["prod"]; !ok {
 		t.Fatal("取消 deleted the host")
 	}
 
@@ -105,14 +102,14 @@ func TestServerRowDeleteAsksInPlace(t *testing.T) {
 		t.Fatalf("click 确认删除: %v", err)
 	}
 	waitGone(t, "the host to go", func() bool {
-		_, ok := a.ag.Config().Hosts["prod"]
+		_, ok := ag.Config().Hosts["prod"]
 		return !ok
 	})
 }
 
 // TestGroupDissolveAsksInPlace: 解散分组 in the group header's panel asks there.
 func TestGroupDissolveAsksInPlace(t *testing.T) {
-	a := confirmAgentApp(t, func(cfg *config.Config) error {
+	a, ag := confirmAgentApp(t, func(cfg *config.Config) error {
 		cfg.Defaults.Groups = []string{"生产"}
 		cfg.Hosts["prod"] = &config.Host{
 			Addr: "10.0.0.5:22", User: "deploy", Group: "生产",
@@ -141,7 +138,7 @@ func TestGroupDissolveAsksInPlace(t *testing.T) {
 	if a.hostsUI.delGroup != "生产" {
 		t.Fatalf("delGroup = %q, want 生产 armed", a.hostsUI.delGroup)
 	}
-	if got := a.ag.Config().Defaults.Groups; len(got) != 1 || got[0] != "生产" {
+	if got := ag.Config().Defaults.Groups; len(got) != 1 || got[0] != "生产" {
 		t.Fatalf("解散分组 dropped the group before 确认: %v", got)
 	}
 
@@ -161,7 +158,7 @@ func TestGroupDissolveAsksInPlace(t *testing.T) {
 		t.Fatalf("click 确认解散: %v", err)
 	}
 	waitGone(t, "the group to go", func() bool {
-		return len(a.ag.Config().Defaults.Groups) == 0
+		return len(ag.Config().Defaults.Groups) == 0
 	})
 }
 
@@ -197,7 +194,7 @@ func TestGroupFoldDropsItsArmedConfirm(t *testing.T) {
 // TestEditorDeleteAsksInPlace: 删除连接 in the connection form asks inside the
 // form, above its buttons.
 func TestEditorDeleteAsksInPlace(t *testing.T) {
-	a := confirmAgentApp(t, func(cfg *config.Config) error {
+	a, ag := confirmAgentApp(t, func(cfg *config.Config) error {
 		cfg.Hosts["prod"] = &config.Host{
 			Addr: "10.0.0.5:22", User: "deploy",
 			Auth: config.Auth{Type: "key", Key: "/k"},
@@ -218,7 +215,7 @@ func TestEditorDeleteAsksInPlace(t *testing.T) {
 	if strip.Y >= btn.Y {
 		t.Errorf("the confirmation (y=%.0f) is not above the form's buttons (y=%.0f)", strip.Y, btn.Y)
 	}
-	if _, ok := a.ag.Config().Hosts["prod"]; !ok {
+	if _, ok := ag.Config().Hosts["prod"]; !ok {
 		t.Fatal("删除连接 deleted the host before 确认")
 	}
 
@@ -229,7 +226,7 @@ func TestEditorDeleteAsksInPlace(t *testing.T) {
 	if _, ok := tt.Find(ask); ok || a.draft.delAsk {
 		t.Fatalf("取消 left the confirmation armed: %v", a.draft.delAsk)
 	}
-	if _, ok := a.ag.Config().Hosts["prod"]; !ok {
+	if _, ok := ag.Config().Hosts["prod"]; !ok {
 		t.Fatal("取消 deleted the host")
 	}
 
@@ -241,7 +238,7 @@ func TestEditorDeleteAsksInPlace(t *testing.T) {
 		t.Fatalf("click 确认删除: %v", err)
 	}
 	waitGone(t, "the host to go", func() bool {
-		_, ok := a.ag.Config().Hosts["prod"]
+		_, ok := ag.Config().Hosts["prod"]
 		return !ok
 	})
 }

@@ -78,15 +78,44 @@ func (a *App) syncAIHostForm(form *aiHostForm, h proto.HostInfo) {
 // out-of-range window) is put in the manager's error strip instead of passing
 // silently.
 func (a *App) updateHostAI(alias string, edit func(h *config.Host) error) {
-	if a.client() == nil {
+	cfg := a.config()
+	if cfg == nil {
 		a.setServersErr(tr("agent 未就绪"))
 		return
 	}
-	// TODO(G3): host_save carries no ai / ai_confirm / ai_confirm_window on
-	// this tree (srv-ops' HostEdit is pending merge). Once it does, this
-	// becomes one host_save edit built from a copy of the snapshot with edit
-	// applied and the three fields set.
-	a.setServersErr(tr("保存失败：") + tr("服务端暂不支持保存主机的 AI 开关（host_save 尚无 ai 字段）"))
+	cur := cfg.Hosts[alias]
+	if cur == nil {
+		a.setServersErr(fmt.Sprintf(tr("连接 %s 已经不存在"), alias))
+		return
+	}
+	// The edit is worked out on a copy of the snapshot and sent as one
+	// host_save carrying the three AI fields (G2/G3).
+	cp := *cur
+	if err := edit(&cp); err != nil {
+		a.setServersErr(tr("保存失败：") + err.Error())
+		return
+	}
+	ai := cp.AI
+	confirm := cp.AIConfirm
+	window := ""
+	if cp.AIConfirmWindow != 0 {
+		window = time.Duration(cp.AIConfirmWindow).String()
+	}
+	a.setServersErr("")
+	go func() {
+		err := a.configEdit(proto.ConfigEdit{
+			Action: proto.ConfigHostSave, Alias: alias, From: alias,
+			Host: &proto.HostEdit{AI: &ai, AIConfirm: &confirm, AIConfirmWindow: &window},
+		})
+		a.onMain(func() {
+			if err != nil {
+				a.setServersErr(tr("保存失败：") + err.Error())
+				return
+			}
+			a.refreshHosts()
+			a.invalidateServers()
+		})
+	}()
 }
 
 // setHostAIAllowed is 「允许 AI 操作」: unchecked stores "deny" (the AI and MCP

@@ -48,6 +48,19 @@ func (a *App) config() *config.Config {
 	return rc.Config()
 }
 
+// refreshCatalogue rereads config_get and hosts on the current connection:
+// after a reconnect, or when something outside the window changed the vault
+// (a test that seeded it behind the window's back).
+func (a *App) refreshCatalogue() {
+	rc := a.client()
+	if rc == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), socketTimeout)
+	defer cancel()
+	_ = rc.loadCatalogue(ctx, a)
+}
+
 // setHosts lands the server's host list in the window. Temporary connections
 // stay out of it: they are the tab strip's own, and editing or deleting a host
 // that is not in the catalogue would be wrong.
@@ -78,9 +91,16 @@ func (a *App) refreshHostList(ctx context.Context, rc *serverClient) {
 // at (if_rev), so an edit built from a stale catalogue is refused with
 // config_stale instead of overwriting another writer's change.
 func (a *App) configEdit(edit proto.ConfigEdit) error {
+	_, err := a.configEditResult(edit)
+	return err
+}
+
+// configEditResult is configEdit answering with the server's one-line summary
+// of what changed (the actions that report counts, like the ssh config import).
+func (a *App) configEditResult(edit proto.ConfigEdit) (string, error) {
 	rc := a.client()
 	if rc == nil {
-		return errNotReady()
+		return "", errNotReady()
 	}
 	if edit.IfRev == nil {
 		if rev := rc.ConfigRev(); rev != 0 {
@@ -91,7 +111,7 @@ func (a *App) configEdit(edit proto.ConfigEdit) error {
 	defer cancel()
 	resp, err := rc.Do(ctx, proto.Request{Op: proto.OpConfigEdit, Config: &edit})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if resp.Error != nil {
 		if resp.Error.Code == proto.ErrConfigStale {
@@ -99,10 +119,14 @@ func (a *App) configEdit(edit proto.ConfigEdit) error {
 			// so the next attempt starts from what is stored.
 			_ = rc.loadCatalogue(ctx, a)
 		}
-		return errors.New(resp.Error.Message)
+		return "", errors.New(resp.Error.Message)
 	}
 	_ = rc.loadCatalogue(ctx, a)
-	return nil
+	summary := ""
+	if resp.Config != nil {
+		summary = resp.Config.Summary
+	}
+	return summary, nil
 }
 
 // --- temporary connections (the temp_host_* ops) ---------------------------
@@ -153,26 +177,24 @@ func (a *App) tempHostCall(op string, args any) (*config.Host, string, error) {
 }
 
 // registerTempHost records a connection the human typed without saving it and
-// answers the alias the server gave it (a suffix when the name is taken).
-func (a *App) registerTempHost(alias string, h *config.Host) (string, error) {
+// answers the alias the server gave it (a suffix when the name is taken) plus
+// the record as the server prepared it (default port, TOFU host key, resolved
+// references).
+func (a *App) registerTempHost(alias string, h *config.Host) (*config.Host, string, error) {
 	spec, err := json.Marshal(h)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	got, name, err := a.tempHostCall(proto.OpTempHostSave, map[string]any{
 		"alias": alias, "host": json.RawMessage(spec),
 	})
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
-	_ = spec
-	if name != "" {
-		return name, nil
+	if name == "" {
+		name = alias
 	}
-	if got != nil {
-		return alias, nil
-	}
-	return alias, nil
+	return got, name, nil
 }
 
 // tempHostSpec is the temporary record behind an alias, or nil.
@@ -205,14 +227,16 @@ func (a *App) trustTempHostKey(alias, fingerprint string) (*config.Host, error) 
 
 // --- host_test / vault_passwd ----------------------------------------------
 
-// pinHostKey pins a saved host's host key (the fingerprint dialog's 信任).
-//
-// TODO(G2): host_save carries no host_key on this tree (srv-ops' HostEdit
-// field is pending merge), so the pin cannot be sent yet. Once it can, this
-// becomes one host_save edit {alias, host:{host_key: fingerprint}}. The
-// temporary path (temp_host_trust) already works.
+// pinHostKey pins a saved host's host key (the fingerprint dialog's 信任): one
+// host_save carrying host_key (G2).
 func (a *App) pinHostKey(alias, fingerprint string) error {
-	return errors.New(tr("服务端暂不支持固定已保存主机的指纹（host_save 尚无 host_key 字段）"))
+	if strings.TrimSpace(alias) == "" || strings.TrimSpace(fingerprint) == "" {
+		return errors.New("pinHostKey needs alias and fingerprint")
+	}
+	return a.configEdit(proto.ConfigEdit{
+		Action: proto.ConfigHostSave, Alias: alias, From: alias,
+		Host: &proto.HostEdit{HostKey: strings.TrimSpace(fingerprint)},
+	})
 }
 
 // testHostOp dials an unsaved draft host on the server (the connection form's

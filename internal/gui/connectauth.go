@@ -228,12 +228,9 @@ func (a *App) submitAuth() {
 				}
 			}
 			if err = setHostPassword(work, alias, pw); err == nil {
-				// TODO(G1): the action lives in proto.ConfigHostSetSecret
-				// once the server-side action is on main.
-				const actSetSecret = "host_set_secret"
 				var data []byte
 				if data, err = json.Marshal(map[string]any{"password": pw}); err == nil {
-					err = a.configEdit(proto.ConfigEdit{Action: actSetSecret, Alias: alias, Data: data})
+					err = a.configEdit(proto.ConfigEdit{Action: proto.ConfigHostSetSecret, Alias: alias, Data: data})
 				}
 			}
 		}

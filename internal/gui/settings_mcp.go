@@ -203,7 +203,15 @@ func (a *App) saveMCPBlock(mcp config.MCPConfig) {
 		a.invalidate()
 		return
 	}
-	data, err := json.Marshal(mcp)
+	data, err := json.Marshal(map[string]any{
+		// Explicit, even when empty: the server decodes the payload onto the
+		// live block, and an omitted key would leave the old list in place
+		// (deleting the last server would not take).
+		"servers":        mcpServersOrEmpty(mcp.Servers),
+		"permissions":    mcp.Permissions,
+		"max_bytes":      mcp.MaxBytes,
+		"max_concurrent": mcp.MaxConcurrent,
+	})
 	if err != nil {
 		return
 	}
@@ -213,6 +221,14 @@ func (a *App) saveMCPBlock(mcp config.MCPConfig) {
 		return
 	}
 	a.updateAIConfig(func(*AIConfigUpdate) {})
+}
+
+// mcpServersOrEmpty keeps an empty server list as [] rather than null/absent.
+func mcpServersOrEmpty(servers []config.MCPServer) []config.MCPServer {
+	if servers == nil {
+		return []config.MCPServer{}
+	}
+	return servers
 }
 
 // deleteMCPServer drops one server from the MCP list once its card asked

@@ -22,7 +22,14 @@ func codeOfErr(err error) string {
 	}
 	var re *remoteOpError
 	if errors.As(err, &re) {
-		return re.code()
+		c := re.code()
+		// The two host-key failures keep the code the window has always
+		// mapped them to (proto.ErrHostKey), the same one codeOf on the
+		// server side answers for both.
+		if c == proto.ErrUnknownHostKey {
+			return proto.ErrHostKey
+		}
+		return c
 	}
 	var ce *daemon.CodedError
 	if errors.As(err, &ce) {
@@ -40,20 +47,23 @@ func codeOfErr(err error) string {
 }
 
 // hostKeyErrorFrom rebuilds the two host-key failures the fingerprint dialogs
-// take out of a server error reply: the code says it is a host-key failure and
-// the server's wording carries the host and the fingerprints
-// ("first connection to H: host key is not pinned yet (presented FP)" and
-// "host key mismatch for H: got GOT, want WANT", internal/daemon).
-//
-// TODO(G7): the wire error carries no structured host-key payload on this tree;
-// once proto.Error.HostKey{Host, Fingerprint, Got, Want} exists this reads it
-// instead of the message, which keeps the dialogs independent of the wording.
+// take out of a server error reply (G7): proto.Error carries the structured
+// HostKey facts — the fingerprint of a first meeting, or got/want of a key
+// that changed — so the dialogs never parse the message. A server that sends
+// no structure falls back to the fixed wording of the two errors.
 func hostKeyErrorFrom(e *proto.Error) error {
 	if e == nil {
 		return nil
 	}
 	switch e.Code {
-	case proto.ErrHostKey, "unknown_host_key":
+	case proto.ErrUnknownHostKey:
+		if hk := e.HostKey; hk != nil {
+			return &daemon.UnknownHostKeyError{Host: firstNonEmpty(hk.Host, e.Host), Fingerprint: hk.Fingerprint}
+		}
+	case proto.ErrHostKey:
+		if hk := e.HostKey; hk != nil {
+			return &daemon.HostKeyMismatchError{Host: firstNonEmpty(hk.Host, e.Host), Got: hk.Got, Want: hk.Want}
+		}
 	default:
 		return nil
 	}
@@ -64,6 +74,15 @@ func hostKeyErrorFrom(e *proto.Error) error {
 		return &daemon.HostKeyMismatchError{Host: m[1], Got: m[2], Want: m[3]}
 	}
 	return nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 var (

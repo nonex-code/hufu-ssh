@@ -166,7 +166,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 
 // remoteAnswerApp is a window on a connected remote server that brought in one
 // approval, with the decide call stubbed so no server is needed.
-func remoteAnswerApp(t *testing.T, answer func(context.Context, *ipc.MuxSession, string, bool) (proto.Response, error)) (*App, *remoteConn) {
+func remoteAnswerApp(t *testing.T, answer func(context.Context, *ipc.MuxSession, string, bool) (proto.Response, error)) (*App, *serverClient) {
 	t.Helper()
 	a := readyApp(demoHosts...)
 	rc := newRemoteConn("10.0.0.5:7443")
@@ -201,9 +201,6 @@ func TestRemoteApprovalAnswerGoesOnTheWire(t *testing.T) {
 		gotID, gotAllow = id, allow
 		return proto.Response{OK: true}, nil
 	})
-	decided := false
-	a.decider = func(proto.Decision) { decided = true }
-
 	a.decide("ap-9", false)
 	waitUntil(t, "the approval to leave the list", func() bool { return pendingLen(a) == 0 })
 
@@ -211,9 +208,6 @@ func TestRemoteApprovalAnswerGoesOnTheWire(t *testing.T) {
 	defer mu.Unlock()
 	if calls != 1 || gotID != "ap-9" || gotAllow {
 		t.Fatalf("decide went out as id=%q allow=%v (calls=%d), want ap-9 / false / 1", gotID, gotAllow, calls)
-	}
-	if decided {
-		t.Fatal("a remote approval must not be answered on the local attach stream")
 	}
 	if a.inboxNote != "" {
 		t.Fatalf("a successful answer left a note behind: %q", a.inboxNote)

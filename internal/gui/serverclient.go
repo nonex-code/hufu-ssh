@@ -224,8 +224,10 @@ var remoteSubscribe = func(ctx context.Context, sess *ipc.MuxSession, topics []s
 	return sess.Subscribe(ctx, topics, nil)
 }
 
-// subscribeApprovals opens the approvals topic and pulls the approvals already
-// waiting, so the inbox is complete the moment the server is (design #115).
+// subscribeTopics opens the topics the window follows — the approvals it
+// answers, and the config topic that tells it the catalogue moved (another
+// writer, or this window's own save) — and pulls the approvals already waiting,
+// so the inbox is complete the moment the server is (design #115).
 // Connect calls it after the hello, and a successful unlock calls it again: a
 // vault that was locked had no approval stream before (W8 A1).
 func (rc *serverClient) subscribeApprovals(ctx context.Context, a *App) {
@@ -235,7 +237,7 @@ func (rc *serverClient) subscribeApprovals(ctx context.Context, a *App) {
 	if sess == nil {
 		return
 	}
-	sub, err := remoteSubscribe(ctx, sess, []string{wire.TopicApprovals})
+	sub, err := remoteSubscribe(ctx, sess, []string{wire.TopicApprovals, wire.TopicConfig})
 	if err != nil {
 		// The connection is up; without the approvals topic the inbox simply
 		// gets no new rows.
@@ -636,6 +638,31 @@ func (rc *serverClient) Unlock(passphrase string) error {
 	}
 	// The server's vault is open now: the connection reads as connected again
 	// (the caps and the version came with the hello and stay).
+	rc.set(ConnConnected, "", nil, "", true)
+	return nil
+}
+
+// UnlockCreate is Unlock with the create flag: when the vault file does not
+// exist yet the server creates it with this passphrase (G6, local transport
+// only — a network device asking for create is refused). An existing vault
+// makes it an ordinary unlock.
+func (rc *serverClient) UnlockCreate(passphrase string, create bool) error {
+	if !create {
+		return rc.Unlock(passphrase)
+	}
+	sess := rc.session()
+	if sess == nil {
+		return errRemoteNotConnected
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), remoteAnswerTimeout)
+	defer cancel()
+	resp, err := doLine(ctx, sess, map[string]any{"op": "unlock", "passphrase": passphrase, "create": true})
+	if err != nil {
+		return err
+	}
+	if resp.Error != nil {
+		return errors.New(resp.Error.Code + ": " + resp.Error.Message)
+	}
 	rc.set(ConnConnected, "", nil, "", true)
 	return nil
 }

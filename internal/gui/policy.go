@@ -63,7 +63,7 @@ func (a *App) policyEdit(fn func(cfg *config.Config) error) {
 	if work.Defaults.Policy == nil {
 		edit.Action = proto.ConfigPolicyDelete
 	} else {
-		data, err := json.Marshal(work.Defaults.Policy)
+		data, err := policyData(work.Defaults.Policy)
 		if err != nil {
 			a.policyUI.err = tr("保存失败：") + err.Error()
 			a.invalidatePage(pagePolicy)
@@ -91,6 +91,27 @@ func clonePolicy(p *config.Policy) *config.Policy {
 	cp.Block = append([]config.PolicyRule(nil), p.Block...)
 	cp.Review = append([]config.PolicyRule(nil), p.Review...)
 	return &cp
+}
+
+// policyData renders a policy as the JSON payload of policy_save. Every rule
+// carries cmd, arg and path explicitly (even when empty): the server decodes
+// the payload onto the live policy, and a field an older rule had set would
+// otherwise survive in the rule that replaced it at the same index (arg and
+// path are omitempty, so a plain marshal drops the empty ones).
+func policyData(p *config.Policy) (json.RawMessage, error) {
+	rules := func(list []config.PolicyRule) []map[string]string {
+		out := make([]map[string]string, 0, len(list))
+		for _, r := range list {
+			out = append(out, map[string]string{"cmd": r.Cmd, "arg": r.Arg, "path": r.Path})
+		}
+		return out
+	}
+	doc := map[string]any{
+		"enabled": p.Enabled,
+		"block":   rules(p.Block),
+		"review":  rules(p.Review),
+	}
+	return json.Marshal(doc)
 }
 
 // policyNow is the policy the page draws: nil when there is none, which is the
