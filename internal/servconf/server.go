@@ -42,10 +42,18 @@ type Server struct {
 // Device is one paired client in the server's ledger.
 //
 // Kind and Caps are opaque strings to this package: the vocabulary lives in
-// internal/serverauth, together with the rule that an mcp/ai device is
-// refused the human-only capabilities whatever its ledger entry says. Storing
-// them as plain strings here keeps exactly one definition of what a
-// capability means.
+// internal/serverauth and nowhere else. Kind is one of its five device kinds
+// (desktop, cli, mcp, ai, agent -- serverauth.AllKinds); a transport pseudo
+// kind such as "local" is never a ledger entry. Caps are its seven capability
+// names (read, exec, session, forward, approve, audit, admin), together with the
+// rule that an mcp/ai device is refused the human-only ones whatever its
+// ledger entry says.
+//
+// servconf stores both and never validates either, so there is exactly one
+// definition of what a kind or a capability means. The cross-package test that
+// pins the two lists together belongs where both packages exist (once they
+// land on main), not here: this package imports nothing but the standard
+// library.
 type Device struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
