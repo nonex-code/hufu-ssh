@@ -38,35 +38,42 @@ func serveLocalFakeMux(t *testing.T, ep Endpoint, info *wire.ServerInfo, helloOu
 		if err != nil {
 			return
 		}
-		defer conn.Close()
-		rd := wire.NewReader(conn)
-		var mu sync.Mutex
-		write := func(f *wire.Frame) {
-			mu.Lock()
-			_ = wire.Encode(conn, f)
-			mu.Unlock()
-		}
-		for {
-			f, err := rd.Next()
-			if err != nil {
-				return
-			}
-			switch f.Kind {
-			case wire.KindHello:
-				if helloOut != nil && f.Hello != nil {
-					select {
-					case helloOut <- f.Hello:
-					default:
-					}
-				}
-				write(&wire.Frame{Kind: wire.KindHelloAck, HelloAck: &wire.HelloAck{Op: wire.OpHello, OK: true, ServerInfo: info}})
-			case wire.KindRequest:
-				if handle != nil && f.Request != nil {
-					handle(conn, &mu, f)
-				}
-			}
-		}
+		serveMuxConn(conn, info, helloOut, handle)
 	}()
+}
+
+// serveMuxConn runs the minimal mux server on one accepted connection until
+// the peer closes it: hello is answered with info, every request is handed to
+// handle.
+func serveMuxConn(conn net.Conn, info *wire.ServerInfo, helloOut chan<- *wire.Hello, handle func(c net.Conn, mu *sync.Mutex, f *wire.Frame)) {
+	defer conn.Close()
+	rd := wire.NewReader(conn)
+	var mu sync.Mutex
+	write := func(f *wire.Frame) {
+		mu.Lock()
+		_ = wire.Encode(conn, f)
+		mu.Unlock()
+	}
+	for {
+		f, err := rd.Next()
+		if err != nil {
+			return
+		}
+		switch f.Kind {
+		case wire.KindHello:
+			if helloOut != nil && f.Hello != nil {
+				select {
+				case helloOut <- f.Hello:
+				default:
+				}
+			}
+			write(&wire.Frame{Kind: wire.KindHelloAck, HelloAck: &wire.HelloAck{Op: wire.OpHello, OK: true, ServerInfo: info}})
+		case wire.KindRequest:
+			if handle != nil && f.Request != nil {
+				handle(conn, &mu, f)
+			}
+		}
+	}
 }
 
 // echoHandler answers every request with the op and host it carried.
