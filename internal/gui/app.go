@@ -353,7 +353,7 @@ func Run(opts Options) error {
 		activeTab: -1,
 		q:         newTransferQueue(),
 	}
-	a.needsVault = needsBootstrap(opts.VaultPath)
+	a.needsVault = needsVaultForWindow(opts.VaultPath)
 	a.copyText = func(s string) {
 		_ = mygo.Clipboard.Write(transfer.TextData(s))
 	}
@@ -631,41 +631,54 @@ func (a *App) unlock() {
 		}
 		_ = confirm
 
-		qctx, qcancel := context.WithCancel(context.Background())
-		go a.runQueue(qctx)
-
-		a.onMain(func() {
-			a.mu.Lock()
-			a.queueCancel = qcancel
-			a.errMsg = ""
-			a.phase = phaseReady
-			// The server's user runbooks (script_list) and the one-time import
-			// of an older install's ~/.hufu-ssh/runbooks run in the background
-			// once the window is ready.
-			go func() {
-				a.migrateUserRunbooks()
-				a.refreshUserRunbooks()
-			}()
-			cfg := rc.Config()
-			if cfg.AI != nil {
-				// The global AI participation drives the shared ops gate and the
-				// scene AI badges; it is installed even when the copilot itself is
-				// off, because a runbook_run or a scene card still reads it.
-				_ = opstools.SetAIParticipation(cfg.AI.Policy.Participation)
-			}
-			if cfg.AI != nil && cfg.AI.Enabled {
-				// The Copilot runs on the server now (copilot_send): the window
-				// only records that it is available. a.mu is already held here
-				// (the lock above): locking it again deadlocks the main thread
-				// and the window freezes on "deriving the key…".
-				a.copilotOn = true
-				a.aiErr = ""
-			}
-			a.mu.Unlock()
-			a.password, a.confirm = "", ""
-			a.invalidate()
-		})
+		a.enterReady(rc)
 	}()
+}
+
+// enterReady leaves the unlock screen: it runs once the server's vault is
+// open. unlock() calls it after sending the passphrase, and connectLocal
+// calls it directly when the server's vault is already open (a `serve` that
+// was unlocked elsewhere, another window, or the embedded server this window
+// unlocked before) — the same state, whichever way the key got there.
+func (a *App) enterReady(rc *serverClient) {
+	qctx, qcancel := context.WithCancel(context.Background())
+	go a.runQueue(qctx)
+	a.onMain(func() {
+		a.mu.Lock()
+		if a.phase == phaseReady {
+			a.mu.Unlock()
+			qcancel()
+			return
+		}
+		a.queueCancel = qcancel
+		a.errMsg = ""
+		a.phase = phaseReady
+		// The server's user runbooks (script_list) and the one-time import
+		// of an older install's ~/.hufu-ssh/runbooks run in the background
+		// once the window is ready.
+		go func() {
+			a.migrateUserRunbooks()
+			a.refreshUserRunbooks()
+		}()
+		cfg := rc.Config()
+		if cfg.AI != nil {
+			// The global AI participation drives the shared ops gate and the
+			// scene AI badges; it is installed even when the copilot itself is
+			// off, because a runbook_run or a scene card still reads it.
+			_ = opstools.SetAIParticipation(cfg.AI.Policy.Participation)
+		}
+		if cfg.AI != nil && cfg.AI.Enabled {
+			// The Copilot runs on the server now (copilot_send): the window
+			// only records that it is available. a.mu is already held here
+			// (the lock above): locking it again deadlocks the main thread
+			// and the window freezes on "deriving the key…".
+			a.copilotOn = true
+			a.aiErr = ""
+		}
+		a.mu.Unlock()
+		a.password, a.confirm = "", ""
+		a.invalidate()
+	})
 }
 
 // lock locks the vault and puts the window back to the unlock screen. The

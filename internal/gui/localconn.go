@@ -88,12 +88,16 @@ func (a *App) connectLocal(rc *serverClient) {
 		ctx, cancel := context.WithTimeout(context.Background(), remoteDialTimeout)
 		defer cancel()
 		err := rc.Connect(ctx, a)
+		if err == nil && rc.isUnlocked() {
+			// The server's vault is already open (a `serve` unlocked
+			// elsewhere, another window, or the embedded server this window
+			// unlocked before): no passphrase is asked — the window goes
+			// straight to the ready state.
+			a.enterReady(rc)
+		}
 		a.onMain(func() {
-			if err == nil {
-				// A locked vault stays locked: the band offers the
-				// passphrase row, the same as for a paired server.
-				a.invalidate()
-			}
+			// A locked vault stays locked: the band offers the
+			// passphrase row, the same as for a paired server.
 			a.invalidate()
 		})
 	}()
