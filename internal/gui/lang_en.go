@@ -643,7 +643,6 @@ var enCatalog = map[string]string{
 
 	// Built-in help window (#24).
 	"帮助": "Help",
-	"（纯文本视图：这台机器没有可用的 WebView）": "(plain-text view: no usable web view on this machine)",
 
 	// File panel (#35).
 	"%d 项":       "%d items",

@@ -550,8 +550,4 @@ func (a *App) savePrefs() {
 	if a.hostsUI.batchWin != nil {
 		a.hostsUI.batchWin.Invalidate()
 	}
-	// The help page's web view paints its own document: emptying the palette
-	// block it was colored with makes the next frame it draws load the guide
-	// again in the new theme's colors (helpRecolor).
-	a.helpState().colored = ""
 }

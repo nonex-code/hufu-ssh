@@ -2,7 +2,6 @@ package gui
 
 import (
 	"image"
-	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -95,54 +94,6 @@ func TestDialogsStaySolid(t *testing.T) {
 	}
 }
 
-// TestHelpDocTakesTheAppTheme: the guide's web page is colored from the app
-// theme, not from its own fixed light / dark palette, and the generated block
-// goes last in the sheet so the prefers-color-scheme twin cannot win.
-func TestHelpDocTakesTheAppTheme(t *testing.T) {
-	seen := map[string]string{}
-	for _, key := range []string{"paper", "mint", "navy", "charcoal", "forest", "night"} {
-		th := appThemeFor(ui.LightTheme(), key)
-		css := helpPaletteCSS(th)
-		doc := helpDocFor(css)
-		for _, want := range []string{
-			"--bg: " + cssColor(th.Background),
-			"--text: " + cssColor(th.Text),
-			"--accent: " + cssColor(th.Accent),
-		} {
-			if !strings.Contains(doc, want) {
-				t.Errorf("%s: the help page does not carry %q", key, want)
-			}
-		}
-		if th.Dark {
-			if !strings.Contains(css, "color-scheme: dark") {
-				t.Errorf("%s is dark but the page is not", key)
-			}
-		} else if !strings.Contains(css, "color-scheme: light") {
-			t.Errorf("%s is light but the page is not", key)
-		}
-		// The document's own two tones must not survive in the generated block.
-		if strings.Contains(css, "#fbfaf7") || strings.Contains(css, "#14161a") {
-			t.Errorf("%s: the generated palette still carries the document's fixed tones", key)
-		}
-		at, end := strings.Index(doc, css), strings.Index(doc, "</style>")
-		media := strings.Index(doc, "prefers-color-scheme")
-		if at < 0 || end < 0 || at > end {
-			t.Errorf("%s: the palette block is not inside the document's own style sheet", key)
-		}
-		if media >= 0 && at < media {
-			t.Errorf("%s: the palette block comes before the document's own dark media query: the query would win", key)
-		}
-		if other, ok := seen[css]; ok {
-			t.Errorf("%s and %s generate the same palette", key, other)
-		}
-		seen[css] = key
-		// The page's ink must stay readable on its page color in every theme.
-		if r := contrastRatio(th.Text, th.Background); r < 4.5 {
-			t.Errorf("%s: page ink on page color is only %.1f:1", key, r)
-		}
-	}
-}
-
 // TestAutoWindowsFollowTheChosenTheme: the on-demand agent's own windows (the
 // unlock prompt, the approval dialog, the failure window) are drawn in the
 // theme chosen in the app, not the stock light/dark pair.
@@ -165,17 +116,5 @@ func TestAutoWindowsFollowTheChosenTheme(t *testing.T) {
 			t.Errorf("%s: the approval dialog is only %.0f%% the theme's page color %v; it ignores the chosen theme",
 				key, got*100, bg)
 		}
-	}
-}
-
-// TestSavePrefsRecolorsTheHelpPage: switching the theme in the settings page
-// makes the help page load its document again, in the new theme's colors.
-func TestSavePrefsRecolorsTheHelpPage(t *testing.T) {
-	a := readyApp()
-	a.openHelp()
-	a.helpState().colored = "the old theme's palette"
-	a.setTheme("forest")
-	if got := a.helpState().colored; got != "" {
-		t.Fatalf("savePrefs left the painted palette %q: the help page is never loaded again", got)
 	}
 }

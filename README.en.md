@@ -696,7 +696,7 @@ The gear button (or `Ctrl+Shift+E`) opens the 设置 page tab in the main window
 | Page | Contents |
 |---|---|
 | Language | 中文 / English / Follow system; applies immediately |
-| Appearance | Follow system / Light / Dark + 6 themes (Warm Paper / Mint / Ink Navy / Warm Charcoal are flat colours; Forest / Night Lights carry a background picture); the title-bar theme button picks any of the 9 in one click. A picture theme lays its picture in the main window, on every page (servers, command completion, settings, activity log, script library, help, and the Scripts panel inside a session) and in a torn-out window; only dialogs stay solid. The help page takes the selected theme's palette — it repaints on a theme switch, and the plain-text fallback follows the theme too |
+| Appearance | Follow system / Light / Dark + 6 themes (Warm Paper / Mint / Ink Navy / Warm Charcoal are flat colours; Forest / Night Lights carry a background picture); the title-bar theme button picks any of the 9 in one click. A picture theme lays its picture in the main window, on every page (servers, command completion, settings, activity log, script library, help, and the Scripts panel inside a session) and in a torn-out window; only dialogs stay solid. The help page (a native plain-text view) takes the selected theme's palette and repaints on a theme switch |
 | Terminal | Palette (follows the theme by default), 16-colour preview, font notes |
 | Security | Change the vault master password in place |
 | AI Copilot | Endpoint / key / models / approval stance / terminal policy (`fill` / `execute` / `off`) / global “AI participation” (`ask 只规划` / `allow 可执行` / `deny 仅人处理`) / context / memory |

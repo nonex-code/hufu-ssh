@@ -52,14 +52,6 @@ func TestStripHasHelpButton(t *testing.T) {
 	if !st.open {
 		t.Fatal("clicking the help button left the help state closed")
 	}
-	// Headless there is no window to create a web view in: the fallback is
-	// what a headless render shows.
-	if !st.fallback {
-		t.Fatal("headless help must be on the fallback path")
-	}
-	if st.view != nil {
-		t.Fatalf("headless help created a web view: %+v", st)
-	}
 	if a.activePage != pageHelp || !a.pageOpen(pageHelp) {
 		t.Fatalf("clicking 帮助 did not open the help page as a tab: active=%q pages=%v", a.activePage, a.pages)
 	}
@@ -72,59 +64,23 @@ func TestStripHasHelpButton(t *testing.T) {
 	}
 }
 
-// TestHelpFallbackDecision: the web view is used only when the machine has one
-// and nothing forced the fallback.
-func TestHelpFallbackDecision(t *testing.T) {
-	old := helpWebViewAvailable
-	t.Cleanup(func() { helpWebViewAvailable = old })
-
-	helpWebViewAvailable = func() bool { return true }
-	if !helpUseWebView(false) {
-		t.Error("with a web view available and no forced fallback, the web view must be used")
-	}
-	if helpUseWebView(true) {
-		t.Error("a forced fallback must win over an available web view")
-	}
-
-	helpWebViewAvailable = func() bool { return false }
-	if helpUseWebView(false) {
-		t.Error("without a web view available the fallback must be used")
-	}
-	if helpUseWebView(true) {
-		t.Error("without a web view and forced, the fallback must be used")
-	}
-}
-
-// TestHelpOpenUsesAvailableWebViewDecision: openHelp picks the fallback from
-// the same decision, so a machine without a web view never asks for one.
-func TestHelpOpenUsesAvailableWebViewDecision(t *testing.T) {
-	old := helpWebViewAvailable
-	t.Cleanup(func() { helpWebViewAvailable = old })
-
-	helpWebViewAvailable = func() bool { return false }
+// TestHelpOpensAndCloses: openHelp opens the page tab; closeHelp clears the
+// state. The guide is native text everywhere — there is no web view to pick.
+func TestHelpOpensAndCloses(t *testing.T) {
 	a := readyApp()
 	a.openHelp()
-	if st := a.helpState(); !st.open || !st.fallback {
-		t.Fatalf("no web view: open=%v fallback=%v, want open and fallback", st.open, st.fallback)
+	if st := a.helpState(); !st.open {
+		t.Fatal("openHelp did not open the help state")
 	}
 	a.closeHelp()
 	if a.helpState().open {
-		t.Fatal("closeHelp headless must clear the open state")
-	}
-
-	// Headless still shows the fallback even where a web view exists: there is
-	// no window to create it in.
-	helpWebViewAvailable = func() bool { return true }
-	b := readyApp()
-	b.openHelp()
-	if st := b.helpState(); !st.open || !st.fallback {
-		t.Fatalf("headless with a web view: open=%v fallback=%v, want open and fallback", st.open, st.fallback)
+		t.Fatal("closeHelp must clear the open state")
 	}
 }
 
-// TestHelpFallbackViewReadsTheDocument: with no web view the native scrolled
-// text still carries every required section, so the window is never blank.
-func TestHelpFallbackViewReadsTheDocument(t *testing.T) {
+// TestHelpViewReadsTheDocument: the native scrolled text carries every
+// required section, so the page is never blank.
+func TestHelpViewReadsTheDocument(t *testing.T) {
 	a := readyApp()
 	a.openHelp()
 	tt := ui.NewTester(a.helpView, 920, 700)
