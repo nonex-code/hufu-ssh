@@ -143,6 +143,63 @@ func (a *App) deleteRunbook(id string) error {
 	return err
 }
 
+// saveRunbookOrLocal stores a runbook: on the server when a connection is up
+// (script_save), else in this machine's ~/.hufu-ssh/runbooks the way a
+// headless window always did. The returned path is what the saved message
+// shows, and it is the same on both sides (the server's runbook directory).
+func (a *App) saveRunbookOrLocal(rb runbook.Runbook) (string, error) {
+	if a.client() == nil {
+		return runbook.Save(rb)
+	}
+	if err := a.saveRunbook(rb); err != nil {
+		return "", err
+	}
+	a.refreshUserRunbooks()
+	return filepath.Join("~/.hufu-ssh/runbooks", rb.ID+".json"), nil
+}
+
+// deleteRunbookOrLocal removes a user runbook: on the server when a
+// connection is up (script_delete), else the local file.
+func (a *App) deleteRunbookOrLocal(id string) error {
+	if a.client() == nil {
+		return runbook.Delete(id)
+	}
+	if err := a.deleteRunbook(id); err != nil {
+		return err
+	}
+	a.refreshUserRunbooks()
+	return nil
+}
+
+// userRunbookCache is the server's user runbook list, refreshed in the
+// background (script_list) and read synchronously by the catalogue builder, so
+// no page render waits for a round trip.
+func (a *App) cachedUserRunbooks() []runbook.Entry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]runbook.Entry(nil), a.userRunbooks...)
+}
+
+// refreshUserRunbooks re-reads the server's user runbook list off the main
+// thread and lands it in the cache.
+func (a *App) refreshUserRunbooks() {
+	if a.client() == nil {
+		return
+	}
+	go func() {
+		list, err := a.serverRunbookEntries()
+		if err != nil {
+			return
+		}
+		a.onMain(func() {
+			a.mu.Lock()
+			a.userRunbooks = list
+			a.mu.Unlock()
+			a.invalidate()
+		})
+	}()
+}
+
 // migrateUserRunbooks imports this machine's pre-mux ~/.hufu-ssh/runbooks into
 // the server's library, once: a file whose id the server does not have yet is
 // sent with script_import, and the directory is then renamed to

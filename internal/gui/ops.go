@@ -137,6 +137,9 @@ func (a *App) ensureOps() *opsState {
 	if a.ops == nil {
 		a.ops = &opsState{}
 	}
+	// The current server's user runbooks ride in the catalogue (script_list),
+	// read from a cache so a page render never waits for the network.
+	a.ops.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
 	return a.ops
 }
 
@@ -174,6 +177,10 @@ type opsCatalogue struct {
 	packTitles map[string]string
 	profTitles map[string]string
 	rbInfo     map[string]opsRunbookInfo
+	// userRunbooks is the current server's user runbook list (script_list),
+	// injected by the App before load(); a headless window leaves it nil and
+	// reads the local directory instead.
+	userRunbooks []runbook.Entry
 	// scripts is the catalogue the lists read: one entry per pack, profile
 	// and runbook (ops.go, buildScenes).
 	scripts []opsScene
@@ -189,7 +196,22 @@ func (c *opsCatalogue) load() {
 		c.profiles = checks.ListProfiles()
 	}
 	if c.runbooks == nil {
+		// The embedded runbooks and any local file (a headless window, a test);
+		// the current server's user runbooks are merged in by the App before
+		// load() (userRunbooks).
 		c.runbooks = runbook.List()
+		for _, e := range c.userRunbooks {
+			found := false
+			for _, have := range c.runbooks {
+				if have.ID == e.ID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				c.runbooks = append(c.runbooks, e)
+			}
+		}
 	}
 	if c.packTitles == nil {
 		c.packTitles = map[string]string{}
@@ -753,7 +775,7 @@ func (a *App) opsRunbookCopy() {
 		a.opsInvalidate()
 		return
 	}
-	rb, err := runbook.LoadByName(sc.id)
+	rb, err := a.runbookByID(sc.id)
 	if err != nil {
 		op.rbErr = fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error())
 		a.opsInvalidate()
@@ -785,7 +807,7 @@ func (a *App) opsRunbookEdit() {
 		a.opsInvalidate()
 		return
 	}
-	rb, err := runbook.LoadByName(op.sceneSel)
+	rb, err := a.runbookByID(op.sceneSel)
 	if err != nil {
 		op.rbErr = fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error())
 		a.opsInvalidate()
@@ -846,7 +868,7 @@ func (a *App) opsRunbookSave() {
 		a.opsInvalidate()
 		return
 	}
-	path, err := runbook.Save(rb)
+	path, err := a.saveRunbookOrLocal(rb)
 	if err != nil {
 		ed.err = fmt.Sprintf(tr("保存失败：%s"), opsRunbookErrText(err))
 		a.opsInvalidate()
@@ -900,7 +922,7 @@ func (a *App) opsRunbookDelete() {
 		a.opsInvalidate()
 		return
 	}
-	if err := runbook.Delete(id); err != nil {
+	if err := a.deleteRunbookOrLocal(id); err != nil {
 		op.rbErr = fmt.Sprintf(tr("删除失败：%s"), opsRunbookErrText(err))
 		a.opsInvalidate()
 		return
@@ -1246,7 +1268,7 @@ func (a *App) opsImportSave() {
 			a.opsInvalidate()
 			return
 		}
-		path, err = runbook.Save(rb)
+		path, err = a.saveRunbookOrLocal(rb)
 		id = rb.ID
 		if err != nil {
 			op.importErr = fmt.Sprintf(tr("保存失败：%s"), opsRunbookErrText(err))
@@ -1296,7 +1318,7 @@ func (a *App) opsExportScriptJSON() {
 	case opsSceneKindProfile:
 		doc, err = checks.LoadProfile(sc.id)
 	case opsSceneKindRunbook:
-		doc, err = runbook.LoadByName(sc.id)
+		doc, err = a.runbookByID(sc.id)
 	default:
 		doc, err = checks.LoadPack(sc.id)
 	}

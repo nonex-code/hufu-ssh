@@ -158,6 +158,9 @@ func (a *App) scriptState(tb *terminalTab) *scriptState {
 	if st.host == "" {
 		st.host = tb.host
 	}
+	// The current server's user runbooks ride in the catalogue (cached; see
+	// opsCatalogue.load).
+	st.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
 	return st
 }
 
@@ -315,13 +318,13 @@ func (a *App) scriptSelectRunbook(tb *terminalTab, id string) {
 	}
 	a.scriptRunbookReset(tb, id)
 	st.err = ""
-	rb, err := runbook.LoadByName(id)
+	rb, err := a.runbookByID(id)
 	if err != nil {
 		st.fail(scriptErrRunbook, fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error()))
 		a.invalidate()
 		return
 	}
-	st.rb = &rb
+	st.rb = rb
 	a.invalidate()
 }
 

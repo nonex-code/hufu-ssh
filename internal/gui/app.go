@@ -28,6 +28,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/opstools"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/runbook"
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 	"github.com/nonex-code/hufu-ssh/internal/update"
 )
@@ -292,9 +293,12 @@ type App struct {
 	// conversation the next turn continues (copilot_send).
 	copilotOn        bool
 	aiConversationID string
-	aiErr            string // non-empty when AI init failed
-	aiPanel          aiPanelState
-	aiStore          aiSessionSaver // saved conversations, nil in tests
+	// userRunbooks caches the current server's user runbooks (script_list);
+	// opsCatalogue.load merges them with the embedded ones. Guarded by mu.
+	userRunbooks []runbook.Entry
+	aiErr        string // non-empty when AI init failed
+	aiPanel      aiPanelState
+	aiStore      aiSessionSaver // saved conversations, nil in tests
 	// The AI cockpit's writes into the terminal the human is looking at
 	// (issue #10). The policy comes from ai.policy.terminal; these three are
 	// the seams a headless window needs — it has no agent to read the policy
@@ -635,6 +639,13 @@ func (a *App) unlock() {
 			a.queueCancel = qcancel
 			a.errMsg = ""
 			a.phase = phaseReady
+			// The server's user runbooks (script_list) and the one-time import
+			// of an older install's ~/.hufu-ssh/runbooks run in the background
+			// once the window is ready.
+			go func() {
+				a.migrateUserRunbooks()
+				a.refreshUserRunbooks()
+			}()
 			cfg := rc.Config()
 			if cfg.AI != nil {
 				// The global AI participation drives the shared ops gate and the

@@ -882,10 +882,23 @@ func (a *App) cancelClusterRun() {
 	a.clusterInvalidate()
 }
 
-// clusterRunbooks is the library picker's list, read once per window.
+// clusterRunbooks is the library picker's list, read once per window: the
+// local (embedded) runbooks plus the current server's user ones (script_list).
 func (a *App) clusterRunbooks(st *clusterState) []runbook.Entry {
 	if st.runbooks == nil {
 		st.runbooks = runbook.List()
+		for _, e := range a.cachedUserRunbooks() {
+			found := false
+			for _, have := range st.runbooks {
+				if have.ID == e.ID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				st.runbooks = append(st.runbooks, e)
+			}
+		}
 	}
 	return st.runbooks
 }
