@@ -1353,3 +1353,14 @@ packaging/              Linux desktop files, macOS Info.plist
   (`build/hufu-ssh-cli.exe`, console subsystem) for the CLI / MCP / `serve` in a
   terminal, or redirect the windowsgui output to a file and pass
   `HUFU_MASTER_PASSWORD=…` in the environment.
+- crash guard: every frame drawn in the main window and in a torn-out window is
+  wrapped in a recover — a panicking frame costs that frame only (the screen
+  says 界面绘制出错（已记入崩溃日志） plus where it happened and the log path, and
+  the app keeps running) and the record is appended to `~/.hufu-ssh/crash.log`
+  (time, version, pid, where, panic value and the goroutine stack; the system
+  temp directory when the home directory cannot be found); a panic on the way up
+  in main is written to the same file and exits with status 3; fatal runtime
+  errors (concurrent map writes, a panic in an unrecovered goroutine) are pointed
+  at that file too; when crash.log was written within 24 hours the start page
+  says 上次异常退出（MM-DD HH:MM），详情见 <path>; frame panics are not throttled
+  yet.
