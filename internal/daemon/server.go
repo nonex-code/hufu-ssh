@@ -985,6 +985,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleAIMemorySave(req)
 	case proto.OpCompleterState, proto.OpCompleterImport:
 		return s.handleCompleterOp(req)
+	case proto.OpScriptShow:
+		return s.handleScriptShow(req)
 	case proto.OpPolicyList, proto.OpPolicySave, proto.OpPolicyDelete:
 		return s.handlePolicyOp(ctx, req)
 	case proto.OpDeviceList, proto.OpDeviceRevoke:

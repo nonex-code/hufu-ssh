@@ -238,8 +238,9 @@ func buildTable() map[string]rule {
 	// Copilot (that is how two model loops end up talking to each other).
 	// settings_get reads the window's own preferences on the server machine:
 	// a human reader's right, never a machine's. completer_state is the same
-	// kind of read (the stored command history is the user's own).
-	add(readHuman(), "copilot_send", "settings_get", "completer_state")
+	// kind of read (the stored command history is the user's own), and
+	// script_show reads one of the user's own script documents whole.
+	add(readHuman(), "copilot_send", "settings_get", "completer_state", "script_show")
 
 	return t
 }
