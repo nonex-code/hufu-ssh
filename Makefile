@@ -42,7 +42,7 @@ endif
 # release archives expect. -race is not used through make.
 export CGO_ENABLED := 0
 
-.PHONY: all build build-dev wasm run gui package dist checksums test vet fmt icon native embed clean help
+.PHONY: all build build-dev wasm cli desktop run gui package dist checksums test vet fmt icon native embed clean help
 
 all: build
 
@@ -56,6 +56,23 @@ build: embed
 		-version $(VERSION) -out $(OUT)/$(BIN)$(EXE) \
 		-tags hufu_ssh_embedvt $(if $(filter windows,$(TARGET_GOOS)),-windowsgui,)
 	@echo "binary: $(OUT)/$(BIN)$(EXE)"
+
+# The program in its two forms. On Windows this is the difference between the
+# two PE subsystems; on every other system both write the same kind of file.
+#
+#   make desktop   build/hufu-ssh(.exe): GUI subsystem (double-click opens the
+#                  window, no console window), self-contained. Same as `build`.
+#   make cli       build/hufu-ssh-cli(.exe): console subsystem - stdout/stderr
+#                  and the master passphrase prompt work in cmd / PowerShell /
+#                  mintty, so the CLI, MCP and `serve` can run from a terminal.
+desktop: build
+
+cli: embed
+	@go run ./scripts/buildtool mkdir $(OUT)
+	go run ./scripts/buildtool build -goos $(TARGET_GOOS) -goarch $(TARGET_GOARCH) \
+		-version $(VERSION) -out $(OUT)/$(BIN)-cli$(EXE) \
+		-tags hufu_ssh_embedvt
+	@echo "cli binary: $(OUT)/$(BIN)-cli$(EXE)"
 
 # Fast local build for working on the UI: no embedded library, so the terminal
 # downloads libghostty-vt at runtime (mygo's cache) like a development build.
@@ -146,6 +163,8 @@ clean:
 
 help:
 	@echo "make build              self-contained binary in build/"
+	@echo "make desktop            same as make build: the window (Windows: GUI subsystem)"
+	@echo "make cli                console-subsystem binary for CLI/MCP/serve (stdout + passphrase prompt)"
 	@echo "make wasm               browser front end (gzipped) into internal/webui/dist"
 	@echo "make build-dev          fast build without the embedded terminal library"
 	@echo "make run                build and run it (ARGS=...)"
