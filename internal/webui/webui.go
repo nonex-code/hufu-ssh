@@ -27,6 +27,9 @@
 // What the browser front end can and cannot do today — the terminal, and the
 // desktop features mygo's browser backend has no stand-in for — is written up
 // in docs/web-frontend.md.
+
+//go:build !js
+
 package webui
 
 import (

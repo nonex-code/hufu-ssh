@@ -53,9 +53,13 @@
           const bytes = await res.arrayBuffer()
           const { instance } = await WebAssembly.instantiate(bytes, go.importObject)
           note.style.display = "none"
-          await go.run(instance)
-          say("hufu-ssh 已退出")
+          const code = await go.run(instance)
+          // The wasm program returns with its exit code: 0 is a clean quit,
+          // anything else is the reason it stopped (the console has the log).
+          console.error("hufu-ssh exited, code", code)
+          say("hufu-ssh 已退出" + (code ? "（exit " + code + "）" : ""))
         } catch (e) {
+          console.error(e)
           say("hufu-ssh 未能启动：" + (e && e.message ? e.message : String(e)))
         }
       })()

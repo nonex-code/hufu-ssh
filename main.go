@@ -625,7 +625,7 @@ func cmdGUI(args []string) int {
 		fmt.Fprintf(os.Stderr, "hufu-ssh: unexpected argument %q\n", f.pos[0])
 		return 1
 	}
-	vp, err := agent.DefaultVaultPath(f.str("vault", ""))
+	vp, err := defaultVaultPath(f.str("vault", ""))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
 		return 1

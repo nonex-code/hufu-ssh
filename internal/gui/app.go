@@ -341,7 +341,7 @@ type App struct {
 // Run opens the window and blocks until the app quits.
 func Run(opts Options) error {
 	if opts.Endpoint.Addr == "" {
-		ep, err := ipc.Default()
+		ep, err := localDefaultEndpoint()
 		if err != nil {
 			return err
 		}
