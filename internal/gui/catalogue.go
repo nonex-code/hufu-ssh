@@ -61,6 +61,23 @@ func (a *App) refreshCatalogue() {
 	_ = rc.loadCatalogue(ctx, a)
 }
 
+// call sends one request on the current server's mux connection. It is the
+// replacement of the legacy one-shot client.Call, which only ever reached the
+// in-process agent on the local endpoint: every page that used it (bulk exec,
+// the cluster monitor and run, the container pane, the forward probe, the ops
+// scripts) now follows the server in front, local or paired.
+func (a *App) call(ctx context.Context, req proto.Request) proto.Response {
+	rc := a.client()
+	if rc == nil {
+		return proto.Response{Error: &proto.Error{Code: proto.ErrDaemonDown, Message: tr("agent 未就绪")}}
+	}
+	resp, err := rc.Do(ctx, req)
+	if err != nil {
+		return proto.Response{Error: &proto.Error{Code: proto.ErrDaemonDown, Message: err.Error()}}
+	}
+	return resp
+}
+
 // setHosts lands the server's host list in the window. Temporary connections
 // stay out of it: they are the tab strip's own, and editing or deleting a host
 // that is not in the catalogue would be wrong.

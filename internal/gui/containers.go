@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/container"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -495,7 +494,7 @@ const (
 // trail shows where it came from. tail keeps the end of the output when the
 // byte cap is hit (log reads), maxBytes is the cap itself.
 func (a *App) containerExec(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error) {
-	resp := client.Call(ctx, a.opts.Endpoint, proto.Request{
+	resp := a.call(ctx, proto.Request{
 		Op:       proto.OpExec,
 		Source:   proto.SourceGUI,
 		Tool:     "container",
@@ -1349,7 +1348,7 @@ func containerStatusColor(ct container.Container, t *ui.Theme) ui.Color {
 // runs and the audit trail records the answer. It returns the approval label
 // and stdout.
 func (a *App) containerWriteExec(ctx context.Context, host, command string, requireApproval bool) (string, string, error) {
-	resp := client.Call(ctx, a.opts.Endpoint, proto.Request{
+	resp := a.call(ctx, proto.Request{
 		Op:              proto.OpExec,
 		Source:          proto.SourceGUI,
 		Tool:            "container",

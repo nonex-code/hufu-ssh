@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/checks"
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/facts"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
@@ -213,11 +212,11 @@ func (a *App) scriptHooks(st *scriptState) opsHooks {
 	return h
 }
 
-// opsCall sends one Request with client.Call, the same path the GUI's container
-// pane uses, and folds the answer into the shape the pane and the runbook
-// executor read.
+// opsCall sends one Request on the current server's mux connection, the same
+// path the GUI's container pane uses, and folds the answer into the shape the
+// pane and the runbook executor read.
 func (a *App) opsCall(ctx context.Context, req proto.Request) opsResult {
-	resp := client.Call(ctx, a.opts.Endpoint, req)
+	resp := a.call(ctx, req)
 	out := opsResult{
 		stdout:     resp.Stdout,
 		stderr:     resp.Stderr,

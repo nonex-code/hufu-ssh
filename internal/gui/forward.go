@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -167,7 +166,7 @@ func (a *App) forwardHooksFor(tb *terminalTab) forwardHooks {
 // the container and ops panes take. A non-zero exit comes back as an error;
 // the parser turns that into "unknown" rather than an error banner.
 func (a *App) forwardExec(ctx context.Context, host, command string) (string, error) {
-	resp := client.Call(ctx, a.opts.Endpoint, proto.Request{
+	resp := a.call(ctx, proto.Request{
 		Op:       proto.OpExec,
 		Source:   proto.SourceGUI,
 		Tool:     "forward_probe",

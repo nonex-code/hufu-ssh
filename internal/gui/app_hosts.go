@@ -15,7 +15,6 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -474,12 +473,11 @@ func (a *App) startBatch() {
 
 func (a *App) runBatchExecSync(ctx context.Context, targets []string, command string, opts daemon.BatchOptions) (daemon.BatchReport, error) {
 	call := a.hostsUI.execFn
-	ep := a.opts.Endpoint
 	report, err := daemon.RunExec(ctx, targets, opts, func(ctx context.Context, host string) proto.Response {
 		if call != nil {
 			return call(ctx, host, command)
 		}
-		return client.Call(ctx, ep, proto.Request{
+		return a.call(ctx, proto.Request{
 			Op:      proto.OpExec,
 			Source:  proto.SourceGUI,
 			Host:    host,

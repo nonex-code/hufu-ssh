@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/cluster"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
@@ -391,7 +390,7 @@ func (a *App) clusterHealthFor(ctx context.Context, host string) (health.Snapsho
 	if fn := a.clusterFetch; fn != nil {
 		return fn(ctx, host)
 	}
-	resp := client.Call(ctx, a.opts.Endpoint, proto.Request{
+	resp := a.call(ctx, proto.Request{
 		Op:     proto.OpHealth,
 		Host:   host,
 		Source: proto.SourceGUI,
@@ -1004,7 +1003,6 @@ func (a *App) spawnClusterRun(targets []string, task cluster.Task, opts cluster.
 // distinct hosts the run has dispatched so far (a runbook sends several
 // requests per host, so the count is by host, not by request).
 func (a *App) clusterRunProd(ctx context.Context, targets []string, t cluster.Task, opts cluster.Options, progress func(started int)) daemon.BatchReport {
-	ep := a.opts.Endpoint
 	var mu sync.Mutex
 	seen := make(map[string]bool, len(targets))
 	call := func(ctx context.Context, req proto.Request) proto.Response {
@@ -1020,7 +1018,7 @@ func (a *App) clusterRunProd(ctx context.Context, targets []string, t cluster.Ta
 				progress(n)
 			}
 		}
-		return client.Call(ctx, ep, req)
+		return a.call(ctx, req)
 	}
 	return cluster.Run(ctx, targets, t, call, opts)
 }
