@@ -4,6 +4,7 @@ package gui
 // generic settings shell. The page is registered from settings.go.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -439,14 +440,34 @@ func (a *App) saveAIMemory(path string) {
 // models into the config. Existing models keep their parameters; new ones
 // get sensible defaults.
 func (a *App) detectAndSaveModels() {
-	// The model list comes from the provider with the server's configured key.
-	// That probe is a server op (ai_models) which is not on this tree yet, so
-	// the button says so instead of pretending; saveDetectedModels is the half
-	// that stays once it is.
-	// TODO(ai_models): ids, err := a.aiModelsOp(ctx); a.saveDetectedModels(ids)
-	a.modelDetectMsg = "无法获取模型列表: 服务端暂未提供模型探测（ai_models）"
-	a.modelDetectOK = false
-	a.invalidateSettings()
+	// The model list comes from the provider with the server's configured key
+	// (ai_models): the key never leaves the server. While the probe runs the
+	// page says 「测试中…」-style line it always did (modelDetectMsg), and an
+	// error lands in the same place.
+	// Callers run it in a goroutine (the button does `go a.detectAndSaveModels()`).
+	resp := a.call(context.Background(), proto.Request{Op: "ai_models", Args: []byte(`{}`)})
+	if resp.Error != nil {
+		a.onMain(func() {
+			a.modelDetectMsg = "无法获取模型列表: " + resp.Error.Message
+			a.modelDetectOK = false
+			a.invalidateSettings()
+		})
+		return
+	}
+	var doc struct {
+		Models []string `json:"models"`
+	}
+	if len(resp.Data) > 0 {
+		if err := json.Unmarshal(resp.Data, &doc); err != nil {
+			a.onMain(func() {
+				a.modelDetectMsg = "无法获取模型列表: " + err.Error()
+				a.modelDetectOK = false
+				a.invalidateSettings()
+			})
+			return
+		}
+	}
+	a.saveDetectedModels(doc.Models)
 }
 
 // saveDetectedModels merges the probed model ids into the config: existing

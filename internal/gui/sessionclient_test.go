@@ -113,7 +113,9 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 
 			switch op, _ := line["op"].(string); op {
 			case proto.OpConfigGet:
-				resp.Data = json.RawMessage(`{}`)
+				resp.Data = json.RawMessage(`{"rev":1,"hosts":{},"ai":{"enabled":true,"endpoint":"http://provider.invalid/v1","active_model":"m1","models":[{"id":"m1"}]}}`)
+			case "ai_models":
+				resp.Data = json.RawMessage(`{"ok":true,"count":2,"models":["m1","m2"]}`)
 			case "session_open":
 				f.mu.Lock()
 				f.sid = "s-test1"
