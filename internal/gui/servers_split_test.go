@@ -157,7 +157,7 @@ func TestServersWideWindowMarksTheSelectedRow(t *testing.T) {
 // once more in a strip right under them (inlineConfirmBar), never in a window;
 // 取消 folds it, 确认删除 runs the same delete the narrow window runs.
 func TestServersWideWindowDeleteAsksInThePane(t *testing.T) {
-	a := confirmAgentApp(t, func(cfg *config.Config) error {
+	a, ag := confirmAgentApp(t, func(cfg *config.Config) error {
 		cfg.Hosts["prod"] = &config.Host{
 			Addr: "10.0.0.5:22", User: "deploy",
 			Auth: config.Auth{Type: "key", Key: "/k"},
@@ -185,7 +185,7 @@ func TestServersWideWindowDeleteAsksInThePane(t *testing.T) {
 	if a.hostsUI.delAlias != "prod" {
 		t.Fatalf("delAlias = %q, want prod armed", a.hostsUI.delAlias)
 	}
-	if _, ok := a.ag.Config().Hosts["prod"]; !ok {
+	if _, ok := ag.Config().Hosts["prod"]; !ok {
 		t.Fatal("删除 deleted the host before 确认")
 	}
 	if a.confirmWin != nil || a.confirmReq != nil {
@@ -200,7 +200,7 @@ func TestServersWideWindowDeleteAsksInThePane(t *testing.T) {
 	if _, ok := tt.Find(ask); ok || a.hostsUI.delAlias != "" {
 		t.Fatalf("取消 left the confirmation armed: %q %v", a.hostsUI.delAlias, tt.Texts())
 	}
-	if _, ok := a.ag.Config().Hosts["prod"]; !ok {
+	if _, ok := ag.Config().Hosts["prod"]; !ok {
 		t.Fatal("取消 deleted the host")
 	}
 	if a.serversSel != "prod" {
@@ -216,7 +216,7 @@ func TestServersWideWindowDeleteAsksInThePane(t *testing.T) {
 		t.Fatalf("click 确认删除: %v", err)
 	}
 	waitGone(t, "the host to go", func() bool {
-		_, ok := a.ag.Config().Hosts["prod"]
+		_, ok := ag.Config().Hosts["prod"]
 		return !ok
 	})
 	waitGone(t, "the selection to clear", func() bool {
@@ -515,7 +515,7 @@ func TestServersSplitThreshold(t *testing.T) {
 // and no confirmation. While the page is still shown somewhere (its window is
 // torn out), the selection stays.
 func TestServersPageCloseClearsTheSelection(t *testing.T) {
-	a := confirmAgentApp(t, func(cfg *config.Config) error {
+	a, _ := confirmAgentApp(t, func(cfg *config.Config) error {
 		cfg.Hosts["prod"] = &config.Host{
 			Addr: "10.0.0.5:22", User: "deploy",
 			Auth: config.Auth{Type: "key", Key: "/k"},

@@ -5,7 +5,6 @@ package gui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -16,25 +15,26 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// bootstrapInfo asks the freshly started agent for its host list and works out
-// where its audit log lives.
-func (a *App) bootstrapInfo(ctx context.Context, ag *agent.Agent) ([]proto.HostInfo, string) {
-	select {
-	case <-ag.Ready():
-	case <-time.After(5 * time.Second):
-		return nil, ""
-	}
+// bootstrapInfo asks the freshly dialed server for its host list.
+//
+// TODO(batch 7): the audit path is still the local file the catalogue names;
+// audit_query replaces this.
+func (a *App) bootstrapInfo(ctx context.Context, rc *serverClient) ([]proto.HostInfo, string) {
 	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	resp := client.Call(pingCtx, a.opts.Endpoint, proto.Request{Op: proto.OpHosts, Source: proto.SourceGUI})
-
-	audit := ag.Config().Defaults.AuditLog
+	resp, err := rc.Do(pingCtx, proto.Request{Op: proto.OpHosts})
+	if err != nil {
+		return nil, ""
+	}
+	audit := ""
+	if cfg := rc.Config(); cfg != nil {
+		audit = cfg.Defaults.AuditLog
+	}
 	if audit == "" {
 		if p, err := appdir.AuditLogPath(); err == nil {
 			audit = p
@@ -473,12 +473,11 @@ func (a *App) startBatch() {
 
 func (a *App) runBatchExecSync(ctx context.Context, targets []string, command string, opts daemon.BatchOptions) (daemon.BatchReport, error) {
 	call := a.hostsUI.execFn
-	ep := a.opts.Endpoint
 	report, err := daemon.RunExec(ctx, targets, opts, func(ctx context.Context, host string) proto.Response {
 		if call != nil {
 			return call(ctx, host, command)
 		}
-		return client.Call(ctx, ep, proto.Request{
+		return a.call(ctx, proto.Request{
 			Op:      proto.OpExec,
 			Source:  proto.SourceGUI,
 			Host:    host,
@@ -509,23 +508,31 @@ func (a *App) uploadToHost(ctx context.Context, host, local, remote string, filt
 	if a.hostsUI.uploadFn != nil {
 		return a.hostsUI.uploadFn(ctx, host, local, remote, filter)
 	}
-	ag := a.agentRef()
-	if ag == nil {
-		return 0, errors.New(tr("agent 未就绪"))
+	rc := a.client()
+	if rc == nil {
+		return 0, errNotReady()
 	}
-	f, err := ag.OpenFiles(ctx, host)
+	// A single file goes through the host-keyed upload op; a directory needs the
+	// session-carried upload_dir, so one session is opened for the transfer and
+	// closed with it (the bulk dialog has no terminal tab of its own).
+	if fi, serr := os.Stat(local); serr == nil && fi.IsDir() {
+		return a.uploadDirOnServer(ctx, rc, host, local, remote)
+	}
+	f := newFsClient(rc, host, "")
+	return f.Upload(ctx, local, remote, agent.Transfer{Resume: true, Retries: 2, Filter: filter})
+}
+
+// uploadDirOnServer copies one local directory tree to host over a short-lived
+// session: upload_dir rides the session's SFTP channel like the file panel does.
+func (a *App) uploadDirOnServer(ctx context.Context, rc *serverClient, host, local, remote string) (int64, error) {
+	sh, err := a.openSession(ctx, rc, host, 80, 24)
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
-	opts := daemon.Transfer{Resume: true, Retries: 2, Filter: filter}
-	// A directory is a filtered tree walk; a single file ignores Include and
-	// Exclude, exactly like the CLI's `scp`-style upload.
-	if fi, serr := os.Stat(local); serr == nil && fi.IsDir() {
-		n, _, uerr := f.UploadDir(ctx, local, remote, opts)
-		return n, uerr
-	}
-	return f.Upload(ctx, local, remote, opts)
+	defer func() { _ = sh.Close() }()
+	f := newFsClient(rc, host, sh.SessionID())
+	_, n, err := f.UploadDir(ctx, local, remote, agent.Transfer{})
+	return n, err
 }
 
 // batchSummaryLine is the localized counterpart of BatchReport.SummaryLine: the

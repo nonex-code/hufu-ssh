@@ -51,16 +51,20 @@ func (a *App) serverCaps() []string {
 	if e == nil {
 		return nil
 	}
-	if e.Kind == "local" {
-		return allCaps
-	}
-	// A dialed remote server knows its own capabilities: the hello carries the
+	// Any mux connection knows its own capabilities: the hello carries the
 	// device caps the server actually granted, which win over what
-	// servers.json remembered at pairing time.
-	if rc, ok := e.conn.(*remoteConn); ok {
+	// servers.json remembered at pairing time — and over the all-caps default
+	// the local endpoint used to assume.
+	if rc, ok := e.conn.(*serverClient); ok {
 		if caps := rc.Caps(); caps != nil {
 			return caps
 		}
+	}
+	if e.Kind == "local" {
+		// Local IPC with no hello yet (a window that has not dialed, a test
+		// window): the socket's own permissions are the authentication, and
+		// the local connection holds every capability (serverauth.AllCaps).
+		return allCaps
 	}
 	if len(e.Caps) == 0 {
 		return nil

@@ -54,7 +54,7 @@ func (a *App) overviewServers(c *ui.Context, t *ui.Theme) {
 		// shows — the list and the picker never disagree about what is current.
 		entries := a.servers
 		if entries == nil {
-			entries = []serverEntry{localServerEntry()}
+			entries = []serverEntry{a.localServerEntry()}
 		}
 		if len(entries) == 0 {
 			ui.Text(c, tr("这台窗口还没有服务端：用状态带的「使用本机内嵌」，或在设置里添加一台。")).

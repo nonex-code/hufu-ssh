@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,10 +46,6 @@ func clusterTestApp(t *testing.T, hosts map[string]*config.Host, clusters map[st
 	dir := t.TempDir()
 	ep := testEndpoint(t)
 	ag := openTestAgent(t, dir, ep)
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
 	if err := ag.UpdateConfig(func(cfg *config.Config) error {
 		if cfg.Hosts == nil {
 			cfg.Hosts = map[string]*config.Host{}
@@ -63,24 +58,11 @@ func clusterTestApp(t *testing.T, hosts map[string]*config.Host, clusters map[st
 	}); err != nil {
 		t.Fatal(err)
 	}
+	attachTestServer(t, a, ep)
 	a.clusterFetch = fetch
-	// The 服务器 page lists the catalogue's hosts: the clusters' members are
-	// drawn as that page's own server rows, so the test app carries the host
-	// list the config was just given.
-	aliases := make([]string, 0, len(hosts))
-	for alias := range hosts {
-		aliases = append(aliases, alias)
-	}
-	sort.Strings(aliases)
-	a.mu.Lock()
-	for _, alias := range aliases {
-		h := hosts[alias]
-		a.hosts = append(a.hosts, proto.HostInfo{
-			Alias: alias, Addr: h.Addr, User: h.User, Group: h.Group,
-			Tags: h.Tags, Auth: string(h.Auth.Type),
-		})
-	}
-	a.mu.Unlock()
+	// The 服务器 page lists the catalogue's hosts: they came with the hosts op
+	// when the window attached, so the clusters' members are drawn as that
+	// page's own server rows already.
 	return a
 }
 

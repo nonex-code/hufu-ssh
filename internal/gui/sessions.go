@@ -3,6 +3,8 @@ package gui
 import (
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
 
 	"github.com/egoist/mygo/ui"
 
@@ -49,11 +51,11 @@ func favoriteOrder(hosts []proto.HostInfo, order []string) []proto.HostInfo {
 
 // bookmarkOrder is the saved bar order.
 func (a *App) bookmarkOrder() []string {
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return nil
 	}
-	return ag.Config().Defaults.Bookmarks
+	return cfg.Defaults.Bookmarks
 }
 
 func osUser() string {
@@ -66,26 +68,13 @@ func osUser() string {
 	return "root"
 }
 
-// importSSHConfig merges ~/.ssh/config into the catalogue. Existing aliases are
-// left alone.
+// importSSHConfig merges the server machine's ~/.ssh/config into the catalogue
+// (the host_import_sshconfig action, G5): one config_edit that reads the file
+// on the server, leaves an alias the catalogue already has alone, and reports
+// how many it added and skipped.
 func (a *App) importSSHConfig() {
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		a.flash = tr("agent 未就绪")
-		a.flashStyle = flashWarning
-		a.invalidate()
-		return
-	}
-
-	entries, err := sshconfig.Load(sshconfig.DefaultPath())
-	if err != nil {
-		a.flash = tr("读取 ~/.ssh/config 失败：") + err.Error()
-		a.flashStyle = flashWarning
-		a.invalidate()
-		return
-	}
-	if len(entries) == 0 {
-		a.flash = tr("~/.ssh/config 里没有可导入的主机")
 		a.flashStyle = flashWarning
 		a.invalidate()
 		return
@@ -96,11 +85,7 @@ func (a *App) importSSHConfig() {
 	a.invalidate()
 
 	go func() {
-		added, skipped := 0, 0
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			added, skipped = mergeSSHConfig(cfg, entries)
-			return nil
-		})
+		summary, err := a.configEditResult(proto.ConfigEdit{Action: proto.ConfigHostImportSSHConfig})
 		a.onMain(func() {
 			if err != nil {
 				a.flash = tr("导入失败：") + err.Error()
@@ -108,10 +93,15 @@ func (a *App) importSSHConfig() {
 				a.invalidate()
 				return
 			}
-			if added == 0 {
+			added, skipped := sshConfigImportCounts(summary)
+			switch {
+			case added == 0 && skipped == 0:
+				a.flash = tr("~/.ssh/config 里没有可导入的主机")
+				a.flashStyle = flashWarning
+			case added == 0:
 				a.flash = fmt.Sprintf(tr("没有新主机（%d 个已存在）"), skipped)
 				a.flashStyle = flashWarning
-			} else {
+			default:
 				a.flash = fmt.Sprintf(tr("导入了 %d 个主机，跳过 %d 个已存在的"), added, skipped)
 				a.flashStyle = flashSuccess
 			}
@@ -120,6 +110,19 @@ func (a *App) importSSHConfig() {
 		})
 	}()
 }
+
+// sshConfigImportCounts reads the counts out of the action's summary
+// ("imported N host(s) from ssh config (skipped M existing)", or "no hosts in
+// ssh config").
+func sshConfigImportCounts(summary string) (added, skipped int) {
+	if m := sshConfigImportRe.FindStringSubmatch(summary); m != nil {
+		added, _ = strconv.Atoi(m[1])
+		skipped, _ = strconv.Atoi(m[2])
+	}
+	return added, skipped
+}
+
+var sshConfigImportRe = regexp.MustCompile(`imported (\d+) host\(s\) from ssh config \(skipped (\d+) existing\)`)
 
 // mergeSSHConfig adds the entries the catalogue does not already have.
 func mergeSSHConfig(cfg *config.Config, entries []sshconfig.Entry) (added, skipped int) {

@@ -176,8 +176,7 @@ func (a *App) quickPlus() {
 // keeps a temporary record under the readable name user@host:port, the tab
 // carries the spec, and nothing reaches the vault.
 func (a *App) connectTemp(t quickTarget) {
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		a.flash = tr("agent 未就绪")
 		a.flashStyle = flashWarning
 		a.invalidate()
@@ -188,18 +187,23 @@ func (a *App) connectTemp(t quickTarget) {
 		Addr: net.JoinHostPort(t.host, t.port),
 		Auth: config.Auth{Type: "key", Key: defaultQuickKey},
 	}
-	alias, err := ag.RegisterTempHost(t.name(), h)
+	// The server prepared the record (default port, TOFU host key): the tab
+	// carries that one, not the raw spec the human typed.
+	spec, alias, err := a.registerTempHost(t.name(), h)
 	if err != nil {
 		a.flash = err.Error()
 		a.flashStyle = flashWarning
 		a.invalidate()
 		return
 	}
+	if spec == nil {
+		spec = h
+	}
 	a.quick = ""
 	a.flash = ""
 	a.flashStyle = flashInfo
 	a.invalidate()
-	a.openTerminalWith(alias, h)
+	a.openTerminalWith(alias, spec)
 }
 
 // quickFail reports text that cannot be read as a connection.
@@ -227,11 +231,11 @@ func (a *App) quickHint(hosts []proto.HostInfo) string {
 // freeAlias is the name a new connection starts with in the form: the host
 // itself, numbered when the catalogue already uses it.
 func (a *App) freeAlias(base string) string {
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return base
 	}
-	hosts := ag.Config().Hosts
+	hosts := cfg.Hosts
 	if _, taken := hosts[base]; !taken {
 		return base
 	}
@@ -270,7 +274,7 @@ func (a *App) forgetTempIfUnused(tb *terminalTab) {
 			return
 		}
 	}
-	if ag := a.agentRef(); ag != nil {
-		ag.ForgetTempHost(tb.host)
+	if a.client() != nil {
+		a.forgetTempHost(tb.host)
 	}
 }

@@ -39,6 +39,10 @@ func openTestAgent(t *testing.T, dir string, ep ipc.Endpoint) *agent.Agent {
 	t.Cleanup(func() {
 		cancel()
 		ag.Lock()
+		// A request that was in flight (the window's own last config_get, say)
+		// finishes its audit row after Shutdown returns; give it a moment so
+		// the TempDir cleanup below never races a file that is still open.
+		time.Sleep(20 * time.Millisecond)
 	})
 	return ag
 }
@@ -61,10 +65,7 @@ func TestChangePasswordWritesBackAndPersists(t *testing.T) {
 	}
 
 	a := readyApp()
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
+	attachTestServer(t, a, ep)
 	tb := &terminalTab{id: 1, host: "pw", status: tabFailed, err: "boom", errCode: proto.ErrAuth, forwardPane: newForwardPane()}
 	a.tabs = []*terminalTab{tb}
 	a.activeTab = 0

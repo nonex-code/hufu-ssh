@@ -44,7 +44,7 @@ func TestPagesOpenFromTheNewTabMenuNotTheMenuRow(t *testing.T) {
 // sessions. Switching away and back lands where you left.
 func TestWorkspacePerServer(t *testing.T) {
 	a := readyApp(demoHosts...)
-	local := localServerEntry()
+	local := a.localServerEntry()
 	remote := pairedServer(capRead, capExec) // placeholder conn: no dial in a test
 	a.servers = []serverEntry{local, remote}
 	a.curServer = local.ID
@@ -96,7 +96,7 @@ func TestWorkspacePerServer(t *testing.T) {
 // jump switches the server as well.
 func TestAllTabsMenuNamesTheOtherServers(t *testing.T) {
 	a := readyApp(demoHosts...)
-	local := localServerEntry()
+	local := a.localServerEntry()
 	remote := pairedServer(capRead, capExec)
 	remote.Name = "ops-prod"
 	a.servers = []serverEntry{local, remote}

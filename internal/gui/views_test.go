@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -286,6 +287,33 @@ func TestReadAudit(t *testing.T) {
 
 // --- approval banner ---------------------------------------------------------
 
+// decisionRecorder is the server connection of the approval tests: it owns the
+// approvals the window holds and records every answer the window sends on it.
+type decisionRecorder struct {
+	placeholderConn
+	owns  map[string]bool
+	mu    sync.Mutex
+	asked *[]proto.Decision
+}
+
+func (r *decisionRecorder) Owns(id string) bool {
+	if r.owns == nil {
+		return true
+	}
+	return r.owns[id]
+}
+
+func (r *decisionRecorder) Answer(id string, allow bool) error {
+	if r.asked != nil {
+		r.mu.Lock()
+		*r.asked = append(*r.asked, proto.Decision{Op: proto.OpDecide, ID: id, Allow: allow})
+		r.mu.Unlock()
+	}
+	return nil
+}
+
+// pendingApp is a window with one waiting approval and a connection that
+// records the answers it sends (the approval answerer of the current server).
 func pendingApp(decisions *[]proto.Decision) *App {
 	a := readyApp(demoHosts...)
 	a.pending = []proto.Approval{{
@@ -293,12 +321,24 @@ func pendingApp(decisions *[]proto.Decision) *App {
 		Command: "systemctl restart nginx", Elevated: true,
 		Reason: "approval policy: privileged commands", TimeoutS: 120,
 	}}
-	a.decider = func(d proto.Decision) {
-		if decisions != nil {
-			*decisions = append(*decisions, d)
-		}
-	}
+	rec := &decisionRecorder{owns: map[string]bool{"ap-1": true, "ap-2": true}, asked: decisions}
+	a.servers = []serverEntry{{ID: localServerID, Name: tr("本机内嵌"), Kind: "local", conn: rec}}
+	a.curServer = localServerID
 	return a
+}
+
+// waitDecisions waits for n answers to have been sent (the answer travels on
+// the connection off the main thread).
+func waitDecisions(t *testing.T, n int, got func() []proto.Decision) []proto.Decision {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		d := got()
+		if len(d) >= n || time.Now().After(deadline) {
+			return d
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func TestApprovalPopupContent(t *testing.T) {
@@ -320,7 +360,7 @@ func TestApprovalAllowButton(t *testing.T) {
 	}
 	tt.Frame()
 
-	if len(got) != 1 || !got[0].Allow || got[0].ID != "ap-1" || got[0].Op != proto.OpDecide {
+	if d := waitDecisions(t, 1, func() []proto.Decision { return got }); len(d) != 1 || !d[0].Allow || d[0].ID != "ap-1" || d[0].Op != proto.OpDecide {
 		t.Fatalf("decision = %+v", got)
 	}
 	if len(a.pending) != 0 {
@@ -341,7 +381,7 @@ func TestApprovalDenyButton(t *testing.T) {
 	}
 	tt.Frame()
 
-	if len(got) != 1 || got[0].Allow {
+	if d := waitDecisions(t, 1, func() []proto.Decision { return got }); len(d) != 1 || d[0].Allow {
 		t.Fatalf("decision = %+v", got)
 	}
 	if len(a.pending) != 0 {
@@ -381,7 +421,7 @@ func TestApprovalLongContentKeepsButtonsClickable(t *testing.T) {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		tt.Frame()
-		if len(got) != 1 || !got[0].Allow || got[0].ID != "ap-1" {
+		if d := waitDecisions(t, 1, func() []proto.Decision { return got }); len(d) != 1 || !d[0].Allow || d[0].ID != "ap-1" {
 			t.Fatalf("%s: decision = %+v", tc.name, got)
 		}
 
@@ -394,7 +434,7 @@ func TestApprovalLongContentKeepsButtonsClickable(t *testing.T) {
 			t.Fatalf("%s: deny button unreachable: %v", tc.name, err)
 		}
 		dtt.Frame()
-		if len(denied) != 1 || denied[0].Allow {
+		if d := waitDecisions(t, 1, func() []proto.Decision { return denied }); len(d) != 1 || d[0].Allow {
 			t.Fatalf("%s: deny decision = %+v", tc.name, denied)
 		}
 	}
@@ -410,10 +450,16 @@ func TestApprovalQueueShowsCount(t *testing.T) {
 		t.Fatalf("queue size not shown: %v", tt.Texts())
 	}
 
-	// Answering the head moves the next one up.
+	// Answering the head moves the next one up (the answer travels on the
+	// connection off the main thread).
 	if err := tt.Click("拒绝"); err != nil {
 		t.Fatal(err)
 	}
+	waitGone(t, "the head approval to leave", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.pending) == 1
+	})
 	tt.Frame()
 	if !tt.HasText("staging · 上传文件") {
 		t.Fatalf("next approval not shown: %v", tt.Texts())
@@ -436,7 +482,7 @@ func TestDenyAllPending(t *testing.T) {
 	a := pendingApp(&got)
 	a.pending = append(a.pending, proto.Approval{ID: "ap-2", Op: proto.OpExec, Host: "staging"})
 	a.denyAllPending()
-	if len(got) != 2 || got[0].Allow || got[1].Allow {
+	if d := waitDecisions(t, 2, func() []proto.Decision { return got }); len(d) != 2 || d[0].Allow || d[1].Allow {
 		t.Fatalf("decisions = %+v", got)
 	}
 	if len(a.pending) != 0 {
@@ -1441,10 +1487,7 @@ func TestManagerDeleteRemovesHost(t *testing.T) {
 	}
 
 	a := readyApp()
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
+	attachTestServer(t, a, ep)
 	a.hosts = []proto.HostInfo{{Alias: "prod", Addr: "192.0.2.10:22", User: "deploy"}}
 
 	a.deleteHostByAlias("prod")

@@ -1,15 +1,13 @@
-// Package gui is the desktop front end: a mygo window around the same agent
-// core the CLI uses. It holds the credentials, and the AI reaches them through
-// the MCP server or the CLI, never through this window.
+// Package gui is the desktop front end: a mygo window that is a mux client of
+// a server (this machine's server over the local IPC endpoint, a paired server
+// over TLS, or one started on demand) — the same frames and the same op table
+// the browser and a paired client speak. The window holds no credentials: the
+// vault lives with the server process.
 package gui
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"io"
 	"log"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +22,6 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 
-	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/completer"
@@ -282,7 +279,11 @@ type App struct {
 	// only; saved in gui.json.
 	recent []recentConn
 
-	ag      *agent.Agent
+	// local is the window's connection to this machine's server (the local
+	// IPC endpoint): the unlock screen's target, and the connection behind the
+	// local registry entry when the window has one. Main thread only.
+	local *serverClient
+
 	aiEng   *ai.Engine
 	aiErr   string // non-empty when AI init failed
 	aiPanel aiPanelState
@@ -310,10 +311,6 @@ type App struct {
 	queueCancel context.CancelFunc
 	libReady    bool
 	lastTitle   string
-
-	uiMu    sync.Mutex
-	uiConn  net.Conn
-	decider func(proto.Decision)
 
 	// copyText is swapped in tests so no system clipboard is needed.
 	copyText func(string)
@@ -527,8 +524,8 @@ func (a *App) snapshot() uiState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var groups []string
-	if a.ag != nil {
-		groups = append(groups, a.ag.Config().Defaults.Groups...)
+	if cfg := a.config(); cfg != nil {
+		groups = append(groups, cfg.Defaults.Groups...)
 	}
 	return uiState{
 		phase:      a.phase,
@@ -565,8 +562,14 @@ func (a *App) setErr(msg string) {
 
 // --- unlock / lock -----------------------------------------------------------
 
-// unlock runs the (slow) key derivation off the main thread. The vault is only
-// ever opened here, inside the GUI process.
+// unlockTimeout bounds one unlock: the dial (which may start the server) and
+// the unlock request on top of it.
+const unlockTimeout = 30 * time.Second
+
+// unlock opens the vault for the window. The vault belongs to the server
+// process now, so this dials this machine's server (starting one when nothing
+// listens there), sends it the passphrase and turns the window ready once the
+// server opened the vault.
 func (a *App) unlock() {
 	if a.curPhase() == phaseUnlocking {
 		return
@@ -583,19 +586,11 @@ func (a *App) unlock() {
 	a.invalidate()
 
 	go func() {
-		ag, err := agent.Open(agent.Options{
-			VaultPath: a.opts.VaultPath,
-			Endpoint:  a.opts.Endpoint,
-			Logger:    log.New(io.Discard, "", 0),
-			Prompt: func(msg string) (string, error) {
-				if strings.Contains(msg, "repeat") {
-					return confirm, nil
-				}
-				return pw, nil
-			},
-			MFAPrompt: a.promptMFA,
-		})
-		if err != nil {
+		rc := a.localClient()
+		ctx, cancel := context.WithTimeout(context.Background(), unlockTimeout)
+		defer cancel()
+		if err := rc.Connect(ctx, a); err != nil {
+			log.Printf("hufu-ssh: the server is not reachable: %v", err)
 			a.onMain(func() {
 				a.setPhase(phaseLocked)
 				a.setErr(humanError(err))
@@ -603,82 +598,35 @@ func (a *App) unlock() {
 			})
 			return
 		}
-
-		ctx, cancel := context.WithCancel(context.Background())
-		serveDone := make(chan error, 1)
-		go func() {
-			// If an on-demand agent is already serving this endpoint (the CLI
-			// started one while the window was locked), the window takes over:
-			// it is the front end the human is looking at, and two listeners
-			// cannot share one endpoint. OpLock is answered by any agent.
-			a.takeOverEndpoint(ctx)
-			serveDone <- ag.Serve(ctx)
-		}()
-		// Wait (bounded) for this process's own listener before anything in
-		// the window talks to the endpoint: a takeover leaves a gap in which
-		// the pipe does not exist at all, and a bind that loses to another
-		// front end must not leave a "ready" window behind.
-		if err := waitServing(ag, serveDone); err != nil {
-			cancel()
-			log.Printf("hufu-ssh: the agent is not serving: %v", err)
-			a.onMain(func() {
-				a.setPhase(phaseLocked)
-				a.setErr(tr("agent 未能监听端点，请重新解锁") + "：" + err.Error())
-				a.invalidate()
-			})
-			return
+		// A vault that is already open (the server was unlocked by another
+		// front end) needs no passphrase; a locked one is opened here. A vault
+		// that does not exist yet is created with create:true (G6, local
+		// transport only).
+		if !rc.isUnlocked() {
+			if err := rc.UnlockCreate(pw, a.needsVault); err != nil {
+				a.onMain(func() {
+					a.setPhase(phaseLocked)
+					a.setErr(humanError(err))
+					a.invalidate()
+				})
+				return
+			}
+			// The vault was locked when the hello went through, so the
+			// catalogue could not be read then: read it now.
+			_ = rc.loadCatalogue(ctx, a)
+			rc.subscribeApprovals(ctx, a)
 		}
-		// From here on the endpoint is ours. If the agent stops without this
-		// window asking — the idle lock fired, or another front end took the
-		// endpoint over — the keys are gone: go back to the unlock screen
-		// instead of leaving a "ready" window whose every call into the
-		// endpoint fails with "hufu-ssh daemon is not running".
-		stopped := make(chan struct{})
-		go func() {
-			err := <-serveDone
-			if ctx.Err() != nil {
-				return // this window is locking or quitting
-			}
-			if err != nil {
-				log.Printf("hufu-ssh: the agent stopped: %v", err)
-			}
-			cancel()
-			close(stopped)
-			a.onAgentStopped()
-		}()
+		_ = confirm
 
 		qctx, qcancel := context.WithCancel(context.Background())
 		go a.runQueue(qctx)
 
-		hosts, audit := a.bootstrapInfo(ctx, ag)
-		if conn := a.attach(ctx); conn != nil {
-			a.onMain(func() {
-				a.uiMu.Lock()
-				a.uiConn = conn
-				a.decider = a.sendOn(conn)
-				a.uiMu.Unlock()
-			})
-		}
 		a.onMain(func() {
-			// The agent stopped again while the window was still finishing
-			// its unlock: show the unlock screen, not a ready window with no
-			// endpoint behind it.
-			select {
-			case <-stopped:
-				qcancel()
-				a.agentStoppedScreen()
-				return
-			default:
-			}
 			a.mu.Lock()
-			a.ag = ag
-			a.cancel = cancel
 			a.queueCancel = qcancel
-			a.hosts = hosts
-			a.auditPath = audit
 			a.errMsg = ""
 			a.phase = phaseReady
-			cfg := ag.Config()
+			cfg := rc.Config()
 			if cfg.AI != nil {
 				// The global AI participation drives the shared ops gate and the
 				// scene AI badges; it is installed even when the copilot itself is
@@ -706,18 +654,18 @@ func (a *App) unlock() {
 	}()
 }
 
-// lock drops the keys and the socket, and puts the window back to the unlock
-// screen.
+// lock locks the vault and puts the window back to the unlock screen. The
+// server process and its listener stay up (vault_lock only drops the key):
+// locking is no longer "stop the agent".
 func (a *App) lock() {
 	// Answer whatever is waiting before the connection goes away: the daemon
 	// must not leave the agent blocked on a prompt that no longer exists.
 	a.denyAllPending()
 
 	a.mu.Lock()
-	cancel, ag := a.cancel, a.ag
 	aiEng := a.aiEng
 	qcancel := a.queueCancel
-	a.cancel, a.ag, a.queueCancel = nil, nil, nil
+	a.queueCancel = nil
 	a.aiEng = nil
 	a.aiErr = ""
 	a.phase = phaseLocked
@@ -730,21 +678,24 @@ func (a *App) lock() {
 	if qcancel != nil {
 		qcancel()
 	}
-	if cancel != nil {
-		cancel()
-	}
-	if ag != nil {
-		go ag.Lock()
+	// The vault key goes back to the server (vault_lock, admin + human-only):
+	// every open shell keeps running there, and the next unlock re-reads the
+	// catalogue.
+	if rc := a.local; rc != nil {
+		rc.resetRetry()
+		go func() {
+			_ = rc.LockVault()
+			rc.Close()
+		}()
+		if e := a.client(); e != nil && e == rc {
+			rc.mu.Lock()
+			rc.cfg = nil
+			rc.mu.Unlock()
+		}
 	}
 	if aiEng != nil {
 		aiEng.Close()
 	}
-	a.uiMu.Lock()
-	if a.uiConn != nil {
-		_ = a.uiConn.Close()
-	}
-	a.uiConn, a.decider = nil, nil
-	a.uiMu.Unlock()
 
 	// Sessions are the human's, not the agent's: locking drops the keys and
 	// the endpoint but leaves open shells running, so a long task is not
@@ -764,58 +715,6 @@ func (a *App) lock() {
 	a.resetPasswd()
 	a.syncApprovalWindow()
 	a.invalidate()
-}
-
-// takeOverEndpoint asks an already-running agent to stop, then waits for the
-// endpoint to disappear so this process's Serve can bind it.
-//
-// While this runs the endpoint exists for nobody: the old agent's listener is
-// closed before the new one binds. The poll is therefore short (10ms), because
-// every millisecond in between is a millisecond in which a CLI or MCP call
-// finds no pipe at all.
-func (a *App) takeOverEndpoint(ctx context.Context) {
-	dctx, dcancel := context.WithTimeout(ctx, 600*time.Millisecond)
-	conn, err := a.opts.Endpoint.Dial(dctx)
-	dcancel()
-	if err != nil {
-		return
-	}
-	_ = json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpLock, Source: proto.SourceGUI})
-	_ = conn.Close()
-	log.Printf("asked the running agent to step aside for the window")
-	stop := time.Now().Add(3 * time.Second)
-	for time.Now().Before(stop) {
-		dctx, dcancel := context.WithTimeout(ctx, 300*time.Millisecond)
-		c, derr := a.opts.Endpoint.Dial(dctx)
-		dcancel()
-		if derr != nil {
-			return
-		}
-		_ = c.Close()
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-}
-
-// waitServing waits until this process's agent accepts connections. The other
-// two outcomes are bounded as well: Serve returning means the listener could
-// not bind (another front end won the name) or stopped at once, and the
-// timeout covers a bind that never settles.
-func waitServing(ag *agent.Agent, serveDone <-chan error) error {
-	select {
-	case <-ag.Ready():
-		return nil
-	case err := <-serveDone:
-		if err == nil {
-			return errors.New("the agent stopped before it was listening")
-		}
-		return err
-	case <-time.After(5 * time.Second):
-		return errors.New("the endpoint did not become ready")
-	}
 }
 
 // onAgentStopped puts the window back on the unlock screen after the agent
@@ -839,64 +738,7 @@ func (a *App) agentStoppedScreen() {
 	a.invalidate()
 }
 
-// --- approval channel --------------------------------------------------------
-
-// attach opens the long-lived event stream the daemon pushes approvals on.
-func (a *App) attach(ctx context.Context) net.Conn {
-	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	conn, err := a.opts.Endpoint.Dial(dialCtx)
-	if err != nil {
-		return nil
-	}
-	if err := json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpAttach, Source: proto.SourceGUI}); err != nil {
-		_ = conn.Close()
-		return nil
-	}
-	dec := json.NewDecoder(conn)
-	var ack proto.Response
-	if err := dec.Decode(&ack); err != nil || !ack.OK {
-		_ = conn.Close()
-		return nil
-	}
-	go a.readEvents(conn, dec)
-	return conn
-}
-
-func (a *App) readEvents(conn net.Conn, dec *json.Decoder) {
-	defer conn.Close()
-	for {
-		var ev proto.Event
-		if err := dec.Decode(&ev); err != nil {
-			return
-		}
-		switch ev.Type {
-		case proto.EventApprovalRequest:
-			if ev.Approval != nil {
-				ap := *ev.Approval
-				a.onMain(func() { a.addPending(ap, localServerID) })
-			}
-		case proto.EventApprovalClosed:
-			id, by, decision := ev.ID, ev.By, ev.Decision
-			a.onMain(func() {
-				a.noteAnswered(by, decision)
-				a.dropPending(id)
-			})
-		}
-	}
-}
-
-// sendOn writes decisions back on the attached connection.
-func (a *App) sendOn(conn net.Conn) func(proto.Decision) {
-	var mu sync.Mutex
-	return func(d proto.Decision) {
-		mu.Lock()
-		defer mu.Unlock()
-		enc := json.NewEncoder(conn)
-		enc.SetEscapeHTML(false)
-		_ = enc.Encode(d)
-	}
-}
+// --- approvals ------------------------------------------------------------------------
 
 // addPending puts one approval into the window's pending list — the one list
 // the popup, the approval inbox and the picker's count all read. owner is the
@@ -962,39 +804,34 @@ func (a *App) serverByID(id string) *serverEntry {
 	return nil
 }
 
-// decide answers one approval. An approval that came in on a remote server's
-// connection is answered on that connection; the embedded server's answer goes
-// back on the local attach stream (a.decider).
+// decide answers one approval on the connection it came in on: the local
+// server's mux session answers through its own decide request, a paired
+// server's the same way (W8 UI-1: switching servers between the request and
+// the answer must not send the decision somewhere else).
 func (a *App) decide(id string, allow bool) {
-	// The approval is answered on the connection it came in on, not on the one
-	// in front: switching servers between the request and the answer must not
-	// send the decision somewhere else (W8 UI-1).
-	if owner := a.ownerOfApproval(id); owner != "" && owner != localServerID {
-		e := a.serverByID(owner)
-		var ca approvalAnswerer
-		if e != nil {
-			ca, _ = e.conn.(approvalAnswerer)
-		}
-		if ca == nil || !ca.Owns(id) {
-			// The server that asked is gone from the window: say so and keep
-			// the approval rather than answering it on another connection.
-			a.inboxNote = tr("作答没有送到服务端：") + tr("发起审批的服务端已不在窗口里")
-			a.invalidate()
-			return
-		}
-		a.answerOnConn(ca, id, allow)
+	owner := a.ownerOfApproval(id)
+	if owner == "" {
+		owner = localServerID
+	}
+	e := a.serverByID(owner)
+	if e == nil && owner == localServerID {
+		e = a.currentServer()
+	}
+	var ca approvalAnswerer
+	if e != nil {
+		ca, _ = e.conn.(approvalAnswerer)
+	}
+	if ca == nil || !ca.Owns(id) {
+		// The server that asked is gone from the window: say so and keep
+		// the approval rather than answering it on another connection.
+		a.inboxNote = tr("作答没有送到服务端：") + tr("发起审批的服务端已不在窗口里")
+		a.invalidate()
 		return
 	}
-	a.uiMu.Lock()
-	send := a.decider
-	a.uiMu.Unlock()
-	if send != nil {
-		send(proto.Decision{Op: proto.OpDecide, ID: id, Allow: allow})
-	}
-	a.dropPending(id)
+	a.answerOnConn(ca, id, allow)
 }
 
-// answerOnConn sends one decision on a remote connection off the main thread
+// answerOnConn sends one decision on a connection off the main thread
 // and lands the result back on it: success takes the approval off the list, a
 // refusal (another client won the race) says so and keeps it.
 func (a *App) answerOnConn(ca approvalAnswerer, id string, allow bool) {

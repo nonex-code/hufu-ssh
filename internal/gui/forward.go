@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -37,7 +36,7 @@ type forwardPane struct {
 	// st is the form, the policy probe and the saved rules.
 	st *forwardState
 	// list is the live tunnels; stopForward indexes into it.
-	list []*agent.Forward
+	list []*forwardHandle
 }
 
 // forwardState is the heap half of forwardPane.
@@ -52,7 +51,7 @@ type forwardState struct {
 	formErr    string
 	showErrRaw bool
 	// fromConfig marks the live forwards that came from a host's saved rules.
-	fromConfig map[*agent.Forward]bool
+	fromConfig map[*forwardHandle]bool
 	// config keeps the saved rules themselves, so one still starting or one
 	// that failed is shown with its 来自配置 badge too.
 	config []*configForward
@@ -72,7 +71,7 @@ type forwardState struct {
 // configForward is one saved tunnel rule from the host's vault entry.
 type configForward struct {
 	kind, listen, target string
-	fwd                  *agent.Forward
+	fwd                  *forwardHandle
 	err                  string
 }
 
@@ -167,7 +166,7 @@ func (a *App) forwardHooksFor(tb *terminalTab) forwardHooks {
 // the container and ops panes take. A non-zero exit comes back as an error;
 // the parser turns that into "unknown" rather than an error banner.
 func (a *App) forwardExec(ctx context.Context, host, command string) (string, error) {
-	resp := client.Call(ctx, a.opts.Endpoint, proto.Request{
+	resp := a.call(ctx, proto.Request{
 		Op:       proto.OpExec,
 		Source:   proto.SourceGUI,
 		Tool:     "forward_probe",
@@ -480,9 +479,8 @@ func forwardErrHint(raw string) string {
 
 // startForward opens the tunnel described by the form.
 func (a *App) startForward(tb *terminalTab) {
-	ag := a.agentRef()
 	st := forwardStateOf(tb)
-	if ag == nil {
+	if a.client() == nil {
 		st.err = tr("agent 未就绪")
 		a.invalidate()
 		return
@@ -507,7 +505,7 @@ func (a *App) startForward(tb *terminalTab) {
 	a.invalidate()
 
 	go func() {
-		fwd, err := ag.StartForward(context.Background(), tb.host, kind, listen, target)
+		fwd, err := a.openForward(context.Background(), tb.host, kind, listen, target)
 		a.onMain(func() {
 			if err != nil {
 				st.err = err.Error()
@@ -544,11 +542,11 @@ func (a *App) stopForward(tb *terminalTab, i int) {
 // saved rule is live with the session. Each one is also kept in the pane's
 // config list so the row can say 来自配置 while it starts or if it fails.
 func (a *App) startConfiguredForwards(tb *terminalTab) {
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return
 	}
-	h, ok := ag.Config().Hosts[tb.host]
+	h, ok := cfg.Hosts[tb.host]
 	if !ok || h == nil || len(h.Forwards) == 0 {
 		return
 	}
@@ -558,7 +556,7 @@ func (a *App) startConfiguredForwards(tb *terminalTab) {
 		cfg := &configForward{kind: fw.Kind, listen: fw.Listen, target: fw.Target}
 		st.config = append(st.config, cfg)
 		go func() {
-			f, err := ag.StartForward(context.Background(), tb.host, fw.Kind, fw.Listen, fw.Target)
+			f, err := a.openForward(context.Background(), tb.host, fw.Kind, fw.Listen, fw.Target)
 			a.onMain(func() {
 				if err != nil {
 					cfg.err = err.Error()
@@ -567,7 +565,7 @@ func (a *App) startConfiguredForwards(tb *terminalTab) {
 				}
 				cfg.fwd = f
 				if st.fromConfig == nil {
-					st.fromConfig = map[*agent.Forward]bool{}
+					st.fromConfig = map[*forwardHandle]bool{}
 				}
 				st.fromConfig[f] = true
 				tb.forwardPane.list = append(tb.forwardPane.list, f)

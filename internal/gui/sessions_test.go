@@ -200,7 +200,7 @@ func TestForwardStopRemovesRule(t *testing.T) {
 	a := forwardApp()
 	// A forward without a live tunnel: stop only has to drop the row, and a
 	// nil Close is not reached because we pass a real value below.
-	a.tabs[0].forwardPane.list = []*agent.Forward{}
+	a.tabs[0].forwardPane.list = []*forwardHandle{}
 	tt := ui.NewTester(a.view, 1200, 700)
 	if !tt.HasText("还没有转发规则") {
 		t.Fatalf("unexpected rows: %v", tt.Texts())

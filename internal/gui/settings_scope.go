@@ -104,7 +104,7 @@ func (a *App) serverSettings(c *ui.Context, t *ui.Theme) {
 			FontSize(fontSmall).TextColor(t.TextMuted)
 		// Locking the server's vault is a plain request a device with admin may
 		// send; the band then shows the locked state (vault_lock, proto 2).
-		if rc, ok := e.conn.(*remoteConn); ok && rc.State() == ConnConnected && a.hasCap(capAdmin) {
+		if rc, ok := e.conn.(*serverClient); ok && rc.State() == ConnConnected && a.hasCap(capAdmin) {
 			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 				ctButton(c, t, "settings:vault-lock", tr("锁定服务端 vault"), ctButtonPlain,
 					tr("丢掉服务端的 vault 密钥；进程与监听不退"), func() { a.remoteLockVault() })

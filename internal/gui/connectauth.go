@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -198,8 +199,7 @@ func (a *App) submitAuth() {
 		a.invalidateAuth()
 		return
 	}
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		req.err = tr("agent 未就绪")
 		a.invalidateAuth()
 		return
@@ -212,15 +212,27 @@ func (a *App) submitAuth() {
 	go func() {
 		// A temporary connection has no catalogue entry: the password goes into
 		// the daemon's in-memory record and nowhere else. A saved one is written
-		// back to the vault, as before.
+		// back to the vault as a literal secret (host_set_secret).
 		var next *config.Host
 		var err error
 		if temp {
-			next, err = ag.SetTempHostPassword(alias, pw)
+			next, err = a.setTempHostPassword(alias, pw)
 		} else {
-			err = ag.UpdateConfig(func(cfg *config.Config) error {
-				return setHostPassword(cfg, alias, pw)
-			})
+			// The same rules the vault applied stay on this side, checked
+			// against a copy of the snapshot before anything is sent.
+			work := &config.Config{Hosts: map[string]*config.Host{}}
+			if cfg := a.config(); cfg != nil {
+				for k, v := range cfg.Hosts {
+					cp := *v
+					work.Hosts[k] = &cp
+				}
+			}
+			if err = setHostPassword(work, alias, pw); err == nil {
+				var data []byte
+				if data, err = json.Marshal(map[string]any{"password": pw}); err == nil {
+					err = a.configEdit(proto.ConfigEdit{Action: proto.ConfigHostSetSecret, Alias: alias, Data: data})
+				}
+			}
 		}
 		a.onMain(func() {
 			req.saving = false

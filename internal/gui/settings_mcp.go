@@ -17,14 +17,15 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/mcpclient"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 func (a *App) mcpSettings(c *ui.Context, t *ui.Theme) {
-	if a.ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		ui.Text(c, tr("请先解锁 vault")).FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
-	cfg := a.ag.Config()
 	servers := append([]config.MCPServer(nil), cfg.MCP.Servers...)
 
 	section(c, t, "外部 MCP 服务器")
@@ -164,36 +165,79 @@ func (a *App) mcpSettings(c *ui.Context, t *ui.Theme) {
 }
 
 // saveMCPServers writes a copy of the server list and restarts the AI engine so
-// the new tool set is discovered.
+// the new tool set is discovered. The whole block is one config_edit (mcp_save,
+// which replaces cfg.MCP): the snapshot's permissions and limits travel with
+// it, and the save is refused while config_get hid a literal MCP secret, since
+// echoing the redacted value back would store "" where a token was.
 func (a *App) saveMCPServers(servers []config.MCPServer) {
-	if a.ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return
 	}
-	_ = a.ag.UpdateConfig(func(cfg *config.Config) error {
-		cfg.MCP.Servers = append([]config.MCPServer(nil), servers...)
-		return nil
-	})
-	a.updateAIConfig(func(*AIConfigUpdate) {})
+	mcp := cfg.MCP
+	mcp.Servers = append([]config.MCPServer(nil), servers...)
+	a.saveMCPBlock(mcp)
 }
 
 func (a *App) saveMCPPermissions(perms map[string]string) {
-	if a.ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return
 	}
-	_ = a.ag.UpdateConfig(func(cfg *config.Config) error {
-		cfg.MCP.Permissions = perms
-		return nil
+	mcp := cfg.MCP
+	mcp.Permissions = perms
+	a.saveMCPBlock(mcp)
+}
+
+// saveMCPBlock sends the whole mcp.* block as one mcp_save.
+func (a *App) saveMCPBlock(mcp config.MCPConfig) {
+	rc := a.client()
+	if rc == nil {
+		return
+	}
+	// TODO(server): mcp_save replaces the whole block, so a literal header/env
+	// value that config_get redacted ("" with headers_set/env_set) cannot be
+	// sent back without clearing it. Refuse rather than wipe the secret.
+	if rc.mcpSecrets() {
+		a.mcpMsg = tr("保存失败：") + tr("这个服务端的 MCP 配置里有口令，config_get 只回脱敏后的空值；mcp_save 整块替换会把它写成空。等 mcp_save 支持按 key 合并后再改。")
+		a.invalidate()
+		return
+	}
+	data, err := json.Marshal(map[string]any{
+		// Explicit, even when empty: the server decodes the payload onto the
+		// live block, and an omitted key would leave the old list in place
+		// (deleting the last server would not take).
+		"servers":        mcpServersOrEmpty(mcp.Servers),
+		"permissions":    mcp.Permissions,
+		"max_bytes":      mcp.MaxBytes,
+		"max_concurrent": mcp.MaxConcurrent,
 	})
+	if err != nil {
+		return
+	}
+	if err := a.configEdit(proto.ConfigEdit{Action: proto.ConfigMCPSave, Data: data}); err != nil {
+		a.mcpMsg = tr("保存失败：") + err.Error()
+		a.invalidate()
+		return
+	}
 	a.updateAIConfig(func(*AIConfigUpdate) {})
+}
+
+// mcpServersOrEmpty keeps an empty server list as [] rather than null/absent.
+func mcpServersOrEmpty(servers []config.MCPServer) []config.MCPServer {
+	if servers == nil {
+		return []config.MCPServer{}
+	}
+	return servers
 }
 
 // deleteMCPServer drops one server from the MCP list once its card asked
 // once more (#510 P2-4), and forgets the 测试连接 answer about it.
 func (a *App) deleteMCPServer(name string) {
-	if a.ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return
 	}
-	cfg := a.ag.Config()
 	out := make([]config.MCPServer, 0, len(cfg.MCP.Servers))
 	for _, s := range cfg.MCP.Servers {
 		if s.Name != name {
@@ -311,10 +355,10 @@ func (a *App) importMCPConfig() {
 		a.setMCPMsg("解析失败：" + err.Error())
 		return
 	}
-	if a.ag == nil {
+	if a.config() == nil {
 		return
 	}
-	cfg := a.ag.Config()
+	cfg := a.config()
 	servers := append([]config.MCPServer(nil), cfg.MCP.Servers...)
 	seen := map[string]bool{}
 	for _, s := range servers {
@@ -337,10 +381,10 @@ func (a *App) importMCPConfig() {
 }
 
 func (a *App) exportMCPConfig() {
-	if a.ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return
 	}
-	cfg := a.ag.Config()
 	doc := map[string]any{"mcpServers": map[string]any{}}
 	servers := doc["mcpServers"].(map[string]any)
 	for _, s := range cfg.MCP.Servers {
@@ -398,10 +442,8 @@ func (a *App) copyMCPConfig() {
 // the MCP process itself never opens the vault (internal/mcp), so this is how
 // the configured "AI 参与程度" reaches it.
 func (a *App) mcpParticipation() string {
-	if a.ag != nil {
-		if cfg := a.ag.Config(); cfg != nil && cfg.AI != nil && cfg.AI.Policy.Participation != "" {
-			return cfg.AI.Policy.Participation
-		}
+	if cfg := a.config(); cfg != nil && cfg.AI != nil && cfg.AI.Policy.Participation != "" {
+		return cfg.AI.Policy.Participation
 	}
 	return config.AIParticipationAsk
 }

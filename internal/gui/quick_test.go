@@ -153,10 +153,7 @@ func TestQuickTempConnectionNeverReachesTheCatalogue(t *testing.T) {
 	ag := openTestAgent(t, dir, ep)
 
 	a := readyApp()
-	a.opts.Endpoint = ep
-	a.mu.Lock()
-	a.ag = ag
-	a.mu.Unlock()
+	attachTestServer(t, a, ep)
 
 	a.quick = "ops@127.0.0.1:1"
 	a.quickEnter()

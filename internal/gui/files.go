@@ -150,8 +150,11 @@ func (p *dirPane) targetDir(remote bool) string {
 }
 
 // filePane is the tab's file panel: local on the left, remote on the right.
+//
+// The remote side is the fs_* family over the tab's session (fsclient.go): the
+// SFTP channel rides the shell's own connection.
 type filePane struct {
-	files  *agent.Files
+	files  *fsClient
 	ready  bool
 	open   bool
 	busy   string
@@ -201,18 +204,23 @@ func (a *App) toggleFiles(tb *terminalTab) {
 		a.invalidate()
 		return
 	}
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		fp.remote.err = tr("agent 未就绪")
 		a.invalidate()
 		return
 	}
 
+	// The remote side is the fs_* family, carried by the tab's session.
+	if tb.shell == nil {
+		fp.remote.err = tr("会话尚未就绪")
+		a.invalidate()
+		return
+	}
 	fp.busy = tr("连接中…")
 	a.invalidate()
 
 	go func() {
-		f, err := ag.OpenFiles(context.Background(), tb.host)
+		f, err := a.openFiles(context.Background(), tb)
 		a.onMain(func() {
 			fp.busy = ""
 			if err != nil {

@@ -38,17 +38,22 @@ func serverKey(s pairing.Server) string {
 	return "tls:" + s.Addr
 }
 
-// localServerEntry is the embedded server: today's in-process agent, which the
-// window always has.
-func localServerEntry() serverEntry {
-	return serverEntry{
+// localServerEntry is this machine's server. In the window it is a real mux
+// connection to the local IPC endpoint (the same serverClient a paired server
+// gets, dialed on a different endpoint); a headless window with no endpoint
+// configured keeps the old always-connected placeholder.
+func (a *App) localServerEntry() serverEntry {
+	e := serverEntry{
 		ID:   localServerID,
 		Name: tr("本机内嵌"),
 		Kind: "local",
-		// The embedded server is reached over the local IPC endpoint the
-		// window already talks to, so it starts out connected.
-		conn: &placeholderConn{state: ConnConnected},
 	}
+	if a.opts.Endpoint.Addr == "" {
+		e.conn = &placeholderConn{state: ConnConnected}
+		return e
+	}
+	e.conn = a.localClient()
+	return e
 }
 
 // loadServers fills the window's server registry from servers.json. The
@@ -83,7 +88,7 @@ func (a *App) loadServers() {
 		}
 	}
 	if len(entries) == 0 {
-		entries = append(entries, localServerEntry())
+		entries = append(entries, a.localServerEntry())
 	}
 	a.servers = entries
 	if a.serverIndex(a.curServer) < 0 {
@@ -113,7 +118,7 @@ func (a *App) serverIndex(id string) int {
 // guidance-card state, not an error.
 func (a *App) currentServer() *serverEntry {
 	if a.servers == nil {
-		e := localServerEntry()
+		e := a.localServerEntry()
 		return &e
 	}
 	if i := a.serverIndex(a.curServer); i >= 0 {
@@ -162,7 +167,7 @@ func (a *App) selectServer(id string) {
 // server into the registry (it may have been removed) and selects it.
 func (a *App) useLocalServer() {
 	if a.serverIndex(localServerID) < 0 {
-		a.servers = append(a.servers, localServerEntry())
+		a.servers = append(a.servers, a.localServerEntry())
 	}
 	a.selectServer(localServerID)
 }
@@ -172,7 +177,7 @@ func (a *App) useLocalServer() {
 // negotiation); what comes back lands in the connection the picker, the status
 // band and the capability gates read.
 func (a *App) connectRemote(e serverEntry) {
-	rc, ok := e.conn.(*remoteConn)
+	rc, ok := e.conn.(*serverClient)
 	if !ok {
 		return
 	}
@@ -182,6 +187,10 @@ func (a *App) connectRemote(e serverEntry) {
 	// An explicit retry (the band's 重连, a server switch, startup) starts the
 	// backoff over: the human asked, so the first pause is the short one again.
 	rc.resetRetry()
+	if e.Kind == "local" {
+		a.connectLocal(rc)
+		return
+	}
 	a.dialRemote(e)
 }
 
@@ -189,7 +198,7 @@ func (a *App) connectRemote(e serverEntry) {
 // itself after the backoff (2s, 5s, then 15s) for as long as the server is the
 // one in front — a server the human is not looking at is not dialed in a loop.
 func (a *App) dialRemote(e serverEntry) {
-	rc, ok := e.conn.(*remoteConn)
+	rc, ok := e.conn.(*serverClient)
 	if !ok {
 		return
 	}
@@ -227,7 +236,7 @@ func (a *App) canReconnect() bool {
 	if e == nil {
 		return false
 	}
-	rc, ok := e.conn.(*remoteConn)
+	rc, ok := e.conn.(*serverClient)
 	if !ok {
 		return false
 	}

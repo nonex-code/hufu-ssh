@@ -73,23 +73,39 @@ func (a *App) syncAIHostForm(form *aiHostForm, h proto.HostInfo) {
 }
 
 // updateHostAI applies one edit to a host's catalogue entry and refreshes the
-// manager. The write is the same one the editor and 删除 use: ag.UpdateConfig
-// re-encrypts the vault, and a refusal (an out-of-range window) is put in the
-// manager's error strip instead of passing silently.
+// manager. The write is the same one the editor and 删除 use: one config_edit
+// carrying the revision the snapshot was read at, and a refusal (an
+// out-of-range window) is put in the manager's error strip instead of passing
+// silently.
 func (a *App) updateHostAI(alias string, edit func(h *config.Host) error) {
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		a.setServersErr(tr("agent 未就绪"))
 		return
 	}
+	cur := cfg.Hosts[alias]
+	if cur == nil {
+		a.setServersErr(fmt.Sprintf(tr("连接 %s 已经不存在"), alias))
+		return
+	}
+	// The edit is worked out on a copy of the snapshot and sent as one
+	// host_save carrying the three AI fields (G2/G3).
+	cp := *cur
+	if err := edit(&cp); err != nil {
+		a.setServersErr(tr("保存失败：") + err.Error())
+		return
+	}
+	ai := cp.AI
+	confirm := cp.AIConfirm
+	window := ""
+	if cp.AIConfirmWindow != 0 {
+		window = time.Duration(cp.AIConfirmWindow).String()
+	}
 	a.setServersErr("")
 	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			h := cfg.Hosts[alias]
-			if h == nil {
-				return fmt.Errorf(tr("连接 %s 已经不存在"), alias)
-			}
-			return edit(h)
+		err := a.configEdit(proto.ConfigEdit{
+			Action: proto.ConfigHostSave, Alias: alias, From: alias,
+			Host: &proto.HostEdit{AI: &ai, AIConfirm: &confirm, AIConfirmWindow: &window},
 		})
 		a.onMain(func() {
 			if err != nil {
