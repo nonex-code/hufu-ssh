@@ -287,7 +287,7 @@ type App struct {
 	aiEng   *ai.Engine
 	aiErr   string // non-empty when AI init failed
 	aiPanel aiPanelState
-	aiStore *aiSessionStore // saved conversations, nil in tests
+	aiStore aiSessionSaver // saved conversations, nil in tests
 	// The AI cockpit's writes into the terminal the human is looking at
 	// (issue #10). The policy comes from ai.policy.terminal; these three are
 	// the seams a headless window needs — it has no agent to read the policy
@@ -350,7 +350,9 @@ func Run(opts Options) error {
 	state := loadWindowState(statePath(opts.VaultPath))
 	a.prefs = state.themePrefs()
 	if dir, err := appdir.Dir(); err == nil {
-		a.aiStore = newAISessionStore(filepath.Join(dir, "ai-sessions"))
+		// The conversations live with the server now (ai_session_* ops); the
+		// local directory is only read once to import an older install.
+		a.aiStore = a.newAISessionOpStore(filepath.Join(dir, "ai-sessions"))
 	}
 	setLanguage(a.prefs.Language)
 	// The server registry: servers.json (pairing.LoadServers) plus the embedded

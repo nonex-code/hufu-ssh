@@ -135,6 +135,14 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 				resp.Forwards = []proto.ForwardInfo{{
 					ID: "fw-1", Host: "prod", Kind: "local", Listen: "127.0.0.1:8080", Target: "10.0.0.5:80",
 				}}
+			case "ai_session_list":
+				// No conversations on the server yet (the migration test seeds
+				// the local directory instead).
+				resp.Data = json.RawMessage(`{"ok":true,"sessions":[]}`)
+			case "ai_session_read":
+				resp.Data = json.RawMessage(`{"id":"s1","title":"one","messages":[{"role":"user","text":"hi"}]}`)
+			case "ops_status_get":
+				resp.Data = json.RawMessage(`{"version":3,"hosts":{"web1":{}}}`)
 			}
 			if err := wire.Encode(conn, &wire.Frame{Kind: wire.KindResponse,
 				Response: &wire.Response{ID: f2.Request.ID, Resp: resp}}); err != nil {
