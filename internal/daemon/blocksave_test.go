@@ -65,24 +65,26 @@ func TestPolicySaveDoesNotLeakOldRuleFields(t *testing.T) {
 	}
 }
 
-func TestMCPSaveReplacesWholeServer(t *testing.T) {
+func TestMCPSaveIsAWholeBlockReplace(t *testing.T) {
 	s, cur := configEditServer(t, `{"defaults": {}, "hosts": {}}`)
 	resp, _ := editOn(t, s, "", &proto.ConfigEdit{
 		Action: proto.ConfigMCPSave,
 		Data: []byte(`{"servers": [{"name": "s1", "enabled": true, "transport": "http",
-		          "url": "https://mcp.example", "headers": {"Authorization": "Bearer x"}}]}`),
+		          "url": "https://mcp.example", "headers": {"Authorization": "Bearer x"}},
+		         {"name": "alpha", "enabled": true, "transport": "stdio", "command": "a"}],
+		         "permissions": {"ssh_exec": "allow", "ssh_safe_rm": "deny"}, "max_bytes": 4096, "max_concurrent": 2}`),
 	})
 	if !resp.OK {
 		t.Fatalf("mcp_save 1 = %+v", resp.Error)
 	}
-	if m := cur().MCP; len(m.Servers) != 1 || m.Servers[0].URL != "https://mcp.example" {
+	if m := cur().MCP; len(m.Servers) != 2 || m.Servers[0].URL != "https://mcp.example" || len(m.Permissions) != 2 {
 		t.Fatalf("mcp after save 1 = %+v", m)
 	}
 	// A new server at the same index must not inherit url/headers/command from
-	// the old one.
+	// the old one, and a permission the payload leaves out must be gone.
 	resp, _ = editOn(t, s, "", &proto.ConfigEdit{
 		Action: proto.ConfigMCPSave,
-		Data:   []byte(`{"servers": [{"name": "s2", "enabled": true, "transport": "stdio", "command": "echo"}]}`),
+		Data:   []byte(`{"servers": [{"name": "s2", "enabled": true, "transport": "stdio", "command": "echo"}], "permissions": {"ssh_exec": "deny"}}`),
 	})
 	if !resp.OK {
 		t.Fatalf("mcp_save 2 = %+v", resp.Error)
@@ -94,8 +96,35 @@ func TestMCPSaveReplacesWholeServer(t *testing.T) {
 	if m.Servers[0].URL != "" || len(m.Servers[0].Headers) != 0 {
 		t.Fatalf("server[0] inherited the old server's fields: %+v", m.Servers[0])
 	}
+	if len(m.Permissions) != 1 || m.Permissions["ssh_exec"] != "deny" {
+		t.Fatalf("permissions must be replaced, not merged: %v", m.Permissions)
+	}
 	if m.MaxBytes == 0 {
-		t.Fatalf("the untouched limits were lost: %+v", m)
+		t.Fatalf("the parser's default limits must apply: %+v", m)
+	}
+	// "{}" clears the block: deleting the last server works without sending an
+	// explicit empty servers list.
+	resp, _ = editOn(t, s, "", &proto.ConfigEdit{Action: proto.ConfigMCPSave, Data: []byte(`{}`)})
+	if !resp.OK {
+		t.Fatalf("mcp_save {} = %+v", resp.Error)
+	}
+	if m := cur().MCP; len(m.Servers) != 0 || len(m.Permissions) != 0 {
+		t.Fatalf("mcp after {} = %+v", m)
+	}
+	// An explicit empty list works as well.
+	resp, _ = editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigMCPSave,
+		Data:   []byte(`{"servers": [{"name": "s3", "enabled": true, "transport": "stdio", "command": "x"}]}`),
+	})
+	if !resp.OK {
+		t.Fatalf("mcp_save 3 = %+v", resp.Error)
+	}
+	resp, _ = editOn(t, s, "", &proto.ConfigEdit{Action: proto.ConfigMCPSave, Data: []byte(`{"servers": []}`)})
+	if !resp.OK {
+		t.Fatalf("mcp_save [] = %+v", resp.Error)
+	}
+	if m := cur().MCP; len(m.Servers) != 0 {
+		t.Fatalf("mcp after servers:[] = %+v", m)
 	}
 }
 

@@ -683,8 +683,14 @@ func applyAISave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 	return "saved ai settings", nil
 }
 
-// applyMCPSave saves the mcp.* block (servers, permissions, limits), merged
-// onto the live block the same way ai_save is.
+// applyMCPSave saves the mcp.* block (servers, permissions, limits). Unlike the
+// other settings blocks this one is a WHOLE-BLOCK REPLACE: the payload is the
+// complete mcp.* block and is decoded into a fresh config.MCPConfig, so "{}"
+// clears the block (deleting the last server works without saying "servers":[]),
+// servers[] never reuse an old element's url/headers, and the permissions map
+// is replaced rather than merged. Callers save the whole block (the window's
+// MCP page marshals it), and a key-by-key merge would make removing a server
+// or a permission impossible to express.
 func applyMCPSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 	data, err := sectionPayload(e, proto.ConfigMCPSave)
 	if err != nil {
@@ -694,8 +700,8 @@ func applyMCPSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 		return "", err
 	}
 	var next config.MCPConfig
-	if err := saveBlock(cfg.MCP, data, &next, proto.ConfigMCPSave); err != nil {
-		return "", err
+	if err := json.Unmarshal(data, &next); err != nil {
+		return "", usageErr("mcp_save: %v", err)
 	}
 	cfg.MCP = next
 	return "saved mcp settings", nil

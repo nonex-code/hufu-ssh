@@ -82,11 +82,21 @@ type ConfigEdit struct {
 	// defaults_save, notify_save, monitor_save, policy_save): the JSON object
 	// exactly as it appears in the vault under that key (config.AIConfig,
 	// config.MCPConfig, config.Defaults, config.NotifyConfig,
-	// config.MonitorSettings, config.Policy). It is merged onto the live block
-	// — a key the payload omits keeps its current value, a key present with
-	// null or an empty value clears it — so a caller does not have to resend
-	// the whole block (and never has to resend a secret it did not read: see
-	// config_get, which returns a literal secret as "" with <key>_set=true).
+	// config.MonitorSettings, config.Policy).
+	//
+	// Semantics differ per action, matching how its callers write it:
+	//
+	//   - ai_save, policy_save, defaults_save, notify_save, monitor_save are
+	//     PATCHES merged onto the live block: two objects merge key by key
+	//     (recursively), while an array or a scalar replaces the old value
+	//     whole — so a sent list (policy rules, servers inside defaults, …)
+	//     never inherits a field from the element it displaced. A key the
+	//     payload omits keeps its current value; a key sent as null or "" clears
+	//     it. That is what lets a caller that read config_get (where a literal
+	//     secret comes back as "" with <key>_set=true) save the other fields
+	//     without having to resend a secret.
+	//   - mcp_save is the WHOLE mcp.* block and replaces the live one: "{}"
+	//     clears it, servers[] and permissions are not merged key by key.
 	Data json.RawMessage `json:"data,omitempty"`
 	// IfRev is the catalogue revision the caller read before building this
 	// edit (the rev field of the hosts / config_edit reply). When set and the
