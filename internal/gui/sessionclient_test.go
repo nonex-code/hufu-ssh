@@ -115,6 +115,8 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 				resp.Session, resp.Writer = "s-test1", &w
 			case "attach_session":
 				resp.Session = "s-test1"
+			case "fs_home":
+				resp.Data = json.RawMessage(`{"session":"s-test1","home":"/home/ops"}`)
 			case "fs_list":
 				resp.Files = []proto.FSFile{
 					{Name: "a.txt", Path: "/home/a.txt", Size: 10, Mode: "-rw-r--r--", ModTime: "2027-01-02T03:04:05Z"},
