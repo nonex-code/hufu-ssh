@@ -50,7 +50,9 @@ Windows 解压后双击 `hufu-ssh.exe` 打开窗口；Linux 解压后运行 `./h
 需要 Go 1.27+（版本以 `go.mod` 为准）和 Git。Linux 构建不需要 cgo。
 
 ```bash
-make build          # → build/hufu-ssh（Windows：build/hufu-ssh.exe），已内嵌终端库
+make build          # → build/hufu-ssh（Windows：build/hufu-ssh.exe），GUI 子系统，已内嵌终端库（= make desktop）
+make desktop        # 同 make build：GUI 子系统（Windows 双击开窗、不弹控制台）
+make cli            # → build/hufu-ssh-cli(.exe)：控制台子系统，CLI / MCP / serve 用（同样内嵌终端库）
 make run            # 构建并运行
 make test           # 单元 + 进程内 SSH/SFTP 端到端 + 无窗口 UI 测试
 make vet
@@ -60,6 +62,10 @@ make wasm           # 构建浏览器前端（wasm，gzip 后约 11.6 MiB）并�
 `make build` 会为目标平台下载并内嵌 libghostty-vt，首次构建需要网络（可用
 `MYGO_MIRROR=https://ghproxy.net`）；开发时想跳过下载用 `make build-dev`。
 发布包用 `make package`。
+
+程序有两种形态：**`make build`（= `make desktop`）是 GUI 子系统**（Windows 上双击开窗、不弹控制台），
+**`make cli` 是控制台子系统**（`build/hufu-ssh-cli(.exe)`，stdout/stderr 与主密码提示在 cmd / PowerShell / mintty 都正常，
+同样内嵌终端库），用于 CLI / MCP / `serve`；其它平台上两者只是同一份程序写在不同文件名。
 
 `make wasm` 把程序编成 `GOOS=js GOARCH=wasm`，连同 Go 自带的 `wasm_exec.js` 一起 gzip 后放进
 `internal/webui/dist/`（wasm 45.96 MiB raw / 11.58 MiB gzip，连同 `wasm_exec.js` 共约 11.59 MiB，被二进制内嵌），`hufu-ssh serve --web` 就是靠它把页面
@@ -261,7 +267,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 浏览器端目前的真实状态：**浏览器里的终端已经实现**——`internal/vtscreen`（浏览器侧的 VT 解析器，纯 Go，带对 ghostty 的差分测试 `//go:build !js`）解析 `session.out` 字节，`internal/gui` 的 `termWidget` 接缝在浏览器侧（`termweb_js.go`）用 mygo 的 `ui` 画格（`termwidget_desktop.go` 仍包 mygo 的终端，桌面渲染路径一字未改；跨平台的键编码与样式映射在 `termkeys.go` / `termview.go`）。v1 只有「渲染 + 键盘 + resize」：无选区 / 复制、无鼠标上报、无超链接、无粘贴（`bracketedPaste` 帮手已备，`InputCommand "paste"` 还没接）、无光标闪烁，回滚上限 2000 行。**浏览器端到端仍未在真浏览器里验证过**（解锁、打字含大写 / 数字 / CJK / Ctrl+C / 方向键、vim `:q`、resize 都还要实机过一遍）。桌面能力（文件对话框、本地 shell、本地文件写、自更新）在浏览器里由 `internal/gui/clientenv_js.go` 明确报错而不是假装成功；桌面实现 `internal/gui/clientenv_desktop.go` 行为不变。
 
-**Windows 上跑 CLI 与 `serve --web`。** `make build` / `make package`（以及 Windows 上的 `make build-dev`）产出的 `hufu-ssh.exe` 是 **windowsgui 子系统**（双击不弹黑窗），所以在 Git Bash (mintty)、PowerShell、cmd 里敲 `hufu-ssh server web-token …`、`hufu-ssh serve …`、`hufu-ssh -h`，**stdout 看不到**（命令其实执行了，输出写进了没有控制台的进程）。两种办法：① 重定向到文件再看——`hufu-ssh server web-token --device web --kind desktop --caps read,exec,session,approve,admin > token.txt 2>&1` 再 `cat token.txt`；`serve` 同理 `hufu-ssh serve --web > serve.log 2>&1 &` 再 `tail -f serve.log`。② 要交互（尤其 `serve --web` 启动时要输主密码）就构建**控制台子系统**的同一份程序：`go build -o build/hufu-cli.exe .`（不加 `-H=windowsgui`），用它跑 CLI 与 `serve`。windowsgui 构建在 mintty / cmd 里读不了主密码（`term.ReadPassword` 会报 `read passphrase: Access is denied` 一类错误），所以要么用控制台构建，要么走环境变量：`HUFU_MASTER_PASSWORD=… hufu-ssh serve --web > serve.log 2>&1 &` 再 `tail -f serve.log`。
+**Windows 上跑 CLI 与 `serve --web`。** `make build` / `make desktop` / `make package`（以及 Windows 上的 `make build-dev`）产出的 `hufu-ssh.exe` 是 **windowsgui 子系统**（双击不弹黑窗），所以在 Git Bash (mintty)、PowerShell、cmd 里敲 `hufu-ssh server web-token …`、`hufu-ssh serve …`、`hufu-ssh -h`，**stdout 看不到**（命令其实执行了，输出写进了没有控制台的进程）。要在终端里用 CLI / MCP / `serve`，就构建**控制台子系统**的同一份程序：`make cli` → `build/hufu-ssh-cli.exe`（`stdout`/`stderr` 与主密码提示在 cmd / PowerShell / mintty 都正常，同样内嵌终端库）；也可以手工 `go build -o build/hufu-cli.exe .`（不加 `-H=windowsgui`，但不内嵌终端库，备查）。继续用 windowsgui 的 `hufu-ssh.exe` 时还有两条绕法：① 重定向到文件再看——`hufu-ssh server web-token --device web --kind desktop --caps read,exec,session,approve,admin > token.txt 2>&1` 再 `cat token.txt`；`serve` 同理 `hufu-ssh serve --web > serve.log 2>&1 &` 再 `tail -f serve.log`；② 主密码走环境变量：`HUFU_MASTER_PASSWORD=… hufu-ssh serve --web > serve.log 2>&1 &` 再 `tail -f serve.log`（windowsgui 构建在 mintty / cmd 里读不了终端，`term.ReadPassword` 会报 `read passphrase: Access is denied`）。
 
 **服务端新增的 op。** 窗口变成 mux 客户端以后，原来连着进程内 agent 直接做的事都成了服务端 op（能力门与权能见 `internal/opcap`）：
 
@@ -552,7 +558,9 @@ Makefile 只有一个输出目录：
 - `build/` 被 `.gitignore` 忽略，不会提交。
 
 ```bash
-make build                      # 自包含的 build/hufu-ssh(.exe)
+make build                      # 自包含的 build/hufu-ssh(.exe)（= make desktop，GUI 子系统）
+make desktop                    # 同 make build：GUI 子系统（Windows 双击开窗、不弹控制台）
+make cli                        # build/hufu-ssh-cli(.exe)：控制台子系统，CLI / MCP / serve 用（同样内嵌终端库）
 make build-dev                  # 快速开发构建，终端库运行时下载
 make wasm                       # 浏览器前端（wasm，gzip 后约 11.6 MiB）→ internal/webui/dist/，被二进制内嵌
 make run                        # 构建并运行（ARGS=...）
@@ -569,7 +577,8 @@ make clean
 
 ```text
 build/
-├── hufu-ssh(.exe)                                  # make build
+├── hufu-ssh(.exe)                                  # make build / make desktop（GUI 子系统）
+├── hufu-ssh-cli(.exe)                                  # make cli（控制台子系统）
 ├── hufu-ssh-0.1.0-windows-amd64.zip                # make package
 ├── hufu-ssh-0.1.0-linux-amd64.tar.gz
 ├── hufu-ssh-0.1.0-linux-arm64.tar.gz
@@ -697,4 +706,4 @@ packaging/              Linux desktop/install、macOS Info.plist
 - 同一主机只读一次 shell 的历史文件；两个会话标签几乎同时打开、第一次读还没回来时可能各读一次（多读一次，无害）；
 - 远端会话只设置 `TERM`，不设置 `LANG` / `LC_ALL`：远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 `?` 或乱码，请在远端 shell 的 profile（如 `~/.bashrc`）里设 `LANG=…UTF-8`；
 - 浏览器里的终端是 v1（渲染 + 键盘 + resize，含回滚 2000 行、DSR/DA 回复、SyncOutput 攒帧、标题）：无选区 / 复制、无鼠标上报、无超链接、无粘贴（`bracketedPaste` 帮手已备，`InputCommand "paste"` 未接）、无光标闪烁；它用仓库自带的 `internal/vtscreen` 解析字节、mygo 的 `ui` 画格（桌面仍用 libghostty-vt，渲染路径未变）；浏览器端到端还没有在真浏览器里验证过；浏览器连接不能 `unlock`（除非 `allow_remote_unlock`）、不能 `create` vault，桌面能力（文件对话框、本地 shell、本地文件写、自更新）在浏览器里明确报错；
-- Windows 的 `hufu-ssh.exe`（`make build` / `make package`）是 windowsgui 子系统：在 mintty / PowerShell / cmd 里 `server web-token`、`serve`、`-h` 的 stdout 看不到（重定向到文件，或改用控制台构建 `go build -o build/hufu-cli.exe .`）；`serve --web` 读不了终端主密码（`read passphrase: Access is denied`）时用控制台构建，或 `HUFU_MASTER_PASSWORD=…` 环境变量。
+- Windows 的 `hufu-ssh.exe`（`make build` / `make desktop` / `make package`）是 windowsgui 子系统：在 mintty / PowerShell / cmd 里 `server web-token`、`serve`、`-h` 的 stdout 看不到、主密码提示读不了（`read passphrase: Access is denied`）——用 `make cli`（`build/hufu-ssh-cli.exe`，控制台子系统）在终端里跑 CLI / MCP / `serve`，或者把 windowsgui 的输出重定向到文件、主密码走 `HUFU_MASTER_PASSWORD=…` 环境变量。

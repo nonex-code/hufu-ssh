@@ -240,16 +240,17 @@ daemon 正好在这些平台上；`docs/plugins/terminal.md:597`「A server's te
 
 1. 服务端机器上起 `hufu-ssh serve --web`（默认监听 `127.0.0.1:7444`；换地址用 `--web-addr`，非回环地址要再加
    `--allow-remote`，启动日志会警告 token 在 `ws://` 上是明文，请在前面套 TLS）。`--web-addr` 不给 `--web` 会被拒绝。
-   **Windows**：`make build` / `make package` 的 `hufu-ssh.exe` 是 windowsgui 子系统，在 mintty / PowerShell / cmd 里
+   **Windows**：`make build` / `make desktop` / `make package` 的 `hufu-ssh.exe` 是 windowsgui 子系统，在 mintty / PowerShell / cmd 里
    看不到 `serve` 的 stdout，而且启动时要主密码时读不了终端（`term.ReadPassword` → `read passphrase: Access is denied`）——
-   看日志用 `hufu-ssh serve --web > serve.log 2>&1 &` 再 `tail -f serve.log`；要输主密码要么换控制台子系统构建
-   `go build -o build/hufu-cli.exe .`（不加 `-H=windowsgui`），要么走环境变量
+   要控制台就用 `make cli` 编出的 `build/hufu-ssh-cli.exe`（控制台子系统，同样内嵌终端库；手工
+   `go build -o build/hufu-cli.exe .` 也能用但不内嵌终端库）；用 windowsgui 二进制时看日志用
+   `hufu-ssh serve --web > serve.log 2>&1 &` 再 `tail -f serve.log`，主密码走环境变量
    `HUFU_MASTER_PASSWORD=… hufu-ssh serve --web > serve.log 2>&1 &`。
 2. 给浏览器签一个令牌：`hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR]`。
    它把设备写进台账（`server.json`），只把 token 的 SHA-256 存进 `<data-dir>/web-tokens.json`（0600），token 只在
    签发时打印一次；同名设备再签发就是轮换（旧 token 失效）。`hufu-ssh server device revoke <id>` 吊销后，下
-   一次 WebSocket 升级就拒。（Windows 上同样看不到它的 stdout：`> token.txt 2>&1` 再 `cat token.txt`，或用控制台构建
-   `go build -o build/hufu-cli.exe .` 的同一份程序。）
+   一次 WebSocket 升级就拒。（Windows 上同样看不到它的 stdout：`> token.txt 2>&1` 再 `cat token.txt`，或用 `make cli`
+   编出的控制台子系统 `build/hufu-ssh-cli.exe`（手工 `go build -o build/hufu-cli.exe .` 也可，但不内嵌终端库）。）
 3. 浏览器打开 `http://127.0.0.1:7444/?access_token=<token>`（静态页面不需要 token，页面再拿地址上的
    `?access_token=` 去连 `/mux`；非浏览器客户端也可以用 `Authorization: Bearer <token>` 或 `?token=`）。
 4. 服务端对每条浏览器连接做的事：解析 token → 回台账查设备 → 拿台账里的 kind / caps 当身份（**永远不是本地 socket 的
