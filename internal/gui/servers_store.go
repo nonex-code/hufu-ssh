@@ -21,7 +21,14 @@ type serverEntry struct {
 	// Kind is "local" for the embedded server, "tls" for a paired one.
 	Kind string
 	Caps []string
-	conn serverConn
+	// The pairing record (pairing.Server): the server's own id, the device
+	// this machine became when it paired, and when that happened. The server
+	// page's open row shows them; the embedded server has none.
+	ServerID   string
+	DeviceID   string
+	DeviceName string
+	PairedAt   time.Time
+	conn       serverConn
 }
 
 // localServerID is the embedded server's entry id. It is the zero-configuration
@@ -59,7 +66,25 @@ func (a *App) localServerEntry() serverEntry {
 // loadServers fills the window's server registry from servers.json. The
 // embedded server is added only when nothing has been paired: a paired server
 // means the human chose one.
+//
+// A reload (after pairing or 解除配对) keeps the connections the entries
+// already had: the server that is in front keeps its live connection instead
+// of being redialed because a second server was added next to it.
 func (a *App) loadServers() {
+	old := make(map[string]serverEntry, len(a.servers))
+	for _, e := range a.servers {
+		if e.conn != nil {
+			old[e.ID] = e
+		}
+	}
+	// sameConn hands back the connection an entry with this id and address
+	// already had, so a reload does not drop it.
+	sameConn := func(id, addr, kind string, fresh serverConn) serverConn {
+		if o, ok := old[id]; ok && o.Addr == addr && o.Kind == kind {
+			return o.conn
+		}
+		return fresh
+	}
 	entries := make([]serverEntry, 0, 4)
 	if dir, err := appdir.Dir(); err == nil {
 		// A missing servers.json is an empty list (pairing.LoadServers says so
@@ -76,19 +101,26 @@ func (a *App) loadServers() {
 		}
 		if err == nil {
 			for _, s := range sf.Servers {
+				id := serverKey(s)
 				entries = append(entries, serverEntry{
-					ID:   serverKey(s),
-					Name: s.Addr,
-					Addr: s.Addr,
-					Kind: "tls",
-					Caps: append([]string(nil), s.Caps...),
-					conn: newRemoteConnFor(serverKey(s), s.Addr),
+					ID:         id,
+					Name:       s.Addr,
+					Addr:       s.Addr,
+					Kind:       "tls",
+					Caps:       append([]string(nil), s.Caps...),
+					ServerID:   s.ServerID,
+					DeviceID:   s.DeviceID,
+					DeviceName: s.DeviceName,
+					PairedAt:   s.PairedAt,
+					conn:       sameConn(id, s.Addr, "tls", newRemoteConnFor(id, s.Addr)),
 				})
 			}
 		}
 	}
 	if len(entries) == 0 {
-		entries = append(entries, a.localServerEntry())
+		local := a.localServerEntry()
+		local.conn = sameConn(local.ID, local.Addr, local.Kind, local.conn)
+		entries = append(entries, local)
 	}
 	a.servers = entries
 	if a.serverIndex(a.curServer) < 0 {
@@ -143,6 +175,11 @@ func (a *App) selectServer(id string) {
 	if a.serverIndex(id) < 0 {
 		return
 	}
+	// The 服务端 page belongs to no server: it is this device's own list of
+	// them (servers.json), so making a server current from that page leaves
+	// it in front — the list stays where it was and the 当前 mark moves to the
+	// new row. Every other page goes with its server (workspace.go).
+	keepServerPage := a.activePage == pageServer
 	if a.curServer != id {
 		// Where the server we are leaving was: its tab, its page, its open
 		// rows stay with it (workspace.go).
@@ -155,6 +192,12 @@ func (a *App) selectServer(id string) {
 	// front and is not dropped from the window (W8 UI-5).
 	a.restoreWorkspace(id)
 	a.pages = a.allowedPages(a.pages)
+	if keepServerPage {
+		if !a.pageOpen(pageServer) {
+			a.pages = append(a.pages, pageServer)
+		}
+		a.activePage = pageServer
+	}
 	// A paired remote server is dialed when it becomes the current one; the
 	// embedded server needs no dial (its local IPC path is the attach stream).
 	if e := a.currentServer(); e != nil {

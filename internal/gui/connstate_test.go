@@ -16,8 +16,10 @@ func TestPageUsableTable(t *testing.T) {
 	setLanguage("zh")
 	// Client-local pages only touch this machine: no server state may gate
 	// them, or the settings page could never be opened to add the server that
-	// is missing (the guidance card's own button would be dead).
-	for _, p := range []string{pageSettings, pageCompleter, pageHelp} {
+	// is missing (the guidance card's own button would be dead). The 服务端
+	// page is one of them: it manages servers.json, so it is the entrance to a
+	// server and never gated on one.
+	for _, p := range []string{pageSettings, pageServer, pageCompleter, pageHelp} {
 		if !pageClientLocal(p) {
 			t.Fatalf("%s must be client-local", p)
 		}

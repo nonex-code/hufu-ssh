@@ -7,9 +7,14 @@ import (
 )
 
 // serverPicker is the server switcher at the left end of the menu row: the
-// server's glyph, its state dot, its name and how many approvals are waiting.
-// One click opens a menu with one row per server, so the window has exactly one
-// place that says "which server am I looking at".
+// server's glyph, its state colour, its name and how many approvals are
+// waiting. One click opens a menu with one row per server, so the window has
+// exactly one place that says "which server am I looking at".
+//
+// The menu also says what this device holds (its capabilities, the connection
+// and its counts) in two rows that are information, not actions, and carries
+// the way into the 服务端 page: 管理服务端… opens it, 添加服务端… opens it with
+// the pairing form unfolded.
 func (a *App) serverPicker(c *ui.Context, t *ui.Theme) {
 	name := tr("未选服务端")
 	st := ConnNoServer
@@ -40,6 +45,13 @@ func (a *App) serverPicker(c *ui.Context, t *ui.Theme) {
 		btn.Background(t.SurfaceHover)
 	}
 	btn.PopoverMenuButton(func(m *ui.Menu) {
+		// What this window holds on the current server, as two information
+		// rows: they say nothing a click does, so they are disabled items.
+		s := a.snapshot()
+		m.Item(a.capsSummary()).Disabled(true)
+		m.Item(fmt.Sprintf(tr("连接：%s · 主机 %d 台 · 待审批 %d"),
+			stateLabel(st), len(s.hosts), len(s.pending))).Disabled(true)
+		m.Separator()
 		for i := range a.servers {
 			e := a.servers[i]
 			text := stateLabel(e.conn.State()) + " · " + e.Name
@@ -51,11 +63,25 @@ func (a *App) serverPicker(c *ui.Context, t *ui.Theme) {
 			}
 		}
 		m.Separator()
+		if m.Item(tr("管理服务端…")).Chosen() {
+			// The 服务端 page: the list of servers with every action on them,
+			// one page tab (MEMORY #4).
+			a.openPage(pageServer)
+		}
 		if m.Item(tr("添加服务端…")).Chosen() {
-			// The settings page's server section is where a server is paired:
-			// one click from here, no second window (page tabs, MEMORY #4).
-			a.settingsScope = scopeServer
-			a.openSettings()
+			// The form is right under that page's header row (MEMORY #1).
+			a.openServerPairForm()
+		}
+		if a.canReconnect() {
+			cur := *a.currentServer()
+			if m.Item(tr("重连")).Chosen() {
+				a.connectRemote(cur)
+			}
+		}
+		if a.serverIndex(localServerID) >= 0 && a.curServerID() != localServerID {
+			if m.Item(tr("使用本机内嵌")).Chosen() {
+				a.useLocalServer()
+			}
 		}
 	})
 }

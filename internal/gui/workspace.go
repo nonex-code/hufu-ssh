@@ -1,14 +1,14 @@
 package gui
 
 // workspace is what the window remembers for one server: the tab in front, the
-// page in front, and which rows the overview and the inbox had open. Switching
-// servers swaps the whole place (design #112: every server keeps its own
-// workspace), so coming back lands where you left.
+// page in front, and which rows the server page and the inbox had open.
+// Switching servers swaps the whole place (design #112: every server keeps its
+// own workspace), so coming back lands where you left.
 type workspace struct {
-	activeTab    int
-	activePage   string
-	overviewOpen string
-	inboxOpen    string
+	activeTab  int
+	activePage string
+	srvOpen    string
+	inboxOpen  string
 	// pages is the page tabs this server had open: switching to a server whose
 	// capabilities hide a page must not delete it from the window for good
 	// (W8 UI-5).
@@ -59,11 +59,11 @@ func (a *App) saveWorkspace() {
 		a.workspaces = map[string]*workspace{}
 	}
 	a.workspaces[a.curServerID()] = &workspace{
-		activeTab:    a.activeTab,
-		activePage:   a.activePage,
-		overviewOpen: a.overviewOpen,
-		inboxOpen:    a.inboxOpen,
-		pages:        append([]string(nil), a.pages...),
+		activeTab:  a.activeTab,
+		activePage: a.activePage,
+		srvOpen:    a.srvOpen,
+		inboxOpen:  a.inboxOpen,
+		pages:      append([]string(nil), a.pages...),
 	}
 }
 
@@ -74,14 +74,14 @@ func (a *App) restoreWorkspace(id string) {
 	w := a.workspaces[id]
 	if w == nil {
 		a.activePage = ""
-		a.overviewOpen = ""
+		a.srvOpen = ""
 		a.inboxOpen = ""
 		a.activeTab = a.firstVisibleTab()
 		return
 	}
 	a.activeTab = w.activeTab
 	a.activePage = w.activePage
-	a.overviewOpen = w.overviewOpen
+	a.srvOpen = w.srvOpen
 	a.inboxOpen = w.inboxOpen
 	if len(w.pages) > 0 {
 		// The page tabs come back with the server that had them (W8 UI-5).

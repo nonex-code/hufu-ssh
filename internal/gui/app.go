@@ -27,6 +27,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/opstools"
+	"github.com/nonex-code/hufu-ssh/internal/pairing"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
@@ -150,12 +151,25 @@ type App struct {
 	// settingsScope is which half of the settings page is shown: this client
 	// or the current server (settings_scope.go). Main thread only.
 	settingsScope string
-	// The server/client pages' own state (W4-B): which row is open in the
-	// overview's server list and in the approval inbox (one at a time, MEMORY #2),
-	// and the inbox's own last note. Main thread only.
-	overviewOpen string
-	inboxOpen    string
-	inboxNote    string
+	// The server page's own state: which row is open in its list, the pairing
+	// form under the header (open flag, the two fields, its last note and the
+	// pairing in flight) and which row's 解除配对 is armed for a second click
+	// (MEMORY #2: one row open at a time; a destructive action asks twice).
+	// Main thread only, like the pages it belongs to.
+	srvOpen    string
+	srvAdd     bool
+	srvURL     string
+	srvName    string
+	srvNote    string
+	srvNoteErr bool
+	srvPairing bool
+	srvUnpair  string
+	// srvPair is the pairing client the server page's form calls: nil means
+	// pairing.PairClient. A test hands in its own so no server is needed.
+	srvPair func(dir, rawURL, deviceName string, now time.Time) (pairing.Server, error)
+	// The approval inbox's open row and its own last note. Main thread only.
+	inboxOpen string
+	inboxNote string
 	// workspaces is what each server remembers: its tab, its page, its open
 	// rows (workspace.go). Main thread only.
 	workspaces map[string]*workspace

@@ -209,3 +209,60 @@ func TestServersJSONUsesPinnedFP(t *testing.T) {
 		t.Fatalf("round trip lost the pin: %+v", back)
 	}
 }
+
+// TestRemoveServerDropsOneEntry: 解除配对 takes one server out of servers.json
+// and leaves the others (and the 0600 file mode) alone; removing an address
+// that is not on file changes nothing.
+func TestRemoveServerDropsOneEntry(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	a := Server{Addr: "10.0.0.5:7443", Pin: "SHA256:aaa", DeviceID: "d-1", PairedAt: now}
+	b := Server{Addr: "10.0.0.9:7443", Pin: "SHA256:bbb", DeviceID: "d-2", PairedAt: now}
+	for _, e := range []Server{a, b} {
+		if err := UpsertServer(dir, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RemoveServer(dir, a.Addr); err != nil {
+		t.Fatal(err)
+	}
+	sf, err := LoadServers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sf.Servers) != 1 || sf.Servers[0].Addr != b.Addr {
+		t.Fatalf("after RemoveServer: %+v", sf.Servers)
+	}
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(ServersPath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != 0o600 {
+			t.Fatalf("servers.json mode after RemoveServer = %04o", st.Mode().Perm())
+		}
+	}
+	// An address that is not on file is not an error and changes nothing.
+	if err := RemoveServer(dir, "10.0.0.99:7443"); err != nil {
+		t.Fatalf("removing an absent address: %v", err)
+	}
+	if sf, err = LoadServers(dir); err != nil || len(sf.Servers) != 1 {
+		t.Fatalf("removing an absent address touched the file: %+v, %v", sf.Servers, err)
+	}
+	if err := RemoveServer(dir, b.Addr); err != nil {
+		t.Fatal(err)
+	}
+	if sf, err = LoadServers(dir); err != nil || len(sf.Servers) != 0 {
+		t.Fatalf("after removing the last server: %+v, %v", sf.Servers, err)
+	}
+}
+
+// TestPairFragmentReadsTheSecret: the fragment is what is after '#'.
+func TestPairFragmentReadsTheSecret(t *testing.T) {
+	if got := PairFragment("hufu-pair://10.0.0.5:7443#ABC234"); got != "ABC234" {
+		t.Fatalf("PairFragment = %q", got)
+	}
+	if got := PairFragment("hufu-pair://10.0.0.5:7443"); got != "" {
+		t.Fatalf("a URL with no fragment gave %q", got)
+	}
+}

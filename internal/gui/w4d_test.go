@@ -19,7 +19,7 @@ func TestPagesAreMenuRowButtons(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
-	for _, want := range []string{"审计", "命令补全", "脚本库", "命令策略", "监控", "审批收件箱", "总览"} {
+	for _, want := range []string{"审计", "命令补全", "脚本库", "命令策略", "监控", "审批收件箱", "服务端", "资产"} {
 		if _, ok := tt.Find(want); !ok {
 			t.Fatalf("%q is not a button on the menu row: %v", want, tt.Texts())
 		}
@@ -34,7 +34,7 @@ func TestPagesAreMenuRowButtons(t *testing.T) {
 }
 
 // TestWorkspacePerServer: every server keeps its own place — the page in front,
-// the row open in the overview — and the strip shows only the current server's
+// the row open in the server page — and the strip shows only the current server's
 // sessions. Switching away and back lands where you left.
 func TestWorkspacePerServer(t *testing.T) {
 	a := readyApp(demoHosts...)
@@ -45,8 +45,7 @@ func TestWorkspacePerServer(t *testing.T) {
 	a.tabs = []*terminalTab{{id: 1, host: "prod", forwardPane: newForwardPane()}}
 	a.activeTab = 0
 	a.openPage(pageActivity)
-	a.overviewOpen = "row-1"
-
+	a.srvOpen = "row-1"
 	// Switch to the remote server: its workspace is empty, its strip has none
 	// of the embedded server's sessions.
 	a.selectServer(remote.ID)
@@ -59,8 +58,8 @@ func TestWorkspacePerServer(t *testing.T) {
 	if got := a.visibleTabs(); len(got) != 0 {
 		t.Fatalf("the remote server's strip shows the embedded server's tabs: %v", got)
 	}
-	if a.overviewOpen != "" {
-		t.Fatalf("the overview row of the embedded server came along: %q", a.overviewOpen)
+	if a.srvOpen != "" {
+		t.Fatalf("the server page row of the embedded server came along: %q", a.srvOpen)
 	}
 	tt := ui.NewTester(a.view, 1000, 700)
 	if tt.HasText("切换到 prod") {
@@ -76,8 +75,8 @@ func TestWorkspacePerServer(t *testing.T) {
 	if a.activeTab != 0 {
 		t.Fatalf("the tab in front was not restored: %d", a.activeTab)
 	}
-	if a.overviewOpen != "row-1" {
-		t.Fatalf("the open overview row was not restored: %q", a.overviewOpen)
+	if a.srvOpen != "row-1" {
+		t.Fatalf("the open server page row was not restored: %q", a.srvOpen)
 	}
 	tt.Frame()
 	if !tt.HasText("切换到 prod") {

@@ -203,7 +203,7 @@ func TestDenseControlsAreCompact(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 
 	// The tab strip and the terminal toolbar.
-	for _, want := range []string{"锁定", "服务器管理", "终端", "文件", "转发", "详情"} {
+	for _, want := range []string{"锁定", "资产", "终端", "文件", "转发", "详情"} {
 		r, ok := tt.Find(want)
 		if !ok {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
