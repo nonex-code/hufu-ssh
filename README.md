@@ -7,9 +7,11 @@
 **虎符合一，凭据不出本机。**
 
 hufu-ssh 是一个单二进制的 SSH 客户端：桌面窗口、内置 AI Copilot、给脚本用的 CLI、
-MCP 服务器和持有凭据的 agent 都在同一个程序里。客户端与 agent 各持一半凭据，合上才生效：
-AI 只拿到受策略约束的受限操作通道，主密码、私钥、登录口令和提权口令则只存在于
-本机 agent 内存和 Argon2id + AES-256-GCM 加密的 vault 中。
+MCP 服务器和服务端（`hufu-ssh serve`）都在同一个程序里。客户端与服务端各持一半凭据，合上才生效：
+AI 只拿到受策略约束的受限操作通道，主密码、私钥、登录口令和提权口令则只存在于服务端
+进程内存和 Argon2id + AES-256-GCM 加密的 vault 中。桌面窗口现在也是服务端的 mux 客户端、
+自己不持有凭据：本地 IPC、远程 TLS 与浏览器 WebSocket 三种连接走同一套 wire 帧（hello + NDJSON mux）
+与同一张 op 表。
 
 > 项目还在 1.0 之前；CLI 的 JSON 结构和退出码已经当作稳定契约维护。
 
@@ -17,8 +19,9 @@ AI 只拿到受策略约束的受限操作通道，主密码、私钥、登录�
 
 - **内置 AI Copilot**：主窗口的页面标签直接对话（也能停靠成会话区右侧的侧栏），模型可选、上下文自动带上当前会话与主机状态，
   运行过的命令在「命令」页单独成表，对话跨轮保留；AI 的能力受主机策略与审批约束。
-- **一个二进制**：双击打开窗口，带参数就是 CLI / MCP / agent。
-- **凭据不出本机**：AI 进程不读主密码、不读私钥；所有敏感操作由 agent 完成。
+- **一个二进制**：双击打开窗口，带参数就是 CLI / MCP / 服务端（`serve`）。
+- **凭据只在服务端**：桌面窗口、CLI、MCP 与浏览器都是服务端的客户端，不读主密码、不读私钥；所有敏感操作由服务端完成。
+- **一套协议，三种连接**：本地 IPC（unix socket / named pipe）、远程 TLS、浏览器 WebSocket（`serve --web`）发同一套 wire 帧、用同一张 op 表；桌面窗口在本地端点没人应答时按需拉起内嵌服务端。
 - **真终端**：GUI 内嵌 Ghostty 的 libghostty-vt，支持备用屏、鼠标上报、括号粘贴、超链接、
   IME、缩放、滚动缓冲；Linux / macOS / Windows 的发布包都内嵌对应平台的终端库。
 - **桌面体验**：标签拖动排序与拖出成独立窗口、页面标签（设置 / 服务器 / 脚本库 / 命令策略 / 活动日志 / 命令补全 / 帮助 / AI Copilot）、会话分组、本机 shell（PowerShell / cmd / WSL / Git Bash /
@@ -51,11 +54,16 @@ make build          # → build/hufu-ssh（Windows：build/hufu-ssh.exe），已
 make run            # 构建并运行
 make test           # 单元 + 进程内 SSH/SFTP 端到端 + 无窗口 UI 测试
 make vet
+make wasm           # 构建浏览器前端（wasm，gzip 后约 11.35 MiB）并内嵌进二进制
 ```
 
 `make build` 会为目标平台下载并内嵌 libghostty-vt，首次构建需要网络（可用
 `MYGO_MIRROR=https://ghproxy.net`）；开发时想跳过下载用 `make build-dev`。
 发布包用 `make package`。
+
+`make wasm` 把程序编成 `GOOS=js GOARCH=wasm`，连同 Go 自带的 `wasm_exec.js` 一起 gzip 后放进
+`internal/webui/dist/`（约 11.35 MiB，被二进制内嵌），`hufu-ssh serve --web` 就是靠它把页面
+发给浏览器。不跑 `make wasm` 也能编译和运行，只是页面上会写明前端未构建。
 
 ## 命令行
 
@@ -65,7 +73,9 @@ hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # 在 stdin/stdout 上说 MCP，无凭据
 hufu-ssh mcp --flat-tools     # 平铺工具面：旧的 113 个独立工具
 hufu-ssh serve [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock]
+               [--listen ADDR [--allow-remote]] [--web [--web-addr ADDR] [--allow-remote]]
                               # 服务端形态：前台常驻、持有 vault（等价旧的 daemon）
+                              # --listen 再开 TLS 1.3；--web 在同一进程里起浏览器入口（默认 127.0.0.1:7444）
 hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
                               # 内嵌服务端：单机零配置，由 CLI/MCP 按需拉起
 hufu-ssh daemon               # 别名（= serve），旧脚本照旧
@@ -75,6 +85,9 @@ hufu-ssh connect <pair-url> [--name NAME] [--data-dir DIR]
 hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent
                               --caps a,b --addr HOST:PORT [--data-dir DIR]
                               # 服务端侧：签发一次性配对串（10 分钟过期）
+hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b
+                              [--data-dir DIR] [--vault PATH] [--json]
+                              # 服务端侧：为浏览器签发 bearer token（只存 SHA-256；同名设备再签发 = 轮换）
 hufu-ssh server device list | revoke <id> [--data-dir DIR]
                               # 服务端侧：设备台账 / 吊销（下一次握手就拒）
 hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint ADDR]
@@ -156,7 +169,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **本地终端**：首页和 `+` 菜单可以直接开本机 shell。Windows 探测 PowerShell 7、
   Windows PowerShell、cmd、Git Bash/MSYS 和已安装的 WSL 发行版；macOS/Linux 探测 `$SHELL`、
   zsh、bash、fish、nushell、elvish、xonsh 等。可用 `HUFU_LOCAL_SHELLS` 增加自定义项。
-  本地会话不经过 agent，也不会暴露给 AI。本地 shell 标签同样拦截并在终端里画 `mdview` / `xup` / `xdn`（路径按该 shell 的视角解释；cmd / PowerShell 读不到当前目录，相对路径会被拒绝），也有命令补全。
+  本地会话不经过服务端，也不会暴露给 AI。本地 shell 标签同样拦截并在终端里画 `mdview` / `xup` / `xdn`（路径按该 shell 的视角解释；cmd / PowerShell 读不到当前目录，相对路径会被拒绝），也有命令补全。
 - **命令补全**：远程会话和本地 shell 标签都可用。候选面板浮在终端里、贴着输入行（光标）显示并跟着光标走；输入行靠近窗口底部时，面板翻到输入行上方。面板有底色、边框，顶部一行提示（`Ctrl+1…8 或点击接受 · Tab 归 shell`），候选行前面有序号 1–8：按 `Ctrl+1`…`Ctrl+8` 接受第 n 个候选，或者直接点击候选行接受（点击后键盘回到终端）。面板不抢键盘焦点，终端始终持有焦点：`Tab`、`↑` / `↓`、`←` / `→`、`Esc`、回车和普通字符都原样交给 shell，`Tab` 仍是 shell 自己的补全。敲下第一个字符就出候选（前缀匹配；打了空格后补下一个参数 token；词首、子串、拼错一个字母的命中要 3 个字符以上）：候选来自本机记录（`~/.hufu-ssh/complete/`，按主机分开）和 shell 自己的历史文件（`~/.bash_history` / `~/.zsh_history` / `$HISTFILE`，只作提示、权重更低、落盘前同样脱敏，从不写入本机记录）。按过方向键或 `Tab` 之后再敲字会从屏幕读回草稿并继续出候选（接受时整行替换）。细节见 `internal/gui/help/help.html` 的「命令补全」一节。
 - **容器**：会话工具栏的「容器」页：容器 / 概览 / 镜像 / Compose / K8s / 网络 / 存储卷 / 配置 八个子页；页头在发现两个以上可运行运行时时提供「运行时」切换（docker / podman / nerdctl；`kubectl` 不是容器运行时，不进这个切换）。概览只读：`docker info` / `podman info` + `system df`，以及 `kubectl cluster-info` / `get nodes` / `get pods -A`。镜像子页支持拉取、搜索、导入（主机文件，或本地文件先上传再 `load -i`）、构建、清理构建缓存 / 镜像，以及单个镜像的推送、更新（对同一引用重新 pull）、导出、打标签、删除。Compose 子页可新建项目：写 `<目录>/docker-compose.yml`（内容以 base64 写入，不经过 shell 解析）再 `up -d`，先显示目标路径与命令，也可以只保存不启动。容器子页可按容器创建（`run -d` 表单）、导入、升级、编辑（`update` 改重启策略 / CPU / 内存，`rename` 改名）、制作镜像（`commit`）、备份（`export`）。所有写操作都是「先显示精确命令 → 确认 → 审批 → 执行」；升级用只读 `inspect` 读回配置后 pull + stop + rm + run，无法精确还原的配置（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 自定义网络 / 资源限额 / 日志驱动等）会明确拒绝并列出原因。页头右侧「更新于」按当前子页自己的读取时刻更新，读取时说「读取中…」、确认的写入在飞时说「执行中…」；容器列表的「创建」列只显示日期（完整时间在 tooltip），容器列表只列条目、行尾是折叠标记（折叠 ▸ / 展开 ▾），点一行在它正下方展开操作面板（启动 / 停止 / 重启 / 删除 / 更多 + 日志；与定时任务 / 服务 / 防火墙规则同一套展开样式），再点收起，一次只展开一条；「更多」在展开区里再展开这个容器的操作卡片（编辑 / 升级 / 制作镜像 / 备份），不再占整页；K8s 表也只列条目、点行在下方展开操作面板（按资源类型给按钮：pods 是 日志 / describe / 删除，services 是 describe / 删除，daemonsets 多一个 滚动重启，deployments / statefulsets 还有 扩缩容；日志与 describe 点了才在行下显示输出）；Compose 项目表同样只列条目、点行展开操作面板（ps / 日志 / up -d / down / 重启，ps 与 日志 点了才在行下显示输出）；「新建编排」与「按目录操作」合并为一张卡；打开的「创建容器」/「导入容器」表单限高页面的 55% 并在卡片内滚动（窗口低于 780 高时表单占整页、列表让位）；确认条里的长命令最多换行三行；日志在展开区里点「日志」按钮才出现（限高、内部滚动），页面底部不再有日志卡片；错误显示在出错的地方——表单不合法写在表单里、操作卡片出错写在卡片里、日志读不到写在该行的日志块、Compose 项目被拒写在该项目的面板，镜像与 K8s 的行内动作 / 行下表单（导出路径、新标签、扩缩容副本数）以及搜索结果「拉取镜像」的拒绝写在那一行的展开区或它自己的表单里（被拒时输入保持打开），页头错误行只留给整页读取失败与已确认写入在主机上失败；资源卡片读取中只在卡片头说一次。细节见 `internal/gui/help/help.html` 的「容器与集群」一节。
 - **系统**：会话工具栏的「系统」按钮（本地 shell 标签没有）在当前标签里读这台主机，三张子页：定时任务（上面是新增条目表单与紧跟在它下面的写入计划 / 结果，下面一张**统一的定时任务列表**：用户 crontab 条目（`crontab -l`）+ `systemctl list-timers` 的 timers，列 来源 / 计划或下次触发 / 命令或 unit / 状态，行尾 ▸/▾，整行点开在行下展开、一次一条 —— crontab 行展开是说明 + 危险色「删除」（整份 crontab 的 base64 写回，先显示将写入的内容与精确命令；刚读失败时状态写「只读」、不给按钮），timer 行展开是 NEXT/LEFT/LAST/PASSED/UNIT/ACTIVATES + 启动 / 停止 / 启用 / 禁用 / 「立即触发 <service>」；折叠这一行、换开另一行、刷新或重读会丢掉已点下的 systemctl 动作（切到别的子页只是不画它的确认条））、防火墙（只读探测 firewalld / ufw / nftables / iptables；firewalld 与 ufw 的规则是一条一行的表（动作 / 端口或目标 / 来源 / 备注 + ▸/▾），点一行在行下展开规则原文与危险色的「删除这条规则」—— 先在面板里给出命令（firewalld `--remove-port/service/interface/rich-rule` + `--reload`，ufw `ufw delete …`）→「准备执行」→ 页底确认条 → 审批；ufw 的转发（FWD）规则和对不上可安全重建字段的规则只展示原文并写明原因；另有打开 / 关闭端口表单；nftables / iptables 只读）、服务（`systemctl list-units` 列表与筛选、`systemctl show` 详情、`journalctl` 最近 200 行；列表只列条目、行尾是折叠标记（折叠 ▸ / 展开 ▾），点一行在它正下方展开操作面板（启动 / 停止 / 重启 / 重载 / 启用 / 禁用 与「查看详情」「日志」按钮，外加「同时立即生效（--now）」开关，只对启用 / 禁用生效），再点收起，一次只展开一条；「查看详情」「日志」点一下才显示十一项属性与日志；关键系统服务没有任何写操作 —— 名单 ssh/sshd、network/networking/NetworkManager/systemd-networkd/systemd-resolved、systemd-logind/journald/udevd/timesyncd、dbus/dbus-broker、firewalld/ufw/nftables/iptables、auditd，展开后的操作面板不画这些写按钮、也不画「--now」勾选框，只写「关键系统服务不在此处操作，请在终端自行处理」（「查看详情」「日志」两个只读按钮还在），连拼命令的函数也拒绝）。写操作同样是「先显示精确命令 → 确认 → 审批 → 执行」。页头有一行统一摘要（定时任务 `crontab N 条 · timers M 个`、防火墙 `当前生效的：…`、服务 `共 N 个服务 · 失败 M 个`），内容整页单层滚动，三个子页的确认条统一固定在页下方（切换子页不串页），危险动作（写整份 crontab 与删一条、删除防火墙规则、改防火墙端口规则、停止 / 禁用 timer、停止 / 禁用服务）用红色分级，确认中按钮禁用并显示「执行中…」，成功后给「写入结果」/「执行结果」/「已执行：命令」反馈；读取时页头写「读取中…」；长主机名与长 unit 名省略并在 tooltip 显示全文。细节见 `internal/gui/help/help.html` 的「运维脚本」一节。
@@ -184,7 +197,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 
 AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（菜单行的「AI Copilot」按钮或 `Ctrl+Shift+A` 打开，单例，可拖出成独立窗口）与会话区右侧的**侧栏**。页面顶栏的开关在两形态间切：「停靠为侧栏」把面板停到会话区右侧并回到会话区（页面标签保留），「取消侧栏」撑掉侧栏、留在页面上；侧栏头有「作为标签页打开」与 ✕「折叠面板」（只折侧栏）；不再有单独的「弹出成窗口」按钮——要独立窗口就把页面标签拖出去。侧栏形态下主区与面板的分隔条可拖动，双击回到默认比例。未启用或没有 API Key 时菜单行不显示 AI 按钮，已打开的页面给「AI 未启用：…」与「打开 AI 设置」。
 
-- **对话**：流式输出，思考内容折叠为一行，展开可看；对话跨轮保留。
+- **对话**：一轮一次整轮返回（服务端 `copilot_send`，不再逐字流式）；思考内容折叠为一行，展开可看；对话跨轮保留（存在服务端的 `ai_session_*`）。
 - **模型**：输入框上方可切换已在配置里启用的模型。
 - **命令**：单独一页列出模型实际执行过（或请求本地工具执行）的命令，与对话分开。
 - **上下文**：带上主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要，让模型看得懂你在做什么。
@@ -192,8 +205,9 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
   系统提示全程不变，每轮上下文作为末尾一条临时 user 消息附在请求尾部（不进对话记录、压缩快照与保存的会话，轮结束即清空），让服务商的前缀缓存能命中。
 - **写终端**：AI 用两个工具碰终端——`terminal_fill` 只把一条命令填进当前终端标签的输入行，不按回车（默认行为，卡片上标「已填入」）；`terminal_exec` 填 + 回车并等这条命令跑完，把它自己的输出回传（返回 `{executed, finished, timed_out, still_running, exit_code, output, truncated, note}`；`exit_code` 拿不到就恒为 `null`，`timeout_s` 默认 15 秒、允许 1–60，超时不杀命令、报 `still_running`；同一终端同时只允许一个 `terminal_exec`）。没有 `terminal_read` 之类的读屏工具。
   `ai.policy.terminal` 默认 `fill`（只允许 `terminal_fill`）；`execute` 才允许 `terminal_exec`，且每次发送前弹窗确认；`off` 关闭。
-- **终端里问 AI**：在远程终端敲 `ai <自然语言>` 回车，回答画在提示符上方；
+- **终端里问 AI**：在远程终端敲 `ai <自然语言>` 回车，回答画在提示符上方（整轮返回后一次落地）；
   对话与面板共用同一段上下文（多轮 = 再敲一次 `ai`；Ctrl+C 中断）。
+- **Copilot 跑在服务端**：模型调用、工具调用与 transcript 都在服务端（`copilot_send` 整轮返回）；MCP 工具审批走服务端审批门；设置页拉模型列表用 `ai_models`（用服务端的密钥）。
 - **运维与只读系统工具**：面板与 `ai` 还能调用 `facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`（`dry_run` 默认 true，真跑要 `confirm=true` 且 `dry_run=false`，仍逐步人工审批），以及只读工具 `ssh_crontab`、`ssh_timers`、`ssh_firewall`、`ssh_services`、`ssh_service_show`、`ssh_service_journal`、`ssh_container_image_search`、`ssh_container_networks` / `ssh_container_volumes` / `ssh_container_configs`、`ssh_container_info`、`ssh_k8s_cluster`；都走同一套策略、审批与审计。
 - **AI 写工具（65 个同名工具：59 个写、plan-first + 6 个只读）**：服务 6 动词（`ssh_service_start` / `stop` / `restart` / `reload` / `enable` / `disable`，`enable` / `disable` 可带 `now=true`）、timers 5（`ssh_timer_start` / `stop` / `enable` / `disable` / `trigger`）、crontab 整份写回（`ssh_crontab_write`，base64 经 `crontab -`）、firewalld / ufw 端口写（`ssh_firewall_write`，nftables / iptables 拒绝）、镜像 8（`ssh_image_pull` / `build` / `push` / `tag` / `save` / `rm` / `prune` / `builder_prune`）、容器 6（`ssh_container_create` / `import` / `upgrade` / `edit` / `commit` / `export`）、资源 7（`ssh_container_network_create` / `network_rm`、`ssh_container_volume_create` / `volume_rm` / `volume_prune`、`ssh_container_config_create` / `config_rm`）、compose 创建（`ssh_compose_create`）。全部默认 dry-run（只返回精确命令与计划，有的先做只读守卫），`confirm=true` 且 `dry_run=false` 才真跑，且仍要审批（`RequireApproval`）并写审计；命令由界面确认条同一批构建器生成，参数先校验；关键系统服务（sshd、网络栈、logind / journald、dbus、防火墙、auditd）一律拒绝，任何声明与全局设置都放不开。除此之外还有 B 轮补上的 —— 脚本库 5（`script_list` 只读 + `script_save` / `script_delete` / `script_import` / `script_export`，写本机 `~/.hufu-ssh`，不经 daemon、无审批与审计）、集群 6（`cluster_list` / `cluster_monitor` / `cluster_diff` 只读、`cluster_run`、`cluster_save` / `cluster_delete`）、主机与分组 5（`host_save` / `host_delete` / `group_save` / `group_delete` / `host_move_group`）、转发配置 2（`forward_save` / `forward_delete`，只改 `forwards` 配置、不会打开隧道）、监控历史 1（`monitor_purge`，走 `OpMonitorPurge` 带审批）、文件 2（`file_mkdir` / `file_rename`）、批量上传 1（`batch_upload`，每台一次 `OpUpload`）；其中 `host_*` / `group_*` / `forward_*` / `cluster_save` / `cluster_delete` 走 `OpConfigEdit`（daemon 审批 + 审计），其余远端命令类真跑带 `RequireApproval`。再往后还有 P3 尾巴的 8 个 —— 命令补全 4（`completer_abbr_add` / `completer_abbr_delete` / `completer_prefs`（`paused` / `sanitize` / `retention_days` 1..3650，只改给出的项）/ `completer_clear_host`（不可逆，dry-run 数清将清掉几条、多少字节、哪个文件），写本机 `~/.hufu-ssh/complete/`；窗口开着补全页时它点任何开关会把整份 `prefs.json` 写回，外部改动可能被覆盖，关掉该页或重开窗口后生效）、设置白名单 2（`settings_get` 只读；`settings_set` 只改 `theme` = `system|light|dark|paper|mint|navy|charcoal|forest|night`、`terminal_theme` = `window|catppuccin|tokyonight|onedark|solarized`、`language` = `system|zh|en` 三个键，其它 gui.json 键原样保留；窗口开着时它关闭会把内存里的整份偏好写回，最稳是关窗后再改）、AI 会话 2（`ai_session_list` 只读、按 `updated` 从新到旧；`ai_session_delete` 单删 / 批删 `~/.hufu-ssh/ai-sessions/` 的会话文件与索引）——这 6 个写同样不经 daemon、没有审批弹窗与审计。这 65 个同名工具同时也是 `hufu_op` 目录里的同名 op（同一份 `internal/opstools` 实现，两边命令、闸门与返回形状一致）。
 - **`ai: allow | ask | deny` 声明**：可写在策略包 / 配置档 / Runbook 的 JSON 顶层 `ai`，也可写在 Runbook 每一步的 `steps[].ai`（步覆盖 Runbook；合并取最严：任一步 `deny` ⇒ `deny`，否则任一步 `ask` ⇒ `ask`，否则用脚本的声明，再否则全局）。`allow` = AI 可发起真跑（仍走审批与审计）；`ask`（默认）= AI 只能 dry-run / 出计划，真跑被拒、由人在界面执行；`deny` = 连 dry-run 也拒。写死的 deny：关键系统服务写、vault / 密钥材料、审计与策略文件。
@@ -231,6 +245,38 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 - **服务端形态**：`hufu-ssh serve`，前台常驻、持有 vault 与凭据（也就是以前的本地 agent）。同一台机器零配置用的「客户端自带服务端」是 `hufu-ssh server embedded`——CLI / MCP 在本地端点没人应答时按需拉起它，诊断写 `~/.hufu-ssh/agent.log`，不接受 `--listen`。
 - **旧名字保留**：`hufu-ssh daemon` 等价 `serve`，`hufu-ssh agent --auto` 等价 `server embedded`（旧客户端仍按这个名字拉起它）；`HUFU_NO_AUTOSTART` 语义不变——设了它只探测、不自动拉起。
 
+**一套协议，三种连接。** 桌面窗口、CLI、MCP 与浏览器都是服务端的客户端：发同一套 wire 帧（hello + NDJSON mux）与同一张 op 表（`internal/opcap` 的 op → 权能表，未知 op 一律拒绝）。窗口不再是进程内 agent 宿主（`agent.Open` / `ag.Serve` / `a.ag` / `OpLock` 都删了）：连接层在 `internal/gui/serverclient.go` 与 `localconn.go`，三种到达服务端的方式是：
+
+- **本地 IPC**（unix socket / named pipe）：窗口用 `ipc.DialMuxAs` 连本机服务端，hello 带 `client.name=hufu-gui`，服务端把这条连接的请求记成 `source=gui`；本地端点没人应答（`ErrNoDaemon`）时经 `internal/onagent.Ensure` 按需拉起同一个二进制的内嵌服务端（`hufu-ssh agent --auto`）。
+- **远程 TLS**：配对过的窗口与服务端走同一套 mux 帧（`tls://host:port`），断了会自己重连。
+- **浏览器 WebSocket**：`serve --web` 在同一进程里起静态页面与 `/mux`（见下）。
+
+在本地 IPC 上 hello 可以声明客户端名字，服务端只接受 `gui` 与 `cli` 两种归属（`hufu-gui` / `hufu-gui/<版本>` → `source=gui`，其余 → `cli`）；TLS 与浏览器连接的来源由台账设备的 kind 决定，请求里的 `source` 字段一概不看。
+
+**桌面窗口不持凭据。** 服务端（`serve` / `server embedded`）持有 vault 密钥与所有凭据；窗口只在解锁时把主密码发给服务端一次，不保留、不写日志、不进审计。本地 IPC 连接随时可以 `unlock`（socket 的文件权限 / 命名管道的 SDDL 就是认证，不受 `allow_remote_unlock` 约束），也可以带 `create:true` 建第一个 vault；远程 TLS 设备的 `unlock` 仍只受 `server.json` 的 `allow_remote_unlock` 管（默认关，且要 human + admin）；浏览器连接没有本地例外，同样受 `allow_remote_unlock` 管，也不接受 `create`。
+
+**锁定语义。** 标题栏的锁按钮与空闲锁都发 `vault_lock`（admin，human-only）：只丢掉服务端内存里的密钥，进程与监听都不退，解锁走 `unlock`（本地 IPC）或重启服务端；`lock` 这个 op 已从协议里废除（收到回 `unsupported`，本地那条老的一次性路径仍认它，见「版本兼容」）。`vault_passwd` 是重设主密码的 op（admin，human-only；新旧口令都不落日志 / 审计）。
+
+**浏览器入口（`serve --web`）。** `hufu-ssh serve --web [--web-addr 127.0.0.1:7444]` 在同一 daemon 里起 HTTP：`/` 回内嵌的静态页面（`internal/webui`，`make wasm` 产出），`/mux` 是 WebSocket（`internal/webgate`，自己做 RFC 6455），转发的是同一条 mux 字节流。浏览器拿 bearer token 连 `/mux`：`Authorization: Bearer …` 或查询参数 `?access_token=…`（浏览器 WebSocket 不能设头，所以页面地址上的 `?access_token=` 是实际走的那条）。令牌由 `hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR] [--json]` 签发：它把设备写进台账（同名设备再签发就是轮换，旧令牌失效），只把令牌的 SHA-256 存进 `<data-dir>/web-tokens.json`（0600；POSIX 上权限不对就整份不采信，fail closed），令牌只在签发时打印一次，日志与审计从不记它。每次 WebSocket 升级都按哈希 + 台账重新解析设备，所以 `server device revoke` 在下一次升级就生效。浏览器连接的 identity 永远来自台账（kind / caps），**不会是本地 socket 的 kind=local**——这条规则写在 `internal/daemon/webmux.go` 里，同一个开关也让它不能 `unlock`（除非 `allow_remote_unlock`）、不能 `create`。静态页面不需要令牌。`--web-addr` 不是回环地址要再加 `--allow-remote`（启动日志会提示 token 在 `ws://` 上是明文，请在前面套 TLS）；只给 `--web-addr` 不给 `--web` 会被拒绝（避免拼错时什么都没起）。
+
+浏览器端目前的真实状态：**浏览器里的终端视图还没做**（libghostty-vt 没有 js 构建，需要服务端渲染，正在设计；细节见 `docs/web-frontend.md`），浏览器端到端也还没有在真浏览器里验证过。桌面能力（文件对话框、本地 shell、本地文件写、自更新）在浏览器里由 `internal/gui/clientenv_js.go` 明确报错而不是假装成功；桌面实现 `internal/gui/clientenv_desktop.go` 行为不变。
+
+**服务端新增的 op。** 窗口变成 mux 客户端以后，原来连着进程内 agent 直接做的事都成了服务端 op（能力门与权能见 `internal/opcap`）：
+
+- `config_get`：脱敏的只读目录视图（defaults、hosts 的密钥只给引用、ai.*、mcp.*、notify.*、monitor.*）与目录 `rev`；
+- `config_edit` 新增动作：`ai_save` / `mcp_save` / `defaults_save` / `notify_save` / `monitor_save` / `policy_save` / `policy_delete`；`host_save` 新增 `host_key` / `ai` / `ai_confirm` / `ai_confirm_window` / `passphrase_ref` / `elevate`；另有 `host_set_secret`（存字面量口令，口令不进日志 / 审计 / 审批摘要）与 `host_import_sshconfig`（导入服务端机器的 `~/.ssh/config`）。这些动作和原有目录编辑一样过审批门、写审计、认 `if_rev`；
+- `temp_host_save` / `temp_host_get` / `temp_host_forget` / `temp_host_set_password` / `temp_host_trust`（窗口的临时连接，只活在服务端内存）、`vault_passwd`、`host_test`（拨号一个还没保存的草稿主机）；
+- `ops_status_get` / `ops_status_save`（巡检工作台状态）、`ai_session_read` / `ai_session_save` / `ai_session_list` / `ai_session_delete`（AI 对话）、`ai_memory_save`、`ai_models`；
+- `upload_dir` / `download_dir` / `write_string` / `fs_home`（会话上的整目录传输、写文本文件与主目录，与 `fs_*` 同属 session 权能、human-only）；
+- `script_list` / `script_show` / `script_save` / `script_delete` / `script_import` / `script_export`（脚本库，与 MCP / AI 同一份共享实现）、`completer_state` / `completer_import` / `completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`、`policy_list` / `policy_save` / `policy_delete`、`device_list` / `device_revoke`、`settings_get` / `settings_set`；
+- `copilot_send`（整轮对话，见下）。
+
+保存语义：`ai_save` / `policy_save` / `defaults_save` / `notify_save` / `monitor_save` 是**补丁**——按对象深合并，数组与标量整表替换，没写到的键保持原值，写 `null` 或 `""` 清空（`config_get` 里字面量密钥回 `""` 并带 `<key>_set=true`，回写快照不会抹掉密钥）；`mcp_save` 是**整块替换**——`{}` 清空整块，`servers[]` 与 `permissions` 不逐键合并，唯一的保留是同一个 server 的 header / env 键写成 `""` 时保留旧字面值，省略的键等于删除。
+
+**状态搬到服务端与一次性迁移。** AI 对话（`ai-sessions/`）、巡检工作台状态（`ops-status.json`）与脚本库（`runbooks/`）现在都存服务端：前两者走 `ai_session_*` / `ops_status_*`，脚本库走 `script_*`。升级时旧的本机文件会被**导入一次**：服务端还没有数据而本机有旧文件时才导入，导入完把旧目录改名成 `.imported`（`ai-sessions.imported` / `runbooks.imported`）防止重来；`ops-status` 只在服务端为空时把旧文件存进去一次。窗口的界面偏好（`gui.json`：主题、语言、窗口几何、更新开关）与命令补全数据（`~/.hufu-ssh/complete/`）仍留在客户端本机——补全页的面板文案写明「仅本机」。
+
+**`ClientEnv`。** 只属于人自己这台机器的能力（文件对话框、本地 shell、本地文件、自更新、清理旧更新、应用目录）收进 `internal/gui/clientenv.go` 的接口，桌面实现是 `clientenv_desktop.go`（与以前同名行为），浏览器实现是 `clientenv_js.go`（每一样都回明确错误）。属于服务端的东西（vault、目录、会话、主机文件）不在这里，它们是 mux op。
+
 **网络监听（TLS 1.3）。** `hufu-ssh serve --listen 127.0.0.1:7443` 让服务端在自己的 IPC 端点之外再开一个 TLS 1.3 的监听端口；不带 `--listen` 时只服务本地端点，`--listen` 是显式的 opt-in。绑非回环地址（含 `:7443`、`0.0.0.0:7443`）必须再加 `--allow-remote`——把凭据持有者暴露到网络是一个决定，不是默认值。配对过的设备用 `--endpoint tls://host:port` 连它，本地 IPC 端点同时照常服务；`tls://` 端点不会自动拉起 agent：网络那头是别人机器上的服务端，连不上就是连不上。
 
 **配对与设备。** 在服务端那台机器上：`hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent --caps a,b --addr HOST:PORT [--data-dir DIR]` 打一个 JSON（`pair_url` / `pin` / `expires_at`），配对串形如 `hufu-pair://host:port#<base32(pin‖secret)>`，一次性、10 分钟过期。在客户端那台机器上：`hufu-ssh connect <pair-url> [--name NAME] [--data-dir DIR]` 先核对服务端的 pin（不符就失败，退出码 2），再送一次性 secret，**成功后**才写 `device.key` 与 `servers.json`（都是 0600）。`hufu-ssh server device list` 看台账，`hufu-ssh server device revoke <id>` 吊销一个设备——**即时生效**，它下一次握手就被拒。
@@ -241,7 +287,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 **服务单元。** `hufu-ssh server --print-unit systemd|launchd|windows` 把 unit / plist / Windows 服务定义的文本打到 stdout（只打印、不落盘），重定向到哪个文件由你决定。
 
-**协议能力（客户端可见的部分）。** 网络路径是 NDJSON 的 `hello` + 多路复用帧，可订阅 8 个主题：`approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config`（每个主题还要对得上的权能）。今天真有事件的是 `approvals`、`sessions`、`forwards`、`jobs`、`config`，以及随告警与审计落地一起上线的 `alerts`、`audit`；`monitor` 主题是**保留**的——订阅它不报错，但目前没有发布者。交互会话是协议能力：`session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close`——目前只有经客户端协议（后续客户端）可用，CLI 还没有对应命令。
+**协议能力（客户端可见的部分）。** 网络路径是 NDJSON 的 `hello` + 多路复用帧，可订阅 8 个主题：`approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config`（每个主题还要对得上的权能）。今天真有事件的是 `approvals`、`sessions`、`forwards`、`jobs`、`config`，以及随告警与审计落地一起上线的 `alerts`、`audit`；`monitor` 主题是**保留**的——订阅它不报错，但目前没有发布者。交互会话是协议能力：`session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close`——桌面窗口就经这组 op 打开终端（本地 IPC、远程 TLS、浏览器同一套），CLI 还没有对应命令；`session` 权能 human-only，机器类型（`mcp` / `ai`）永不持有，所以 AI 没有打开终端的操作。
 **只读查询与并发约定。** `audit_query` 读审计（`{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}`，`format` 是 `json` / `jsonl` / `csv`，CSV 仍是 19 列）；`alerts_query` 读告警事件（`read` 权能，按 `host` / `severity` / `state` / `since` / `until` 过滤，默认 200 条、最多 1000）。写配置的 `config_edit` 可以带 `if_rev`：目录在上次读取之后被改过就回 `config_stale`（退出码 1，响应里带当前 `rev`，改动**没有**生效）；成功的读写响应都带 `rev`，目录一改就广播 `config_changed`。
 **监控与告警在服务端。** `monitor.mode` 决定什么时候采样：`while_session`（默认，和以前一样——有会话才采）、`always`（服务端常驻采样，谁都不必连着）、`off`（不采）。样本仍落在 `~/.hufu-ssh/monitor/`（`raw-<日>.<pid>.jsonl.gz`），`monitor.retain_days` 大于 0 时按天裁剪。告警的 Fresh / Cleared 各落一行 `alerts-YYYY-MM-DD.jsonl.gz`（与样本共用 `retain_days`）。外发 webhook 默认关：`notify.webhook{url, enabled, min_severity}`，`min_severity` 是 `warning`（默认）或 `critical`；4xx 不重试，5xx 退避重试 3 次后放弃并**只写一条审计**（`op=notify`、`tool=webhook`、`actor=system`）；URL 存在 vault 里，`config show` 显示为 `***`，`doctor` 不解锁 vault，所以这一项它永远只报 `webhook: unknown`（并提示去看配置里的 `notify.webhook`）。没有任何 op 或 AI 工具能改 webhook，只能在服务端机器上改配置。
 **服务端调度器。** `schedule_list` / `schedule_save` / `schedule_delete` 把「定时跑一次只读检查」放到服务端：目标只有两种——`health`（采一次健康快照）和 `runbook`（跑一个脚本库脚本的 dry-run），所以定时跑**永远不会改主机**。`schedule_list` 要 `read` 权能，存 / 删要 `admin`。节奏是 `every`（如 `5m`，从上一次计划时间或创建时算）或 `at`（服务器本地时区的 `HH:MM`），二者只能给一个。每条报 `state`（`pending` / `ok` / `failed` / `missed`）、起到的 `job`、`last_planned_at` / `last_run_at` / `next_at` 与 `error`；服务端停机期间**错过的槽位不补跑**（记 `missed`，下一次就是下一个槽位），改 `every` / `at` 不会把没跑的槽误报成 `missed`。调度表落在数据目录的 `schedules.json`，原子写。
@@ -251,7 +297,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 **`audit query` 的输出形状。** 和其它 CLI 一样是一个 JSON 对象：`{ok, action, audit:{format, entries[] | csv, next_cursor, truncated}, duration_ms}`——所以 `--format csv` 的正文在 `audit.csv` 里（`jq -r .audit.csv`），JSONL 在 `audit.entries` 里；要裸文件用 `--out FILE`（写出 0600）。
 
-**AI Copilot 在服务端。** `copilot_send`（`{"text": "…", "conversation_id"?: "…"}`）把一轮对话交给服务端：模型调用、工具调用与 transcript 都在服务端，这一轮的结果在同一个应答里回来（`copilot{conversation_id, reply, tool_calls[], messages}`；流式帧 `copilot.delta` 等是后续版本）；这一轮本身也记一条审计（`copilot_send`）。
+**AI Copilot 在服务端。** `copilot_send`（`{"text": "…", "conversation_id"?: "…"}`）把一轮对话交给服务端：模型调用、工具调用与 transcript 都在服务端，这一轮的结果在同一个应答里整轮回来（`copilot{conversation_id, reply, tool_calls[], messages}`，不再逐字流式；流式帧 `copilot.delta` 等是后续版本），这一轮本身也记一条审计（`copilot_send`）。MCP 工具审批走服务端审批门；终端里的 `ai` 命令也是整轮返回后一次落地；设置页的模型列表由 `ai_models` 从服务端取（用服务端的密钥）。
 
 **单实例。** 端点目录下有一个 `agent.lock` 文件锁：已有活着的服务端在监听同一个端点时，第二个 `serve` 会被拒绝启动，而不再把别人的 socket 删掉顶替；只有没人应答的 socket（上次异常退出留下的）才会被清掉重建。Windows 上同名命名管道本身建不出来，结果一样是起不了第二个。
 
@@ -290,7 +336,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
   - `op: "help"` + `args: {"name": "<op>"}`：返回该操作的完整描述与参数 schema（`{name, description, input_schema}`）；名字不认识时明确报错
   - `op: "<名字>"` + `args`：执行，效果和结果与原来的独立工具完全一样。名字也就是原来的工具名：`ssh_health`、`ssh_sample`、`monitor_history`、`facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`、16 个 `ssh_safe_*` 写操作封装（参数先校验再执行）、7 个 `ssh_container_*`（3 个只读 list / images / logs + 4 个写 start / stop / restart / rm）、`ssh_k8s_*`、6 个 `ssh_compose_*`（`ssh_compose_create` 单列在下面的 35 个写操作里），以及 35 个会改主机的写操作 —— `ssh_service_*` / `ssh_timer_*` / `ssh_crontab_write`（system 12）、`ssh_firewall_write`（firewall 1）、`ssh_container_create` / `import` / `upgrade` / `edit` / `commit` / `export` 与 `ssh_container_network_*` / `volume_*` / `config_*`（container 13）、`ssh_image_*`（image 8）、`ssh_compose_create`（compose 1），以及 B 轮新增的 —— `script_list` / `script_save` / `script_delete` / `script_import` / `script_export`（script 5，`script_list` 只读）、`cluster_list` / `cluster_monitor` / `cluster_diff` / `cluster_run` / `cluster_save` / `cluster_delete`（cluster 6，前三个只读、`cluster_run` 会改主机）、`host_save` / `host_delete` / `group_save` / `group_delete` / `host_move_group`（host 5）、`forward_save` / `forward_delete`（forward 2）、`monitor_purge`（monitor 1）、`file_mkdir` / `file_rename`（file 2）、`batch_upload`（batch 1），以及 P3 尾巴的 —— `completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`（completer 4）、`settings_get` / `settings_set`（settings 2）、`ai_session_list` / `ai_session_delete`（ai 2）
 
-那 65 个同名操作与 AI Copilot 的同名工具是**同一份实现**（`internal/opstools`）：一套命令（都来自界面确认条用的同一批构建器）、一个闸门（`DecideWrite` + `AI 参与程度`：`deny` 连计划也拒、`ask` 只允许 dry-run、`allow` 允许真跑）、一个计划形状（`ok` / `tool` / `host` / `dry_run` / `plan` / `command` / `approval_required`，真跑再带 `approval` / `exit_code` / `output` / `truncated` / `duration_ms`）。这 65 个按「改什么」分五路：40 个远端命令（`OpExec` / `OpUpload` / `OpMonitorPurge`，真跑带 `RequireApproval`）；10 个本机文件写（`script_save` / `script_delete` / `script_import` / `script_export` 写 `~/.hufu-ssh/{runbooks,policies,exports}`；`completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host` 写 `~/.hufu-ssh/complete/`；`settings_set` 写 `<vault 目录>/gui.json`；`ai_session_delete` 写 `~/.hufu-ssh/ai-sessions/`——**都不经 daemon：没有审批弹窗、也不写 daemon 审计**，人工同意 = 设为 `allow`）；9 个连接目录（`host_*` / `group_*` / `forward_*` / `cluster_save` / `cluster_delete`，走 `OpConfigEdit`：daemon 审批 + 审计、approval 摘要只含目标名、明文口令只收 `env:` / `file:` 引用）；以及 6 个只读（`script_list`、`cluster_list` / `cluster_monitor` / `cluster_diff`、`settings_get`、`ai_session_list`，跳过闸门）。
+那 65 个同名操作与 AI Copilot 的同名工具是**同一份实现**（`internal/opstools`）：一套命令（都来自界面确认条用的同一批构建器）、一个闸门（`DecideWrite` + `AI 参与程度`：`deny` 连计划也拒、`ask` 只允许 dry-run、`allow` 允许真跑）、一个计划形状（`ok` / `tool` / `host` / `dry_run` / `plan` / `command` / `approval_required`，真跑再带 `approval` / `exit_code` / `output` / `truncated` / `duration_ms`）。这 65 个按「改什么」分五路：40 个远端命令（`OpExec` / `OpUpload` / `OpMonitorPurge`，真跑带 `RequireApproval`）；10 个共享写（`script_save` / `script_delete` / `script_import` / `script_export` 写 `~/.hufu-ssh/{runbooks,policies,exports}`；`completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host` 写 `~/.hufu-ssh/complete/`；`settings_set` 写 `<vault 目录>/gui.json`；`ai_session_delete` 写 `~/.hufu-ssh/ai-sessions/`——在 AI / MCP 这一面由共享实现就地执行，不经 daemon：没有审批弹窗、也不写 daemon 审计，人工同意 = 设为 `allow`；桌面窗口走 mux 时同一个 op 由服务端代跑并记审计）；9 个连接目录（`host_*` / `group_*` / `forward_*` / `cluster_save` / `cluster_delete`，走 `OpConfigEdit`：daemon 审批 + 审计、approval 摘要只含目标名、明文口令只收 `env:` / `file:` 引用）；以及 6 个只读（`script_list`、`cluster_list` / `cluster_monitor` / `cluster_diff`、`settings_get`、`ai_session_list`，跳过闸门）。
 
 运维类操作与面板 / `ai` 是同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认
 true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被拒，用环境变量
@@ -443,14 +489,15 @@ hufu-ssh config import <file|-> [--force]
 hufu-ssh passwd           # 先锁定窗口或停掉 daemon
 ```
 
-窗口里的「设置 → 安全」由进程内 agent 直接重加密，不需要锁定。
+窗口里的「设置 → 安全」把当前密码与新密码发给服务端（`vault_passwd` op，admin + human-only）重加密，不需要锁定；`hufu-ssh passwd` 仍是离线改文件，要先锁窗口或停服务端。
 ## 安全模型
 
 **已经做到的：**
 
 - vault 用 Argon2id（3 次、64 MiB、4 并行）派生密钥，AES-256-GCM 加密；
-- 主密码只进入本机 agent 进程，CLI / MCP / AI 进程不持有主密码、私钥或登录口令；
-- 交互式 shell 只在 GUI 进程内通过 `agent.OpenSession` 打开，不在 AI 的协议里；
+- 主密码只进入服务端进程（`serve` / 内嵌服务端）：桌面窗口、CLI、MCP、AI 与浏览器都是客户端，不持有主密码、私钥或登录口令（窗口只在校验解锁时把主密码发给服务端一次，不保留、不进日志 / 审计）；
+- 交互式 shell 由服务端经 `session_*` op 打开，窗口只是 mux 客户端；`session` 权能 human-only，机器类型（`mcp` / `ai`）永不持有，所以 AI 没有任何打开终端的操作；
+- 浏览器连接是台账设备（kind / caps 来自台账），永远不是 `kind=local`；浏览器不能 `unlock`（除非 `allow_remote_unlock`）、不能 `create` 第一个 vault；
 - AI 只能发受限操作（执行、上传、下载、状态读取与安全封装等），受全局命令策略
   （`defaults.policy` 的内置策略与 `block` / `review`）、`ai.policy.approval`、可选的路径根和审批控制；
 - 每台主机还有自己的 AI 开关：`hosts.<别名>.ai: "deny"` 让 AI / MCP 根本看不到它，`ai_confirm: true` 让 AI 连接前先经人确认（确认后空窗期内不再问）；
@@ -458,7 +505,7 @@ hufu-ssh passwd           # 先锁定窗口或停掉 daemon
 - 首次连接的主机密钥：窗口在时由人核对后钉住；没有窗口时（AI / MCP / 脚本）由 daemon
   信任一次并写审计（`host_key_trust`，含指纹），同时把指钉进 `host_key`，
   随后一律按指纹校验；密钥变化永远报错，不会自动信任；
-- 本地 shell 不需要 vault，也不经过 agent。
+- 本地 shell 不需要 vault，也不经过服务端。
 
 **没有做到的（诚实说明）：**
 
@@ -469,7 +516,8 @@ hufu-ssh passwd           # 先锁定窗口或停掉 daemon
   这一次信任记录在审计日志里，事后可查；
 - 本地文件路径默认不设目录白名单：除了 vault、审计日志和 `~/.ssh`，AI 可以上传/下载任意
   本机文件；需要限制时配置 `upload_roots` / `download_roots`；
-- 自动更新依赖 GitHub Releases；仓库还没发布版本时只会在设置页显示提示。
+- 自动更新依赖 GitHub Releases；仓库还没发布版本时只会在设置页显示提示；
+- 浏览器里的终端视图还没做（libghostty-vt 没有 js 构建，需要服务端渲染，正在设计）；浏览器端到端还没有在真浏览器里验证过。
 
 ## 环境变量
 
@@ -504,6 +552,7 @@ Makefile 只有一个输出目录：
 ```bash
 make build                      # 自包含的 build/hufu-ssh(.exe)
 make build-dev                  # 快速开发构建，终端库运行时下载
+make wasm                       # 浏览器前端（wasm，gzip 后约 11.35 MiB）→ internal/webui/dist/，被二进制内嵌
 make run                        # 构建并运行（ARGS=...）
 make package VERSION=0.1.0         # 当前平台一个发布包
 make package VERSION=0.1.0 GOOS=linux GOARCH=arm64
@@ -611,7 +660,12 @@ internal/update         GitHub Releases 检查、下载校验、替换可执行�
 internal/vtlib          嵌入 libghostty-vt 并释放
 internal/mcp            MCP stdio 服务器（薄代理，无凭据）
 internal/client         AI 侧唯一客户端
-internal/ipc            named pipe / unix socket
+internal/ipc            named pipe / unix socket，mux 会话（DialMux / DialMuxAs / DialMuxConn）
+internal/wire           hello 帧与 NDJSON mux 帧
+internal/opcap          op → 权能表（fail closed；机器类型不持 human-only 权能）
+internal/onagent        本地端点没人应答时按需拉起内嵌服务端
+internal/webui          内嵌浏览器前端（wasm，gzip）
+internal/webgate        浏览器网关：静态页面 + WebSocket /mux + bearer token 校验
 internal/proto          请求、响应、错误码
 scripts/buildtool       跨平台 staging、zip/tar.gz、SHA256SUMS
 scripts/fetchnative     按目标平台下载终端库
@@ -637,6 +691,7 @@ packaging/              Linux desktop/install、macOS Info.plist
 - 体检历史每台主机只留最近 20 次（`ops-status.json` v3，更早的自动滚掉）；只有真正跑的体检才追加，「用上次采集离线复算」不追加（但会更新这台主机的「上次结论」）；v2 的上次结论迁移为 1 条历史，没有计数或没有目标包的老快照不做对比；换了策略包 / 配置档时不做「上次 vs 本次」；「已修复」只算上次 FAIL 且本次 PASS（本次 SKIP / WARN 或包里已无该 id 不算）；
 - AI 参与程度默认 `ask`：写工具与 `runbook_run` 的真跑默认被拒（AI 只能 dry-run / 出计划，由人在界面执行），要放开必须有该脚本 / 步骤的 `ai: allow`，或把全局设为 `allow`（每次改动仍弹审批）；`hufu-ssh mcp` 不读加密配置、默认 `ask`，要用 `HUFU_AI_PARTICIPATION` 显式设，非法值仍按 `ask`；
 - 关键系统服务（sshd、网络栈、systemd 核心、dbus、防火墙、auditd）除服务子页外，AI 的服务 / timer 写工具也一律拒绝（任何 `ai` 声明与全局设置都放不开）——要动请自己在终端敲 `systemctl`；
-- 「AI 参与程度」只加在 59 个 plan-first 写工具与 `runbook_run` 上（AI 与 `hufu_op` 两面同一道闸门）；`ssh_exec` / `ssh_upload` / `ssh_download` / `ssh_safe_*` 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束；vault / 密钥、审计日志、daemon 策略与审批配置、窗口命令策略没有任何 AI 写工具（也不允许添加）；明确没开放的操作：打开 / 停止端口转发（隧道只在窗口里开，AI 只能改 `forwards` 配置）、AI / MCP 设置本身（`ai.*` / `mcp.*`，自我扩权，硬禁）、钉主机密钥、临时主机、在面板里新开 / 实时对话的 AI 会话（`ai_session_delete` 只删已保存的会话文件）；本机文件的写入（`script_save` / `script_delete` / `script_import` / `script_export`、`completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`、`settings_set`、`ai_session_delete`）不经 daemon，因此没有审批弹窗、也不进 daemon 审计（已知限制）；
+- 「AI 参与程度」只加在 59 个 plan-first 写工具与 `runbook_run` 上（AI 与 `hufu_op` 两面同一道闸门）；`ssh_exec` / `ssh_upload` / `ssh_download` / `ssh_safe_*` 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束；vault / 密钥、审计日志、daemon 策略与审批配置、窗口命令策略没有任何 AI 写工具（也不允许添加）；明确没开放的操作：打开 / 停止端口转发（隧道只在窗口里开，AI 只能改 `forwards` 配置）、AI / MCP 设置本身（`ai.*` / `mcp.*`，自我扩权，硬禁）、钉主机密钥、临时主机、在面板里新开 / 实时对话的 AI 会话（`ai_session_delete` 只删已保存的会话文件）；本机文件的写（`script_save` / `script_delete` / `script_import` / `script_export`、`completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`、`settings_set`、`ai_session_delete`）：在 MCP / AI 这一面由共享实现就地执行，不经 daemon，因此没有审批弹窗、也不进 daemon 审计；桌面窗口走 mux 时同一个 op 由服务端代跑（过能力门、记审计），但共享实现本身仍然没有审批弹窗（已知限制）；
 - 同一主机只读一次 shell 的历史文件；两个会话标签几乎同时打开、第一次读还没回来时可能各读一次（多读一次，无害）；
-- 远端会话只设置 `TERM`，不设置 `LANG` / `LC_ALL`：远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 `?` 或乱码，请在远端 shell 的 profile（如 `~/.bashrc`）里设 `LANG=…UTF-8`。
+- 远端会话只设置 `TERM`，不设置 `LANG` / `LC_ALL`：远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 `?` 或乱码，请在远端 shell 的 profile（如 `~/.bashrc`）里设 `LANG=…UTF-8`；
+- 浏览器里的终端视图还没做（libghostty-vt 没有 js 构建，需要服务端渲染，正在设计）；浏览器端到端还没有在真浏览器里验证过；浏览器连接不能 `unlock`（除非 `allow_remote_unlock`）、不能 `create` vault，桌面能力（文件对话框、本地 shell、本地文件写、自更新）在浏览器里明确报错。
