@@ -111,6 +111,16 @@ type HostEdit struct {
 	Notes       *string   `json:"notes,omitempty"`
 	Favorite    *bool     `json:"favorite,omitempty"`
 	Workdir     *string   `json:"workdir,omitempty"`
+	// PassphraseRef is an env:NAME / file:PATH reference for the key
+	// passphrase (a literal typed by the human goes through the
+	// host_set_secret action, so no plaintext secret rides a host_save).
+	PassphraseRef string `json:"passphrase_ref,omitempty"`
+	// Elevate replaces the host's privilege block whole (mode, user, the
+	// password reference, nopasswd, wrap_shell, pty, always); mode "none" (or
+	// "") removes the block. The elevate password is only accepted as a
+	// reference here — a literal goes through host_set_secret's
+	// elevate_password.
+	Elevate *ElevateEdit `json:"elevate,omitempty"`
 	// HostKey pins (or changes) the host key: a SHA256 fingerprint, "tofu",
 	// "known_hosts" or "insecure". Set by the trust dialog (first use or a
 	// key that changed) and by the editor.
@@ -141,6 +151,20 @@ type ForwardEdit struct {
 	Kind   string `json:"kind"` // local | remote | dynamic
 	Listen string `json:"listen"`
 	Target string `json:"target,omitempty"`
+}
+
+// ElevateEdit is the whole privilege block of one host as host_save stores it
+// (elevate.mode, .user, .password, .nopasswd, .wrap_shell, .pty, .always).
+// PasswordRef is an env:NAME / file:PATH reference; a literal elevate password
+// is written by the host_set_secret action instead.
+type ElevateEdit struct {
+	Mode        string `json:"mode"` // none | sudo | su
+	User        string `json:"user,omitempty"`
+	PasswordRef string `json:"password_ref,omitempty"`
+	Nopasswd    bool   `json:"nopasswd,omitempty"`
+	WrapShell   bool   `json:"wrap_shell,omitempty"`
+	PTY         string `json:"pty,omitempty"` // auto | always | never
+	Always      bool   `json:"always,omitempty"`
 }
 
 // ConfigEditResult is what the daemon answers for OpConfigEdit: the action

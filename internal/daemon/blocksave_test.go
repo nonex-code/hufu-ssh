@@ -1,0 +1,228 @@
+package daemon
+
+// Tests for the settings-block save actions: a sent list must REPLACE the old
+// list — no element at the same index may inherit a field the payload omitted
+// (the bug policy_save had when it unmarshalled the patch straight onto the
+// live struct) — while an omitted key keeps its current value; and for the
+// host_save additions (elevate block, passphrase reference).
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+)
+
+func TestPolicySaveDoesNotLeakOldRuleFields(t *testing.T) {
+	s, cur := configEditServer(t, `{
+  "defaults": {"policy": {"enabled": [], "block": [{"cmd": "rm", "arg": "-rf", "path": "=/"}],
+                          "review": [{"cmd": "systemctl", "arg": "reboot"}]}},
+  "hosts": {}
+}`)
+	resp, _ := editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigPolicySave,
+		Data:   []byte(`{"enabled": [], "block": [{"cmd": "nc"}], "review": [{"cmd": "chmod"}]}`),
+	})
+	if !resp.OK {
+		t.Fatalf("policy_save = %+v", resp.Error)
+	}
+	p := cur().Defaults.Policy
+	if p == nil || p.Enabled == nil || len(p.Block) != 1 || len(p.Review) != 1 {
+		t.Fatalf("policy after save = %+v", p)
+	}
+	if p.Block[0] != (config.PolicyRule{Cmd: "nc"}) {
+		t.Fatalf("block[0] inherited fields from the rule it replaced: %+v", p.Block[0])
+	}
+	if p.Review[0] != (config.PolicyRule{Cmd: "chmod"}) {
+		t.Fatalf("review[0] inherited fields: %+v", p.Review[0])
+	}
+	// A second save that only changes the rule's argument must clear what the
+	// previous rule carried too.
+	resp, _ = editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigPolicySave,
+		Data:   []byte(`{"enabled": [], "block": [{"cmd": "nc", "arg": "-l"}], "review": []}`),
+	})
+	if !resp.OK {
+		t.Fatalf("second policy_save = %+v", resp.Error)
+	}
+	p = cur().Defaults.Policy
+	if len(p.Block) != 1 || p.Block[0] != (config.PolicyRule{Cmd: "nc", Arg: "-l"}) || len(p.Review) != 0 {
+		t.Fatalf("policy after second save = %+v", p)
+	}
+	// An omitted key keeps its value: the rules stay, only enabled changes.
+	resp, _ = editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigPolicySave,
+		Data:   []byte(`{"enabled": ["mkfs"]}`),
+	})
+	if !resp.OK {
+		t.Fatalf("third policy_save = %+v", resp.Error)
+	}
+	p = cur().Defaults.Policy
+	if len(p.Enabled) != 1 || p.Enabled[0] != "mkfs" || len(p.Block) != 1 || p.Block[0].Arg != "-l" {
+		t.Fatalf("partial policy_save must keep the rules: %+v", p)
+	}
+}
+
+func TestMCPSaveReplacesWholeServer(t *testing.T) {
+	s, cur := configEditServer(t, `{"defaults": {}, "hosts": {}}`)
+	resp, _ := editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigMCPSave,
+		Data: []byte(`{"servers": [{"name": "s1", "enabled": true, "transport": "http",
+		          "url": "https://mcp.example", "headers": {"Authorization": "Bearer x"}}]}`),
+	})
+	if !resp.OK {
+		t.Fatalf("mcp_save 1 = %+v", resp.Error)
+	}
+	if m := cur().MCP; len(m.Servers) != 1 || m.Servers[0].URL != "https://mcp.example" {
+		t.Fatalf("mcp after save 1 = %+v", m)
+	}
+	// A new server at the same index must not inherit url/headers/command from
+	// the old one.
+	resp, _ = editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigMCPSave,
+		Data:   []byte(`{"servers": [{"name": "s2", "enabled": true, "transport": "stdio", "command": "echo"}]}`),
+	})
+	if !resp.OK {
+		t.Fatalf("mcp_save 2 = %+v", resp.Error)
+	}
+	m := cur().MCP
+	if len(m.Servers) != 1 || m.Servers[0].Name != "s2" || m.Servers[0].Command != "echo" {
+		t.Fatalf("mcp after save 2 = %+v", m.Servers)
+	}
+	if m.Servers[0].URL != "" || len(m.Servers[0].Headers) != 0 {
+		t.Fatalf("server[0] inherited the old server's fields: %+v", m.Servers[0])
+	}
+	if m.MaxBytes == 0 {
+		t.Fatalf("the untouched limits were lost: %+v", m)
+	}
+}
+
+func TestDefaultsSaveMergesNestedObjects(t *testing.T) {
+	s, cur := configEditServer(t, `{
+  "defaults": {"bookmarks": ["a"], "reconnect": {"enabled": true, "attempts": 3},
+               "health": {"interval": "15s", "monitor": {"save": true}},
+               "policy": {"enabled": [], "block": [{"cmd": "nc"}]}},
+  "hosts": {}
+}`)
+	resp, _ := editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigDefaultsSave,
+		Data:   []byte(`{"bookmarks": ["b"], "reconnect": {"attempts": 5}}`),
+	})
+	if !resp.OK {
+		t.Fatalf("defaults_save = %+v", resp.Error)
+	}
+	d := cur().Defaults
+	if len(d.Bookmarks) != 1 || d.Bookmarks[0] != "b" {
+		t.Fatalf("bookmarks = %v", d.Bookmarks)
+	}
+	if d.Reconnect.Attempts != 5 || !d.Reconnect.IsEnabled() {
+		t.Fatalf("reconnect must merge, not reset: %+v", d.Reconnect)
+	}
+	if d.Health.Monitor == nil || !d.Health.Monitor.Save || time.Duration(d.Health.Interval) != 15*time.Second {
+		t.Fatalf("untouched health block = %+v", d.Health)
+	}
+	if d.Policy == nil || len(d.Policy.Block) != 1 || d.Policy.Block[0].Cmd != "nc" {
+		t.Fatalf("untouched policy = %+v", d.Policy)
+	}
+}
+
+func TestNotifyAndMonitorSaveMerge(t *testing.T) {
+	s, cur := configEditServer(t, `{"defaults": {}, "hosts": {}}`)
+	resp, _ := editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigNotifySave,
+		Data:   []byte(`{"webhook": {"url": "https://hooks.example/x", "enabled": true}}`),
+	})
+	if !resp.OK {
+		t.Fatalf("notify_save 1 = %+v", resp.Error)
+	}
+	resp, _ = editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigNotifySave,
+		Data:   []byte(`{"webhook": {"min_severity": "critical"}}`),
+	})
+	if !resp.OK {
+		t.Fatalf("notify_save 2 = %+v", resp.Error)
+	}
+	n := cur().Notify
+	if n == nil || n.Webhook == nil || !n.Webhook.Enabled || n.Webhook.URL != "https://hooks.example/x" || n.Webhook.MinSeverity != "critical" {
+		t.Fatalf("notify after merge = %+v", n)
+	}
+
+	resp, _ = editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigMonitorSave,
+		Data:   []byte(`{"save": true, "mode": "always"}`),
+	})
+	if !resp.OK {
+		t.Fatalf("monitor_save 1 = %+v", resp.Error)
+	}
+	resp, _ = editOn(t, s, "", &proto.ConfigEdit{
+		Action: proto.ConfigMonitorSave,
+		Data:   []byte(`{"interval": "30s"}`),
+	})
+	if !resp.OK {
+		t.Fatalf("monitor_save 2 = %+v", resp.Error)
+	}
+	m := cur().Defaults.Health.Monitor
+	if m == nil || !m.Save || m.Mode != "always" || time.Duration(m.Interval) != 30*time.Second {
+		t.Fatalf("monitor after merge = %+v", m)
+	}
+}
+
+func TestHostSaveElevateAndPassphraseRef(t *testing.T) {
+	t.Setenv("HUFU_TEST_PP", "pp-secret-value")
+	t.Setenv("HUFU_TEST_SUDO", "sudo-secret-value")
+	s, cur := configEditServer(t, `{"defaults": {}, "hosts": {
+  "h1": {"addr": "10.0.0.1", "port": 22, "user": "root", "auth": {"type": "key", "key": "~/.ssh/id_ed25519"}}
+}}`)
+	resp, _ := editOn(t, s, "h1", &proto.ConfigEdit{
+		Action: proto.ConfigHostSave, Alias: "h1", From: "h1",
+		Host: &proto.HostEdit{
+			PassphraseRef: "env:HUFU_TEST_PP",
+			Elevate: &proto.ElevateEdit{
+				Mode: "sudo", User: "root", PasswordRef: "env:HUFU_TEST_SUDO", PTY: "auto",
+			},
+		},
+	})
+	if !resp.OK {
+		t.Fatalf("host_save elevate = %+v", resp.Error)
+	}
+	h := cur().Hosts["h1"]
+	if h.Auth.Passphrase != "pp-secret-value" || h.Auth.PassphraseRef() != "env:HUFU_TEST_PP" {
+		t.Fatalf("passphrase ref = %+v (ref %q)", h.Auth, h.Auth.PassphraseRef())
+	}
+	if h.Elevate == nil || h.Elevate.Mode != "sudo" || h.Elevate.User != "root" || h.Elevate.Password != "sudo-secret-value" {
+		t.Fatalf("elevate = %+v", h.Elevate)
+	}
+	// The vault keeps the references, never the resolved secrets.
+	raw, _ := cur().Marshal()
+	if strings.Contains(string(raw), "sudo-secret-value") || strings.Contains(string(raw), "pp-secret-value") {
+		t.Fatalf("the vault baked a resolved secret: %s", raw)
+	}
+	if !strings.Contains(string(raw), "env:HUFU_TEST_SUDO") || !strings.Contains(string(raw), "env:HUFU_TEST_PP") {
+		t.Fatalf("the references were lost: %s", raw)
+	}
+	// mode none clears the block.
+	resp, _ = editOn(t, s, "h1", &proto.ConfigEdit{
+		Action: proto.ConfigHostSave, Alias: "h1", From: "h1",
+		Host: &proto.HostEdit{Elevate: &proto.ElevateEdit{Mode: "none"}},
+	})
+	if !resp.OK {
+		t.Fatalf("host_save clear elevate = %+v", resp.Error)
+	}
+	if h := cur().Hosts["h1"]; h.Elevate != nil {
+		t.Fatalf("elevate after none = %+v", h.Elevate)
+	}
+	// A literal in a *_ref field is refused (literals go through host_set_secret).
+	for _, ed := range []*proto.HostEdit{
+		{PassphraseRef: "literal-passphrase"},
+		{Elevate: &proto.ElevateEdit{Mode: "sudo", PasswordRef: "literal-sudo"}},
+	} {
+		resp, _ = editOn(t, s, "h1", &proto.ConfigEdit{
+			Action: proto.ConfigHostSave, Alias: "h1", From: "h1", Host: ed,
+		})
+		if resp.Error == nil || resp.Error.Code != proto.ErrUsage {
+			t.Fatalf("literal in a ref field = %+v, want usage", resp.Error)
+		}
+	}
+}

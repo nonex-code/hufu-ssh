@@ -304,6 +304,39 @@ func applyHostSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 			}
 			h.Auth.Password = ref
 		}
+		if ref := strings.TrimSpace(ed.PassphraseRef); ref != "" {
+			if !config.IsSecretRef(ref) {
+				return "", usageErr("passphrase_ref must be an env:NAME or file:PATH reference, never a literal passphrase")
+			}
+			h.Auth.SetPassphrase(ref)
+		}
+		if ed.Elevate != nil {
+			ev := ed.Elevate
+			mode := strings.ToLower(strings.TrimSpace(ev.Mode))
+			if mode == "" || mode == "none" {
+				h.Elevate = nil
+			} else {
+				var e config.Elevate
+				if h.Elevate != nil {
+					e = *h.Elevate
+				}
+				e.Mode = mode
+				e.User = strings.TrimSpace(ev.User)
+				if ref := strings.TrimSpace(ev.PasswordRef); ref != "" {
+					if !config.IsSecretRef(ref) {
+						return "", usageErr("elevate.password_ref must be an env:NAME or file:PATH reference, never a literal password")
+					}
+					e.SetPassword(ref)
+				}
+				e.Nopasswd = ev.Nopasswd
+				e.WrapShell = ev.WrapShell
+				e.Always = ev.Always
+				if pty := strings.ToLower(strings.TrimSpace(ev.PTY)); pty != "" {
+					e.PTY = pty
+				}
+				h.Elevate = &e
+			}
+		}
 		if ed.Group != nil {
 			h.Group = strings.TrimSpace(*ed.Group)
 		}
@@ -565,6 +598,62 @@ func sentKeys(data json.RawMessage, action string) (map[string]json.RawMessage, 
 	return keys, nil
 }
 
+// mergeJSONValue deep-merges patch onto base: two JSON objects merge key by
+// key (recursively), and any other value — array, scalar, null — replaces
+// base's. It is how a settings-block save is applied: an omitted key keeps its
+// current value, a sent array replaces the whole list.
+func mergeJSONValue(base, patch json.RawMessage) json.RawMessage {
+	tb := strings.TrimSpace(string(base))
+	tp := strings.TrimSpace(string(patch))
+	if strings.HasPrefix(tb, "{") && strings.HasPrefix(tp, "{") {
+		var bm, pm map[string]json.RawMessage
+		if json.Unmarshal([]byte(tb), &bm) == nil && json.Unmarshal([]byte(tp), &pm) == nil {
+			for k, v := range pm {
+				if cur, ok := bm[k]; ok {
+					bm[k] = mergeJSONValue(cur, v)
+				} else {
+					bm[k] = v
+				}
+			}
+			if out, err := json.Marshal(bm); err == nil {
+				return out
+			}
+		}
+	}
+	return json.RawMessage(tp)
+}
+
+// saveBlock applies one settings-block patch onto the live block and unmarshals
+// the merged document into fresh — a FRESH value of the block's type, never the
+// live struct. Unmarshalling a patch straight onto the live struct reuses the
+// slice backing arrays, so a new element (a PolicyRule, an MCPServer, …) at the
+// index of an old one inherits every field the patch omitted; fresh is what
+// makes "a sent list replaces the old list" actually true.
+func saveBlock(current any, patch json.RawMessage, fresh any, action string) error {
+	cur := json.RawMessage("null")
+	if current != nil {
+		data, err := json.Marshal(current)
+		if err != nil {
+			return usageErr("%s: %v", action, err)
+		}
+		cur = data
+	}
+	merged := mergeJSONValue(cur, patch)
+	if err := json.Unmarshal(merged, fresh); err != nil {
+		return usageErr("%s: %v", action, err)
+	}
+	return nil
+}
+
+// objectPatch checks that a settings-block payload is a JSON object.
+func objectPatch(data json.RawMessage, action string) error {
+	if isNullJSON(data) {
+		return usageErr("%s: data must be a JSON object", action)
+	}
+	_, err := sentKeys(data, action)
+	return err
+}
+
 // applyAISave saves the ai.* block. The payload is merged onto the live block:
 // a key it omits keeps its current value, so a caller that read config_get
 // (where a literal api_key comes back as "" with api_key_set=true) can save
@@ -579,33 +668,16 @@ func applyAISave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if isNullJSON(data) {
-		return "", usageErr("ai_save: data must be a JSON object")
-	}
-	patch, err := sentKeys(data, proto.ConfigAISave)
-	if err != nil {
+	if err := objectPatch(data, proto.ConfigAISave); err != nil {
 		return "", err
 	}
-	merged := map[string]json.RawMessage{}
+	var cur any
 	if cfg.AI != nil {
-		cur, merr := json.Marshal(cfg.AI)
-		if merr != nil {
-			return "", usageErr("ai_save: %v", merr)
-		}
-		if uerr := json.Unmarshal(cur, &merged); uerr != nil {
-			return "", usageErr("ai_save: %v", uerr)
-		}
-	}
-	for k, v := range patch {
-		merged[k] = v
-	}
-	out, merr := json.Marshal(merged)
-	if merr != nil {
-		return "", usageErr("ai_save: %v", merr)
+		cur = cfg.AI
 	}
 	var next config.AIConfig
-	if uerr := json.Unmarshal(out, &next); uerr != nil {
-		return "", usageErr("ai_save: %v", uerr)
+	if err := saveBlock(cur, data, &next, proto.ConfigAISave); err != nil {
+		return "", err
 	}
 	cfg.AI = &next
 	return "saved ai settings", nil
@@ -618,28 +690,32 @@ func applyMCPSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if isNullJSON(data) {
-		return "", usageErr("mcp_save: data must be a JSON object")
+	if err := objectPatch(data, proto.ConfigMCPSave); err != nil {
+		return "", err
 	}
-	if err := json.Unmarshal(data, &cfg.MCP); err != nil {
-		return "", usageErr("mcp_save: %v", err)
+	var next config.MCPConfig
+	if err := saveBlock(cfg.MCP, data, &next, proto.ConfigMCPSave); err != nil {
+		return "", err
 	}
+	cfg.MCP = next
 	return "saved mcp settings", nil
 }
 
 // applyDefaultsSave saves the defaults.* block, merged field by field onto the
-// live block.
+// live block (a nested object merges too; a list or scalar replaces).
 func applyDefaultsSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 	data, err := sectionPayload(e, proto.ConfigDefaultsSave)
 	if err != nil {
 		return "", err
 	}
-	if isNullJSON(data) {
-		return "", usageErr("defaults_save: data must be a JSON object")
+	if err := objectPatch(data, proto.ConfigDefaultsSave); err != nil {
+		return "", err
 	}
-	if err := json.Unmarshal(data, &cfg.Defaults); err != nil {
-		return "", usageErr("defaults_save: %v", err)
+	var next config.Defaults
+	if err := saveBlock(cfg.Defaults, data, &next, proto.ConfigDefaultsSave); err != nil {
+		return "", err
 	}
+	cfg.Defaults = next
 	return "saved defaults", nil
 }
 
@@ -655,12 +731,18 @@ func applyNotifySave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 		cfg.Notify = nil
 		return "removed notify settings", nil
 	}
-	if cfg.Notify == nil {
-		cfg.Notify = &config.NotifyConfig{}
+	if err := objectPatch(data, proto.ConfigNotifySave); err != nil {
+		return "", err
 	}
-	if err := json.Unmarshal(data, cfg.Notify); err != nil {
-		return "", usageErr("notify_save: %v", err)
+	var cur any
+	if cfg.Notify != nil {
+		cur = cfg.Notify
 	}
+	var next config.NotifyConfig
+	if err := saveBlock(cur, data, &next, proto.ConfigNotifySave); err != nil {
+		return "", err
+	}
+	cfg.Notify = &next
 	return "saved notify settings", nil
 }
 
@@ -675,31 +757,45 @@ func applyMonitorSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 		cfg.Defaults.Health.Monitor = nil
 		return "cleared monitor defaults", nil
 	}
-	if cfg.Defaults.Health.Monitor == nil {
-		cfg.Defaults.Health.Monitor = &config.MonitorSettings{}
+	if err := objectPatch(data, proto.ConfigMonitorSave); err != nil {
+		return "", err
 	}
-	if err := json.Unmarshal(data, cfg.Defaults.Health.Monitor); err != nil {
-		return "", usageErr("monitor_save: %v", err)
+	var cur any
+	if cfg.Defaults.Health.Monitor != nil {
+		cur = cfg.Defaults.Health.Monitor
 	}
+	var next config.MonitorSettings
+	if err := saveBlock(cur, data, &next, proto.ConfigMonitorSave); err != nil {
+		return "", err
+	}
+	cfg.Defaults.Health.Monitor = &next
 	return "saved monitor defaults", nil
 }
 
 // applyPolicySave saves the global command policy (defaults.policy): the
 // enabled built-in policy ids and the user-defined block/review rules.
+//
+// The block and review lists are replaced whole: a rule in the new list never
+// inherits cmd/arg/path from the rule that sat at the same index before
+// (policyData in the window sends every field for the same reason; this side
+// no longer depends on that).
 func applyPolicySave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 	data, err := sectionPayload(e, proto.ConfigPolicySave)
 	if err != nil {
 		return "", err
 	}
-	if isNullJSON(data) {
-		return "", usageErr("policy_save: data must be a JSON object")
+	if err := objectPatch(data, proto.ConfigPolicySave); err != nil {
+		return "", err
 	}
-	if cfg.Defaults.Policy == nil {
-		cfg.Defaults.Policy = &config.Policy{}
+	var cur any
+	if cfg.Defaults.Policy != nil {
+		cur = cfg.Defaults.Policy
 	}
-	if err := json.Unmarshal(data, cfg.Defaults.Policy); err != nil {
-		return "", usageErr("policy_save: %v", err)
+	var next config.Policy
+	if err := saveBlock(cur, data, &next, proto.ConfigPolicySave); err != nil {
+		return "", err
 	}
+	cfg.Defaults.Policy = &next
 	return "saved command policy", nil
 }
 
