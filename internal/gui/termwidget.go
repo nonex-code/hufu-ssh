@@ -46,6 +46,10 @@ type termWidget interface {
 }
 
 // newTermWidget builds the terminal for one session. It is the one place the
-// platforms differ: the desktop returns mygo's widget, the browser its own
-// (or an error saying it has none yet).
-var newTermWidget func(opts TermOptions) (termWidget, error)
+// platforms differ: the desktop returns mygo's widget (which repaints itself, so
+// it ignores invalidate), the browser its own over internal/vtscreen (which asks
+// for a frame with invalidate when its screen changed).
+//
+// TODO(webterm): the extra invalidate parameter is the 1b seam change; desktop
+// behaviour is unchanged.
+var newTermWidget func(opts TermOptions, invalidate func()) (termWidget, error)

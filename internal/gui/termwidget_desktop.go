@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	newTermWidget = func(opts TermOptions) (termWidget, error) {
+	newTermWidget = func(opts TermOptions, _ func()) (termWidget, error) {
 		t, err := terminal.New(opts)
 		if err != nil {
 			return nil, err

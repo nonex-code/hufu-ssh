@@ -212,7 +212,7 @@ func (a *App) attachTerminal(tb *terminalTab, opts terminal.Options) bool {
 		})
 	}
 
-	term, err := newTermWidget(opts)
+	term, err := newTermWidget(opts, a.invalidate)
 	if err != nil {
 		tb.status = tabFailed
 		tb.err = err.Error()
