@@ -17,11 +17,12 @@ package daemon
 // The file panel's ops all key on the session (the session or its id): the
 // SFTP channel rides the session's already-authenticated connection, so there
 // is no second login, no second credential, and the lease/ownership of the
-// session carries over to the files. The three ops the panel gained with the
-// one-protocol round keep the same key: upload_dir / download_dir copy a
-// whole directory tree (between Local and the session's Path) and write_string
-// is the editor's save of one text file. upload/download (host-keyed, exec
-// capability) stay the way a model moves a single file.
+// session carries over to the files. The ops the panel gained with the
+// one-protocol round keep the same key: upload_dir / download_dir copy a whole
+// directory tree (between Local and the session's Path), write_string is the
+// editor's save of one text file and fs_home answers the directory the panel
+// opens at ({"session"} -> Data {"session","home"}). upload/download
+// (host-keyed, exec capability) stay the way a model moves a single file.
 
 import (
 	"context"
@@ -172,6 +173,26 @@ func (s *Server) handleFSOp(ctx context.Context, mc *muxConn, req proto.Request,
 			return fsFail(err, se.host), ""
 		}
 		return proto.Response{OK: true, Host: se.host, Files: []proto.FSFile{fsFileOf(p, fi)}}, ""
+
+	case "fs_home":
+		// The directory the file panel opens at, the way *Files.Home answered
+		// it in the window process: the host's workdir when it has one, else
+		// the SFTP channel's working directory, else "/". It never fails for a
+		// missing workdir or a channel that cannot report a cwd.
+		home := ""
+		if h, herr := s.hostFor(se.host); herr == nil && h.Workdir != "" {
+			home = h.Workdir
+		}
+		if home == "" {
+			if h, herr := fs.Home(); herr == nil && h != "" {
+				home = h
+			}
+		}
+		if home == "" {
+			home = "/"
+		}
+		data, _ := json.Marshal(map[string]any{"session": se.id, "home": home})
+		return proto.Response{OK: true, Host: se.host, Data: data}, ""
 
 	case "fs_rename":
 		from, to := strings.TrimSpace(a.From), strings.TrimSpace(a.To)

@@ -319,7 +319,7 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 		return s.handleJobOp(ctx, req, raw), ""
 	case "session_open", "attach_session", "session_input", "session_resize", "session_lease", "session_close":
 		return s.handleSessionOp(ctx, mc, req, raw)
-	case "fs_list", "fs_stat", "fs_rename", "fs_mkdir", "fs_rm", "upload_dir", "download_dir", "write_string":
+	case "fs_list", "fs_stat", "fs_home", "fs_rename", "fs_mkdir", "fs_rm", "upload_dir", "download_dir", "write_string":
 		return s.handleFSOp(ctx, mc, req, raw)
 	case "forward_start", "forward_stop", "forward_list":
 		resp := s.handleForwardOp(ctx, mc, req, raw)

@@ -199,7 +199,7 @@ func buildTable() map[string]rule {
 	add(sessionCap(),
 		"session_open", "attach_session", "session_input", "session_resize",
 		"session_lease", "session_close",
-		"fs_list", "fs_stat", "fs_rename", "fs_mkdir", "fs_rm",
+		"fs_list", "fs_stat", "fs_rename", "fs_mkdir", "fs_rm", "fs_home",
 		"upload_dir", "download_dir", "write_string",
 		"host_test",
 		"temp_host_save", "temp_host_get", "temp_host_forget",

@@ -71,11 +71,14 @@ const (
 	OpAIMemorySave = "ai_memory_save"
 	// OpUploadDir / OpDownloadDir copy a whole local/remote directory tree over
 	// the session's SFTP channel; OpWriteString writes one text file (the
-	// editor's save). They belong to the fs_* family: the same session argument
-	// and the same session capability.
+	// editor's save); OpFSHome answers the session's home directory (the host's
+	// workdir, else the SFTP channel's working directory, else "/") so the file
+	// panel opens where it used to. They belong to the fs_* family: the same
+	// session argument and the same session capability.
 	OpUploadDir     = "upload_dir"
 	OpDownloadDir   = "download_dir"
 	OpWriteString   = "write_string"
+	OpFSHome        = "fs_home"
 	OpAISessionRead = "ai_session_read"
 	OpPolicyList    = "policy_list"
 	OpPolicySave    = "policy_save"
