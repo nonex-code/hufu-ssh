@@ -16,7 +16,6 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
 
@@ -176,11 +175,10 @@ func (s *sessionShell) Read(p []byte) (int, error) {
 			if err != nil || len(data) == 0 {
 				continue
 			}
-			if chunk.Gap > 0 {
-				// The stream dropped chunks while the reader was behind: the
-				// screen has a hole (see the plan's note on Gap).
-				time.Sleep(0)
-			}
+			// chunk.Gap > 0 means the stream dropped chunks while the reader
+			// was behind: the screen has a hole (the plan's note on Gap).
+			// Reattaching with attach_session{since_seq} would replay it; the
+			// window tolerates the hole for now, as the terminal already did.
 			s.mu.Lock()
 			s.buf = data
 			s.mu.Unlock()
