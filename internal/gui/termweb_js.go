@@ -334,44 +334,62 @@ func (w *webTerm) noteViewSize(r ui.Rect, cw, ch float32) {
 //
 // One typing key arrives as InputKeyDown and then again as its InputText (mygo
 // delivers the text after the key "even when fn took the key", ui/handler.go):
-// a key is answered in exactly one of the two places. A key an OnKey handler or
-// a Ctrl/Alt chord answered is flagged in pendingKey so the InputText that
-// follows is dropped; a plain typing key sends nothing here and lets its text
-// come as InputText.
+// a key is answered in exactly one of the two places. A typing key sends
+// nothing here and lets its text come as InputText; a key an OnKey handler
+// answered, or an Alt chord whose Option types a character, sets pendingKey so
+// the InputText that follows is dropped — and only such a key does, because an
+// InputText can also arrive with no key before it (an input method's
+// commit): a Ctrl chord never produces text (ui/editor_navigation.go's
+// typesText), so it must not leave the flag set for the next commit.
 func (w *webTerm) input(ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputKeyDown:
 		w.mu.Lock()
 		w.pendingKey = false
 		w.mu.Unlock()
+		k := termKeyOf(ev.Key, ev.PhysicalKey)
+		mods := termModsOf(ev.Mods)
+		// A key that types text: no Ctrl, and not one of the named keys.
+		typesText := k == termKeyNone && mods&termModCtrl == 0
 		if w.opts.OnKey != nil && w.opts.OnKey(ev.Mods, ev.Key) {
-			// termcmd / the completer took the key: drop its text too.
-			w.markKeyTook()
+			// termcmd / the completer took it. Its text follows only for a key
+			// that would have typed.
+			if typesText {
+				w.markKeyTook()
+			}
 			return true
 		}
 		w.mu.Lock()
-		modes := w.scr.Modes()
+		appCursor := w.scr.Modes().AppCursorKeys
 		w.mu.Unlock()
-		k := termKeyOf(ev.Key, ev.PhysicalKey)
 		if k == termKeyNone {
-			// A key that types text: its character comes as InputText right
-			// after this event. Only a Ctrl/Alt chord is sent from here — it
-			// does not type the character, and its text is then dropped.
-			mods := termModsOf(ev.Mods)
+			// A typing key: its character comes as InputText right after this
+			// event, so nothing is sent here — but the key stays with the
+			// terminal (true), so it does not fall through to focus moves,
+			// default buttons or window shortcuts.
 			if mods&(termModCtrl|termModAlt) == 0 {
-				return false
-			}
-			if b := encodeTermKey(termKeyRune, mods, modes.AppCursorKeys, keyRuneText(ev.Key, ev.PhysicalKey)); len(b) > 0 {
-				w.write(b)
-				w.markKeyTook()
 				return true
 			}
-			return false
+			if b := encodeTermKey(termKeyRune, mods, appCursor, keyRuneText(ev.Key, ev.PhysicalKey)); len(b) > 0 {
+				w.write(b)
+				// Option+key on macOS types a character, which arrives as
+				// InputText after this press: drop it. Ctrl never does.
+				if mods&termModCtrl == 0 {
+					w.markKeyTook()
+				}
+			}
+			return true
 		}
-		if b := encodeTermKey(k, termModsOf(ev.Mods), modes.AppCursorKeys, ""); len(b) > 0 {
+		if b := encodeTermKey(k, mods, appCursor, ""); len(b) > 0 {
 			w.write(b)
 		}
 		return true
+	case ui.InputKeyUp:
+		// A press that was waiting for its text is over.
+		w.mu.Lock()
+		w.pendingKey = false
+		w.mu.Unlock()
+		return false
 	case ui.InputText, ui.InputCompose:
 		w.mu.Lock()
 		took := w.pendingKey
