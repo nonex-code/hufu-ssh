@@ -69,6 +69,9 @@ const (
 	// the vault config): the notes the model carries into every conversation,
 	// which config_get returns under ai_memory.
 	OpAIMemorySave = "ai_memory_save"
+	// OpAIModels lists the configured AI provider's models (GET /models with
+	// the server's ai.api_key) for the settings page's probe button.
+	OpAIModels = "ai_models"
 	// OpUploadDir / OpDownloadDir copy a whole local/remote directory tree over
 	// the session's SFTP channel; OpWriteString writes one text file (the
 	// editor's save); OpFSHome answers the session's home directory (the host's
