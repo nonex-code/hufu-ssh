@@ -71,17 +71,25 @@ const (
 	OpAIMemorySave = "ai_memory_save"
 	// OpUploadDir / OpDownloadDir copy a whole local/remote directory tree over
 	// the session's SFTP channel; OpWriteString writes one text file (the
-	// editor's save). They belong to the fs_* family: the same session argument
-	// and the same session capability.
-	OpUploadDir     = "upload_dir"
-	OpDownloadDir   = "download_dir"
-	OpWriteString   = "write_string"
-	OpAISessionRead = "ai_session_read"
-	OpPolicyList    = "policy_list"
-	OpPolicySave    = "policy_save"
-	OpPolicyDelete  = "policy_delete"
-	OpDeviceList    = "device_list"
-	OpDeviceRevoke  = "device_revoke"
+	// editor's save); OpFSHome answers the session's home directory (the host's
+	// workdir, else the SFTP channel's working directory, else "/") so the file
+	// panel opens where it used to. They belong to the fs_* family: the same
+	// session argument and the same session capability.
+	OpUploadDir   = "upload_dir"
+	OpDownloadDir = "download_dir"
+	OpWriteString = "write_string"
+	OpFSHome      = "fs_home"
+	// OpCompleterState is the whole command-completer store snapshot (prefs,
+	// abbreviation table, every host's top keys); OpCompleterImport replaces
+	// the prefs document in one shot (a migration / full write-back).
+	OpCompleterState  = "completer_state"
+	OpCompleterImport = "completer_import"
+	OpAISessionRead   = "ai_session_read"
+	OpPolicyList      = "policy_list"
+	OpPolicySave      = "policy_save"
+	OpPolicyDelete    = "policy_delete"
+	OpDeviceList      = "device_list"
+	OpDeviceRevoke    = "device_revoke"
 )
 
 // Request sources — the whole set is ai, cli, gui, mcp, server, tls.
