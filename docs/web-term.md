@@ -3,7 +3,16 @@
 作者：wasm（分支 `agent/wasm-hufu-ssh`）。基准：main @ `ab810a2`（批 9 已合）。
 配套文档：`docs/web-frontend.md`（浏览器前端现状、mygo js 后端缺口、构建链）。
 
-本文只出设计与契约，不改 `internal/daemon` / `internal/gui`。读完代码的事实都带 file:line。
+本文出设计与契约；1b/1c/1d 后来由 gui-switch 在 `internal/gui` 落地（见上「实施状态」）。读完代码的事实都带 file:line。
+
+> **实施状态（main@ab5d38b）：路 2 已实现并合入 main。** 1a `internal/vtscreen`（bcfae37 / 76c92e7）、
+> 1d 接缝 `internal/gui/termwidget.go`（642a2c1）、1b/1c 浏览器控件 `internal/gui/termweb_js.go`（ef74399，
+> G1–G4 修在 4cb2f24 / 9012c9e）。1c 的键编码最终在 `internal/gui/termkeys.go`（纯映射 + `bracketedPaste`，
+> 按 #213 的约定留在 gui，没搬进 vtscreen），样式 / 可见行映射在 `termview.go`；桌面侧 `termwidget_desktop.go`
+> 包回 mygo 的终端，**渲染路径未变**。v1 只有渲染 + 键盘 + resize（含 2000 行回滚、DSR/DA 回复、SyncOutput 攒帧、
+> 标题）：无选区 / 复制、无鼠标上报、无超链接、无粘贴（`bracketedPaste` 帮手已备，`InputCommand "paste"` 未接）、
+> 无光标闪烁；**浏览器端到端仍未在真浏览器里验证**。体积：`make wasm` 现在 45.96 MiB raw / 11.58 MiB gzip
+> （连同 `wasm_exec.js` 共内嵌 11.59 MiB；实现前 44.80 / 11.35）。下面正文是设计期的文档，未改到的部分读作历史。
 
 ---
 
@@ -120,7 +129,7 @@ Feed  Text  Size  SetTheme  Dir  Close
 - `Feed/Text/Size` 都在本地天然成立 → §1.4 那一张表**一行不用改**。
 - 桌面视觉零变化（桌面继续走 mygo 的控件，我们只动接缝的类型）。
 - daemon 不需要原生库；`serve` 能在任何 Go 能跑的机器上服务浏览器。
-- wasm 只涨代码（估计 +150–250 KB gz，相对现在 11.35 MiB 可忽略）。
+- wasm 只涨代码（当时估 +150–250 KB gz，相对当时 11.35 MiB 可忽略；实测内嵌 11.35 → 11.59 MiB，涨 0.24 MiB）。
 - 代价：自己写 emulator（§3.2 的范围），且与 ghostty 有行为分歧风险 → 差分测试（§6.3）。
 
 ### 2.3 路 3：给 mygo 的 terminal 加 js 渲染路径（**不可行**）
@@ -156,9 +165,15 @@ wasm32 + 把 FFI 换成 syscall/js/imported funcs + 处理幽灵任务（线程�
 
 ### 3.1 接缝（`internal/gui`，机械改动，不碰视觉）
 
+> **实际落地的接口**（`internal/gui/termwidget.go`）：`termWidget` 内嵌 `screen`（`Feed` / `Text` / `Size`）再加
+> `Dir` / `SetTheme` / `Close` / `View(c *ui.Context, key string)`；工厂是
+> `var newTermWidget func(opts TermOptions, invalidate func()) (termWidget, error)`（多了 `invalidate`，桌面实现忽略它）。
+> 浏览器侧工厂就在 `termweb_js.go`（`init()` 里 `newTermWidget = newWebTerm`），没有单独的 `termwidget_js.go`；
+> 跳平台的样式 / 可见行映射在 `termview.go`、键编码在 `termkeys.go`。下面为设计稿。
+
 ```go
 // termWidget 是窗口对终端控件的要求：桌面是 mygo 的控件（termwidget_desktop.go），
-// 浏览器是 vtscreen 的（termwidget_js.go）。
+// 浏览器是 vtscreen 的（termweb_js.go）。
 type termWidget interface {
 	Feed([]byte)                                   // 本地输出（termcmd 画屏）
 	Text() string                                  // 屏 + 回滚的纯文本
@@ -173,7 +188,7 @@ type termWidget interface {
 - `termwidget_desktop.go`（`//go:build !js`）：`type mygoTerm struct{ t *terminal.Terminal }`，
   `View(c)` 就是 `terminal.View(c, m.t)` → **桌面渲染路径一字未改**；
   `newTermWidget(opts terminal.Options) (termWidget, error)` 返回它。
-- `termwidget_js.go`（`//go:build js`）：`newTermWidget(opts)` 建浏览器控件（§3.3），
+- `termweb_js.go`（`//go:build js`）：`newWebTerm` 建浏览器控件（§3.3）并把自己注成 `newTermWidget`，
   **不** import `plugins/terminal`（那包的胶水在 js 上没用，省字节）。
 - `terminalTab.term` 的类型 `*terminal.Terminal` → `termWidget`（`terminal.go:57`）；
   `terminal.View(c.Key("term"), tb.term)` → `tb.term.View(c.Key("term"))`（`terminal.go:646`、`detached.go:241`）。
@@ -192,7 +207,7 @@ internal/vtscreen/
   color.go     Color（default / 索引 / RGB）与 256 色调色板
   width.go     East Asian Wide + 组合字符 + emoji 的宽度表
   charset.go   DEC 图形字符集（ESC ( 0 的制表符）
-  keys.go      键 → 字节（DECCKM、应用键区、bracketed paste、鼠标）  ← 1c，尚未写
+  keys.go      键 → 字节（DECCKM、应用键区、bracketed paste、鼠标）  ← 1c（最终落在 internal/gui/termkeys.go，没搬进本包）
   theme.go     xterm 调色板 ↔ hufu 的 terminal.Theme                  ← 窗口侧的事（Color.Resolve 已够）
   *_test.go    单测 + 录制回放 + 差分（§6）
 ```
@@ -275,8 +290,8 @@ for y := 0; y < rows; y++ {
 }
 ```
 
-未做（按文档 §3.2 留给阶段 2/3）：键编码（`keys.go`，1c）、鼠标上报、OSC 52/133/8、调色 OSC 4/10/11/12、
-搜索、reflow、行内图像。
+未做（留给阶段 2/3）：鼠标上报、OSC 52/133/8、调色 OSC 4/10/11/12、搜索、reflow、行内图像。
+键编码（1c）已在 `internal/gui/termkeys.go` 实现（纯映射 + `bracketedPaste`，不在本包里；`vtscreen` 仍不管键）。
 
 测试现状（1a 交付时跑过）：`go test ./internal/vtscreen/` 全绿；录制回放夹具 10 段
 （2 段真机抓的 `ls --color` / `git log --color` + 8 段手写：bash 提示符、vim 编辑/退出、htop 两帧、
@@ -284,7 +299,11 @@ tmux 滚动区、dialog 框线、CJK/emoji、seq 回滚），golden `testdata/<n
 `-update` 重写 golden；差分测试（`//go:build !js`）把同一批字节同时喂 mygo 的 ghostty 终端和本包，
 比 `Text()`/`Size()`/`Title()`，在本机（有 libghostty-vt）全过；库不可用时 skip。
 
-### 3.3 浏览器控件（`internal/gui/termweb_js.go`，~350 行）
+### 3.3 浏览器控件（`internal/gui/termweb_js.go`，已实现，446 行）
+
+> 本节是设计稿；实际实现比下面多了：一把 `sync.Mutex` 串住 `vtscreen` 的全部访问、`View` 调 `TextCaret`（让 mygo 投递
+> `InputText` / `InputCompose`）、`pendingKey`（一键只答一次：普通打字键只在 `InputText` 里发、不再包 2004）、
+> `InputKeyUp` 清 pendingKey（不吞输入法提交）、`InputScroll` 看回滚（最多 2000 行）、100 ms 去抖 resize。
 
 构造：`newTermWidget(terminal.Options)`，读 `opts.Conn`（就是 `sessionShell`，`sessionclient.go:57`
 那个实现了 Read/Write/Resize/UseTheme 的东西）。起一个 goroutine 读字节 → `screen.Write(buf[:n])`
@@ -389,6 +408,9 @@ daemon 里跑），先放着，**未定**，由 coordinator 决定要不要派�
 
 ## 5. 分期与工作量（路 2）
 
+**实施状态：1a / 1b / 1c / 1d 已交付并合入 main（见文首）；阶段 2 / 3 未做。**
+
+
 | 期 | 内容 | 交付 | 估时 |
 | --- | --- | --- | --- |
 | **1a** | `internal/vtscreen`：网格+解析器+宽字符+SGR+光标/滚动区/备屏+OSC0/7+DCS 吞 + 单测 | 包 + 单测（含 vttest 子集与录制的 20~30 段真实输出） | 1.0–1.5 天 |
@@ -415,7 +437,9 @@ daemon 里跑），先放着，**未定**，由 coordinator 决定要不要派�
 4. **渲染冒烟**：`internal/gui` 的 js 构建 `GOOS=js GOARCH=wasm go build ./...` 绿；
    headless Edge 里跑一份静态夹具（不连服务端）断言行画出来了（沿用 `docs/web-frontend.md` 那套探针）。
 5. **回归**：桌面 `go test ./internal/gui/...` 与视觉相关的用例不变（接缝不改桌面渲染路径）。
-6. **尺寸与体积**：`make wasm` 的 wasm 体积增量 ≤ 300 KB gz；浏览器帧耗时（解析 256 KiB 回放 < 50 ms）。
+6. **尺寸与体积**：`make wasm` 的 wasm 体积增量 ≤ 300 KB gz（实测 +0.24 MiB，45.96 MiB raw / 11.58 MiB gzip）；浏览器帧耗时（解析 256 KiB 回放 < 50 ms）。
+
+交付时实际跑过的：`go test ./internal/vtscreen`（含真的差分测试，全等）；`go test ./internal/gui`（含 termkeys / termview / termweb 的桌面测试）；`GOOS=js GOARCH=wasm go build ./...`。**真浏览器里的端到端仍未做。**
 
 ---
 
