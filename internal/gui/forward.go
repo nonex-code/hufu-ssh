@@ -37,7 +37,7 @@ type forwardPane struct {
 	// st is the form, the policy probe and the saved rules.
 	st *forwardState
 	// list is the live tunnels; stopForward indexes into it.
-	list []*agent.Forward
+	list []*forwardHandle
 }
 
 // forwardState is the heap half of forwardPane.
@@ -52,7 +52,7 @@ type forwardState struct {
 	formErr    string
 	showErrRaw bool
 	// fromConfig marks the live forwards that came from a host's saved rules.
-	fromConfig map[*agent.Forward]bool
+	fromConfig map[*forwardHandle]bool
 	// config keeps the saved rules themselves, so one still starting or one
 	// that failed is shown with its 来自配置 badge too.
 	config []*configForward
@@ -72,7 +72,7 @@ type forwardState struct {
 // configForward is one saved tunnel rule from the host's vault entry.
 type configForward struct {
 	kind, listen, target string
-	fwd                  *agent.Forward
+	fwd                  *forwardHandle
 	err                  string
 }
 
@@ -566,7 +566,7 @@ func (a *App) startConfiguredForwards(tb *terminalTab) {
 				}
 				cfg.fwd = f
 				if st.fromConfig == nil {
-					st.fromConfig = map[*agent.Forward]bool{}
+					st.fromConfig = map[*forwardHandle]bool{}
 				}
 				st.fromConfig[f] = true
 				tb.forwardPane.list = append(tb.forwardPane.list, f)

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/config"
@@ -509,19 +510,31 @@ func (a *App) uploadToHost(ctx context.Context, host, local, remote string, filt
 	if a.hostsUI.uploadFn != nil {
 		return a.hostsUI.uploadFn(ctx, host, local, remote, filter)
 	}
-	f, err := a.openFiles(ctx, host)
+	rc := a.client()
+	if rc == nil {
+		return 0, errNotReady()
+	}
+	// A single file goes through the host-keyed upload op; a directory needs the
+	// session-carried upload_dir, so one session is opened for the transfer and
+	// closed with it (the bulk dialog has no terminal tab of its own).
+	if fi, serr := os.Stat(local); serr == nil && fi.IsDir() {
+		return a.uploadDirOnServer(ctx, rc, host, local, remote)
+	}
+	f := newFsClient(rc, host, "")
+	return f.Upload(ctx, local, remote, agent.Transfer{Resume: true, Retries: 2, Filter: filter})
+}
+
+// uploadDirOnServer copies one local directory tree to host over a short-lived
+// session: upload_dir rides the session's SFTP channel like the file panel does.
+func (a *App) uploadDirOnServer(ctx context.Context, rc *serverClient, host, local, remote string) (int64, error) {
+	sh, err := a.openSession(ctx, rc, host, 80, 24)
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
-	opts := daemon.Transfer{Resume: true, Retries: 2, Filter: filter}
-	// A directory is a filtered tree walk; a single file ignores Include and
-	// Exclude, exactly like the CLI's `scp`-style upload.
-	if fi, serr := os.Stat(local); serr == nil && fi.IsDir() {
-		n, _, uerr := f.UploadDir(ctx, local, remote, opts)
-		return n, uerr
-	}
-	return f.Upload(ctx, local, remote, opts)
+	defer func() { _ = sh.Close() }()
+	f := newFsClient(rc, host, sh.SessionID())
+	_, n, err := f.UploadDir(ctx, local, remote, agent.Transfer{})
+	return n, err
 }
 
 // batchSummaryLine is the localized counterpart of BatchReport.SummaryLine: the

@@ -144,7 +144,7 @@ func TestFilesPaneHasTwoToolbarsAndColumnHeaders(t *testing.T) {
 // the other pane's folder.
 func TestFilesTransfersFollowTheSelection(t *testing.T) {
 	a := filesUXApp()
-	a.tabs[0].filesPane.files = &agent.Files{}
+	a.tabs[0].filesPane.files = &fsClient{}
 	fp := &a.tabs[0].filesPane
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
@@ -320,7 +320,7 @@ func TestFilesDoubleClickEntersFolder(t *testing.T) {
 
 func TestFilesContextMenuOffersRealActions(t *testing.T) {
 	a := filesUXApp()
-	a.tabs[0].filesPane.files = &agent.Files{}
+	a.tabs[0].filesPane.files = &fsClient{}
 	var copied []string
 	a.copyText = func(s string) { copied = append(copied, s) }
 	tt := ui.NewTester(a.view, 1200, 900)
@@ -392,7 +392,7 @@ func TestFilesContextMenuOffersRealActions(t *testing.T) {
 // runs, clear-finished, and the fold toggle.
 func TestFilesQueueShowsProgressAndCancels(t *testing.T) {
 	a := filesUXApp()
-	a.tabs[0].filesPane.files = &agent.Files{}
+	a.tabs[0].filesPane.files = &fsClient{}
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 
@@ -491,7 +491,7 @@ func TestFilesQueueShowsProgressAndCancels(t *testing.T) {
 // rows do not, and releasing queues the download into that folder.
 func TestFilesDragHighlightsTargetRowAndDropsIntoIt(t *testing.T) {
 	a := filesUXApp()
-	a.tabs[0].filesPane.files = &agent.Files{}
+	a.tabs[0].filesPane.files = &fsClient{}
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 
@@ -538,7 +538,7 @@ func TestFilesDragHighlightsTargetRowAndDropsIntoIt(t *testing.T) {
 // dropped on the remote pane they upload to the remote folder.
 func TestFilesDropFromDesktopUploads(t *testing.T) {
 	a := filesUXApp()
-	a.tabs[0].filesPane.files = &agent.Files{}
+	a.tabs[0].filesPane.files = &fsClient{}
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 
@@ -665,7 +665,7 @@ func TestFilesToolbarButtonsAct(t *testing.T) {
 // issue #22).
 func TestFilesPanePaintsItsControls(t *testing.T) {
 	a := filesUXApp()
-	a.tabs[0].filesPane.files = &agent.Files{}
+	a.tabs[0].filesPane.files = &fsClient{}
 	a.q.add(&transferJob{up: true, local: lpath("upload.txt"), remote: "/srv/app/upload.txt"})
 	jobs := a.q.snapshot(10)
 	jobs[0].state = "done"
@@ -702,7 +702,7 @@ func TestFilesPaneFitsBothWindowSizes(t *testing.T) {
 	}{{"1200x900", 1200, 900}, {"900x600", 900, 600}} {
 		t.Run(sz.name, func(t *testing.T) {
 			a := filesUXApp()
-			a.tabs[0].filesPane.files = &agent.Files{}
+			a.tabs[0].filesPane.files = &fsClient{}
 			a.q.add(&transferJob{up: true, local: lpath("upload.txt"), remote: "/srv/app/upload.txt"})
 			a.q.add(&transferJob{up: false, remote: "/srv/app/run.sh", local: lpath("run.sh")})
 			jobs := a.q.snapshot(10)

@@ -368,7 +368,7 @@ func TestForwardStopDropsTheRow(t *testing.T) {
 	tb.forwardPane.open = true
 	// A zero-value Forward is enough for the row: the badge, status and the
 	// panel open, and Close is safe on it.
-	tb.forwardPane.list = []*agent.Forward{{}}
+	tb.forwardPane.list = []*forwardHandle{{}}
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 	if !tt.HasText("运行中") {

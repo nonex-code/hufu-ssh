@@ -30,7 +30,7 @@ type transferJob struct {
 	cancel  context.CancelFunc
 	started time.Time
 
-	files *agent.Files
+	files *fsClient
 }
 
 // transferQueue moves files one at a time, so a batch of uploads does not open

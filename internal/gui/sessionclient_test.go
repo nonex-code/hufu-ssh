@@ -19,13 +19,32 @@ import (
 // answers the hello, records every request line as it arrived (top-level
 // fields included), and lets the test push session.out / session.closed
 // frames on the session's stream key.
+// fakeCall is one request the fake mux server saw: the op and its args object.
+type fakeCall struct {
+	Op   string
+	Args map[string]any
+}
+
 type fakeSessionMux struct {
 	t     *testing.T
 	mu    sync.Mutex
 	lines []map[string]any
+	calls []fakeCall
 	conn  net.Conn
 	sid   string
 	ep    ipc.Endpoint
+}
+
+// callFor returns the last call of this op.
+func (f *fakeSessionMux) callFor(op string) (fakeCall, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.calls) - 1; i >= 0; i-- {
+		if f.calls[i].Op == op {
+			return f.calls[i], true
+		}
+	}
+	return fakeCall{}, false
 }
 
 func startFakeSessionMux(t *testing.T) *fakeSessionMux {
@@ -72,6 +91,19 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 			f.mu.Unlock()
 
 			resp := proto.Response{OK: true}
+			// Args of the fs_* / forward_* ops arrive as a JSON object in the
+			// request's args field; decode them for the assertions and to answer.
+			var args map[string]any
+			if rawArgs, ok := line["args"]; ok {
+				if b, err := json.Marshal(rawArgs); err == nil {
+					_ = json.Unmarshal(b, &args)
+				}
+			}
+			opName, _ := line["op"].(string)
+			f.mu.Lock()
+			f.calls = append(f.calls, fakeCall{Op: opName, Args: args})
+			f.mu.Unlock()
+
 			switch op, _ := line["op"].(string); op {
 			case proto.OpConfigGet:
 				resp.Data = json.RawMessage(`{}`)
@@ -83,6 +115,26 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 				resp.Session, resp.Writer = "s-test1", &w
 			case "attach_session":
 				resp.Session = "s-test1"
+			case "fs_list":
+				resp.Files = []proto.FSFile{
+					{Name: "a.txt", Path: "/home/a.txt", Size: 10, Mode: "-rw-r--r--", ModTime: "2027-01-02T03:04:05Z"},
+					{Name: "dir", Path: "/home/dir", Mode: "drwxr-xr-x", IsDir: true},
+				}
+			case proto.OpUpload, proto.OpDownload:
+				// Progress frames carry the request id (wire.StreamXfer).
+				raw, _ := json.Marshal(map[string]any{"op": op, "done": 40, "total": 100})
+				_ = wire.Encode(conn, &wire.Frame{Kind: wire.KindStream, Stream: &wire.Stream{
+					ID: f2.Request.ID, Stream: wire.StreamXfer, Seq: 1, Data: raw,
+				}})
+				resp.Bytes = 100
+			case "upload_dir", "download_dir":
+				resp.Bytes = 20
+				resp.Data = json.RawMessage(`{"files":2,"bytes":20}`)
+			case "forward_start":
+				resp.ForwardID = "fw-1"
+				resp.Forwards = []proto.ForwardInfo{{
+					ID: "fw-1", Host: "prod", Kind: "local", Listen: "127.0.0.1:8080", Target: "10.0.0.5:80",
+				}}
 			}
 			if err := wire.Encode(conn, &wire.Frame{Kind: wire.KindResponse,
 				Response: &wire.Response{ID: f2.Request.ID, Resp: resp}}); err != nil {
