@@ -12,7 +12,8 @@ daemon 侧终端的人。源码位置均指 `github.com/egoist/mygo@v0.11.1`（`
 
 - `GOOS=js GOARCH=wasm go build ./...` 能全绿（`internal/gui/available_js.go`、`internal/onagent/*_js.go` 补齐之后）。
 - `make wasm` 产出的主程序 wasm 能在浏览器里实例化；浏览器传输已经接上（`internal/gui/webconn_js.go` →
-  `ipc.DialMuxConn` → WebSocket `/mux`），但浏览器里的终端视图还没做，浏览器端到端也没在真浏览器里验证过。
+  `ipc.DialMuxConn` → WebSocket `/mux`），浏览器里的终端也已实现（见第一节与 `docs/web-term.md`），
+  但浏览器端到端仍未在真浏览器里验证过。
 - mygo 的 js 后端本身是可用的：用一个只开 mygo 窗口的探针 wasm + `internal/webui/dist/index.html`，
   在 headless Edge（`--disable-gpu`）里截图成功，窗口被画进了 `id="mygo"` 的元素里，文案正确。
 
@@ -21,6 +22,8 @@ daemon 侧终端的人。源码位置均指 `github.com/egoist/mygo@v0.11.1`（`
 ## 一、浏览器里的终端
 
 > 落地设计与分期见 **`docs/web-term.md`**（选型、接缝、序列范围、备选契约、估时）。本节是当时的调研底账。
+
+**实施状态（main@ab5d38b）：已经落地。** 实际走的是 `docs/web-term.md` 的**路 2：浏览器自带 VT 解析器**，不是下面 §2 的路 A（服务端跑 mygo 终端发 `Mirror.Frame()`）：服务端一个字节都没改，继续只发 `session.out` 原始字节；浏览器侧由 `internal/vtscreen`（纯 Go，含对 ghostty 的 `//go:build !js` 差分测试）解成网格，`internal/gui` 的 `termWidget` 接缝在浏览器侧由 `termweb_js.go` 用 mygo 的 `ui` 画格（跳平台的键编码与样式映射在 `termkeys.go` / `termview.go`）；桌面侧 `termwidget_desktop.go` 只是包回 mygo 的终端，**渲染路径未变**。v1 只有渲染 + 键盘 + resize（含 2000 行回滚、DSR/DA 回复、SyncOutput 攒帧、标题）：无选区 / 复制、无鼠标上报、无超链接、无粘贴（`bracketedPaste` 帮手已备，`InputCommand "paste"` 未接）、无光标闪烁；**浏览器端到端仍未在真浏览器里验证**。
 
 ### 1. 事实
 
@@ -56,6 +59,8 @@ daemon 正好在这些平台上；`docs/plugins/terminal.md:597`「A server's te
 直接取出——只有 VT 字节。
 
 ### 2. 三条路，结论
+
+**（最终没走路 A：实现的是 `docs/web-term.md` 的路 2——浏览器自带 VT 解析器，见上「实施状态」。下面保留当时的三个候选与取舍。）**
 
 **路 A（推荐）：daemon 每会话一个 `terminal.Terminal`，浏览器收 `Mirror.Frame()` 的字节流，
 客户端（Go→wasm）里写一个「只做渲染」的 VT 子集解析器。**
@@ -103,7 +108,7 @@ daemon 正好在这些平台上；`docs/plugins/terminal.md:597`「A server's te
 - **内联图像**（kitty 图形协议 / OSC 1337）：v1 建议不渲染，出占位，别让它把帧流搞崩。
 - **IME 与 ⌘**：`docs/ui/browsers.md` 已经写明浏览器的组合输入与 Mac 上 ⌘ 的已知限制；
   输入走 `textarea` 那条路，要把 composition 事件也传下去。
-- **体积**：再叠一个解析器 + 渲染，wasm 会继续变胖（当前主程序 44.80 MiB raw / 11.34 MiB gzip）。
+- **体积**：再叠一个解析器 + 渲染，wasm 会继续变胖（含 web-term 的主程序 45.96 MiB raw / 11.58 MiB gzip）。
 
 ---
 
@@ -177,9 +182,10 @@ daemon 正好在这些平台上；`docs/plugins/terminal.md:597`「A server's te
   - 未压缩产物留在 `build/web/`（`hufu-ssh.wasm`、`wasm_exec.js`，gitignore，看体积/调试用）。
   - 内嵌产物进 `internal/webui/dist/`：`hufu-ssh.wasm.gz`、`wasm_exec.js.gz`（gitignore）。
   - `internal/webui/dist/index.html`（手写外壳，**入 git**）是页面本体。
-- 实测体积（windows/amd64，go1.27.3）：wasm 44.80 MiB raw / 11.34 MiB gzip；
-  `wasm_exec.js` 16.59 KiB / 4.24 KiB；`index.html` 2.55 KiB；
-  **二进制里内嵌 11.35 MiB**（原来是 44.80 MiB；用探针二进制实测：内嵌前后 18,265,600 → 6,366,720 字节）。
+- 实测体积（windows/amd64，go1.27.3，**含 web-term，当前 main**）：`make wasm` 报
+  wasm 45.96 MiB raw / 11.58 MiB gzip，`wasm_exec.js` 16.59 KiB / 4.24 KiB，`index.html` 2.85 KiB，
+  **二进制里内嵌约 11.59 MiB**。web-term 之前是 wasm 44.80 MiB raw / 11.34 MiB gzip、内嵌 11.35 MiB
+  （探针二进制实测内嵌前后 18,265,600 → 6,366,720 字节），也就是 web-term 让内嵌部分涨了约 0.24 MiB。
 - `internal/webui` 的签名：
 
   ```go
@@ -224,7 +230,7 @@ daemon 正好在这些平台上；`docs/plugins/terminal.md:597`「A server's te
   2. `internal/ipc/endpoint_js.go`：`defaultEndpoint` / `listen` / `dial` 都返回 `ErrNoLocalEndpoint`（浏览器里没有本地端点，
      也不去调 `os.Getuid` / `os.TempDir`），浏览器的 mux 连接走 `internal/webgate` 而不是本地 socket。
 
-  浏览器里仍缺的是**终端视图**（第一节）与真正的浏览器端到端验证，详见第四节。
+  浏览器里的终端已经实现（第一节、`docs/web-term.md`）；仍缺的是**真浏览器里的端到端验证**，详见第四节。
 
 ---
 
@@ -234,16 +240,23 @@ daemon 正好在这些平台上；`docs/plugins/terminal.md:597`「A server's te
 
 1. 服务端机器上起 `hufu-ssh serve --web`（默认监听 `127.0.0.1:7444`；换地址用 `--web-addr`，非回环地址要再加
    `--allow-remote`，启动日志会警告 token 在 `ws://` 上是明文，请在前面套 TLS）。`--web-addr` 不给 `--web` 会被拒绝。
+   **Windows**：`make build` / `make package` 的 `hufu-ssh.exe` 是 windowsgui 子系统，在 mintty / PowerShell / cmd 里
+   看不到 `serve` 的 stdout，而且启动时要主密码时读不了终端（`term.ReadPassword` → `read passphrase: Access is denied`）——
+   看日志用 `hufu-ssh serve --web > serve.log 2>&1 &` 再 `tail -f serve.log`；要输主密码要么换控制台子系统构建
+   `go build -o build/hufu-cli.exe .`（不加 `-H=windowsgui`），要么走环境变量
+   `HUFU_MASTER_PASSWORD=… hufu-ssh serve --web > serve.log 2>&1 &`。
 2. 给浏览器签一个令牌：`hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR]`。
    它把设备写进台账（`server.json`），只把 token 的 SHA-256 存进 `<data-dir>/web-tokens.json`（0600），token 只在
    签发时打印一次；同名设备再签发就是轮换（旧 token 失效）。`hufu-ssh server device revoke <id>` 吊销后，下
-   一次 WebSocket 升级就拒。
+   一次 WebSocket 升级就拒。（Windows 上同样看不到它的 stdout：`> token.txt 2>&1` 再 `cat token.txt`，或用控制台构建
+   `go build -o build/hufu-cli.exe .` 的同一份程序。）
 3. 浏览器打开 `http://127.0.0.1:7444/?access_token=<token>`（静态页面不需要 token，页面再拿地址上的
    `?access_token=` 去连 `/mux`；非浏览器客户端也可以用 `Authorization: Bearer <token>` 或 `?token=`）。
 4. 服务端对每条浏览器连接做的事：解析 token → 回台账查设备 → 拿台账里的 kind / caps 当身份（**永远不是本地 socket 的
    `kind=local`**）→ 以 `local=false` 服务这条 mux 连接。后果：`unlock` 受 `allow_remote_unlock` 管（没有本地例外）、
    `create` 被拒；来源按设备 kind 算（`desktop` → `gui`，其余 → `cli`），hello 里的客户端名字不参与。
-5. 浏览器里现在能走通的是页面加载 + WebSocket `/mux` 的传输与 mux 客户端；**终端视图还没做**（第一节的路 A），
+5. 浏览器里现在能走通的是页面加载 + WebSocket `/mux` 的传输与 mux 客户端 + **终端**（`internal/vtscreen` + `termweb_js.go`，
+   渲染 / 键盘 / resize；v1 无选区 / 复制、无鼠标上报、无超链接、无粘贴、无光标闪烁，端到端仍待真浏览器验证）；
    桌面能力（对话框 / 本地 shell / 本地文件 / 自更新）在 `internal/gui/clientenv_js.go` 里明确报错。
 
 静态页面的探针结果见第三节末尾（不是真浏览器端到端）；真浏览器里的端到端还没验证。

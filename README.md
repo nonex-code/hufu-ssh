@@ -54,7 +54,7 @@ make build          # → build/hufu-ssh（Windows：build/hufu-ssh.exe），已
 make run            # 构建并运行
 make test           # 单元 + 进程内 SSH/SFTP 端到端 + 无窗口 UI 测试
 make vet
-make wasm           # 构建浏览器前端（wasm，gzip 后约 11.35 MiB）并内嵌进二进制
+make wasm           # 构建浏览器前端（wasm，gzip 后约 11.6 MiB）并内嵌进二进制
 ```
 
 `make build` 会为目标平台下载并内嵌 libghostty-vt，首次构建需要网络（可用
@@ -62,7 +62,7 @@ make wasm           # 构建浏览器前端（wasm，gzip 后约 11.35 MiB）并
 发布包用 `make package`。
 
 `make wasm` 把程序编成 `GOOS=js GOARCH=wasm`，连同 Go 自带的 `wasm_exec.js` 一起 gzip 后放进
-`internal/webui/dist/`（约 11.35 MiB，被二进制内嵌），`hufu-ssh serve --web` 就是靠它把页面
+`internal/webui/dist/`（wasm 45.96 MiB raw / 11.58 MiB gzip，连同 `wasm_exec.js` 共约 11.59 MiB，被二进制内嵌），`hufu-ssh serve --web` 就是靠它把页面
 发给浏览器。不跑 `make wasm` 也能编译和运行，只是页面上会写明前端未构建。
 
 ## 命令行
@@ -247,7 +247,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 **一套协议，三种连接。** 桌面窗口、CLI、MCP 与浏览器都是服务端的客户端：发同一套 wire 帧（hello + NDJSON mux）与同一张 op 表（`internal/opcap` 的 op → 权能表，未知 op 一律拒绝）。窗口不再是进程内 agent 宿主（`agent.Open` / `ag.Serve` / `a.ag` / `OpLock` 在窗口里都不再有；headless 的 `hufu-ssh agent --auto` 路径仍用 `agent.Open` / `ag.Serve`）：连接层在 `internal/gui/serverclient.go` 与 `localconn.go`，三种到达服务端的方式是：
 
-- **本地 IPC**（unix socket / named pipe）：窗口用 `ipc.DialMuxAs` 连本机服务端，hello 带 `client.name=hufu-gui`，服务端把这条连接的请求记成 `source=gui`；本地端点没人应答（`ErrNoDaemon`）时经 `internal/onagent.Ensure` 按需拉起同一个二进制的内嵌服务端（`hufu-ssh agent --auto`）。
+- **本地 IPC**（unix socket / named pipe）：窗口用 `ipc.DialMuxAs` 连本机服务端，hello 带 `client.name=hufu-gui`，服务端把这条连接的请求记成 `source=gui`；本地端点没人应答（`ErrNoDaemon`）时经 `internal/onagent.Ensure` 按需拉起同一个二进制的内嵌服务端——窗口拉起的是 **`server embedded --no-unlock`**（锁定启动、不弹自己的密码窗），随后由窗口在本地 IPC 上发 `unlock`（首次带 `create:true` 建 vault）；会自己弹密码窗的 `hufu-ssh agent --auto` 只留给 CLI / 旧客户端按需拉起。
 - **远程 TLS**：配对过的窗口与服务端走同一套 mux 帧（`tls://host:port`），断了会自己重连。
 - **浏览器 WebSocket**：`serve --web` 在同一进程里起静态页面与 `/mux`（见下）。
 
@@ -259,7 +259,9 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 **浏览器入口（`serve --web`）。** `hufu-ssh serve --web [--web-addr 127.0.0.1:7444]` 在同一 daemon 里起 HTTP：`/` 回内嵌的静态页面（`internal/webui`，`make wasm` 产出），`/mux` 是 WebSocket（`internal/webgate`，自己做 RFC 6455），转发的是同一条 mux 字节流。浏览器拿 bearer token 连 `/mux`：`Authorization: Bearer …` 或查询参数 `?access_token=…`（`?token=` 是同一个东西的短名，也认；浏览器 WebSocket 不能设头，所以页面地址上的 `?access_token=` 是实际走的那条）。令牌由 `hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR] [--json]` 签发：它把设备写进台账（同名设备再签发就是轮换，旧令牌失效），只把令牌的 SHA-256 存进 `<data-dir>/web-tokens.json`（0600；POSIX 上权限不对就整份不采信，fail closed），令牌只在签发时打印一次，日志与审计从不记它。每次 WebSocket 升级都按哈希 + 台账重新解析设备，所以 `server device revoke` 在下一次升级就生效。浏览器连接的 identity 永远来自台账（kind / caps），**不会是本地 socket 的 kind=local**——这条规则写在 `internal/daemon/webmux.go` 里，同一个开关也让它不能 `unlock`（除非 `allow_remote_unlock`）、不能 `create`。静态页面不需要令牌。`--web-addr` 不是回环地址要再加 `--allow-remote`（启动日志会提示 token 在 `ws://` 上是明文，请在前面套 TLS）；只给 `--web-addr` 不给 `--web` 会被拒绝（避免拼错时什么都没起）。
 
-浏览器端目前的真实状态：**浏览器里的终端视图还没做**（libghostty-vt 没有 js 构建，需要服务端渲染，正在设计；细节见 `docs/web-frontend.md`），浏览器端到端也还没有在真浏览器里验证过。桌面能力（文件对话框、本地 shell、本地文件写、自更新）在浏览器里由 `internal/gui/clientenv_js.go` 明确报错而不是假装成功；桌面实现 `internal/gui/clientenv_desktop.go` 行为不变。
+浏览器端目前的真实状态：**浏览器里的终端已经实现**——`internal/vtscreen`（浏览器侧的 VT 解析器，纯 Go，带对 ghostty 的差分测试 `//go:build !js`）解析 `session.out` 字节，`internal/gui` 的 `termWidget` 接缝在浏览器侧（`termweb_js.go`）用 mygo 的 `ui` 画格（`termwidget_desktop.go` 仍包 mygo 的终端，桌面渲染路径一字未改；跨平台的键编码与样式映射在 `termkeys.go` / `termview.go`）。v1 只有「渲染 + 键盘 + resize」：无选区 / 复制、无鼠标上报、无超链接、无粘贴（`bracketedPaste` 帮手已备，`InputCommand "paste"` 还没接）、无光标闪烁，回滚上限 2000 行。**浏览器端到端仍未在真浏览器里验证过**（解锁、打字含大写 / 数字 / CJK / Ctrl+C / 方向键、vim `:q`、resize 都还要实机过一遍）。桌面能力（文件对话框、本地 shell、本地文件写、自更新）在浏览器里由 `internal/gui/clientenv_js.go` 明确报错而不是假装成功；桌面实现 `internal/gui/clientenv_desktop.go` 行为不变。
+
+**Windows 上跑 CLI 与 `serve --web`。** `make build` / `make package`（以及 Windows 上的 `make build-dev`）产出的 `hufu-ssh.exe` 是 **windowsgui 子系统**（双击不弹黑窗），所以在 Git Bash (mintty)、PowerShell、cmd 里敲 `hufu-ssh server web-token …`、`hufu-ssh serve …`、`hufu-ssh -h`，**stdout 看不到**（命令其实执行了，输出写进了没有控制台的进程）。两种办法：① 重定向到文件再看——`hufu-ssh server web-token --device web --kind desktop --caps read,exec,session,approve,admin > token.txt 2>&1` 再 `cat token.txt`；`serve` 同理 `hufu-ssh serve --web > serve.log 2>&1 &` 再 `tail -f serve.log`。② 要交互（尤其 `serve --web` 启动时要输主密码）就构建**控制台子系统**的同一份程序：`go build -o build/hufu-cli.exe .`（不加 `-H=windowsgui`），用它跑 CLI 与 `serve`。windowsgui 构建在 mintty / cmd 里读不了主密码（`term.ReadPassword` 会报 `read passphrase: Access is denied` 一类错误），所以要么用控制台构建，要么走环境变量：`HUFU_MASTER_PASSWORD=… hufu-ssh serve --web > serve.log 2>&1 &` 再 `tail -f serve.log`。
 
 **服务端新增的 op。** 窗口变成 mux 客户端以后，原来连着进程内 agent 直接做的事都成了服务端 op（能力门与权能见 `internal/opcap`）：
 
@@ -517,7 +519,7 @@ hufu-ssh passwd           # 先锁定窗口或停掉 daemon
 - 本地文件路径默认不设目录白名单：除了 vault、审计日志和 `~/.ssh`，AI 可以上传/下载任意
   本机文件；需要限制时配置 `upload_roots` / `download_roots`；
 - 自动更新依赖 GitHub Releases；仓库还没发布版本时只会在设置页显示提示；
-- 浏览器里的终端视图还没做（libghostty-vt 没有 js 构建，需要服务端渲染，正在设计）；浏览器端到端还没有在真浏览器里验证过。
+- 浏览器里的终端 v1 只有渲染 + 键盘 + resize（用仓库自带的 `internal/vtscreen` 解析字节、mygo 的 `ui` 画格，不是 libghostty-vt——它没有 js 构建；桌面仍用 libghostty-vt、渲染路径未变）：无选区 / 复制、无鼠标上报、无超链接、无粘贴（`InputCommand "paste"` 未接）、无光标闪烁；浏览器端到端还没有在真浏览器里验证过。
 
 ## 环境变量
 
@@ -552,7 +554,7 @@ Makefile 只有一个输出目录：
 ```bash
 make build                      # 自包含的 build/hufu-ssh(.exe)
 make build-dev                  # 快速开发构建，终端库运行时下载
-make wasm                       # 浏览器前端（wasm，gzip 后约 11.35 MiB）→ internal/webui/dist/，被二进制内嵌
+make wasm                       # 浏览器前端（wasm，gzip 后约 11.6 MiB）→ internal/webui/dist/，被二进制内嵌
 make run                        # 构建并运行（ARGS=...）
 make package VERSION=0.1.0         # 当前平台一个发布包
 make package VERSION=0.1.0 GOOS=linux GOARCH=arm64
@@ -694,4 +696,5 @@ packaging/              Linux desktop/install、macOS Info.plist
 - 「AI 参与程度」只加在 59 个 plan-first 写工具与 `runbook_run` 上（AI 与 `hufu_op` 两面同一道闸门）；`ssh_exec` / `ssh_upload` / `ssh_download` / `ssh_safe_*` 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束；vault / 密钥、审计日志、daemon 策略与审批配置、窗口命令策略没有任何 AI 写工具（也不允许添加）；明确没开放的操作：打开 / 停止端口转发（隧道只在窗口里开，AI 只能改 `forwards` 配置）、AI / MCP 设置本身（`ai.*` / `mcp.*`，自我扩权，硬禁）、钉主机密钥、临时主机、在面板里新开 / 实时对话的 AI 会话（`ai_session_delete` 只删已保存的会话文件）；本机文件的写（`script_save` / `script_delete` / `script_import` / `script_export`、`completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`、`settings_set`、`ai_session_delete`）：在 MCP / AI 这一面由共享实现就地执行，不经 daemon，因此没有审批弹窗、也不进 daemon 审计；桌面窗口走 mux 时同一个 op 由服务端代跑（过能力门、记审计），但共享实现本身仍然没有审批弹窗（已知限制）；
 - 同一主机只读一次 shell 的历史文件；两个会话标签几乎同时打开、第一次读还没回来时可能各读一次（多读一次，无害）；
 - 远端会话只设置 `TERM`，不设置 `LANG` / `LC_ALL`：远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 `?` 或乱码，请在远端 shell 的 profile（如 `~/.bashrc`）里设 `LANG=…UTF-8`；
-- 浏览器里的终端视图还没做（libghostty-vt 没有 js 构建，需要服务端渲染，正在设计）；浏览器端到端还没有在真浏览器里验证过；浏览器连接不能 `unlock`（除非 `allow_remote_unlock`）、不能 `create` vault，桌面能力（文件对话框、本地 shell、本地文件写、自更新）在浏览器里明确报错。
+- 浏览器里的终端是 v1（渲染 + 键盘 + resize，含回滚 2000 行、DSR/DA 回复、SyncOutput 攒帧、标题）：无选区 / 复制、无鼠标上报、无超链接、无粘贴（`bracketedPaste` 帮手已备，`InputCommand "paste"` 未接）、无光标闪烁；它用仓库自带的 `internal/vtscreen` 解析字节、mygo 的 `ui` 画格（桌面仍用 libghostty-vt，渲染路径未变）；浏览器端到端还没有在真浏览器里验证过；浏览器连接不能 `unlock`（除非 `allow_remote_unlock`）、不能 `create` vault，桌面能力（文件对话框、本地 shell、本地文件写、自更新）在浏览器里明确报错；
+- Windows 的 `hufu-ssh.exe`（`make build` / `make package`）是 windowsgui 子系统：在 mintty / PowerShell / cmd 里 `server web-token`、`serve`、`-h` 的 stdout 看不到（重定向到文件，或改用控制台构建 `go build -o build/hufu-cli.exe .`）；`serve --web` 读不了终端主密码（`read passphrase: Access is denied`）时用控制台构建，或 `HUFU_MASTER_PASSWORD=…` 环境变量。
