@@ -76,15 +76,16 @@ make build-dev      # fast build; terminal library is fetched at runtime
 make run            # build and run
 make test           # unit + in-process SSH/SFTP e2e + headless UI tests
 make vet
-make wasm           # browser front end (wasm, ~11.35 MiB gzipped), embedded in the binary
+make wasm           # browser front end (wasm, ~11.6 MiB gzipped), embedded in the binary
 ```
 
 `make build` downloads and embeds libghostty-vt for the target platform on the
 first run (`MYGO_MIRROR=https://ghproxy.net` if GitHub is blocked).
 
 `make wasm` compiles the program for `GOOS=js GOARCH=wasm` and, with Go's own
-`wasm_exec.js`, gzips both into `internal/webui/dist/` (~11.35 MiB, embedded in
-the binary); `hufu-ssh serve --web` is what serves that page to a browser. A
+`wasm_exec.js`, gzips both into `internal/webui/dist/` (wasm 45.96 MiB raw /
+11.58 MiB gzipped; ~11.59 MiB with `wasm_exec.js`, embedded in the binary);
+`hufu-ssh serve --web` is what serves that page to a browser. A
 checkout that has not run `make wasm` still builds and runs — the page then says
 the front end was not built.
 
@@ -709,7 +710,7 @@ One binary, two forms, chosen by the subcommand:
 
 **One protocol, three connections.** The desktop window, the CLI, MCP and the browser are all clients of the server: same wire frames (hello + NDJSON mux) and the same op table (`internal/opcap` maps every op to its capabilities, and an unknown op is refused). The window is no longer an in-process agent host (`agent.Open` / `ag.Serve` / `a.ag` / `OpLock` are no longer in the window — the headless `hufu-ssh agent --auto` path still uses `agent.Open` / `ag.Serve`): the connection layer is `internal/gui/serverclient.go` and `localconn.go`, and the three ways to reach a server are:
 
-- **Local IPC** (unix socket / named pipe): the window dials this machine's server with `ipc.DialMuxAs` and a hello carrying `client.name=hufu-gui`, so the server records the connection's requests as `source=gui`; when nothing answers on the local endpoint (`ErrNoDaemon`) the window starts the same binary's embedded server on demand through `internal/onagent.Ensure` (`hufu-ssh agent --auto`).
+- **Local IPC** (unix socket / named pipe): the window dials this machine's server with `ipc.DialMuxAs` and a hello carrying `client.name=hufu-gui`, so the server records the connection's requests as `source=gui`; when nothing answers on the local endpoint (`ErrNoDaemon`) the window starts the same binary's embedded server on demand through `internal/onagent.Ensure` — what the window spawns is **`server embedded --no-unlock`** (started locked, opening no passphrase window of its own), and the window then sends `unlock` over the local IPC (with `create:true` on a first run to make the vault); `hufu-ssh agent --auto`, which opens its own passphrase window, is left to the CLI and older clients.
 - **Remote TLS**: a paired window and server speak the same mux frames (`tls://host:port`) and the window reconnects on its own.
 - **Browser WebSocket**: `serve --web` adds the static page and `/mux` in the same process (see below).
 
@@ -721,7 +722,9 @@ On local IPC the hello may declare a client name, and the server accepts only th
 
 **Browser entry (`serve --web`).** `hufu-ssh serve --web [--web-addr 127.0.0.1:7444]` starts HTTP in the same daemon: `/` serves the embedded static page (`internal/webui`, built by `make wasm`) and `/mux` is a WebSocket (`internal/webgate`, its own RFC 6455) forwarding the very same mux byte stream. A browser connects with a bearer token: `Authorization: Bearer …` or the `?access_token=…` query parameter (`?token=` is accepted as a shorter name for it; a browser WebSocket cannot set headers, so the `?access_token=` on the page URL is the path actually taken). Tokens are issued by `hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR] [--json]`: it adds the device to the ledger (re-issuing for the same device rotates the token and the old one stops working), stores only the token's SHA-256 in `<data-dir>/web-tokens.json` (0600; on POSIX a wrong mode makes the whole store untrusted, fail closed) and prints the token once; logs and the audit trail never record it. Every WebSocket upgrade re-derives the device from the hash and the ledger, so `server device revoke` takes effect at the next upgrade. A browser connection's identity always comes from the ledger (kind / caps) and is **never the local socket's kind=local** — that rule lives in `internal/daemon/webmux.go`, and the same flag stops it from `unlock`ing (unless `allow_remote_unlock`) and from `create`ing a vault. The static page needs no token. A non-loopback `--web-addr` also needs `--allow-remote` (the startup log warns that the token travels in cleartext on `ws://`; put TLS in front); `--web-addr` without `--web` is refused so a typo cannot silently serve nothing.
 
-The honest state of the browser front end: **the browser's terminal view does not exist yet** (libghostty-vt has no js build, so it needs server-side rendering, which is being designed; details in `docs/web-frontend.md`), and the browser path has not been verified end to end in a real browser. Desktop capabilities (file dialogs, local shell, local file writes, self-update) answer with an explicit error in the browser via `internal/gui/clientenv_js.go` instead of pretending; the desktop implementation `internal/gui/clientenv_desktop.go` behaves as before.
+The honest state of the browser front end: **the browser's terminal is implemented** — `internal/vtscreen` (the browser-side VT parser, pure Go, with differential tests against ghostty under `//go:build !js`) parses the `session.out` bytes, and the `termWidget` seam in `internal/gui` paints the grid with mygo's `ui` in the browser (`termweb_js.go`; `termwidget_desktop.go` still wraps mygo's terminal, so the desktop rendering path is untouched; the platform-neutral key encoding and style mapping live in `termkeys.go` / `termview.go`). v1 is rendering + keyboard + resize only: no selection / copy, no mouse reporting, no hyperlinks, no paste (`bracketedPaste` helper is ready, `InputCommand "paste"` is not wired), no cursor blink, scrollback capped at 2000 lines. **The browser path has still not been verified end to end in a real browser** (unlocking, typing including capitals / digits / CJK / Ctrl+C / arrows, `:q` in vim, resize all still need a real run). Desktop capabilities (file dialogs, local shell, local file writes, self-update) answer with an explicit error in the browser via `internal/gui/clientenv_js.go` instead of pretending; the desktop implementation `internal/gui/clientenv_desktop.go` behaves as before.
+
+**Running the CLI and `serve --web` on Windows.** The `hufu-ssh.exe` built by `make build` / `make package` (and `make build-dev` on Windows) uses the **windowsgui subsystem**, so double-clicking opens no console — and in Git Bash (mintty), PowerShell or cmd the **stdout of `hufu-ssh server web-token …`, `hufu-ssh serve …`, `hufu-ssh -h` is invisible** (the command did run; its output went to a process with no console). Two ways out: ① redirect to a file and read it — `hufu-ssh server web-token --device web --kind desktop --caps read,exec,session,approve,admin > token.txt 2>&1` then `cat token.txt`; for `serve`, `hufu-ssh serve --web > serve.log 2>&1 &` then `tail -f serve.log`. ② For anything interactive (above all the master passphrase `serve --web` asks for at startup) build the same program with the **console subsystem**: `go build -o build/hufu-cli.exe .` (no `-H=windowsgui`), and use that for the CLI and `serve`. A windowsgui build cannot read the passphrase from mintty / cmd (`term.ReadPassword` fails with `read passphrase: Access is denied`), so either use the console build or pass it through the environment: `HUFU_MASTER_PASSWORD=… hufu-ssh serve --web > serve.log 2>&1 &` then `tail -f serve.log`.
 
 **The ops the server gained.** Now that the window is a mux client, everything it used to do against an in-process agent is a server op (capabilities in `internal/opcap`):
 
@@ -1109,9 +1112,7 @@ Not implemented:
   `upload_roots` / `download_roots` to confine it;
 - update checks require GitHub; before the first release the settings page
   says there is no release yet;
-- the browser's terminal view does not exist yet (libghostty-vt has no js build,
-  so it needs server-side rendering, which is being designed), and the browser
-  path has not been verified end to end in a real browser.
+- the browser's terminal is v1 (rendering + keyboard + resize, with a 2000-line scrollback, DSR/DA replies, SyncOutput hold and title): no selection / copy, no mouse reporting, no hyperlinks, no paste (`InputCommand "paste"` is not wired), no cursor blink; it parses bytes with the repository's own `internal/vtscreen` and paints with mygo's `ui` (the desktop still uses libghostty-vt and its rendering path is unchanged); the browser path has not been verified end to end in a real browser.
 
 ## Environment
 
@@ -1144,7 +1145,7 @@ there.
 ```bash
 make build                      # self-contained build/hufu-ssh(.exe)
 make build-dev                  # fast build, terminal library at runtime
-make wasm                       # browser front end (wasm, ~11.35 MiB gzipped) → internal/webui/dist/, embedded in the binary
+make wasm                       # browser front end (wasm, ~11.6 MiB gzipped) → internal/webui/dist/, embedded in the binary
 make package VERSION=0.1.0      # one platform's archive in build/
 make checksums                  # build/SHA256SUMS.txt
 make icon                       # logo.svg → ico/icns/png (+ Windows syso)
@@ -1323,9 +1324,20 @@ packaging/              Linux desktop files, macOS Info.plist
   account's locale is not UTF-8, non-ASCII input such as Chinese is sent
   correctly but may echo back as `?` or garbled text; set `LANG=...UTF-8` in the
   remote shell's profile (e.g. `~/.bashrc`).
-- the browser's terminal view does not exist yet (libghostty-vt has no js build,
-  so it needs server-side rendering, which is being designed), and the browser
-  path has not been verified end to end in a real browser; a browser connection
+- the browser's terminal is v1 (rendering + keyboard + resize, with a 2000-line
+  scrollback, DSR/DA replies, SyncOutput hold and title): no selection / copy, no
+  mouse reporting, no hyperlinks, no paste (`bracketedPaste` helper is ready,
+  `InputCommand "paste"` is not wired), no cursor blink; it parses bytes with the
+  repository's own `internal/vtscreen` and paints with mygo's `ui` (the desktop
+  still uses libghostty-vt and its rendering path is unchanged); the browser path
+  has not been verified end to end in a real browser; a browser connection
   cannot `unlock` (unless `allow_remote_unlock`) or `create` a vault, and
   desktop capabilities (file dialogs, local shell, local file writes,
-  self-update) answer with an explicit error in the browser.
+  self-update) answer with an explicit error in the browser;
+- the Windows `hufu-ssh.exe` (`make build` / `make package`) uses the windowsgui
+  subsystem: in mintty / PowerShell / cmd the stdout of `server web-token`,
+  `serve` and `-h` is invisible (redirect to a file, or build a console-subsystem
+  copy with `go build -o build/hufu-cli.exe .`); when `serve --web` cannot read
+  the master passphrase from the terminal (`read passphrase: Access is denied`),
+  use the console build or the `HUFU_MASTER_PASSWORD=…` environment
+  variable.
