@@ -84,12 +84,16 @@ const (
 	// the prefs document in one shot (a migration / full write-back).
 	OpCompleterState  = "completer_state"
 	OpCompleterImport = "completer_import"
-	OpAISessionRead   = "ai_session_read"
-	OpPolicyList      = "policy_list"
-	OpPolicySave      = "policy_save"
-	OpPolicyDelete    = "policy_delete"
-	OpDeviceList      = "device_list"
-	OpDeviceRevoke    = "device_revoke"
+	// OpScriptShow returns one script-library document (runbook, policy pack
+	// or profile) as JSON — script_list carries counts only and script_export
+	// is a file writer. Read, human-only.
+	OpScriptShow    = "script_show"
+	OpAISessionRead = "ai_session_read"
+	OpPolicyList    = "policy_list"
+	OpPolicySave    = "policy_save"
+	OpPolicyDelete  = "policy_delete"
+	OpDeviceList    = "device_list"
+	OpDeviceRevoke  = "device_revoke"
 )
 
 // Request sources — the whole set is ai, cli, gui, mcp, server, tls.
