@@ -39,6 +39,12 @@ type webTerm struct {
 	// resize: the size last reported to the Conn, and the pending debounce.
 	sentCols, sentRows int
 	resizeTimer        *time.Timer
+	// caretRect is the cursor cell of the last frame, in the element's own
+	// coordinates: the rect TextCaret hands the input method.
+	caretRect ui.Rect
+	// pendingKey is set when the current key press was answered here (OnKey, a
+	// Ctrl/Alt chord), so its InputText is dropped (see input).
+	pendingKey bool
 	// repaint coalesces a burst of output into one frame (the screen is not
 	// thread-safe: everything that touches it holds mu).
 	repaintTimer *time.Timer
@@ -172,11 +178,26 @@ func (w *webTerm) Close() error {
 }
 
 // View draws the screen and takes the keyboard.
+//
+// TextCaret is what makes mygo deliver InputText / InputCompose to this
+// element at all (ui/handler.go: only an element with takesText gets them, and
+// TextCaret(r) sets it) — without it a letter key is marked handled in
+// InputKeyDown and nothing is ever typed. The rect is where the input method
+// shows its candidate window: the terminal's cursor cell.
 func (w *webTerm) View(c *ui.Context, key string) ui.Element {
 	e := ui.Box(c.Key(key)).Direction(ui.LeftToRight).Focusable().FocusRing(false).Clip().Label("Terminal")
 	e.Draw(w.paint)
 	e.HandleInput(w.input)
+	e.TextCaret(w.caret())
 	return e.Grow(1).FillWidth().AutoFocus()
+}
+
+// caret is the cursor cell in the element's own coordinates (the last frame's
+// geometry): where the input method puts its candidate window.
+func (w *webTerm) caret() ui.Rect {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.caretRect
 }
 
 // paint draws one frame: the visible rows (scrollback offset applied), each run
@@ -261,6 +282,11 @@ func (w *webTerm) paint(p *ui.Painter, r ui.Rect) {
 		cr := ui.Rect{X: r.X + float32(cur.X)*cw, Y: r.Y + float32(cur.Y)*ch, W: cw, H: ch}
 		p.Fill(cr, cc, 0)
 	}
+	// Where the input method shows its candidates: the cursor cell, in the
+	// element's own coordinates (what the caret rect passed to TextCaret is).
+	w.mu.Lock()
+	w.caretRect = ui.Rect{X: float32(cur.X) * cw, Y: float32(cur.Y) * ch, W: cw, H: ch}
+	w.mu.Unlock()
 
 	// The size the grid fits: report a changed size to the session (debounced).
 	w.noteViewSize(r, cw, ch)
@@ -305,40 +331,75 @@ func (w *webTerm) noteViewSize(r ui.Rect, cw, ch float32) {
 
 // input handles one ui input event: keys go to the session (after opts.OnKey,
 // the termcmd/completer gate), the wheel scrolls the scrollback.
+//
+// One typing key arrives as InputKeyDown and then again as its InputText (mygo
+// delivers the text after the key "even when fn took the key", ui/handler.go):
+// a key is answered in exactly one of the two places. A key an OnKey handler or
+// a Ctrl/Alt chord answered is flagged in pendingKey so the InputText that
+// follows is dropped; a plain typing key sends nothing here and lets its text
+// come as InputText.
 func (w *webTerm) input(ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputKeyDown:
+		w.mu.Lock()
+		w.pendingKey = false
+		w.mu.Unlock()
 		if w.opts.OnKey != nil && w.opts.OnKey(ev.Mods, ev.Key) {
-			return true // termcmd / the completer took it
+			// termcmd / the completer took the key: drop its text too.
+			w.markKeyTook()
+			return true
 		}
 		w.mu.Lock()
 		modes := w.scr.Modes()
 		w.mu.Unlock()
 		k := termKeyOf(ev.Key, ev.PhysicalKey)
-		text := ""
 		if k == termKeyNone {
-			text = keyRuneText(ev.Key, ev.PhysicalKey)
-			k = termKeyRune
+			// A key that types text: its character comes as InputText right
+			// after this event. Only a Ctrl/Alt chord is sent from here — it
+			// does not type the character, and its text is then dropped.
+			mods := termModsOf(ev.Mods)
+			if mods&(termModCtrl|termModAlt) == 0 {
+				return false
+			}
+			if b := encodeTermKey(termKeyRune, mods, modes.AppCursorKeys, keyRuneText(ev.Key, ev.PhysicalKey)); len(b) > 0 {
+				w.write(b)
+				w.markKeyTook()
+				return true
+			}
+			return false
 		}
-		b := encodeTermKey(k, termModsOf(ev.Mods), modes.AppCursorKeys, text)
-		if len(b) > 0 {
+		if b := encodeTermKey(k, termModsOf(ev.Mods), modes.AppCursorKeys, ""); len(b) > 0 {
 			w.write(b)
 		}
 		return true
 	case ui.InputText, ui.InputCompose:
+		w.mu.Lock()
+		took := w.pendingKey
+		w.pendingKey = false
+		w.mu.Unlock()
+		if took {
+			return true // the text of a key already answered (OnKey / Ctrl / Alt)
+		}
 		if ev.Text == "" {
 			return false
 		}
-		w.mu.Lock()
-		modes := w.scr.Modes()
-		w.mu.Unlock()
-		w.write(bracketedPaste(ev.Text, modes.BracketedPaste))
+		// Typed text, not a paste: it goes to the shell as it is (no 2004
+		// bracket — that is for a clipboard paste, InputCommand "paste").
+		w.write([]byte(ev.Text))
 		return true
 	case ui.InputScroll:
 		w.scrollBy(int(ev.DY))
 		return true
 	}
 	return false
+}
+
+// markKeyTook remembers that the current key press was answered here, so the
+// InputText that follows it is dropped.
+func (w *webTerm) markKeyTook() {
+	w.mu.Lock()
+	w.pendingKey = true
+	w.mu.Unlock()
 }
 
 // write sends bytes to the session (the shell's stdin).
