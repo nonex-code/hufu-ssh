@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
-	"github.com/nonex-code/hufu-ssh/internal/ai"
 )
 
 // The AI Copilot is the eighth page of the main window's tab strip, and the one
@@ -20,7 +18,7 @@ import (
 // the singleton every page is, and it never touches the sidebar.
 func TestCopilotOpensAsAPageTab(t *testing.T) {
 	a := readyApp(demoHosts...)
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	// 新建标签 → 页面 → AI Copilot: the menu row is the title bar now.
@@ -74,7 +72,7 @@ func TestCopilotOpensAsAPageTab(t *testing.T) {
 // opens the page tab instead of a second window.
 func TestCopilotPageDockSwitch(t *testing.T) {
 	a := readyApp(demoHosts...)
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.openCopilot()
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
@@ -155,7 +153,7 @@ func TestCopilotPageDockSwitch(t *testing.T) {
 // so it drags out into a window of its own, and that window draws the panel.
 func TestCopilotPageTearsOut(t *testing.T) {
 	a := readyApp(demoHosts...)
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.openCopilot()
 	spy := &windowSpy{}
 	a.newWindowFn = spy.newWindow
@@ -207,7 +205,7 @@ func TestCopilotPageTearsOut(t *testing.T) {
 // drawing a panel that cannot send anything.
 func TestCopilotPageWithoutEngine(t *testing.T) {
 	a := readyApp(demoHosts...)
-	if a.aiEng != nil {
+	if a.copilotReady() {
 		t.Fatal("the test app has an AI engine")
 	}
 	a.openCopilot()
@@ -245,7 +243,7 @@ func TestCopilotPageWithoutEngine(t *testing.T) {
 // the other seven: Esc steps back to the session side and leaves the tab open.
 func TestCopilotPageEscAndClose(t *testing.T) {
 	a := readyApp(demoHosts...)
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.openCopilot()
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
@@ -288,7 +286,7 @@ func TestCopilotPageEnglish(t *testing.T) {
 	a := readyApp(demoHosts...)
 	a.openCopilot()
 	b := readyApp(demoHosts...)
-	b.aiEng = &ai.Engine{}
+	b.copilotOn = true
 	b.openCopilot()
 	// readyApp sets the language back to zh: switch after making the apps.
 	setLanguage("en")
@@ -317,7 +315,7 @@ func TestCopilotPageEnglish(t *testing.T) {
 // the page — same header, same input row, and the session is still beside it.
 func TestCopilotPanelStillRendersInTheSidebar(t *testing.T) {
 	a := readyApp(demoHosts...)
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.aiPanel.open = true
 	for i := 0; i < 3; i++ {
 		a.aiPanel.messages = append(a.aiPanel.messages, aiPanelMsg{role: "user", text: strings.Repeat("问 ", 20), done: true})

@@ -64,7 +64,7 @@ func (a *App) view(c *ui.Context) {
 		}
 
 		// When the AI panel is open, split the main area.
-		aiOpen := a.aiPanel.open && a.aiEng != nil
+		aiOpen := a.aiPanel.open && a.copilotReady()
 		mainArea := func() {
 			if tb := a.activeTerminal(); tb != nil {
 				a.tabView(c, t, tb)

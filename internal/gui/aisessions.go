@@ -567,9 +567,7 @@ func (a *App) deleteAISessions(ids []string) {
 		p.streaming = false
 		p.activeSession = nil
 		p.scroll.Y = 0
-		if a.aiEng != nil {
-			a.aiEng.NewSession()
-		}
+		a.aiConversationID = ""
 	}
 	for _, id := range ids {
 		delete(p.selected, id)
@@ -653,9 +651,7 @@ func (a *App) newAISession() {
 	p.selected = nil
 	p.tab = "chat"
 	p.scroll.Y = 0
-	if a.aiEng != nil {
-		a.aiEng.NewSession()
-	}
+	a.aiConversationID = ""
 }
 
 // restoreAISession replaces the panel with a saved conversation. Both the
@@ -701,9 +697,9 @@ func (a *App) restoreAISession(id string) {
 	p.tab = "chat"
 	p.scroll.Y = math.MaxFloat32
 	p.sessionsErr = ""
-	if a.aiEng != nil {
-		a.aiEng.RestoreSession(p.transcript, p.compaction)
-	}
+	// The server holds the Copilot's own transcript per conversation; a
+	// restored panel conversation starts a fresh server conversation.
+	a.aiConversationID = ""
 }
 
 // aiSessionTitle makes a compact history label from the first user message.

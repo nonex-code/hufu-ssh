@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/go-gocel/gocel/model"
 	"github.com/go-gocel/gocel/window"
-	"github.com/nonex-code/hufu-ssh/internal/ai"
 )
 
 func TestAISessionStoreRoundTrip(t *testing.T) {
@@ -146,7 +145,7 @@ func TestAIHistoryTabListsSavedSessions(t *testing.T) {
 	a := readyApp()
 	a.aiPanel.open = true
 	a.aiPanel.tab = "history"
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.aiStore = st
 	tt := ui.NewTester(a.view, 1200, 700)
 	for _, want := range []string{"会话历史", "Saved chat", "恢复"} {
@@ -164,7 +163,7 @@ func TestAIHistoryTabListsSavedSessions(t *testing.T) {
 func TestAICommandsTabIsSeparateFromHistory(t *testing.T) {
 	a := readyApp()
 	a.aiPanel.open = true
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.aiPanel.tab = "commands"
 	a.aiPanel.messages = []aiPanelMsg{{role: "ai", done: true, parts: []aiPanelPart{{
 		kind:  "tools",
@@ -255,7 +254,7 @@ func TestAIHistorySelectionMode(t *testing.T) {
 	a := readyApp()
 	a.aiPanel.open = true
 	a.aiPanel.tab = "history"
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.aiStore = st
 	tt := ui.NewTester(a.view, 1200, 700)
 

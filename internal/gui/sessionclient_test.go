@@ -33,6 +33,12 @@ type fakeSessionMux struct {
 	conn  net.Conn
 	sid   string
 	ep    ipc.Endpoint
+
+	// copilot_send's answer, per test.
+	copilotReply string
+	copilotErr   string
+	copilotDelay time.Duration
+	done         chan struct{}
 }
 
 // callFor returns the last call of this op.
@@ -50,7 +56,8 @@ func (f *fakeSessionMux) callFor(op string) (fakeCall, bool) {
 func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 	t.Helper()
 	ep, ln := listenTestEndpoint(t)
-	f := &fakeSessionMux{t: t, ep: ep}
+	stop := make(chan struct{})
+	f := &fakeSessionMux{t: t, ep: ep, done: stop}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -145,6 +152,22 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 				resp.Data = json.RawMessage(`{"id":"s1","title":"one","messages":[{"role":"user","text":"hi"}]}`)
 			case "ops_status_get":
 				resp.Data = json.RawMessage(`{"version":3,"hosts":{"web1":{}}}`)
+			case "copilot_send":
+				f.mu.Lock()
+				reply, cerr, delay := f.copilotReply, f.copilotErr, f.copilotDelay
+				f.mu.Unlock()
+				if delay > 0 {
+					select {
+					case <-time.After(delay):
+					case <-f.done:
+						return
+					}
+				}
+				if cerr != "" {
+					resp = proto.Response{Error: &proto.Error{Code: proto.ErrInternal, Message: cerr}}
+				} else {
+					resp.Copilot = &proto.CopilotTurn{ConversationID: "conv-1", Reply: reply}
+				}
 			}
 			if err := wire.Encode(conn, &wire.Frame{Kind: wire.KindResponse,
 				Response: &wire.Response{ID: f2.Request.ID, Resp: resp}}); err != nil {
@@ -153,6 +176,7 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 		}
 	}()
 	t.Cleanup(func() {
+		close(stop)
 		f.mu.Lock()
 		if f.conn != nil {
 			_ = f.conn.Close()

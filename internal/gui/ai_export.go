@@ -1,23 +1,21 @@
 package gui
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 
 	"github.com/egoist/mygo"
 )
 
-// exportAISession writes the current (or restored) transcript to a file the
-// user picks. Format is "md" or "json"; the dialog runs off the UI thread.
+// exportAISession writes the current conversation the panel shows to a file
+// the user picks. Format is "md" or "json"; the dialog runs off the UI thread.
+//
+// The provider transcript lives with the server now (copilot_send), so the
+// export is built from the panel's own messages: what the human sees is what
+// is written.
 func (a *App) exportAISession(format string) {
-	if a.aiEng == nil {
-		return
-	}
-	session := a.aiEng.Session()
-	if session == nil && len(a.aiPanel.transcript) > 0 {
-		session = a.aiEng.RestoreSession(a.aiPanel.transcript, a.aiPanel.compaction)
-	}
-	if session == nil {
+	if len(a.aiPanel.messages) == 0 {
 		return
 	}
 	title := a.aiPanel.sessionTitle
@@ -29,6 +27,7 @@ func (a *App) exportAISession(format string) {
 		ext = ".json"
 	}
 	name := safeExportName(title) + ext
+	msgs := append([]aiPanelMsg(nil), a.aiPanel.messages...)
 	go func() {
 		path, err := a.saveDialog(mygo.SaveDialogOptions{
 			Title:       tr("导出 AI 会话"),
@@ -40,9 +39,22 @@ func (a *App) exportAISession(format string) {
 		}
 		var data []byte
 		if format == "json" {
-			data, err = session.ExportJSONBytes(title)
+			doc := map[string]any{"title": title, "messages": msgs}
+			data, err = json.MarshalIndent(doc, "", "  ")
+			if err == nil {
+				data = append(data, '\n')
+			}
 		} else {
-			data = session.ExportMarkdown(title)
+			var b strings.Builder
+			b.WriteString("# " + title + "\n\n")
+			for _, m := range msgs {
+				who := "用户"
+				if m.role == "ai" {
+					who = "AI"
+				}
+				b.WriteString("## " + who + "\n\n" + m.text + "\n\n")
+			}
+			data = []byte(b.String())
 		}
 		if err == nil {
 			err = os.WriteFile(path, data, 0o600)

@@ -22,7 +22,7 @@ func TestAIPanelKeepsInputVisible(t *testing.T) {
 	// bottom of the panel, under the tab strip.
 	empty := readyApp(demoHosts...)
 	empty.aiPanel.open = true
-	empty.aiEng = &ai.Engine{}
+	empty.copilotOn = true
 	want, ok := ui.NewTester(empty.view, w, h).Find("发送")
 	if !ok {
 		t.Fatal("send button not found")
@@ -34,7 +34,7 @@ func TestAIPanelKeepsInputVisible(t *testing.T) {
 	for _, n := range []int{1, 3, 20} {
 		a := readyApp(demoHosts...)
 		a.aiPanel.open = true
-		a.aiEng = &ai.Engine{}
+		a.copilotOn = true
 		for i := 0; i < n; i++ {
 			a.aiPanel.messages = append(a.aiPanel.messages,
 				aiPanelMsg{role: "user", text: strings.Repeat("问 ", 30), done: true},
@@ -59,7 +59,7 @@ func TestAIPanelSplitDrags(t *testing.T) {
 
 	a := readyApp(demoHosts...)
 	a.aiPanel.open = true
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	for i := 0; i < 5; i++ {
 		a.aiPanel.messages = append(a.aiPanel.messages,
 			aiPanelMsg{role: "user", text: strings.Repeat("问 ", 30), done: true},
@@ -107,7 +107,7 @@ func TestAIPanelSplitDrags(t *testing.T) {
 func TestAIPanelFoldsAndKeepsPartOrder(t *testing.T) {
 	a := readyApp(demoHosts...)
 	a.aiPanel.open = true
-	a.aiEng = &ai.Engine{}
+	a.copilotOn = true
 	a.aiPanel.messages = []aiPanelMsg{
 		{role: "user", text: "检查磁盘", done: true},
 		{role: "ai", done: true, parts: []aiPanelPart{
@@ -209,7 +209,7 @@ func TestAIPanelShowsAFailedTurn(t *testing.T) {
 	turn := func() (*App, *aiPanelState, int) {
 		a := readyApp(demoHosts...)
 		a.aiPanel.open = true
-		a.aiEng = &ai.Engine{}
+		a.copilotOn = true
 		p := &a.aiPanel
 		p.sessionID = "s1"
 		p.messages = []aiPanelMsg{
