@@ -537,7 +537,7 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			a.modeButton(c, t, "gauge", tr("详情"), "mode:mon", tb.mode() == modeMonitor, func() { a.showMonitor(tb) })
 			a.modeButton(c, t, "cube", tr("容器"), "mode:ct", tb.mode() == modeContainer, func() { a.showContainer(tb) })
 			a.modeButton(c, t, "gear", tr("系统"), "mode:sys", tb.mode() == modeSystem, func() { a.showSystem(tb) })
-			a.modeButton(c, t, "log", tr("脚本"), "mode:script", tb.mode() == modeScript, func() { a.showScript(tb) })
+			a.modeButton(c, t, "script", tr("脚本"), "mode:script", tb.mode() == modeScript, func() { a.showScript(tb) })
 		}
 		a.splitButton(c, t, tb)
 		a.stripButton(c, t, "duplicate", "duplicate", tr("新会话（复制标签）"), t.TextMuted, func() {

@@ -89,23 +89,23 @@ func pageIcon(id string) string {
 	case pageSettings:
 		return "gear"
 	case pageServers:
-		return "server"
+		return "stack"
 	case pageOps:
-		return "wrench"
+		return "script"
 	case pagePolicy:
 		return "shield"
 	case pageActivity:
 		return "audit"
 	case pageCompleter:
-		return "history"
+		return "keyboard"
 	case pageHelp:
 		return "help"
 	case pageCopilot:
-		return "log"
+		return "bot"
 	case pageServer:
 		return "server"
 	case pageInbox:
-		return "alert"
+		return "inbox"
 	case pageMonitor:
 		return "gauge"
 	}

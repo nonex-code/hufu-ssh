@@ -17,6 +17,26 @@ var iconSet = map[string]*ui.SVG{
 	// Containers: an isometric box (#264: its own icon instead of "server").
 	"cube": svg(`<path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6Z"/><path d="M4 7.6 12 12l8-4.4"/><path d="M12 12v8.8"/>`),
 
+	// The assets page: three layered diamonds, one above the next (a stack of
+	// list entries). Closed diamonds throughout, so it does not read as the
+	// assistant's open "context" layers.
+	"stack": svg(`<path d="M12 4 18.5 6.6 12 9.2 5.5 6.6Z"/><path d="M12 9.4 18.5 12 12 14.6 5.5 12Z"/><path d="M12 14.8 18.5 17.4 12 20 5.5 17.4Z"/>`),
+
+	// The script library: a page carrying a terminal prompt (>_).
+	"script": svg(`<rect x="4.5" y="3" width="15" height="18" rx="2.5"/><path d="M8.2 9.2 11.2 12l-3 2.8"/><path d="M13.2 14.8h3.2"/>`),
+
+	// Command completion: a keyboard.
+	"keyboard": svg(`<rect x="2.5" y="5.5" width="19" height="13" rx="2.5"/>` +
+		`<circle cx="6.6" cy="10" r="1" fill="currentColor" stroke="none"/>` +
+		`<circle cx="10.2" cy="10" r="1" fill="currentColor" stroke="none"/>` +
+		`<circle cx="13.8" cy="10" r="1" fill="currentColor" stroke="none"/>` +
+		`<circle cx="17.4" cy="10" r="1" fill="currentColor" stroke="none"/>` +
+		`<path d="M8 14.6h8"/>`),
+
+	// The approval inbox: a tray with its notch.
+	"inbox": svg(`<path d="M4 13.5 6.4 6A2 2 0 0 1 8.3 4.5h7.4A2 2 0 0 1 17.6 6L20 13.5v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/>` +
+		`<path d="M4 13.5h4.2l1.5 2.2h4.6l1.5-2.2H20"/>`),
+
 	// Split panes (issue #31): a pane divided down the middle.
 	"split": svg(`<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M12 4.5v15"/>`),
 
@@ -30,8 +50,8 @@ var iconSet = map[string]*ui.SVG{
 	// Another session of the same tab: two windows, one behind the other.
 	"duplicate": svg(`<rect x="3.5" y="7" width="12" height="11" rx="2"/><path d="M8 3.5h10A2.5 2.5 0 0 1 20.5 6v10"/>`),
 
-	// AI Copilot: a robot head.
-	"log": svg(`<rect x="4" y="7" width="16" height="11" rx="3"/><path d="M12 3.5V7"/>` +
+	// AI Copilot: a robot head (its own key: the assistant, not an activity log).
+	"bot": svg(`<rect x="4" y="7" width="16" height="11" rx="3"/><path d="M12 3.5V7"/>` +
 		`<circle cx="9.3" cy="12.4" r="1.1" fill="currentColor" stroke="none"/>` +
 		`<circle cx="14.7" cy="12.4" r="1.1" fill="currentColor" stroke="none"/>` +
 		`<path d="M9.8 15.6h4.4"/>`),

@@ -236,7 +236,7 @@ func (a *App) aiPageView(c *ui.Context, t *ui.Theme) {
 // without one.
 func (a *App) aiPageEmpty(c *ui.Context, t *ui.Theme) {
 	ui.Column(c).Grow(1).FillWidth().Center().Gap(gapSmall).Children(func() {
-		ui.Icon(c, icon("log")).Size(36, 36).TextColor(t.TextMuted)
+		ui.Icon(c, icon("bot")).Size(36, 36).TextColor(t.TextMuted)
 		ui.Text(c, "AI Copilot").FontSize(fontCard).Bold().TextColor(t.Text)
 		if a.aiErr != "" {
 			ui.Text(c, "❌ "+a.aiErr).FontSize(fontBody).TextColor(t.Danger)
@@ -397,7 +397,7 @@ func (a *App) aiChatTab(c *ui.Context, t *ui.Theme) {
 
 func (a *App) aiEmptyState(c *ui.Context, t *ui.Theme) {
 	ui.Column(c).Margin(ui.Auto).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon("log")).Size(36, 36).TextColor(t.TextMuted)
+		ui.Icon(c, icon("bot")).Size(36, 36).TextColor(t.TextMuted)
 		ui.Text(c, "AI Copilot").FontSize(fontCard).Bold().TextColor(t.Text)
 		ui.Text(c, "用自然语言操作 SSH 服务器").FontSize(fontBody).TextColor(t.TextMuted)
 		ui.Text(c, "试试：「查看 prod 的磁盘使用情况」").FontSize(fontSmall).TextColor(t.TextMuted)
