@@ -1,0 +1,6 @@
+  1  [|||||||        ]  2  [|||          ]
+
+
+  PID USER      PRI  NI  VIRT   RES   SHR S CPU%+MEM%   TIME+  Command
+ 1234 user      20   0 12345  6789  1234 S  2.2  0.5  0:01.43 bash
+ 1235 user      20   0 23456  7890  2345 S  0.3  1.5  0:00.45 htop

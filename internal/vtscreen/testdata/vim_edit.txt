@@ -1,0 +1,24 @@
+hello world
+ second line
+third
+~
+~
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+hello.txt [+] 3 lines, 21 bytes

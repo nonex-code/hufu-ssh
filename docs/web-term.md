@@ -185,12 +185,15 @@ type termWidget interface {
 
 ```
 internal/vtscreen/
-  screen.go    网格、光标、滚动区、回滚 ring、模式位、Text()/Line()/Dirty 标记
-  parser.go    VT 状态机（UTF-8、C0、CSI、OSC、DCS、ESC）
+  screen.go    网格、光标、滚动区、备屏、回滚 ring、模式位、Text()/Lines()
+  parser.go    VT 状态机（UTF-8、C0、CSI、OSC、DCS、ESC）、DSR/DA 答复
   sgr.go       颜色与属性（16 色 / 256 色 / truecolor、inverse、underline…）
+  style.go     Style / Cell / Line / Cursor / Modes 这些给窗口看的类型
+  color.go     Color（default / 索引 / RGB）与 256 色调色板
   width.go     East Asian Wide + 组合字符 + emoji 的宽度表
-  keys.go      键 → 字节（DECCKM、应用键区、bracketed paste、鼠标）
-  theme.go     xterm 调色板 ↔ hufu 的 terminal.Theme
+  charset.go   DEC 图形字符集（ESC ( 0 的制表符）
+  keys.go      键 → 字节（DECCKM、应用键区、bracketed paste、鼠标）  ← 1c，尚未写
+  theme.go     xterm 调色板 ↔ hufu 的 terminal.Theme                  ← 窗口侧的事（Color.Resolve 已够）
   *_test.go    单测 + 录制回放 + 差分（§6）
 ```
 
@@ -214,6 +217,72 @@ internal/vtscreen/
 OSC 52 剪贴板（写要用户手势/确认）、OSC 133 提示符标记（completer 锚点）、`ESC ]8` 超链接、
 搜索（回滚里找 + 高亮）、滚轮/滚动条 + "用户上滚时不强制拉底"、光标闪烁、`OSC 4/10/11/12` 调色。
 **不做**：行内图像（占位）、reflow（改动小但易错，放阶段 3）、六线/kitty 键盘协议（阶段 3）。
+
+### 3.2.1 已交付的 API（1a 实现，`git log -- internal/vtscreen`）
+
+包 `github.com/nonex-code/hufu-ssh/internal/vtscreen`，纯 Go，不 import mygo（将来搬到 daemon 也不带窗口依赖）。
+1b/1c 的窗口视图直接用下面这些：
+
+```go
+func New(cols, rows int) *Screen            // 空屏：光标左上、DECAWM 开、滚动区整屏
+func (s *Screen) Feed(p []byte)             // 喂程序输出；序列/rune 可在任意字节处被切断
+func (s *Screen) Resize(cols, rows int)     // 改尺寸（不 reflow；超出裁掉、不足补空行）
+func (s *Screen) Size() (cols, rows int)
+func (s *Screen) Text() string              // 屏+回滚，软换行接上、行尾空格去尾（= mygo 的 Terminal.Text()）
+func (s *Screen) Lines() []Line             // 回滚行 + 屏幕行，最旧在前；最后 Size().rows 行是屏幕
+func (s *Screen) Scrollback() int           // Lines() 里屏幕上方有几行
+func (s *Screen) Cursor() Cursor            // X, Y（0 基，Y 是屏幕行）、Visible、Shape
+func (s *Screen) Modes() Modes              // AppCursorKeys/AppKeypad/Wrap/Insert/AltScreen/BracketedPaste/
+                                            // FocusEvent/MouseMode/MouseSGR/MousePixels/SyncOutput/CursorBlink
+func (s *Screen) Title() string             // OSC 0/1/2
+func (s *Screen) Dir() string               // OSC 7（file://host/path → path，已做 %XX 解码）
+func (s *Screen) SetReply(func([]byte))     // DSR(6n)/DA(c) 的答复写哪儿（接到 Conn 写队列）；不设就丢
+func (s *Screen) SetScrollback(n int)       // 回滚上限，默认 2000 行
+```
+
+画格子用的（`Lines()` 的元素）：
+
+```go
+type Line struct {
+	Cells   []Cell   // 长度 = cols
+	Wrapped bool     // 软换行：下一行是同一逻辑行的续
+}
+func (l Line) Text(x int) string            // 该格的 grapheme：rune + 组合符；空格/空白 → " "
+
+type Cell struct {
+	Rune  rune   // 0 = 空白（也是宽字符的第二格）
+	Width uint8  // 1 普通；2 宽字符（下一格 Width==3，画完宽字符后跳过）；3 宽字符的续格；0 空白
+	Style Style  // FG, BG Color；Attr 位（Bold/Dim/Italic/Underline/Blink/Inverse/Hidden/Strike 各有方法）
+}
+
+type Color struct{ Kind ColorKind; Idx uint8; R, G, B uint8 }  // ColorDefault | ColorIndexed(0-15) | ColorRGB
+func (c Color) Resolve(p *Palette16, def [3]uint8) (r, g, b uint8)  // 16 色走窗口的调色板，其余已解析成 RGB
+```
+
+窗口的典型用法（1b 要写的形状）：
+
+```go
+lines := scr.Lines()
+top := len(lines) - rows                      // 屏幕上第一行
+for y := 0; y < rows; y++ {
+	ln := lines[top+y]
+	for x := 0; x < cols; x++ {
+		c := ln.Cells[x]
+		fg := c.Style.FG.Resolve(&pal, themeFg)
+		bg := c.Style.BG.Resolve(&pal, themeBg)
+		_ = ln.Text(x)                        // 该格要画的字符串；c.Width==2 时画完 x++ 跳续格
+	}
+}
+```
+
+未做（按文档 §3.2 留给阶段 2/3）：键编码（`keys.go`，1c）、鼠标上报、OSC 52/133/8、调色 OSC 4/10/11/12、
+搜索、reflow、行内图像。
+
+测试现状（1a 交付时跑过）：`go test ./internal/vtscreen/` 全绿；录制回放夹具 10 段
+（2 段真机抓的 `ls --color` / `git log --color` + 8 段手写：bash 提示符、vim 编辑/退出、htop 两帧、
+tmux 滚动区、dialog 框线、CJK/emoji、seq 回滚），golden `testdata/<name>.txt` 由 ghostty 生成；
+`-update` 重写 golden；差分测试（`//go:build !js`）把同一批字节同时喂 mygo 的 ghostty 终端和本包，
+比 `Text()`/`Size()`/`Title()`，在本机（有 libghostty-vt）全过；库不可用时 skip。
 
 ### 3.3 浏览器控件（`internal/gui/termweb_js.go`，~350 行）
 
