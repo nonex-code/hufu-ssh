@@ -103,9 +103,14 @@ func stateGuidance(s ConnState) string {
 // so no server state may gate it — not even "no server at all" (ownership table
 // #110 D2). It is also the only way back into the settings page to add a
 // server, so gating it would make the guidance card's own button dead.
+//
+// The 服务端 page (pageServer) is client-local for the same reason and one
+// more: it manages servers.json — the list of servers this device has paired
+// with — so it is the one entrance to a server that works with no server at
+// all, offline, or with the vault locked.
 func pageClientLocal(page string) bool {
 	switch page {
-	case pageSettings, pageCompleter, pageHelp:
+	case pageSettings, pageServer, pageCompleter, pageHelp:
 		return true
 	}
 	return false
