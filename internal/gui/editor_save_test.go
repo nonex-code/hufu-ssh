@@ -58,12 +58,15 @@ func TestEditorSavesElevateAndPassphraseRef(t *testing.T) {
 	}
 
 	// A literal elevate password rides host_set_secret, not the host_save.
+	// saveEditor ignores a form that is still saving, so the second save is
+	// retried until the first one finished.
 	a.draft.elevPwd = "hunter2"
 	a.draft.alias = "prod2"
-	a.saveEditor()
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if h2 := ag.Config().Hosts["prod2"]; h2 != nil && h2.Elevate != nil && h2.Elevate.PasswordRef() == "hunter2" {
+		a.saveEditor()
+		got := ag.Config().Hosts["prod2"]
+		if got != nil && got.Elevate != nil && got.Elevate.PasswordRef() == "hunter2" {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
