@@ -1,0 +1,37 @@
+acf4bf3 docs: the browser terminal (web-term) — design, contract and phases
+                                                                            docs/web-frontend.md |   2 +
+     docs/web-term.md     | 377 +++++++++++++++++++++++++++++++++++++++++++++++++++
+                                                                                    2 files changed, 379 insertions(+)
+                  2c5608e webui: FS() answers Encoding by interface; the shell loads its files from the root
+         docs/web-frontend.md           | 22 +++++++++++++++++++++-
+                                                                    internal/webui/dist/index.html |  7 +++++--
+            internal/webui/webui.go        | 29 +++++++++++++++++++++++------
+                                                                              internal/webui/webui_test.go   | 32 ++++++++++++++++++++++++++++----
+                                               4 files changed, 77 insertions(+), 13 deletions(-)
+                                                                                                 98cfd3b webui: embed the front end gzipped (45 MiB -> 11.35 MiB), and write up the browser front end
+                                                                                                  .gitignore                   |   6 +-
+                                    Makefile                     |  13 +--
+                                                                           docs/web-frontend.md         | 205 +++++++++++++++++++++++++++++++++++++++++++
+                                                      internal/webui/webui.go      | 177 +++++++++++++++++++++++++++++++++----
+                           internal/webui/webui_test.go | 165 ++++++++++++++++++++++++++++++++--
+                                                                                                 scripts/buildwasm/main.go    | 145 +++++++++++++++++++++++-------
+                                                               6 files changed, 649 insertions(+), 62 deletions(-)
+              2f7bbd3 wasm: build the browser front end (GOOS=js GOARCH=wasm green, make wasm, internal/webui embed)
+                 .gitignore                     |   5 ++
+                                                         Makefile                       |  11 ++-
+                                                                                                  internal/gui/available_js.go   |   8 ++
+                                      internal/onagent/lock_js.go    |  15 ++++
+                                                                                internal/onagent/lock_unix.go  |   2 +-
+                    internal/onagent/spawn_js.go   |  12 +++
+                                                             internal/onagent/spawn_unix.go |   2 +-
+                                                                                                    internal/webui/dist/index.html |  61 +++++++++++++
+                                                   internal/webui/webui.go        |  56 ++++++++++++
+                                                                                                    internal/webui/webui_test.go   |  51 +++++++++++
+                                                 scripts/buildwasm/main.go      | 189 +++++++++++++++++++++++++++++++++++++++++
+                            11 files changed, 409 insertions(+), 3 deletions(-)
+                                                                               00c7848 merge agent/w8-daemon-fix: regression test for schedules in the mux response frame
+                                                                     3145914 Merge branch 'main' into agent/w8-daemon-fix
+                     400c2ac daemon tests: the mux response frame carries schedules[] (regression test for the tester probe finding)
+                                 internal/daemon/schedules_test.go | 91 +++++++++++++++++++++++++++++++++++++++
+            1 file changed, 91 insertions(+)
+                                            8d05b65 merge agent/w10d-docs: the backup list names jobs.json, schedules.json and scheduler/runs when present (W8-D1 docs)
