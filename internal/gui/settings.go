@@ -1,11 +1,18 @@
 package gui
 
 import (
+	"context"
+	"fmt"
+	"log"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/ai-ssh/internal/ai"
+	"github.com/nonex-code/ai-ssh/internal/config"
 )
 
 // settingsItem is one page in the settings window's left column.
@@ -18,6 +25,7 @@ var settingsItems = []settingsItem{
 	{"appearance", "外观", "窗口的浅色 / 深色"},
 	{"terminal", "终端", "配色与字体"},
 	{"security", "安全", "主密码"},
+	{"ai", "AI Copilot", "LLM 连接与策略"},
 	{"about", "关于", "版本、更新与开源项目"},
 }
 
@@ -98,6 +106,8 @@ func (a *App) settingsView(c *ui.Context) {
 					a.terminalSettings(c, t)
 				case "security":
 					a.passwordPane(c, t)
+				case "ai":
+					a.aiSettings(c, t)
 				case "about":
 					a.aboutSettings(c, t)
 				default:
@@ -313,6 +323,236 @@ func (a *App) updateStatus(c *ui.Context, t *ui.Theme) {
 			c.OpenURL(a.upd.PageURL)
 		}
 	})
+}
+
+// aiSettings is the AI Copilot settings page.
+func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
+	if a.ag == nil {
+		ui.Text(c, tr("请先解锁 vault")).FontSize(fontSmall).TextColor(t.TextMuted)
+		return
+	}
+	cfg := a.ag.Config()
+	if cfg.AI == nil {
+		return
+	}
+	aiCfg := cfg.AI
+
+	// ── LLM connection ──
+	section(c, t, "LLM 连接")
+
+	// Enabled toggle.
+	ui.Row(c).Gap(gapMid).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "启用 Copilot").FontSize(fontBody)
+		enabled := aiCfg.Enabled
+		if ui.Checkbox(c.Key("ai:enabled"), &enabled, "").Changed() {
+			a.updateAIConfig(func(cfg *AIConfigUpdate) {
+				cfg.Enabled = enabled
+			})
+		}
+	})
+
+	// Endpoint.
+	ui.Text(c, "API Endpoint").FontSize(fontSmall).TextColor(t.TextMuted)
+	endpoint := aiCfg.Provider.Endpoint
+	if ui.TextInput(c.Key("ai:endpoint"), &endpoint).Placeholder("https://api.openai.com/v1").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.Endpoint = endpoint
+		})
+	}
+
+	// API Key.
+	ui.Text(c, "API Key").FontSize(fontSmall).TextColor(t.TextMuted)
+	apiKey := aiCfg.Provider.APIKeyRef()
+	if ui.TextInput(c.Key("ai:apikey"), &apiKey).Placeholder("sk-… 或 env:AISSH_AI_KEY").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.APIKey = apiKey
+		})
+	}
+
+	// Model.
+	ui.Row(c).Gap(gapMid).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "模型").FontSize(fontBody)
+	})
+	model := aiCfg.Provider.Model
+	if ui.TextInput(c.Key("ai:model"), &model).Placeholder("gpt-4o").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.Model = model
+		})
+	}
+	if ui.Button(c.Key("ai:listmodels"), "探测模型").Clicked() && a.aiEng != nil {
+		go func() {
+			models, err := a.aiEng.ListModels(context.Background())
+			a.window().Update(func() {
+				if err != nil {
+					a.flash = "无法获取模型列表: " + err.Error()
+					a.flashStyle = flashWarning
+				} else {
+					// TODO: populate dropdown with models
+					a.flash = fmt.Sprintf("找到 %d 个模型", len(models))
+					a.flashStyle = flashSuccess
+				}
+				a.invalidateSettings()
+			})
+		}()
+	}
+
+	// Advanced.
+	ui.Text(c, "高级").FontSize(fontSmall).TextColor(t.TextMuted)
+	ui.Row(c).Gap(gapMid).AlignItems(ui.Center).Children(func() {
+		tempText := fmt.Sprintf("%.1f", aiCfg.Provider.Temperature)
+		ui.Text(c, "Temperature").FontSize(fontSmall).TextColor(t.TextMuted)
+		if ui.TextInput(c.Key("ai:temp"), &tempText).Width(60).Changed() {
+			if v, err := strconv.ParseFloat(tempText, 64); err == nil && v >= 0 && v <= 2 {
+				a.updateAIConfig(func(cfg *AIConfigUpdate) {
+					cfg.Temperature = v
+				})
+			}
+		}
+		maxTk := fmt.Sprintf("%d", aiCfg.Provider.MaxTokens)
+		ui.Text(c, "Max Tokens").FontSize(fontSmall).TextColor(t.TextMuted)
+		if ui.TextInput(c.Key("ai:maxtk"), &maxTk).Width(80).Changed() {
+			if v, err := strconv.Atoi(maxTk); err == nil && v > 0 {
+				a.updateAIConfig(func(cfg *AIConfigUpdate) {
+					cfg.MaxTokens = v
+				})
+			}
+		}
+	})
+
+	ui.Spacer(c).Height(gapMid)
+	ui.Divider(c)
+	ui.Spacer(c).Height(gapMid)
+
+	// ── Policy ──
+	section(c, t, "执行策略")
+
+	// Approval mode.
+	approvalSel := indexOf([]string{"auto", "elevate", "always"}, aiCfg.Policy.Approval)
+	if approvalSel < 0 {
+		approvalSel = 0
+	}
+	if ui.Segmented(c.Key("ai:approval"), &approvalSel, "auto 自动执行", "elevate 提权审批", "always 全部审批").Changed() {
+		modes := []string{"auto", "elevate", "always"}
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.Approval = modes[approvalSel]
+		})
+	}
+
+	ui.Spacer(c).Height(gapMid)
+	ui.Divider(c)
+	ui.Spacer(c).Height(gapMid)
+
+	// ── Context ──
+	section(c, t, "上下文设置")
+
+	ctxRec := aiCfg.Context.IncludeRecentOutput
+	if ui.Checkbox(c.Key("ai:ctx:output"), &ctxRec, "最近终端输出").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.IncludeRecentOutput = ctxRec
+		})
+	}
+	ctxSrv := aiCfg.Context.IncludeServerInfo
+	if ui.Checkbox(c.Key("ai:ctx:server"), &ctxSrv, "当前主机信息").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.IncludeServerInfo = ctxSrv
+		})
+	}
+	ctxHlt := aiCfg.Context.IncludeHealth
+	if ui.Checkbox(c.Key("ai:ctx:health"), &ctxHlt, "主机健康详情").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.IncludeHealth = ctxHlt
+		})
+	}
+
+	ui.Spacer(c).Height(gapMid)
+	ui.Divider(c)
+	ui.Spacer(c).Height(gapMid)
+
+	// ── Memory ──
+	section(c, t, "记忆 & 审计")
+
+	memEn := aiCfg.Memory.Enabled
+	if ui.Checkbox(c.Key("ai:mem"), &memEn, "长期记忆").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.MemoryEnabled = memEn
+		})
+	}
+	auditEn := aiCfg.Audit
+	if ui.Checkbox(c.Key("ai:audit"), &auditEn, "AI 操作审计").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.Audit = auditEn
+		})
+	}
+}
+
+// AIConfigUpdate carries the fields the settings page may change.
+type AIConfigUpdate struct {
+	Enabled              bool
+	Endpoint, APIKey, Model string
+	Temperature          float64
+	MaxTokens            int
+	Approval             string
+	IncludeRecentOutput, IncludeServerInfo, IncludeHealth bool
+	MemoryEnabled        bool
+	Audit                bool
+}
+
+func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
+	if a.ag == nil {
+		return
+	}
+	upd := &AIConfigUpdate{}
+	fn(upd)
+	_ = a.ag.UpdateConfig(func(cfg *config.Config) error {
+		if cfg.AI == nil {
+			return nil
+		}
+		aiCfg := cfg.AI
+		aiCfg.Enabled = upd.Enabled
+		if upd.Endpoint != "" {
+			aiCfg.Provider.Endpoint = upd.Endpoint
+		}
+		if upd.APIKey != "" {
+			aiCfg.Provider.APIKey = upd.APIKey
+		}
+		if upd.Model != "" {
+			aiCfg.Provider.Model = upd.Model
+		}
+		if upd.Temperature > 0 {
+			aiCfg.Provider.Temperature = upd.Temperature
+		}
+		if upd.MaxTokens > 0 {
+			aiCfg.Provider.MaxTokens = upd.MaxTokens
+		}
+		if upd.Approval != "" {
+			aiCfg.Policy.Approval = upd.Approval
+		}
+		aiCfg.Context.IncludeRecentOutput = upd.IncludeRecentOutput
+		aiCfg.Context.IncludeServerInfo = upd.IncludeServerInfo
+		aiCfg.Context.IncludeHealth = upd.IncludeHealth
+		aiCfg.Memory.Enabled = upd.MemoryEnabled
+		aiCfg.Audit = upd.Audit
+		return nil
+	})
+
+	// Restart AI engine with new config.
+	if a.aiEng != nil {
+		a.aiEng.Close()
+		a.aiEng = nil
+		a.aiErr = ""
+	}
+	newCfg := a.ag.Config()
+	if newCfg.AI != nil && newCfg.AI.Enabled {
+		eng, err := ai.NewEngine(*newCfg.AI, a.opts.Endpoint)
+		if err != nil {
+			log.Printf("ai-ssh: AI copilot: %v", err)
+			a.aiErr = err.Error()
+		} else {
+			a.aiEng = eng
+		}
+	}
+
+	a.invalidateSettings()
 }
 
 func (a *App) invalidateSettings() {

@@ -1,0 +1,133 @@
+// Package ai wraps the gocel agent engine for the ai-ssh GUI. It owns the
+// LLM provider adapter, the SSH tool set, conversation state and the channel
+// consumer that pushes streaming events to the UI.
+package ai
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"sync"
+
+	"github.com/go-gocel/gocel"
+	"github.com/go-gocel/gocel/contract"
+	"github.com/nonex-code/ai-ssh/internal/config"
+	"github.com/nonex-code/ai-ssh/internal/ipc"
+)
+
+// Engine is the embedded AI Copilot: a gocel Agent wired to ai-ssh's SSH
+// agent over IPC, with an OpenAI-compatible LLM provider.
+type Engine struct {
+	agent  *gocel.Agent
+	model  *chatModel
+	cfg    config.AIConfig
+	ep     ipc.Endpoint
+	logger *log.Logger
+
+	mu   sync.Mutex
+	cur  *Session // current conversation, nil when idle
+}
+
+// NewEngine creates the AI engine. ep is the agent IPC endpoint for SSH tools.
+func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
+	if !cfg.Enabled {
+		return nil, errors.New("ai: copilot is disabled")
+	}
+	if cfg.Provider.APIKey == "" {
+		return nil, errors.New("ai: api_key is empty")
+	}
+
+	logger := log.New(os.Stderr, "ai-ssh ai: ", log.LstdFlags)
+
+	model, err := newChatModel(cfg.Provider)
+	if err != nil {
+		return nil, fmt.Errorf("ai: chat model: %w", err)
+	}
+
+	sshExt := newSSHExtension(ep)
+
+	systemPrompt := buildSystemPrompt(cfg)
+
+	agent, err := gocel.New(
+		gocel.WithName("ai-ssh-copilot"),
+		gocel.WithModel(model),
+		gocel.With(sshExt),
+		gocel.WithSystemPrompt(systemPrompt),
+		gocel.WithMaxSteps(20),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("ai: gocel agent: %w", err)
+	}
+
+	e := &Engine{
+		agent:  agent,
+		model:  model,
+		cfg:    cfg,
+		ep:     ep,
+		logger: logger,
+	}
+	return e, nil
+}
+
+// NewSession starts a fresh conversation. The previous session, if any, is
+// discarded.
+func (e *Engine) NewSession() *Session {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cur = newSession(e.agent, e.cfg)
+	return e.cur
+}
+
+// Session returns the current conversation, or nil.
+func (e *Engine) Session() *Session {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cur
+}
+
+// ListModels probes the provider's /v1/models endpoint and returns model IDs.
+func (e *Engine) ListModels(ctx context.Context) ([]string, error) {
+	return e.model.ListModels(ctx)
+}
+
+// Close releases the engine's resources.
+func (e *Engine) Close() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cur = nil
+	return nil
+}
+
+// buildSystemPrompt constructs the system prompt from the AI config.
+func buildSystemPrompt(_ config.AIConfig) string {
+	return `你是 ai-ssh 的 AI Copilot，一个嵌入在 SSH 客户端中的智能助手。
+
+## 你的能力
+- 通过 ssh_exec 在远程服务器上执行命令（host 参数是配置的别名）
+- 通过 ssh_upload / ssh_download 传输文件
+- 通过 ssh_ping 验证连接
+- 通过 ssh_list_hosts 列出所有配置的主机
+
+## 规则
+1. 先解释你将执行什么操作，再调用工具。
+2. 执行命令时优先使用只读命令（ls、cat、grep、df、ps、systemctl status 等）。
+3. 破坏性操作（rm、systemctl stop/restart、reboot 等）必须明确告知风险并等待用户确认。
+4. 工具返回的 stdout/stderr 原样呈现给用户，不要截断或改写。
+5. 如果命令执行失败，分析错误原因并给出建议。
+6. 用中文回复，代码块和命令保持英文。
+7. 一次回复中如果需要调用多个工具，可以并行调用（不同 host 之间）。
+8. 当前会话没有活跃主机时，提醒用户先在标签页中选择或连接一台主机。
+
+## 输出格式
+- 代码和命令用 Markdown 代码块包裹，标注语言
+- 表格数据用 Markdown 表格呈现
+- 重要警告用 > 引用块
+`
+}
+
+// compile-time checks.
+var (
+	_ contract.Extension = (*sshExtension)(nil)
+)

@@ -225,6 +225,68 @@ func (e Elevate) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// AIConfig holds the settings for the embedded AI Copilot.
+type AIConfig struct {
+	Provider AIProvider `json:"provider"`
+	Policy   AIPolicy   `json:"policy"`
+	Context  AIContext  `json:"context"`
+	Memory   AIMemory   `json:"memory"`
+
+	Enabled bool `json:"enabled"`
+	Audit   bool `json:"audit"`
+}
+
+// AIProvider describes the LLM endpoint and credentials.
+type AIProvider struct {
+	Endpoint    string   `json:"endpoint"`
+	APIKey      string   `json:"api_key"` // env:NAME | file:PATH | literal
+	Model       string   `json:"model"`
+	Temperature float64  `json:"temperature"`
+	MaxTokens   int      `json:"max_tokens"`
+	Timeout     Duration `json:"timeout"`
+
+	rawAPIKey string
+}
+
+// APIKeyRef returns the form the user wrote: "env:NAME" instead of the secret.
+func (p AIProvider) APIKeyRef() string {
+	if p.rawAPIKey != "" {
+		return p.rawAPIKey
+	}
+	return p.APIKey
+}
+
+// MarshalJSON restores the indirection when the key was written that way.
+func (p AIProvider) MarshalJSON() ([]byte, error) {
+	type plain AIProvider
+	out := plain(p)
+	if p.rawAPIKey != "" {
+		out.APIKey = p.rawAPIKey
+	}
+	return json.Marshal(out)
+}
+
+// AIPolicy controls how the AI may execute commands.
+type AIPolicy struct {
+	Approval      string   `json:"approval"` // auto | elevate | always
+	DenyCommands   []string `json:"deny_commands"`
+	MaxConcurrent int      `json:"max_concurrent"`
+}
+
+// AIContext controls what information the AI can see.
+type AIContext struct {
+	IncludeRecentOutput bool `json:"include_recent_output"`
+	RecentLines         int  `json:"recent_lines"`
+	IncludeServerInfo   bool `json:"include_server_info"`
+	IncludeHealth       bool `json:"include_health"`
+}
+
+// AIMemory controls the long-term memory file.
+type AIMemory struct {
+	Enabled bool   `json:"enabled"`
+	Path    string `json:"path"`
+}
+
 // Host is one configured remote server.
 type Host struct {
 	Alias string `json:"-"`
@@ -279,8 +341,9 @@ type Defaults struct {
 
 // Config is the whole vault payload.
 type Config struct {
-	Defaults Defaults         `json:"defaults"`
-	Hosts    map[string]*Host `json:"hosts"`
+	Defaults Defaults          `json:"defaults"`
+	Hosts    map[string]*Host  `json:"hosts"`
+	AI       *AIConfig         `json:"ai,omitempty"`
 
 	// Derived, never marshalled.
 	Dir     string `json:"-"`
@@ -295,6 +358,13 @@ func Parse(data []byte, dir string) (*Config, error) {
 	}
 	c.Dir = dir
 	if err := c.prepare(); err != nil {
+		return nil, err
+	}
+	// AI defaults: fill in when absent to avoid nil checks everywhere.
+	if c.AI == nil {
+		c.AI = &AIConfig{}
+	}
+	if err := c.prepareAI(); err != nil {
 		return nil, err
 	}
 	return &c, nil
@@ -326,7 +396,34 @@ const EmptyPayloadJSON = `{
     "approval": "auto",
     "approval_timeout": "120s"
   },
-  "hosts": {}
+  "hosts": {},
+  "ai": {
+    "enabled": false,
+    "audit": true,
+    "provider": {
+      "endpoint": "https://api.openai.com/v1",
+      "api_key": "",
+      "model": "gpt-4o",
+      "temperature": 0.3,
+      "max_tokens": 4096,
+      "timeout": "120s"
+    },
+    "policy": {
+      "approval": "auto",
+      "deny_commands": ["^reboot"],
+      "max_concurrent": 5
+    },
+    "context": {
+      "include_recent_output": true,
+      "recent_lines": 50,
+      "include_server_info": true,
+      "include_health": true
+    },
+    "memory": {
+      "enabled": true,
+      "path": "~/.ai-ssh/ai-memory.md"
+    }
+  }
 }
 `
 
@@ -376,6 +473,19 @@ func (c *Config) Redacted() *Config {
 			hc.Elevate = &e
 		}
 		out.Hosts[alias] = &hc
+	}
+	if c.AI != nil {
+		out.AI = &AIConfig{
+			Provider: c.AI.Provider,
+			Policy:   c.AI.Policy,
+			Context:  c.AI.Context,
+			Memory:   c.AI.Memory,
+			Enabled:  c.AI.Enabled,
+			Audit:    c.AI.Audit,
+		}
+		if c.AI.Provider.rawAPIKey == "" && c.AI.Provider.APIKey != "" {
+			out.AI.Provider.APIKey = "***"
+		}
 	}
 	return out
 }
@@ -434,6 +544,55 @@ func (c *Config) prepare() error {
 	}
 	sort.Strings(derived)
 	c.Defaults.Groups = append(c.Defaults.Groups, normalizeGroupNames(derived)...)
+	return nil
+}
+
+// prepareAI fills in AI defaults and resolves references.
+func (c *Config) prepareAI() error {
+	ai := c.AI
+	if ai.Provider.Endpoint == "" {
+		ai.Provider.Endpoint = "https://api.openai.com/v1"
+	}
+	if ai.Provider.Model == "" {
+		ai.Provider.Model = "gpt-4o"
+	}
+	if ai.Provider.Temperature == 0 {
+		ai.Provider.Temperature = 0.3
+	}
+	if ai.Provider.MaxTokens <= 0 {
+		ai.Provider.MaxTokens = 4096
+	}
+	if ai.Provider.Timeout == 0 {
+		ai.Provider.Timeout = Duration(120 * time.Second)
+	}
+	if ai.Policy.Approval == "" {
+		ai.Policy.Approval = ApprovalAuto
+	}
+	if ai.Policy.MaxConcurrent <= 0 {
+		ai.Policy.MaxConcurrent = 5
+	}
+	if ai.Context.RecentLines <= 0 {
+		ai.Context.RecentLines = 50
+	}
+	if ai.Memory.Path == "" {
+		ai.Memory.Path = "~/.ai-ssh/ai-memory.md"
+	}
+	ai.Memory.Path = c.expand(ai.Memory.Path)
+
+	// Resolve API key reference.
+	if strings.HasPrefix(ai.Provider.APIKey, "env:") || strings.HasPrefix(ai.Provider.APIKey, "file:") {
+		ai.Provider.rawAPIKey = ai.Provider.APIKey
+		resolved, err := c.resolve(ai.Provider.APIKey)
+		if err != nil {
+			return fmt.Errorf("ai.provider.api_key: %w", err)
+		}
+		ai.Provider.APIKey = resolved
+		c.addSecret(resolved)
+	}
+
+	if err := validateApproval("ai.policy.approval", ai.Policy.Approval); err != nil {
+		return err
+	}
 	return nil
 }
 
