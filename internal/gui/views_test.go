@@ -935,15 +935,12 @@ func TestHostFromDraftKeepsHiddenFields(t *testing.T) {
 		Addr: "10.0.0.5:22", User: "deploy",
 		Approval: "always",
 		Timeout:  config.Duration(30 * time.Second),
-		Deny:     []string{"^reboot"},
-		Allow:    []string{"^ls"},
 		HostKey:  "SHA256:Ux8n0n3Vq2kS9m1xYj5oZpQ0l5c4s1Ff2g7h8j9k0lm",
 		Workdir:  "/srv",
 		Auth:     config.Auth{Type: "key", Key: "/k", Cert: "/cert", Username: "u2"},
 		Elevate: &config.Elevate{
 			Mode: "sudo", User: "root", Password: "pw",
 			Nopasswd: true, Always: true, WrapShell: true, PTY: "always",
-			Deny: []string{"^visudo"}, Allow: []string{"^systemctl"},
 		},
 	}
 	d := draftOf("prod", existing)
@@ -957,8 +954,7 @@ func TestHostFromDraftKeepsHiddenFields(t *testing.T) {
 	if h.Addr != "10.0.0.6:22" {
 		t.Fatalf("addr = %q", h.Addr)
 	}
-	if h.Approval != "always" || h.Timeout != config.Duration(30*time.Second) ||
-		len(h.Deny) != 1 || len(h.Allow) != 1 {
+	if h.Approval != "always" || h.Timeout != config.Duration(30*time.Second) {
 		t.Fatalf("host policy lost: %+v", h)
 	}
 	if h.Auth.Cert != "/cert" || h.Auth.Username != "u2" {
@@ -966,8 +962,7 @@ func TestHostFromDraftKeepsHiddenFields(t *testing.T) {
 	}
 	e := h.Elevate
 	if e == nil || e.Mode != "sudo" || e.Password != "new-pw" ||
-		!e.Nopasswd || !e.Always || !e.WrapShell || e.PTY != "always" ||
-		len(e.Deny) != 1 || len(e.Allow) != 1 {
+		!e.Nopasswd || !e.Always || !e.WrapShell || e.PTY != "always" {
 		t.Fatalf("elevate policy lost: %+v", e)
 	}
 	if existing.Addr != "10.0.0.5:22" || existing.Elevate.Password != "pw" {

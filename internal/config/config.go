@@ -199,20 +199,15 @@ type Forward struct {
 // root). The credential lives in the vault and is handed to sudo on stdin, so
 // it never appears in the command line, the output or the audit log.
 type Elevate struct {
-	Mode      string   `json:"mode"`       // none | sudo | su
-	User      string   `json:"user"`       // target user; empty = root
-	Password  string   `json:"password"`   // env:/file:/literal
-	Nopasswd  bool     `json:"nopasswd"`   // sudoers already allows it without a password
-	WrapShell bool     `json:"wrap_shell"` // run via `sh -c` (needed for root-side redirections)
-	PTY       string   `json:"pty"`        // auto | always | never
-	Always    bool     `json:"always"`     // elevate every command, no --sudo flag needed
-	Deny      []string `json:"deny"`
-	Allow     []string `json:"allow"`
+	Mode      string `json:"mode"`       // none | sudo | su
+	User      string `json:"user"`       // target user; empty = root
+	Password  string `json:"password"`   // env:/file:/literal
+	Nopasswd  bool   `json:"nopasswd"`   // sudoers already allows it without a password
+	WrapShell bool   `json:"wrap_shell"` // run via `sh -c` (needed for root-side redirections)
+	PTY       string `json:"pty"`        // auto | always | never
+	Always    bool   `json:"always"`     // elevate every command, no --sudo flag needed
 
 	rawPassword string
-
-	denyRe  []*regexp.Regexp
-	allowRe []*regexp.Regexp
 }
 
 // MarshalJSON restores the indirection when the password was written that way.
@@ -239,16 +234,11 @@ type Host struct {
 	Forwards []Forward `json:"forwards,omitempty"`
 	Auth     Auth      `json:"auth"`
 	HostKey  string    `json:"host_key"` // "tofu" (default) | "known_hosts" | path | "insecure" | "SHA256:...[,SHA256:...]"
-	Workdir  string    `json:"workdir"`
-	Timeout  Duration  `json:"timeout"`
-	Deny     []string  `json:"deny"`
-	Allow    []string  `json:"allow"`
-	Elevate  *Elevate  `json:"elevate,omitempty"`
+	Workdir  string   `json:"workdir"`
+	Timeout  Duration `json:"timeout"`
+	Elevate  *Elevate `json:"elevate,omitempty"`
 	// Approval overrides defaults.approval for this host.
 	Approval string `json:"approval,omitempty"`
-
-	denyRe  []*regexp.Regexp
-	allowRe []*regexp.Regexp
 }
 
 // Defaults are the global settings.
@@ -275,6 +265,38 @@ type Defaults struct {
 
 	Approval        string   `json:"approval"`
 	ApprovalTimeout Duration `json:"approval_timeout"`
+
+	// Policy is the global shell command policy applied to all hosts.
+	Policy *Policy `json:"policy,omitempty"`
+}
+
+// Policy mirrors shellast.Policy in the config wire format.
+type Policy struct {
+	Block  []PolicyRule `json:"block,omitempty"`
+	Review []PolicyRule `json:"review,omitempty"`
+}
+
+// PolicyRule is one entry in the block or review list.
+type PolicyRule struct {
+	Cmd  string `json:"cmd"`
+	Arg  string `json:"arg,omitempty"`
+	Path string `json:"path,omitempty"`
+}
+
+// validate checks that every rule can match at least one thing.
+// An all-empty rule would match every command.
+func (p *Policy) validate() error {
+	for i, r := range p.Block {
+		if r.Cmd == "" && r.Arg == "" && r.Path == "" {
+			return fmt.Errorf("defaults.policy.block[%d]: rule is empty and would match every command", i)
+		}
+	}
+	for i, r := range p.Review {
+		if r.Cmd == "" && r.Arg == "" && r.Path == "" {
+			return fmt.Errorf("defaults.policy.review[%d]: rule is empty and would match every command", i)
+		}
+	}
+	return nil
 }
 
 // Config is the whole vault payload.
@@ -404,6 +426,11 @@ func (c *Config) prepare() error {
 	}
 	if err := validateApproval("defaults.approval", c.Defaults.Approval); err != nil {
 		return err
+	}
+	if c.Defaults.Policy != nil {
+		if err := c.Defaults.Policy.validate(); err != nil {
+			return err
+		}
 	}
 	if c.Defaults.KnownHosts == "" {
 		c.Defaults.KnownHosts = "~/.ssh/known_hosts"
@@ -630,14 +657,6 @@ func (c *Config) prepareHost(h *Host) error {
 			return fmt.Errorf("forwards[%d]: target is required for a %s forward", i, fw.Kind)
 		}
 	}
-
-	var err error
-	if h.denyRe, err = compileAll(h.Deny); err != nil {
-		return fmt.Errorf("deny: %w", err)
-	}
-	if h.allowRe, err = compileAll(h.Allow); err != nil {
-		return fmt.Errorf("allow: %w", err)
-	}
 	return nil
 }
 
@@ -680,68 +699,7 @@ func (c *Config) prepareElevate(h *Host) error {
 	default:
 		return fmt.Errorf("elevate.pty must be auto, always or never (got %q)", e.PTY)
 	}
-
-	var err error
-	if e.denyRe, err = compileAll(e.Deny); err != nil {
-		return fmt.Errorf("elevate.deny: %w", err)
-	}
-	if e.allowRe, err = compileAll(e.Allow); err != nil {
-		return fmt.Errorf("elevate.allow: %w", err)
-	}
 	return nil
-}
-
-func compileAll(exprs []string) ([]*regexp.Regexp, error) {
-	out := make([]*regexp.Regexp, 0, len(exprs))
-	for _, e := range exprs {
-		re, err := regexp.Compile(e)
-		if err != nil {
-			return nil, fmt.Errorf("invalid pattern %q: %w", e, err)
-		}
-		out = append(out, re)
-	}
-	return out, nil
-}
-
-// Allowed checks the allow/deny lists for a remote command string.
-func (h *Host) Allowed(cmd string) (bool, string) {
-	for _, re := range h.denyRe {
-		if re.MatchString(cmd) {
-			return false, fmt.Sprintf("command matches deny rule %q", re.String())
-		}
-	}
-	if len(h.allowRe) > 0 {
-		for _, re := range h.allowRe {
-			if re.MatchString(cmd) {
-				return true, ""
-			}
-		}
-		return false, "command does not match any allow rule"
-	}
-	return true, ""
-}
-
-// AllowedElevated applies the elevation specific policy. The host level
-// allow/deny lists are checked separately and always apply.
-func (h *Host) AllowedElevated(cmd string) (bool, string) {
-	e := h.Elevate
-	if e == nil || e.Mode == "" || e.Mode == "none" {
-		return false, "elevation is not enabled for this host (configure elevate.mode)"
-	}
-	for _, re := range e.denyRe {
-		if re.MatchString(cmd) {
-			return false, fmt.Sprintf("command matches elevate.deny rule %q", re.String())
-		}
-	}
-	if len(e.allowRe) > 0 {
-		for _, re := range e.allowRe {
-			if re.MatchString(cmd) {
-				return true, ""
-			}
-		}
-		return false, "command does not match any elevate.allow rule"
-	}
-	return true, ""
 }
 
 // NeedsApproval reports whether a human must confirm this action, and why.

@@ -19,6 +19,8 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/ai-ssh/internal/config"
+
 	"github.com/nonex-code/ai-ssh/internal/agent"
 	"github.com/nonex-code/ai-ssh/internal/appdir"
 	"github.com/nonex-code/ai-ssh/internal/client"
@@ -305,6 +307,7 @@ type uiState struct {
 	serversErr string
 	recent     []recentConn
 	pending    []proto.Approval
+	policy     *config.Policy
 }
 
 func (a *App) snapshot() uiState {
@@ -313,6 +316,10 @@ func (a *App) snapshot() uiState {
 	var groups []string
 	if a.ag != nil {
 		groups = append(groups, a.ag.Config().Defaults.Groups...)
+	}
+	var policy *config.Policy
+	if a.ag != nil {
+		policy = a.ag.Config().Defaults.Policy
 	}
 	return uiState{
 		phase:      a.phase,
@@ -326,6 +333,7 @@ func (a *App) snapshot() uiState {
 		serversErr: a.serversErr,
 		recent:     append([]recentConn(nil), a.recent...),
 		pending:    append([]proto.Approval(nil), a.pending...),
+		policy:     policy,
 	}
 }
 

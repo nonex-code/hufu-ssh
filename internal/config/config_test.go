@@ -258,3 +258,31 @@ func TestUnknownHostKeyIsAHostKeyError(t *testing.T) {
 		t.Fatal("defaults.known_hosts must keep a default for known_hosts mode")
 	}
 }
+
+func TestPolicyRuleValidation(t *testing.T) {
+	// An all-empty rule would match every command: reject it.
+	_, err := Parse([]byte(`{
+		"defaults": {"policy": {"block": [{}]}}
+	}`), "")
+	if err == nil {
+		t.Error("empty block rule should be rejected")
+	}
+
+	_, err = Parse([]byte(`{
+		"defaults": {"policy": {"review": [{}]}}
+	}`), "")
+	if err == nil {
+		t.Error("empty review rule should be rejected")
+	}
+
+	// A rule with only cmd is fine.
+	c, err := Parse([]byte(`{
+		"defaults": {"policy": {"block": [{"cmd": "reboot"}]}}
+	}`), "")
+	if err != nil {
+		t.Fatalf("cmd-only rule should pass: %v", err)
+	}
+	if c.Defaults.Policy == nil || len(c.Defaults.Policy.Block) != 1 {
+		t.Fatal("policy not preserved")
+	}
+}

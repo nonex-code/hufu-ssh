@@ -220,8 +220,7 @@ func (a *App) closeEditorSoon() {
 
 // hostFromDraft builds the host the form describes. It starts from the host
 // as it is, so fields the form does not show — the approval mode, timeouts,
-// deny/allow rules, the elevate policy's lists, the auth certificate — survive
-// an edit.
+// the elevate policy — survive an edit.
 func hostFromDraft(existing *config.Host, d editorDraft) (*config.Host, error) {
 	forwards := append([]config.Forward(nil), d.forwards...)
 	for i := range forwards {
@@ -621,7 +620,7 @@ func (a *App) editorView(c *ui.Context) {
 						})
 					}
 				})
-				ui.Text(c, tr("只有这里开了 sudo/su，AI 才能用 --sudo；allow/deny 规则在 config edit 里配。")).
+				ui.Text(c, tr("只有这里开了 sudo/su，AI 才能用 --sudo；命令安全策略在设置的「策略」页配置。")).
 					FontSize(fontSmall).TextColor(t.TextMuted)
 			})
 

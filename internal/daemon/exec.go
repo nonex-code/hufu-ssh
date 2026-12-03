@@ -11,6 +11,7 @@ import (
 
 	"github.com/nonex-code/ai-ssh/internal/config"
 	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/ai-ssh/internal/shellast"
 )
 
 // elevation describes one prepared privileged invocation.
@@ -31,9 +32,34 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 		return fail(proto.ErrUsage, "empty command", req.Host)
 	}
 
-	// The host policy is always a floor, elevated or not.
-	if ok, why := h.Allowed(raw); !ok {
-		return fail(proto.ErrBlocked, why+": "+raw, req.Host)
+	// Shell AST policy (global).
+	policyReview := false
+	cfg := s.config()
+	if cfg.Defaults.Policy != nil {
+		sp := shellast.Policy{
+			Block:  make([]shellast.Rule, len(cfg.Defaults.Policy.Block)),
+			Review: make([]shellast.Rule, len(cfg.Defaults.Policy.Review)),
+		}
+		for i, r := range cfg.Defaults.Policy.Block {
+			sp.Block[i] = shellast.Rule{Cmd: r.Cmd, Arg: r.Arg, Path: r.Path}
+		}
+		for i, r := range cfg.Defaults.Policy.Review {
+			sp.Review[i] = shellast.Rule{Cmd: r.Cmd, Arg: r.Arg, Path: r.Path}
+		}
+		verdict, blocks, _ := shellast.Decide(raw, &sp)
+		switch verdict {
+		case shellast.VerdictBlock:
+			detail := ""
+			for _, b := range blocks {
+				if detail != "" {
+					detail += "; "
+				}
+				detail += b.Raw
+			}
+			return fail(proto.ErrBlocked, "policy blocks: "+detail, req.Host)
+		case shellast.VerdictReview:
+			policyReview = true
+		}
 	}
 
 	workdir := req.Workdir
@@ -44,9 +70,6 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 	wantElevation := req.Elevate || (h.Elevate != nil && h.Elevate.Always)
 	var elev *elevation
 	if wantElevation {
-		if ok, why := h.AllowedElevated(raw); !ok {
-			return fail(proto.ErrElevDenied, why+": "+raw, req.Host)
-		}
 		elev, err = s.elevation(h, raw, workdir, req.PTY)
 		if err != nil {
 			code, msg := codeOf(err)
@@ -60,7 +83,7 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 		Op:       proto.OpExec,
 		Command:  raw,
 		Elevated: wantElevation,
-	})
+	}, policyReview)
 	if denied != nil {
 		return *denied
 	}
@@ -136,11 +159,17 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 	return resp
 }
 
-// gate asks a human when the host policy requires it. It returns the approval
-// label for the response ("" when the policy did not ask) and, when the action
-// must be refused, the prepared failure.
-func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval) (string, *proto.Response) {
+// gate asks a human when the host policy requires it or when the shell
+// policy flagged the command for review. It returns the approval label for
+// the response ("" when nothing asked) and, when the action must be refused,
+// the prepared failure.
+func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval, policyReview bool) (string, *proto.Response) {
 	need, why := s.config().NeedsApproval(h, ap.Elevated)
+	if policyReview && !need {
+		need = true
+		why = "command matches policy review list"
+		ap.Reason = why
+	}
 	if !need {
 		return "", nil
 	}

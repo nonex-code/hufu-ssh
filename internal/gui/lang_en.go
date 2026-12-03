@@ -108,7 +108,7 @@ var enCatalog = map[string]string{
 	"发现新版本时自动下载并安装（重启后生效）": "Download and install updates automatically (takes effect after restart)",
 	"取消": "Cancel",
 	"口令": "Passphrase",
-	"只有这里开了 sudo/su，AI 才能用 --sudo；allow/deny 规则在 config edit 里配。": "Only with sudo/su enabled here can the AI use --sudo; allow/deny rules are set in config edit.",
+	"只有这里开了 sudo/su，AI 才能用 --sudo；allow/deny 规则在 config edit 里配。": "Only with sudo/su enabled here can the AI use --sudo; the command policy is configured on the Policy page in Settings.",
 	"可用 %.1f GiB": "%.1f GiB available",
 	"可空；输入新分组名或选择已有分组": "Optional; type a new group or pick an existing one",
 	"名称":        "Name",

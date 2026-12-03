@@ -17,6 +17,7 @@ var settingsItems = []settingsItem{
 	{"language", "语言", "界面语言"},
 	{"appearance", "外观", "窗口的浅色 / 深色"},
 	{"terminal", "终端", "配色与字体"},
+	{"policy", "策略", "AI 命令安全策略"},
 	{"security", "安全", "主密码"},
 	{"about", "关于", "版本、更新与开源项目"},
 }
@@ -96,6 +97,8 @@ func (a *App) settingsView(c *ui.Context) {
 					a.languageSettings(c, t)
 				case "terminal":
 					a.terminalSettings(c, t)
+				case "policy":
+					a.policySettings(c, t)
 				case "security":
 					a.passwordPane(c, t)
 				case "about":
@@ -313,6 +316,53 @@ func (a *App) updateStatus(c *ui.Context, t *ui.Theme) {
 			c.OpenURL(a.upd.PageURL)
 		}
 	})
+}
+
+func (a *App) policySettings(c *ui.Context, t *ui.Theme) {
+	s := a.snapshot()
+
+	section(c, t, tr("阻止列表"))
+	ui.Text(c, tr("匹配的命令直接拒绝，不会弹出审批窗口。")).
+		FontSize(fontSmall).TextColor(t.TextMuted)
+
+	if s.policy != nil {
+		for i, r := range s.policy.Block {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, r.Cmd+" "+r.Arg+" "+r.Path).
+					FontSize(fontSmall).Grow(1)
+			})
+			_ = i
+		}
+	}
+	if s.policy == nil || len(s.policy.Block) == 0 {
+		ui.Text(c, tr("（空）")).FontSize(fontSmall).TextColor(t.TextMuted)
+	}
+
+	section(c, t, tr("审阅列表"))
+	ui.Text(c, tr("匹配的命令会弹出审批窗口让人确认。")).
+		FontSize(fontSmall).TextColor(t.TextMuted)
+
+	if s.policy != nil {
+		for _, r := range s.policy.Review {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, r.Cmd+" "+r.Arg+" "+r.Path).
+					FontSize(fontSmall).Grow(1)
+			})
+		}
+	}
+	if s.policy == nil || len(s.policy.Review) == 0 {
+		ui.Text(c, tr("（空）")).FontSize(fontSmall).TextColor(t.TextMuted)
+	}
+
+	section(c, t, tr("未列出的命令"))
+	ui.Text(c, tr("不在以上两个列表中的命令直接放行。")).FontSize(fontSmall).TextColor(t.TextMuted)
+
+	section(c, t, tr("编辑方式"))
+	ui.Text(c, tr("策略通过 vault 配置编辑：在服务器管理页面底部点击「编辑 vault」，")+
+		tr("在 defaults 下添加 policy.block 和 policy.review。")).
+		FontSize(fontSmall).TextColor(t.TextMuted)
+	ui.Text(c, tr("示例：")+"{\"cmd\":\"reboot\"}, {\"cmd\":\"rm\",\"arg\":\"-rf\",\"path\":\"/\"}").
+		Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
 }
 
 func (a *App) invalidateSettings() {

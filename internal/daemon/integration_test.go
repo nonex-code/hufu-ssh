@@ -323,21 +323,11 @@ type harnessCfg struct {
 	elevMode      string
 	elevPassword  string // overrides sudoPassword for the *vault* side
 	elevPTY       string
-	elevDeny      []string
-	elevAllow     []string
 	nopasswd      bool
 	always        bool
 	approval      string
 	approvalAfter string
 	workdir       string
-}
-
-func quoteList(in []string) string {
-	out := make([]string, len(in))
-	for i, v := range in {
-		out[i] = fmt.Sprintf("%q", v)
-	}
-	return strings.Join(out, ", ")
 }
 
 func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
@@ -396,13 +386,14 @@ func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
 	if hc.approvalAfter != "" {
 		defaultsFields = append(defaultsFields, fmt.Sprintf(`"approval_timeout": %q`, hc.approvalAfter))
 	}
+	// Global shell policy: block reboot everywhere (replaces legacy per-host deny).
+	defaultsFields = append(defaultsFields, `"policy": {"block": [{"cmd": "reboot"}]}`)
 
 	hostFields := []string{
 		fmt.Sprintf(`"addr": %q`, sshSrv.addr),
 		`"user": "tester"`,
 		fmt.Sprintf(`"auth": {"type": "key", "key": %q}`, keyPath),
 		fmt.Sprintf(`"workdir": %q`, hc.workdir),
-		`"deny": ["^reboot"]`,
 	}
 	if !hc.tofu {
 		hostFields = append(hostFields, fmt.Sprintf(`"host_key": %q`, hostKey))
@@ -422,12 +413,6 @@ func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
 		}
 		if hc.elevPTY != "" {
 			elevFields = append(elevFields, fmt.Sprintf(`"pty": %q`, hc.elevPTY))
-		}
-		if len(hc.elevDeny) > 0 {
-			elevFields = append(elevFields, `"deny": [`+quoteList(hc.elevDeny)+`]`)
-		}
-		if len(hc.elevAllow) > 0 {
-			elevFields = append(elevFields, `"allow": [`+quoteList(hc.elevAllow)+`]`)
 		}
 		if hc.always {
 			elevFields = append(elevFields, `"always": true`)
@@ -855,24 +840,6 @@ func TestSudoRequireTTYFallsBackToPTY(t *testing.T) {
 	}
 	if strings.Contains(resp.Stdout, pw) {
 		t.Fatal("password echoed by the terminal")
-	}
-}
-
-func TestSudoAllowListBlocksOtherCommands(t *testing.T) {
-	h := newHarnessCfg(t, harnessCfg{
-		elevMode: "sudo", sudoPassword: "pw", elevAllow: []string{"^systemctl "},
-	})
-	blocked := h.call(t, proto.Request{
-		Op: proto.OpExec, Host: "local", Command: []string{"cat", "/etc/shadow"}, Elevate: true,
-	})
-	if blocked.Error == nil || blocked.Error.Code != proto.ErrElevDenied {
-		t.Fatalf("expected elevation_denied, got %+v", blocked)
-	}
-	allowed := h.call(t, proto.Request{
-		Op: proto.OpExec, Host: "local", Command: []string{"systemctl", "status", "nginx"}, Elevate: true,
-	})
-	if allowed.Error != nil || !allowed.OK {
-		t.Fatalf("allow-listed command failed: %+v", allowed)
 	}
 }
 

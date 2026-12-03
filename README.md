@@ -173,7 +173,16 @@ vault 内的 JSON 结构：
     "approval_timeout": "120s",
     "upload_roots": [],
     "download_roots": [],
-    "audit_log": ""
+    "audit_log": "",
+    "policy": {
+      "block": [
+        {"cmd": "reboot"}, {"cmd": "shutdown"}, {"cmd": "mkfs"},
+        {"cmd": "rm", "arg": "-rf", "path": "/"}
+      ],
+      "review": [
+        {"cmd": "systemctl", "arg": "restart"}, {"cmd": "kill"}
+      ]
+    }
   },
   "hosts": {
     "prod": {
@@ -187,7 +196,6 @@ vault 内的 JSON 结构：
       },
       "host_key": "tofu",
       "workdir": "/srv/app",
-      "deny": ["^reboot", "rm[[:space:]]+-rf[[:space:]]+/"],
       "approval": "always",
       "elevate": {
         "mode": "sudo",
@@ -205,6 +213,10 @@ vault 内的 JSON 结构：
   **不需要 `~/.ssh/known_hosts`**；`known_hosts` 模式找不到文件时按“首次连接”处理，不报错，
   但那个文件属于 OpenSSH，ai-ssh 只读不写。
 - `approval`：`auto` / `elevate` / `always`。
+- `defaults.policy`：全局 shell 命令策略，基于 AST 解析。`block` 命中的命令直接拒绝；
+  `review` 命中的命令弹出审批窗口让人确认；两个列表之外的命令直接放行。
+  规则字段：`cmd`（命令名）、`arg`（参数包含匹配）、`path`（路径前缀匹配），为空则不限制。
+  含变量或嵌套过深的命令无法静态分析，一律进入 review。
 - `defaults.groups` 决定分组顺序；主机上的 `group` 会自动补进去。
 
 配置命令：

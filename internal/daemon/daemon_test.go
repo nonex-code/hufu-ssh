@@ -116,46 +116,6 @@ func TestCheckLocalPath(t *testing.T) {
 	}
 }
 
-func TestDenyAndAllowRules(t *testing.T) {
-	dir := t.TempDir()
-	key := toSlash(dir) + "/k"
-	cfg, err := config.Parse([]byte(fmt.Sprintf(`{
-  "hosts": {
-    "a": {
-      "addr": "127.0.0.1:22",
-      "user": "u",
-      "auth": {"type": "key", "key": %q},
-      "deny": ["^reboot", "rm[[:space:]]+-rf[[:space:]]+/"]
-    },
-    "b": {
-      "addr": "127.0.0.1:22",
-      "user": "u",
-      "auth": {"type": "key", "key": %q},
-      "allow": ["^ls\\b"]
-    }
-  }
-}`, key, key)), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	flagTest := func(alias, cmd string, want bool) {
-		t.Helper()
-		h, err := cfg.Host(alias)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, why := h.Allowed(cmd); got != want {
-			t.Fatalf("%s / %q allowed=%v want %v (%s)", alias, cmd, got, want, why)
-		}
-	}
-	flagTest("a", "ls -la", true)
-	flagTest("a", "reboot now", false)
-	flagTest("a", "rm -rf /", false)
-	flagTest("b", "ls -la", true)
-	flagTest("b", "cat /etc/shadow", false)
-}
-
 func TestPasswordAuthIsAllowed(t *testing.T) {
 	cfg, err := config.Parse([]byte(`{
   "hosts": {
@@ -536,42 +496,6 @@ func TestElevateSecretIsRedacted(t *testing.T) {
 	}
 	if got := s.redact("the password super-secret-sudo leaked"); strings.Contains(got, "super-secret-sudo") {
 		t.Fatalf("not redacted: %q", got)
-	}
-}
-
-func TestAllowedElevatedRules(t *testing.T) {
-	dir := t.TempDir()
-	cfg, err := config.Parse([]byte(`{
-  "hosts": {
-    "a": {
-      "addr": "127.0.0.1:22",
-      "user": "u",
-      "auth": {"type": "key", "key": "/tmp/k"},
-      "elevate": {
-        "mode": "sudo",
-        "password": "x",
-        "deny": ["^visudo$"],
-        "allow": ["^systemctl "]
-      }
-    }
-  }
-}`), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := cfg.Hosts["a"]
-	cases := []struct {
-		cmd  string
-		want bool
-	}{
-		{"systemctl restart nginx", true},
-		{"cat /etc/shadow", false},
-		{"visudo", false},
-	}
-	for _, c := range cases {
-		if got, why := h.AllowedElevated(c.cmd); got != c.want {
-			t.Fatalf("%q allowed=%v want %v (%s)", c.cmd, got, c.want, why)
-		}
 	}
 }
 
