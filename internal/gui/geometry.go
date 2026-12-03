@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/egoist/mygo"
 )
 
 // recentConn is one entry of the home page's connection history.
@@ -67,6 +69,32 @@ func statePath(vaultPath string) string {
 	return filepath.Join(filepath.Dir(vaultPath), "gui.json")
 }
 
+// validPosition reports whether a saved window corner is usable. Windows
+// reports a minimized window at (-32000, -32000), and that is what gets saved
+// when the window is closed from the taskbar while minimized; restoring it
+// would put the window off screen, where it looks like the app never started.
+func validPosition(x, y int) bool {
+	const limit = 30000
+	return x > -limit && x < limit && y > -limit && y < limit
+}
+
+// restorePosition keeps a remembered window reachable: (0, 0) means "center",
+// and a corner no display covers (a monitor was unplugged) is centered too,
+// instead of leaving the window off screen.
+func restorePosition(x, y int, displays []mygo.Display) (int, int) {
+	if x == 0 && y == 0 {
+		return 0, 0
+	}
+	for _, d := range displays {
+		b := d.Bounds
+		if b.Width > 0 && b.Height > 0 &&
+			x >= b.X && x < b.X+b.Width && y >= b.Y && y < b.Y+b.Height {
+			return x, y
+		}
+	}
+	return 0, 0
+}
+
 func loadWindowState(path string) windowState {
 	st := windowState{Width: defaultWidth, Height: defaultHeight}
 
@@ -85,6 +113,10 @@ func loadWindowState(path string) windowState {
 		st.Height = saved.Height
 	}
 	st.X, st.Y = saved.X, saved.Y
+	if !validPosition(st.X, st.Y) {
+		// Center it instead of reopening off screen.
+		st.X, st.Y = 0, 0
+	}
 	st.Maximized = saved.Maximized
 	st.Appearance = saved.Appearance
 	st.TerminalTheme = saved.TerminalTheme

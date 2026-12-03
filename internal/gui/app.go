@@ -225,6 +225,10 @@ func Run(opts Options) error {
 		// The app's locale is available now; resolve "follow system" again.
 		setLanguage(a.prefs.Language)
 		setDockIcon()
+		// A saved corner is only used while a display still covers it: a
+		// monitor may have been unplugged, and then the window would open
+		// where nobody can see it.
+		wopts.X, wopts.Y = restorePosition(wopts.X, wopts.Y, mygo.Screen.Displays())
 		win := mygo.NewWindow(wopts)
 		a.setWin(win)
 		setWindowIcon(win)
@@ -261,6 +265,12 @@ func (a *App) saveGeometry() {
 	}
 	width, height := w.Size()
 	x, y := w.Position()
+	if !validPosition(x, y) {
+		// Minimized windows report the (-32000, -32000) sentinel. Keeping
+		// the last good corner beats saving it and starting off screen.
+		prev := loadWindowState(statePath(a.opts.VaultPath))
+		x, y = prev.X, prev.Y
+	}
 	st := windowState{
 		Width:     width,
 		Height:    height,
