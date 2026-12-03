@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -20,20 +21,20 @@ type aiPanelState struct {
 	tab   string  // "chat" | "history" | "context"
 
 	// Chat tab.
-	messages  []aiPanelMsg
-	input     string
-	streaming bool
+	messages      []aiPanelMsg
+	input         string
+	streaming     bool
 	activeSession *ai.Session // non-nil while streaming
-	list      ui.ListState
+	scroll        ui.ScrollState
 
 	// Markdown options for streaming.
 	mdOpts markdown.Options
 }
 
 type aiPanelMsg struct {
-	role     string // "user" | "ai"
-	text     string
-	done     bool // false while AI streaming
+	role      string // "user" | "ai"
+	text      string
+	done      bool // false while AI streaming
 	toolCalls []aiToolCard
 }
 
@@ -88,7 +89,7 @@ func (a *App) aiPanelView(c *ui.Context, t *ui.Theme) {
 			aiPanelTab(c, t, p, "context", "📊 "+tr("上下文"))
 		})
 
-		// Content area.
+		// Content area — rendered directly without extra wrapper.
 		switch p.tab {
 		case "history":
 			a.aiHistoryTab(c, t)
@@ -102,7 +103,7 @@ func (a *App) aiPanelView(c *ui.Context, t *ui.Theme) {
 
 func aiPanelTab(c *ui.Context, t *ui.Theme, p *aiPanelState, key, label string) {
 	active := p.tab == key
-	el := ui.ButtonBase(c.Key("aipanel:tab:" + key)).Label(label).
+	el := ui.ButtonBase(c.Key("aipanel:tab:"+key)).Label(label).
 		Height(26).Padding(10, 0).Radius(radiusTab)
 	el.Children(func() {
 		clr := t.TextMuted
@@ -126,23 +127,24 @@ func aiPanelTab(c *ui.Context, t *ui.Theme, p *aiPanelState, key, label string) 
 func (a *App) aiChatTab(c *ui.Context, t *ui.Theme) {
 	p := &a.aiPanel
 
-	p.list.Key = func(i int) any { return i }
-	p.list.FollowEnd = true
-	p.list.FollowAnimation = &ui.Smooth
-
-	ui.Column(c).Fill().Children(func() {
-		// Message list.
-		ui.List(c, &p.list, len(p.messages), func(i int) {
+	// Message area: Scroll.Grow(1) is the proven pattern for constrained scrolling.
+	scroll := ui.Scroll(c).Grow(1).Padding(8, 12).Gap(12).TrackScroll(&p.scroll)
+	scroll.Children(func() {
+		if len(p.messages) == 0 {
+			a.aiEmptyState(c, t)
+		}
+		for i := range p.messages {
 			a.aiMessageRow(c, t, i)
-		}).Grow(1).Padding(8, 12).Gap(12).Justify(ui.End).Children(func() {
-			if len(p.messages) == 0 {
-				a.aiEmptyState(c, t)
-			}
-		})
-
-		// Input row.
-		a.aiInputRow(c, t)
+		}
 	})
+
+	// Auto-scroll to bottom while streaming or when new messages arrive.
+	if p.streaming && len(p.messages) > 0 {
+		p.scroll.Y = float32(math.MaxFloat32)
+	}
+
+	// Input row (includes model selector).
+	a.aiInputRow(c, t)
 }
 
 func (a *App) aiEmptyState(c *ui.Context, t *ui.Theme) {
@@ -220,17 +222,41 @@ func (a *App) aiToolCardView(c *ui.Context, t *ui.Theme, tc aiToolCard) {
 func (a *App) aiInputRow(c *ui.Context, t *ui.Theme) {
 	p := &a.aiPanel
 
-	ui.Row(c).Gap(gapSmall).Padding(8, 12).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-		in := ui.TextInput(c, &p.input).Placeholder(tr("输入消息…")).Grow(1).AutoFocus()
-		canSend := strings.TrimSpace(p.input) != "" && !p.streaming
-		if (ui.PrimaryButton(c, tr("发送")).Disabled(!canSend).Clicked() || in.Submitted()) && canSend {
-			a.aiSend()
-		}
-		if p.streaming {
-			if ui.Button(c, tr("停止")).Clicked() {
-				a.aiStop()
+	var modelIDs []string
+	activeModel := ""
+	if a.ag != nil {
+		cfg := a.ag.Config()
+		if cfg.AI != nil {
+			activeModel = cfg.AI.ActiveModel
+			for _, m := range cfg.AI.Models {
+				modelIDs = append(modelIDs, m.ID)
 			}
 		}
+	}
+
+	ui.Column(c).Gap(4).Padding(8, 12).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		// Model selector row.
+		if len(modelIDs) > 0 {
+			chosen := activeModel
+			if ui.Select(c.Key("aipanel:model"), &chosen, modelIDs).Changed() {
+				a.switchAIModel(chosen)
+				p.messages = nil
+			}
+		}
+
+		// Input row.
+		ui.Row(c).Gap(gapSmall).Children(func() {
+			in := ui.TextInput(c, &p.input).Placeholder(tr("输入消息…")).Grow(1).AutoFocus()
+			canSend := strings.TrimSpace(p.input) != "" && !p.streaming
+			if (ui.PrimaryButton(c, tr("发送")).Disabled(!canSend).Clicked() || in.Submitted()) && canSend {
+				a.aiSend()
+			}
+			if p.streaming {
+				if ui.Button(c, tr("停止")).Clicked() {
+					a.aiStop()
+				}
+			}
+		})
 	})
 }
 
@@ -329,6 +355,18 @@ func (a *App) aiStop() {
 	if len(p.messages) > 0 && p.messages[len(p.messages)-1].role == "ai" {
 		p.messages[len(p.messages)-1].done = true
 	}
+}
+
+// switchAIModel updates the active model and restarts the engine.
+func (a *App) switchAIModel(modelID string) {
+	if a.ag == nil || modelID == "" {
+		return
+	}
+	a.aiStop()
+	// Persist the choice via config, which also restarts the engine.
+	a.updateAIConfig(func(cfg *AIConfigUpdate) {
+		cfg.ActiveModel = modelID
+	})
 }
 
 // ── History tab ────────────────────────────────────────────────────────────

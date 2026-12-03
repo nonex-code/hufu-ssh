@@ -92,10 +92,13 @@ type App struct {
 	draft     editorDraft
 
 	// Quick connect and import, on the start page.
-	quick         string
-	flash         string
-	flashStyle    flashStyle
-	connectOnSave bool
+	quick      string
+	flash      string
+	flashStyle flashStyle
+	// model detection feedback, only shown in AI settings page.
+	modelDetectMsg string
+	modelDetectOK  bool
+	connectOnSave  bool
 
 	// The connection form's test button state. Main thread only.
 	testing bool
@@ -147,13 +150,16 @@ type App struct {
 	// only; saved in gui.json.
 	recent []recentConn
 
-	ag     *agent.Agent
-	aiEng  *ai.Engine
-	aiErr  string // non-empty when AI init failed
-	aiTermInput string // terminal helper AI input
-	aiPanel aiPanelState
-	popout  *mygo.Window // AI panel pop-out, at most one
-	cancel context.CancelFunc
+	ag              *agent.Agent
+	aiEng           *ai.Engine
+	aiErr           string   // non-empty when AI init failed
+	aiTermInput     string   // terminal helper AI input
+	aiModels        []string // detected model list
+	aiModelsErr     string   // detection error
+	aiModelsLoading bool     // detection in progress
+	aiPanel         aiPanelState
+	popout          *mygo.Window // AI panel pop-out, at most one
+	cancel          context.CancelFunc
 
 	// Transfers run one at a time, across tabs.
 	q           *transferQueue

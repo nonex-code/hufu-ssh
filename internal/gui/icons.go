@@ -20,11 +20,12 @@ var iconSet = map[string]*ui.SVG{
 	// Another session of the same tab: two windows, one behind the other.
 	"duplicate": svg(`<rect x="3.5" y="7" width="12" height="11" rx="2"/><path d="M8 3.5h10A2.5 2.5 0 0 1 20.5 6v10"/>`),
 
-	// AI activity: a robot head.
+	// AI Copilot: a robot head.
 	"log": svg(`<rect x="4" y="7" width="16" height="11" rx="3"/><path d="M12 3.5V7"/>` +
 		`<circle cx="9.3" cy="12.4" r="1.1" fill="currentColor" stroke="none"/>` +
 		`<circle cx="14.7" cy="12.4" r="1.1" fill="currentColor" stroke="none"/>` +
 		`<path d="M9.8 15.6h4.4"/>`),
+	"audit": svg(`<path d="M6 6h12M6 12h10M6 18h8"/><circle cx="4" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.2" fill="currentColor" stroke="none"/>`),
 
 	// The MCP config: a clipboard holding code, as in "copy this snippet".
 	"mcp": svg(`<rect x="4.5" y="4.5" width="15" height="17" rx="2.5"/><path d="M9 4.5h6v2.6H9z"/>` +

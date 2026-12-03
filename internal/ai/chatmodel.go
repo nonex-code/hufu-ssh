@@ -26,15 +26,15 @@ type chatModel struct {
 	client      *http.Client
 }
 
-func newChatModel(p config.AIProvider) (*chatModel, error) {
-	endpoint := strings.TrimRight(p.Endpoint, "/")
-	timeout := config.Duration(p.Timeout).Or(120 * time.Second)
+func newChatModel(cfg config.AIConfig, model config.AIModel) (*chatModel, error) {
+	endpoint := strings.TrimRight(cfg.Endpoint, "/")
+	timeout := config.Duration(cfg.Timeout).Or(120 * time.Second)
 	return &chatModel{
 		endpoint:    endpoint,
-		apiKey:      p.APIKey,
-		model:       p.Model,
-		temperature: p.Temperature,
-		maxTokens:   p.MaxTokens,
+		apiKey:      cfg.APIKey,
+		model:       model.ID,
+		temperature: model.Temperature,
+		maxTokens:   model.MaxTokens,
 		client:      &http.Client{Timeout: timeout},
 	}, nil
 }

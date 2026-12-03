@@ -222,41 +222,57 @@ func (e Elevate) MarshalJSON() ([]byte, error) {
 
 // AIConfig holds the settings for the embedded AI Copilot.
 type AIConfig struct {
-	Provider AIProvider `json:"provider"`
-	Policy   AIPolicy   `json:"policy"`
-	Context  AIContext  `json:"context"`
-	Memory   AIMemory   `json:"memory"`
+	Endpoint string   `json:"endpoint"`
+	APIKey   string   `json:"api_key"` // env:NAME | file:PATH | literal
+	Timeout  Duration `json:"timeout"`
+
+	Models      []AIModel `json:"models"`
+	ActiveModel string    `json:"active_model"`
+
+	Policy  AIPolicy  `json:"policy"`
+	Context AIContext `json:"context"`
+	Memory  AIMemory  `json:"memory"`
 
 	Enabled bool `json:"enabled"`
 	Audit   bool `json:"audit"`
-}
-
-// AIProvider describes the LLM endpoint and credentials.
-type AIProvider struct {
-	Endpoint    string   `json:"endpoint"`
-	APIKey      string   `json:"api_key"` // env:NAME | file:PATH | literal
-	Model       string   `json:"model"`
-	Temperature float64  `json:"temperature"`
-	MaxTokens   int      `json:"max_tokens"`
-	Timeout     Duration `json:"timeout"`
 
 	rawAPIKey string
 }
 
-// APIKeyRef returns the form the user wrote: "env:NAME" instead of the secret.
-func (p AIProvider) APIKeyRef() string {
-	if p.rawAPIKey != "" {
-		return p.rawAPIKey
+// AIModel is one configured LLM model with its own parameters.
+type AIModel struct {
+	ID          string  `json:"id"`
+	Temperature float64 `json:"temperature"`
+	MaxTokens   int     `json:"max_tokens"`
+}
+
+// ActiveModelConfig returns the config for the currently active model.
+func (c *AIConfig) ActiveModelConfig() AIModel {
+	for _, m := range c.Models {
+		if m.ID == c.ActiveModel {
+			return m
+		}
 	}
-	return p.APIKey
+	if len(c.Models) > 0 {
+		return c.Models[0]
+	}
+	return AIModel{Temperature: 0.3, MaxTokens: 4096}
+}
+
+// APIKeyRef returns the form the user wrote.
+func (c *AIConfig) APIKeyRef() string {
+	if c.rawAPIKey != "" {
+		return c.rawAPIKey
+	}
+	return c.APIKey
 }
 
 // MarshalJSON restores the indirection when the key was written that way.
-func (p AIProvider) MarshalJSON() ([]byte, error) {
-	type plain AIProvider
-	out := plain(p)
-	if p.rawAPIKey != "" {
-		out.APIKey = p.rawAPIKey
+func (c *AIConfig) MarshalJSON() ([]byte, error) {
+	type plain AIConfig
+	out := plain(*c)
+	if c.rawAPIKey != "" {
+		out.APIKey = c.rawAPIKey
 	}
 	return json.Marshal(out)
 }
@@ -295,9 +311,9 @@ type Host struct {
 	Forwards []Forward `json:"forwards,omitempty"`
 	Auth     Auth      `json:"auth"`
 	HostKey  string    `json:"host_key"` // "tofu" (default) | "known_hosts" | path | "insecure" | "SHA256:...[,SHA256:...]"
-	Workdir  string   `json:"workdir"`
-	Timeout  Duration `json:"timeout"`
-	Elevate  *Elevate `json:"elevate,omitempty"`
+	Workdir  string    `json:"workdir"`
+	Timeout  Duration  `json:"timeout"`
+	Elevate  *Elevate  `json:"elevate,omitempty"`
 	// Approval overrides defaults.approval for this host.
 	Approval string `json:"approval,omitempty"`
 }
@@ -362,9 +378,9 @@ func (p *Policy) validate() error {
 
 // Config is the whole vault payload.
 type Config struct {
-	Defaults Defaults          `json:"defaults"`
-	Hosts    map[string]*Host  `json:"hosts"`
-	AI       *AIConfig         `json:"ai,omitempty"`
+	Defaults Defaults         `json:"defaults"`
+	Hosts    map[string]*Host `json:"hosts"`
+	AI       *AIConfig        `json:"ai,omitempty"`
 
 	// Derived, never marshalled.
 	Dir     string `json:"-"`
@@ -496,15 +512,19 @@ func (c *Config) Redacted() *Config {
 	}
 	if c.AI != nil {
 		out.AI = &AIConfig{
-			Provider: c.AI.Provider,
-			Policy:   c.AI.Policy,
-			Context:  c.AI.Context,
-			Memory:   c.AI.Memory,
-			Enabled:  c.AI.Enabled,
-			Audit:    c.AI.Audit,
+			Endpoint:    c.AI.Endpoint,
+			APIKey:      c.AI.APIKey,
+			Timeout:     c.AI.Timeout,
+			Models:      c.AI.Models,
+			ActiveModel: c.AI.ActiveModel,
+			Policy:      c.AI.Policy,
+			Context:     c.AI.Context,
+			Memory:      c.AI.Memory,
+			Enabled:     c.AI.Enabled,
+			Audit:       c.AI.Audit,
 		}
-		if c.AI.Provider.rawAPIKey == "" && c.AI.Provider.APIKey != "" {
-			out.AI.Provider.APIKey = "***"
+		if c.AI.rawAPIKey == "" && c.AI.APIKey != "" {
+			out.AI.APIKey = "***"
 		}
 	}
 	return out
@@ -575,20 +595,26 @@ func (c *Config) prepare() error {
 // prepareAI fills in AI defaults and resolves references.
 func (c *Config) prepareAI() error {
 	ai := c.AI
-	if ai.Provider.Endpoint == "" {
-		ai.Provider.Endpoint = "https://api.openai.com/v1"
+	if ai.Endpoint == "" {
+		ai.Endpoint = "https://api.openai.com/v1"
 	}
-	if ai.Provider.Model == "" {
-		ai.Provider.Model = "gpt-4o"
+	if ai.Timeout == 0 {
+		ai.Timeout = Duration(120 * time.Second)
 	}
-	if ai.Provider.Temperature == 0 {
-		ai.Provider.Temperature = 0.3
+	if len(ai.Models) == 0 {
+		ai.Models = []AIModel{{ID: "gpt-4o", Temperature: 0.3, MaxTokens: 4096}}
 	}
-	if ai.Provider.MaxTokens <= 0 {
-		ai.Provider.MaxTokens = 4096
+	if ai.ActiveModel == "" && len(ai.Models) > 0 {
+		ai.ActiveModel = ai.Models[0].ID
 	}
-	if ai.Provider.Timeout == 0 {
-		ai.Provider.Timeout = Duration(120 * time.Second)
+	// Fill defaults for each model.
+	for i := range ai.Models {
+		if ai.Models[i].Temperature == 0 {
+			ai.Models[i].Temperature = 0.3
+		}
+		if ai.Models[i].MaxTokens <= 0 {
+			ai.Models[i].MaxTokens = 4096
+		}
 	}
 	if ai.Policy.Approval == "" {
 		ai.Policy.Approval = ApprovalAuto
@@ -605,13 +631,13 @@ func (c *Config) prepareAI() error {
 	ai.Memory.Path = c.expand(ai.Memory.Path)
 
 	// Resolve API key reference.
-	if strings.HasPrefix(ai.Provider.APIKey, "env:") || strings.HasPrefix(ai.Provider.APIKey, "file:") {
-		ai.Provider.rawAPIKey = ai.Provider.APIKey
-		resolved, err := c.resolve(ai.Provider.APIKey)
+	if strings.HasPrefix(ai.APIKey, "env:") || strings.HasPrefix(ai.APIKey, "file:") {
+		ai.rawAPIKey = ai.APIKey
+		resolved, err := c.resolve(ai.APIKey)
 		if err != nil {
-			return fmt.Errorf("ai.provider.api_key: %w", err)
+			return fmt.Errorf("ai.api_key: %w", err)
 		}
-		ai.Provider.APIKey = resolved
+		ai.APIKey = resolved
 		c.addSecret(resolved)
 	}
 

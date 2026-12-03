@@ -26,8 +26,8 @@ type Engine struct {
 	ep     ipc.Endpoint
 	logger *log.Logger
 
-	mu   sync.Mutex
-	cur  *Session // current conversation, nil when idle
+	mu  sync.Mutex
+	cur *Session // current conversation, nil when idle
 }
 
 // NewEngine creates the AI engine. ep is the agent IPC endpoint for SSH tools.
@@ -35,13 +35,14 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 	if !cfg.Enabled {
 		return nil, errors.New("ai: copilot is disabled")
 	}
-	if cfg.Provider.APIKey == "" {
+	if cfg.APIKey == "" {
 		return nil, errors.New("ai: api_key is empty")
 	}
 
 	logger := log.New(os.Stderr, "ai-ssh ai: ", log.LstdFlags)
 
-	model, err := newChatModel(cfg.Provider)
+	modelCfg := cfg.ActiveModelConfig()
+	model, err := newChatModel(cfg, modelCfg)
 	if err != nil {
 		return nil, fmt.Errorf("ai: chat model: %w", err)
 	}

@@ -39,12 +39,18 @@ func (a *App) view(c *ui.Context) {
 		}
 
 		if aiOpen {
-			if a.aiPanel.width == 0 {
-				a.aiPanel.width = 30
-			}
-			ui.SplitPercent(c, &a.aiPanel.width, mainArea, func() {
-				a.aiPanelView(c, t)
-			}).Fill().SplitReset(320)
+			// Grow(1) takes the height left under the tab strip: Fill() would
+			// make the row as tall as the whole window and its bottom, the
+			// input row, would fall off the window as messages grow.
+			ui.Row(c).Grow(1).FillWidth().Children(func() {
+				ui.Column(c).Grow(3).FillHeight().Children(func() {
+					mainArea()
+				})
+				ui.Box(c).Width(1).FillHeight().Background(t.Border)
+				ui.Column(c).Grow(1).FillHeight().Children(func() {
+					a.aiPanelView(c, t)
+				})
+			})
 		} else {
 			mainArea()
 		}
@@ -156,7 +162,16 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 
 		a.stripGroup(c, t, func() {
 			a.stripButton(c, t, "servers", "server", tr("服务器管理"), t.TextMuted, func() { a.openServers() })
-			a.stripButton(c, t, "ai", "log", tr("AI 活动"), t.TextMuted, func() { a.openActivity() })
+			a.stripButton(c, t, "audit", "audit", tr("活动日志"), t.TextMuted, func() { a.openActivity() })
+			if a.aiEng != nil {
+				clr := t.TextMuted
+				if a.aiPanel.open {
+					clr = t.Accent
+				}
+				a.stripButton(c, t, "copilot", "log", tr("AI Copilot"), clr, func() {
+					a.aiPanel.open = !a.aiPanel.open
+				})
+			}
 		})
 		a.stripGroup(c, t, func() {
 			copyIcon := "mcp"
