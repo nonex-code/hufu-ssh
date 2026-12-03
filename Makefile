@@ -1,5 +1,5 @@
-BIN     := ai-ssh
-VERSION ?= 0.2.0
+BIN     := hufu-ssh
+VERSION ?= 0.3.0
 # A tag name is usually v0.1.0; assets and the binary use 0.1.0.
 override VERSION := $(patsubst v%,%,$(VERSION))
 
@@ -31,7 +31,7 @@ BUILD_DIR  := $(OUT)/$(TARGET_GOOS)-$(TARGET_GOARCH)
 STAGE_DIR  := $(OUT)/pkg/$(TARGET_GOOS)-$(TARGET_GOARCH)
 NATIVE_DIR := $(OUT)/native/$(TARGET_GOOS)-$(TARGET_GOARCH)
 
-LDFLAGS := -s -w -X github.com/nonex-code/ai-ssh/internal/version.Value=$(VERSION)
+LDFLAGS := -s -w -X github.com/nonex-code/hufu-ssh/internal/version.Value=$(VERSION)
 ifeq ($(TARGET_GOOS),windows)
 ARCHIVE := $(ARCHIVE).zip
 else
@@ -47,14 +47,14 @@ export CGO_ENABLED := 0
 all: build
 
 # A self-contained binary in build/: the terminal library for the target is
-# embedded and extracted to ~/.ai-ssh/lib/vt/<sha256>/ on first use. This is
+# embedded and extracted to ~/.hufu-ssh/lib/vt/<sha256>/ on first use. This is
 # the same layout as a release archive, so one file can be copied between
 # machines of the same platform.
 build: embed
 	@go run ./scripts/buildtool mkdir $(OUT)
 	go run ./scripts/buildtool build -goos $(TARGET_GOOS) -goarch $(TARGET_GOARCH) \
 		-version $(VERSION) -out $(OUT)/$(BIN)$(EXE) \
-		-tags ai_ssh_embedvt $(if $(filter windows,$(TARGET_GOOS)),-windowsgui,)
+		-tags hufu_ssh_embedvt $(if $(filter windows,$(TARGET_GOOS)),-windowsgui,)
 	@echo "binary: $(OUT)/$(BIN)$(EXE)"
 
 # Fast local build for working on the UI: no embedded library, so the terminal
@@ -77,7 +77,7 @@ package: embed
 	@go run ./scripts/buildtool mkdir $(BUILD_DIR)
 	go run ./scripts/buildtool build -goos $(TARGET_GOOS) -goarch $(TARGET_GOARCH) \
 		-version $(VERSION) -out $(BUILD_DIR)/$(BIN)$(EXE) \
-		-tags ai_ssh_embedvt $(if $(filter windows,$(TARGET_GOOS)),-windowsgui,)
+		-tags hufu_ssh_embedvt $(if $(filter windows,$(TARGET_GOOS)),-windowsgui,)
 	go run ./scripts/buildtool package \
 		-goos $(TARGET_GOOS) -goarch $(TARGET_GOARCH) -version $(VERSION) \
 		-bin $(BUILD_DIR)/$(BIN)$(EXE) -stage $(STAGE_DIR) -out $(OUT)
