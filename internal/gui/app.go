@@ -22,6 +22,7 @@ import (
 	"github.com/nonex-code/ai-ssh/internal/config"
 
 	"github.com/nonex-code/ai-ssh/internal/agent"
+	"github.com/nonex-code/ai-ssh/internal/ai"
 	"github.com/nonex-code/ai-ssh/internal/appdir"
 	"github.com/nonex-code/ai-ssh/internal/client"
 	"github.com/nonex-code/ai-ssh/internal/ipc"
@@ -147,6 +148,11 @@ type App struct {
 	recent []recentConn
 
 	ag     *agent.Agent
+	aiEng  *ai.Engine
+	aiErr  string // non-empty when AI init failed
+	aiTermInput string // terminal helper AI input
+	aiPanel aiPanelState
+	popout  *mygo.Window // AI panel pop-out, at most one
 	cancel context.CancelFunc
 
 	// Transfers run one at a time, across tabs.
@@ -426,6 +432,17 @@ func (a *App) unlock() {
 			a.auditPath = audit
 			a.errMsg = ""
 			a.phase = phaseReady
+			cfg := ag.Config()
+			if cfg.AI != nil && cfg.AI.Enabled {
+				eng, aiErr := ai.NewEngine(*cfg.AI, a.opts.Endpoint)
+				if aiErr != nil {
+					log.Printf("ai-ssh: AI copilot: %v", aiErr)
+					a.aiErr = aiErr.Error()
+				} else {
+					a.aiEng = eng
+					a.aiErr = ""
+				}
+			}
 			a.mu.Unlock()
 			a.password, a.confirm = "", ""
 			a.invalidate()
@@ -463,8 +480,11 @@ func (a *App) lock() {
 
 	a.mu.Lock()
 	cancel, ag := a.cancel, a.ag
+	aiEng := a.aiEng
 	qcancel := a.queueCancel
 	a.cancel, a.ag, a.queueCancel = nil, nil, nil
+	a.aiEng = nil
+	a.aiErr = ""
 	a.phase = phaseLocked
 	a.hosts = nil
 	a.activity = nil
@@ -480,6 +500,9 @@ func (a *App) lock() {
 	}
 	if ag != nil {
 		go ag.Lock()
+	}
+	if aiEng != nil {
+		aiEng.Close()
 	}
 	a.uiMu.Lock()
 	if a.uiConn != nil {

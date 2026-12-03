@@ -27,11 +27,27 @@ func (a *App) view(c *ui.Context) {
 		}
 		a.syncTitle()
 		a.tabStrip(c, t, s)
-		if tb := a.activeTerminal(); tb != nil {
-			a.terminalPane(c, t, tb)
-			return
+
+		// When the AI panel is open, split the main area.
+		aiOpen := a.aiPanel.open && a.aiEng != nil
+		mainArea := func() {
+			if tb := a.activeTerminal(); tb != nil {
+				a.terminalPane(c, t, tb)
+			} else {
+				a.startPage(c, t, s)
+			}
 		}
-		a.startPage(c, t, s)
+
+		if aiOpen {
+			if a.aiPanel.width == 0 {
+				a.aiPanel.width = 30
+			}
+			ui.SplitPercent(c, &a.aiPanel.width, mainArea, func() {
+				a.aiPanelView(c, t)
+			}).Fill().SplitReset(320)
+		} else {
+			mainArea()
+		}
 	})
 }
 
@@ -64,6 +80,7 @@ func (a *App) shortcuts(c *ui.Context) {
 	if a.curPhase() == phaseReady {
 		c.OnWindowShortcut(ui.Ctrl, ui.KeyTab, func() { a.cycleTab(1) })
 		c.OnWindowShortcut(ui.Ctrl|ui.Shift, ui.KeyTab, func() { a.cycleTab(-1) })
+		c.OnWindowShortcut(ui.Ctrl|ui.Shift, ui.KeyA, func() { a.aiPanel.open = !a.aiPanel.open })
 	}
 
 	// The terminal gets these keys itself; a shell or a TUI needs them.

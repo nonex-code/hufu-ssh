@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -366,7 +367,10 @@ func (a *App) modeButton(c *ui.Context, t *ui.Theme, name, label, key string, ac
 func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	switch {
 	case tb.term != nil:
-		terminal.View(c, tb.term).Grow(1).FillWidth().AutoFocus()
+		ui.Column(c).Grow(1).FillWidth().Children(func() {
+			terminal.View(c, tb.term).Grow(1).FillWidth().AutoFocus()
+			a.aiTerminalHelper(c, t, tb)
+		})
 
 	case tb.err != "":
 		ui.Column(c).Grow(1).FillWidth().Center().Gap(gapMid).Children(func() {
@@ -404,5 +408,29 @@ func (a *App) warmTerminalLibrary() {
 	a.onMain(func() {
 		a.libReady = true
 		a.invalidate()
+	})
+}
+
+// ── AI terminal helper ───────────────────────────────────────────────────
+
+// aiTerminalHelper renders a small inline AI input bar below the terminal.
+func (a *App) aiTerminalHelper(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	if a.aiEng == nil {
+		return
+	}
+	ui.Row(c).Height(28).Padding(4, 8).Gap(gapSmall).
+		Background(t.SurfaceHover).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
+		Children(func() {
+		ui.Text(c, "🤖").FontSize(fontSmall)
+		in := ui.TextInput(c, &a.aiTermInput).
+			Placeholder(tr("AI 助手 · 输入自然语言操作 SSH（Enter 发送）")).Grow(1)
+		canSend := strings.TrimSpace(a.aiTermInput) != "" && !a.aiPanel.streaming
+		if (in.Submitted() || ui.Button(c, "→").Disabled(!canSend).Clicked()) && canSend {
+			text := strings.TrimSpace(a.aiTermInput)
+			a.aiTermInput = ""
+			a.aiPanel.open = true
+			a.aiPanel.input = text
+			a.aiSend()
+		}
 	})
 }
