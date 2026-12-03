@@ -2,7 +2,6 @@ package ai
 
 import (
 	"context"
-	"iter"
 	"sync"
 	"time"
 
@@ -95,12 +94,19 @@ func (s *Session) Send(ctx context.Context, userText string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 
+	// The channel replays its ring to every subscriber, and a session
+	// subscribes once per turn. Frames at or below this watermark were
+	// published by earlier turns; without the cut-off the new answer would
+	// begin with the previous answers' text, rendering the conversation twice.
+	startSeq := s.agent.Channel().Seq()
+
 	input := protocol.AgentInput{
 		Messages:   []*protocol.Message{protocol.NewUserMessage(userText)},
 		StreamMode: true,
 	}
 
 	go func() {
+		defer cancel()
 		defer func() {
 			s.mu.Lock()
 			s.running = false
@@ -115,69 +121,42 @@ func (s *Session) Send(ctx context.Context, userText string) error {
 			close(s.done)
 		}()
 
-		// Subscribe to frames via the channel before calling RunTurn.
-		frames := s.agent.Channel().Events(ctx)
-
-		// Run the turn in a goroutine so we can consume frames.
-		turnDone := make(chan *protocol.Result, 1)
-		go func() {
-			result, _ := s.agent.RunTurn(ctx, s.conv, input)
-			turnDone <- result
-		}()
-
-		// Consume frames until the turn is done.
-		s.consumeFrames(ctx, frames, turnDone)
+		s.consumeFrames(ctx, input, startSeq)
 	}()
 
 	return nil
 }
 
-// consumeFrames reads frames from the iterator and converts them to
-// FrameDelta values.
-func (s *Session) consumeFrames(ctx context.Context, frames iter.Seq[*protocol.Frame], turnDone <-chan *protocol.Result) {
-	turnFinished := false
-	toolStarts := make(map[string]time.Time)
-
-	// Bridge iter.Seq to a channel so we can select on it.
-	frameCh := make(chan *protocol.Frame, 8)
+// consumeFrames runs one turn and emits a FrameDelta for each of its frames.
+// It ignores frames up to startSeq, the channel's replay watermark when the
+// turn began.
+func (s *Session) consumeFrames(ctx context.Context, input protocol.AgentInput, startSeq uint64) {
+	turnDone := make(chan struct{})
 	go func() {
-		for frame := range frames {
-			select {
-			case frameCh <- frame:
-			case <-ctx.Done():
-				return
-			}
-		}
-		close(frameCh)
+		defer close(turnDone)
+		_, _ = s.agent.RunTurn(ctx, s.conv, input)
 	}()
 
-	for {
+	// RunTurn publishes every frame before it returns, and Events keeps them
+	// per subscriber. Cancel the iterator at turn end so it drains what it
+	// still holds and ends: Events otherwise waits for the run to cancel it,
+	// and the last frames would never be read.
+	iterCtx, stopIter := context.WithCancel(ctx)
+	defer stopIter()
+	go func() {
 		select {
+		case <-turnDone:
+			stopIter()
 		case <-ctx.Done():
-			return
-		case result := <-turnDone:
-			turnFinished = true
-			_ = result
-		case frame, ok := <-frameCh:
-			if !ok {
-				return
-			}
-			s.processFrame(frame, toolStarts)
 		}
+	}()
 
-		if turnFinished && len(frameCh) == 0 {
-			// Brief drain: if no more frames immediately available, we're done.
-			select {
-			case frame, ok := <-frameCh:
-				if ok {
-					s.processFrame(frame, toolStarts)
-					continue
-				}
-				return
-			default:
-				return
-			}
+	toolStarts := make(map[string]time.Time)
+	for frame := range s.agent.Channel().Events(iterCtx) {
+		if frame.Seq <= startSeq {
+			continue
 		}
+		s.processFrame(frame, toolStarts)
 	}
 }
 
