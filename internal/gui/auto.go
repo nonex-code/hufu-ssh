@@ -16,13 +16,13 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/prompt"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/prompt"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// AutoOptions configures the on-demand agent (`ai-ssh agent --auto`).
+// AutoOptions configures the on-demand agent (`hufu-ssh agent --auto`).
 //
 // The agent is started by a client (CLI or MCP) when nothing is listening, asks
 // the human for the master password with the app's own window, serves the
@@ -42,13 +42,13 @@ var errUserCanceled = errors.New("unlock canceled")
 // RunAuto runs an on-demand agent. It returns when the agent stops (idle,
 // lock, or an unlock failure).
 //
-// Order of prompts, as everywhere else: AISSH_MASTER_PASSWORD, the app window
+// Order of prompts, as everywhere else: HUFU_MASTER_PASSWORD, the app window
 // when a display exists, the controlling terminal, an askpass helper. The
 // window is the process's main window loop, so this function must run on the
 // main goroutine (as gui.Run does).
 func RunAuto(opts AutoOptions) error {
 	if opts.Logger == nil {
-		opts.Logger = log.New(os.Stderr, "ai-ssh agent: ", log.LstdFlags)
+		opts.Logger = log.New(os.Stderr, "hufu-ssh agent: ", log.LstdFlags)
 	}
 	if opts.Endpoint.Addr == "" {
 		ep, err := ipc.Default()
@@ -57,12 +57,12 @@ func RunAuto(opts AutoOptions) error {
 		}
 		opts.Endpoint = ep
 	}
-	if pw := os.Getenv("AISSH_MASTER_PASSWORD"); pw != "" {
+	if pw := os.Getenv("HUFU_MASTER_PASSWORD"); pw != "" {
 		return serveAutoHeadless(opts, func(string) (string, error) { return pw, nil })
 	}
-	// AISSH_HEADLESS is for servers where a display exists but nobody is
+	// HUFU_HEADLESS is for servers where a display exists but nobody is
 	// looking at it (X11 forwarding, CI) and for testing the terminal chain.
-	if guiAvailable() && os.Getenv("AISSH_HEADLESS") == "" {
+	if guiAvailable() && os.Getenv("HUFU_HEADLESS") == "" {
 		served, err := runAutoGUI(opts)
 		if served {
 			return err
@@ -237,9 +237,9 @@ func (u *autoUI) ask(create bool) (string, error) {
 func (u *autoUI) showPrompt(create bool, ch chan promptAnswer) {
 	st := &promptState{create: create, done: ch}
 	u.prompt = st
-	title := tr("解锁 ai-ssh")
+	title := tr("解锁")
 	if create {
-		title = tr("创建 ai-ssh vault")
+		title = tr("创建 vault")
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:         title,
@@ -468,7 +468,7 @@ func (u *autoUI) syncApprovalWindow() {
 	}
 
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("ai-ssh 授权"),
+		Title:         tr("授权"),
 		Width:         560,
 		Height:        360,
 		MinWidth:      480,
@@ -567,7 +567,7 @@ func (u *autoUI) fail(err error) {
 	mygo.RunOnMain(func() {
 		var win *mygo.Window
 		win = mygo.NewWindow(mygo.WindowOptions{
-			Title:         "ai-ssh",
+			Title:         tr("错误"),
 			Width:         480,
 			Height:        260,
 			MinWidth:      420,
@@ -578,7 +578,7 @@ func (u *autoUI) fail(err error) {
 				t := appTheme(c.Theme())
 				c.SetTheme(t)
 				ui.Column(c).Fill().Background(t.Background).Padding(24).Gap(gapMid).Children(func() {
-					ui.Text(c, tr("无法启动 ai-ssh")).FontSize(fontPage).Bold()
+					ui.Text(c, tr("无法启动")).FontSize(fontPage).Bold()
 					ui.Text(c, msg).FontSize(fontBody).TextColor(t.Danger)
 					ui.Text(c, tr("如果密码连续输错，请重新从 AI 侧发起请求。")).FontSize(fontSmall).TextColor(t.TextMuted)
 					ui.Spacer(c)

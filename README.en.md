@@ -1,16 +1,17 @@
-# ai-ssh
+# Hufu (hufu-ssh)
 
 [English](README.en.md) | [中文](README.md)
 
-<img src="internal/gui/assets/logo.svg" width="112" height="112" alt="ai-ssh: an AI spark and a terminal prompt inside a shield">
+<img src="internal/gui/assets/logo.svg" width="112" height="112" alt="Hufu: a paper tiger tally on ink, split by an interlocking seam">
 
-**SSH for AI agents. Credentials never leave this machine.**
+**The tallies match; the credentials stay here.**
 
-ai-ssh is a single-binary SSH client: a desktop window, an AI-facing CLI, an
-MCP server and the credential-holding agent are one program. The AI can only
-reach servers through policy-checked `exec` / upload / download operations;
-the master password, private keys, login passwords and sudo passwords exist
-only in the local agent and in an Argon2id + AES-256-GCM encrypted vault.
+hufu-ssh — Hufu, the tiger tally — is a single-binary SSH client: a desktop
+window, an AI-facing CLI, an MCP server and the credential-holding agent are one
+program. A tiger tally only worked when its two halves matched; here the AI side
+gets nothing but policy-checked `exec` / upload / download, while the master
+password, private keys, login passwords and sudo passwords live only in the
+local agent and in an Argon2id + AES-256-GCM encrypted vault.
 
 > Pre-1.0. The CLI's JSON shapes and exit codes are already treated as a
 > stable contract.
@@ -36,17 +37,17 @@ only in the local agent and in an Argon2id + AES-256-GCM encrypted vault.
 ## Install
 
 Download the archive for your platform from
-[GitHub Releases](https://github.com/nonex-code/ai-ssh/releases):
+[GitHub Releases](https://github.com/nonex-code/hufu-ssh/releases):
 
 | Platform | File | After extraction |
 |---|---|---|
-| Windows | `ai-ssh-<version>-windows-amd64.zip` | `ai-ssh.exe` + `logo.ico` |
-| Linux | `ai-ssh-<version>-linux-{amd64,arm64}.tar.gz` | `ai-ssh` + desktop files |
-| macOS | `ai-ssh-<version>-darwin-arm64.tar.gz` | `ai-ssh.app` + a raw `ai-ssh` |
+| Windows | `hufu-ssh-<version>-windows-amd64.zip` | `hufu-ssh.exe` + `logo.ico` |
+| Linux | `hufu-ssh-<version>-linux-{amd64,arm64}.tar.gz` | `hufu-ssh` + desktop files |
+| macOS | `hufu-ssh-<version>-darwin-arm64.tar.gz` | `hufu-ssh.app` + a raw `hufu-ssh` |
 
-Windows: unzip and double-click `ai-ssh.exe`. Linux: extract and run
-`./ai-ssh`; run `install-icons.sh` for an application-menu icon. macOS: extract
-`ai-ssh.app`; the first open may need Finder → right-click → Open because the
+Windows: unzip and double-click `hufu-ssh.exe`. Linux: extract and run
+`./hufu-ssh`; run `install-icons.sh` for an application-menu icon. macOS: extract
+`hufu-ssh.app`; the first open may need Finder → right-click → Open because the
 bundle is not signed or notarized. The Windows binary uses the `windowsgui`
 subsystem, so double-clicking does not open a console.
 
@@ -55,7 +56,7 @@ subsystem, so double-clicking does not open a console.
 Go 1.27+ (see `go.mod`) and Git. Linux builds need no cgo.
 
 ```bash
-make build          # build/ai-ssh(.exe), self-contained (embedded terminal library)
+make build          # build/hufu-ssh(.exe), self-contained (embedded terminal library)
 make build-dev      # fast build; terminal library is fetched at runtime
 make run            # build and run
 make test           # unit + in-process SSH/SFTP e2e + headless UI tests
@@ -68,20 +69,20 @@ first run (`MYGO_MIRROR=https://ghproxy.net` if GitHub is blocked).
 ## CLI
 
 ```bash
-ai-ssh                      # open the desktop window (same as ai-ssh gui)
-ai-ssh gui [--vault PATH] [--endpoint ADDR]
-ai-ssh mcp                  # MCP on stdin/stdout, no credentials
-ai-ssh daemon               # foreground agent
-ai-ssh agent --auto         # internal: on-demand agent
-ai-ssh init [--vault PATH] [--force]
-ai-ssh passwd [--vault PATH] [--endpoint ADDR]
-ai-ssh config show|edit|import
-ai-ssh hosts
-ai-ssh ping <host>
-ai-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
-ai-ssh upload <host> <local> <remote> [--mkdir] [--verify]
-ai-ssh download <host> <remote> <local> [--verify]
-ai-ssh version
+hufu-ssh                      # open the desktop window (same as hufu-ssh gui)
+hufu-ssh gui [--vault PATH] [--endpoint ADDR]
+hufu-ssh mcp                  # MCP on stdin/stdout, no credentials
+hufu-ssh daemon               # foreground agent
+hufu-ssh agent --auto         # internal: on-demand agent
+hufu-ssh init [--vault PATH] [--force]
+hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
+hufu-ssh config show|edit|import
+hufu-ssh hosts
+hufu-ssh ping <host>
+hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
+hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
+hufu-ssh download <host> <remote> <local> [--verify]
+hufu-ssh version
 ```
 
 Except `version` and `help`, every reply is one JSON object on stdout;
@@ -114,7 +115,7 @@ diagnostics go to stderr.
 - **Local shells**: the home page and `+` menu open a local shell. Windows
   detects PowerShell 7, Windows PowerShell, cmd, Git Bash/MSYS and installed
   WSL distributions; macOS/Linux detect `$SHELL`, zsh, bash, fish, nushell,
-  elvish and xonsh. `AISSH_LOCAL_SHELLS` adds custom entries. Local sessions
+  elvish and xonsh. `HUFU_LOCAL_SHELLS` adds custom entries. Local sessions
   never touch the agent or the vault.
 - **Servers**: grouped list with search, connect/edit/delete, create/rename/
   ungroup groups, and move a host between groups from its row.
@@ -155,7 +156,7 @@ restart. Automatic download/install is opt-in.
 {
   "mcpServers": {
     "ssh": {
-      "command": "C:\\path\\to\\ai-ssh.exe",
+      "command": "C:\\path\\to\\hufu-ssh.exe",
       "args": ["mcp"]
     }
   }
@@ -164,16 +165,22 @@ restart. Automatic download/install is opt-in.
 
 Tools: `ssh_list_hosts`, `ssh_ping`, `ssh_exec`, `ssh_upload`,
 `ssh_download`. `ssh_exec` supports `sudo`, PTY, timeouts and output limits;
-every action is checked against the host's `deny`/`allow`, `approval` and path
-roots.
+every action is checked against the host's `deny`/`allow`, `approval` and
+optional path roots.
 
 ## Configuration
 
 The only configuration file is the encrypted **vault** (default
-`~/.ai-ssh/vault`; on Windows `C:\Users\<you>\.ai-ssh\vault`). There is no
+`~/.hufu-ssh/vault`; on Windows `C:\Users\<you>\.hufu-ssh\vault`). There is no
 plaintext configuration stage.
 
-Change it from the GUI form, `ai-ssh config edit` or `ai-ssh config import`.
+Upgrading from the old `ai-ssh` moves the whole `~/.ai-ssh` directory to
+`~/.hufu-ssh` on first start, so an existing vault, audit log and window state
+come along. Environment variables changed prefix from `AISSH_` to `HUFU_` at
+the same time (for example `HUFU_MASTER_PASSWORD`); the old `AISSH_*` names are
+no longer read.
+
+Change it from the GUI form, `hufu-ssh config edit` or `hufu-ssh config import`.
 The JSON inside the vault looks like this:
 
 ```json
@@ -199,7 +206,7 @@ The JSON inside the vault looks like this:
       "auth": {
         "type": "key",
         "key": "~/.ssh/id_ed25519",
-        "passphrase": "env:AISSH_PROD_PASSPHRASE"
+        "passphrase": "env:HUFU_PROD_PASSPHRASE"
       },
       "host_key": "tofu",
       "workdir": "/srv/app",
@@ -207,7 +214,7 @@ The JSON inside the vault looks like this:
       "approval": "always",
       "elevate": {
         "mode": "sudo",
-        "password": "env:AISSH_PROD_SUDO"
+        "password": "env:HUFU_PROD_SUDO"
       }
     }
   }
@@ -221,22 +228,25 @@ The JSON inside the vault looks like this:
   (dangerous, tests only) or a `SHA256:...` pin (comma separated for several).
   Pins live in this field, so **no `~/.ssh/known_hosts` is required**; in
   `known_hosts` mode a missing file is treated as a first connection, not an
-  error, and that file stays OpenSSH's: ai-ssh reads it and never writes it.
+  error, and that file stays OpenSSH's: hufu-ssh reads it and never writes it.
 - `approval`: `auto`, `elevate` or `always`.
+- `upload_roots` / `download_roots`: optional local path allow-lists. Empty means
+  no directory restriction (the vault, audit log and `~/.ssh` are always
+  blocked); set them to confine AI/CLI local files to those directories.
 - `defaults.groups` orders the groups; host `group` values are added to it.
 
 Commands:
 
 ```bash
-ai-ssh config show      # print, literal secrets masked as ***
-ai-ssh config edit      # $EDITOR, then re-encrypt
-ai-ssh config import <file|-> [--force]
+hufu-ssh config show      # print, literal secrets masked as ***
+hufu-ssh config edit      # $EDITOR, then re-encrypt
+hufu-ssh config import <file|-> [--force]
 ```
 
 Changing the master password:
 
 ```bash
-ai-ssh passwd           # lock the window or stop the daemon first
+hufu-ssh passwd           # lock the window or stop the daemon first
 ```
 
 In the window, Settings → Security re-encrypts through the in-process agent
@@ -251,8 +261,8 @@ Implemented:
   processes hold no credentials;
 - interactive shells exist only inside the GUI process, never on the AI
   socket;
-- AI operations are checked by `deny`/`allow`, elevation policy, path roots and
-  approvals;
+- AI operations are checked by `deny`/`allow`, elevation policy, optional path
+  roots and approvals;
 - host key checks and approvals never pass through the AI;
 - a first connection to an unpinned host is verified by a person at the window,
   or, when nobody is there (AI, MCP, scripts), trusted once by the daemon,
@@ -266,6 +276,9 @@ Not implemented:
 - protection from a same-user process reading the agent's memory;
 - an AI's very first connection to an unpinned host is not blocked (that would
   stall any unattended machine); that single trust is in the audit log;
+- local paths are not confined by default: apart from the vault, the audit log
+  and `~/.ssh`, an AI may upload or download any local file; set
+  `upload_roots` / `download_roots` to confine it;
 - update checks require GitHub; before the first release the settings page
   says there is no release yet.
 
@@ -273,12 +286,12 @@ Not implemented:
 
 | Variable | Purpose |
 |---|---|
-| `AISSH_VAULT` | override the vault path |
-| `AISSH_ENDPOINT` | override the IPC endpoint |
-| `AISSH_MASTER_PASSWORD` | unattended master password (explicit downgrade) |
-| `AISSH_ASKPASS` / `SSH_ASKPASS` | external password helper |
-| `AISSH_NO_AUTOSTART` | do not auto-start the agent from CLI/MCP |
-| `AISSH_LOCAL_SHELLS` | add local shells: `label=command args…`, OS path-list separator |
+| `HUFU_VAULT` | override the vault path |
+| `HUFU_ENDPOINT` | override the IPC endpoint |
+| `HUFU_MASTER_PASSWORD` | unattended master password (explicit downgrade) |
+| `HUFU_ASKPASS` / `SSH_ASKPASS` | external password helper |
+| `HUFU_NO_AUTOSTART` | do not auto-start the agent from CLI/MCP |
+| `HUFU_LOCAL_SHELLS` | add local shells: `label=command args…`, OS path-list separator |
 | `MYGO_GHOSTTY_VT` | override the libghostty-vt path |
 | `MYGO_MIRROR` | mirror prefix for `make native` |
 
@@ -289,7 +302,7 @@ staging, fetched terminal libraries, release archives and checksums all live
 there.
 
 ```bash
-make build                      # self-contained build/ai-ssh(.exe)
+make build                      # self-contained build/hufu-ssh(.exe)
 make build-dev                  # fast build, terminal library at runtime
 make package VERSION=0.1.0      # one platform's archive in build/
 make checksums                  # build/SHA256SUMS.txt
@@ -300,16 +313,16 @@ make clean
 ```
 
 A tag like `v0.1.0` is stripped to `0.1.0`; the executable inside every archive
-is always `ai-ssh` (`ai-ssh.exe` on Windows), and only the archive name carries
+is always `hufu-ssh` (`hufu-ssh.exe` on Windows), and only the archive name carries
 the platform and version:
 
 ```text
 build/
-├── ai-ssh(.exe)                                  # make build
-├── ai-ssh-0.1.0-windows-amd64.zip
-├── ai-ssh-0.1.0-linux-amd64.tar.gz
-├── ai-ssh-0.1.0-linux-arm64.tar.gz
-├── ai-ssh-0.1.0-darwin-arm64.tar.gz
+├── hufu-ssh(.exe)                                  # make build
+├── hufu-ssh-0.1.0-windows-amd64.zip
+├── hufu-ssh-0.1.0-linux-amd64.tar.gz
+├── hufu-ssh-0.1.0-linux-arm64.tar.gz
+├── hufu-ssh-0.1.0-darwin-arm64.tar.gz
 └── SHA256SUMS.txt
 ```
 
@@ -320,7 +333,7 @@ release-level `SHA256SUMS.txt` covers the archives.
 
 `make build` and `make package` fetch the target platform's libghostty-vt and
 embed it in the executable. On first use it is extracted to
-`~/.ai-ssh/lib/vt/<sha256>/` and `MYGO_GHOSTTY_VT` points at it. The same
+`~/.hufu-ssh/lib/vt/<sha256>/` and `MYGO_GHOSTTY_VT` points at it. The same
 library is reused on later starts; a different version gets a different hash
 directory. `MYGO_GHOSTTY_VT` overrides this. Embedded platforms: Windows
 amd64/arm64, Linux amd64/arm64, macOS amd64/arm64.

@@ -24,7 +24,7 @@ type Func func(message string) (string, error)
 var ErrNoChannel = errors.New("vault is locked and there is no prompt window, terminal or askpass helper")
 
 // Chain is the fallback order used when the agent cannot show a window:
-// AISSH_MASTER_PASSWORD, then the controlling terminal, then AISSH_ASKPASS
+// HUFU_MASTER_PASSWORD, then the controlling terminal, then HUFU_ASKPASS
 // (or SSH_ASKPASS). It never returns an empty password.
 func Chain() Func {
 	return chain(Env(), TTYPrompt, Askpass())
@@ -55,22 +55,22 @@ func chain(steps ...Func) Func {
 // ErrUnavailable means this channel does not exist here; the chain moves on.
 var ErrUnavailable = errors.New("prompt channel unavailable")
 
-// Env reads AISSH_MASTER_PASSWORD, which is how unattended setups run.
+// Env reads HUFU_MASTER_PASSWORD, which is how unattended setups run.
 func Env() Func {
 	return func(string) (string, error) {
-		if pw := os.Getenv("AISSH_MASTER_PASSWORD"); pw != "" {
+		if pw := os.Getenv("HUFU_MASTER_PASSWORD"); pw != "" {
 			return pw, nil
 		}
 		return "", ErrUnavailable
 	}
 }
 
-// Askpass runs AISSH_ASKPASS (or SSH_ASKPASS) with the message as its only
+// Askpass runs HUFU_ASKPASS (or SSH_ASKPASS) with the message as its only
 // argument and reads the first line of its output. That is the convention
 // ssh-askpass helpers and systemd-ask-password expect.
 func Askpass() Func {
 	return func(message string) (string, error) {
-		prog := os.Getenv("AISSH_ASKPASS")
+		prog := os.Getenv("HUFU_ASKPASS")
 		if prog == "" {
 			prog = os.Getenv("SSH_ASKPASS")
 		}

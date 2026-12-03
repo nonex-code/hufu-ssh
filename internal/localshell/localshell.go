@@ -1,7 +1,7 @@
 // Package localshell finds the shells a window can open on this machine: the
 // platform's default shell, the ones installed beside it (PowerShell, cmd,
 // WSL distributions, Git Bash on Windows; $SHELL, zsh, bash, fish and friends
-// elsewhere), and any custom path in AISSH_LOCAL_SHELLS.
+// elsewhere), and any custom path in HUFU_LOCAL_SHELLS.
 //
 // A local session never touches the vault or the agent: it runs a program on
 // this machine through the terminal widget's own PTY, exactly as the desktop
@@ -25,11 +25,11 @@ type Shell struct {
 	Command []string
 }
 
-// extra returns shells the user named in AISSH_LOCAL_SHELLS, separated by the
+// extra returns shells the user named in HUFU_LOCAL_SHELLS, separated by the
 // OS path list separator (":" on Unix, ";" on Windows). Each entry is a label
 // and a command, as "My shell=/usr/local/bin/mysh -l".
 func extra() []Shell {
-	raw := strings.TrimSpace(os.Getenv("AISSH_LOCAL_SHELLS"))
+	raw := strings.TrimSpace(os.Getenv("HUFU_LOCAL_SHELLS"))
 	if raw == "" {
 		return nil
 	}

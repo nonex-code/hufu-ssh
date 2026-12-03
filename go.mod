@@ -1,4 +1,4 @@
-module github.com/nonex-code/ai-ssh
+module github.com/nonex-code/hufu-ssh
 
 go 1.27.3
 

@@ -13,10 +13,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/client"
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/daemon"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // editorDraft is the form's state. It holds what the user typed, including the
@@ -84,7 +84,7 @@ func (a *App) openEditorDraft(draft editorDraft, alias string, connectOnSave boo
 	}
 
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("ai-ssh 连接"),
+		Title:         tr("连接"),
 		Width:         540,
 		Height:        660,
 		MinWidth:      440,

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // approvalHub is the human-in-the-loop channel: front ends (the GUI) attach

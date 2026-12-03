@@ -1,6 +1,6 @@
-// Package vault stores the ai-ssh host configuration encrypted at rest with a
+// Package vault stores the hufu-ssh host configuration encrypted at rest with a
 // master password. The plaintext only ever exists in the daemon's (or the
-// window's) memory, plus the short-lived 0600 scratch file that `ai-ssh config
+// window's) memory, plus the short-lived 0600 scratch file that `hufu-ssh config
 // edit` hands to $EDITOR.
 package vault
 

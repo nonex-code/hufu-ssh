@@ -1,9 +1,9 @@
 // Package vtlib makes the terminal's native library (libghostty-vt) part of
-// the ai-ssh binary.
+// the hufu-ssh binary.
 //
 // Self-contained builds (`make build`, `make package`) embed the target
 // platform's library; the first time a terminal is opened it is extracted to
-// ~/.ai-ssh/lib/vt/<sha256>/, and mygo is pointed at it with MYGO_GHOSTTY_VT.
+// appdir.Dir()/lib/vt/<sha256>/, and mygo is pointed at it with MYGO_GHOSTTY_VT.
 // A build without the embed tag (`make build-dev`, `go test`) still works:
 // mygo looks next to the executable, in its cache, or downloads it.
 package vtlib
@@ -17,7 +17,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nonex-code/ai-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
 )
 
 // Ensure makes the embedded terminal library usable by mygo. It is a no-op in

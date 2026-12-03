@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // The on-demand agent draws two windows without the main App: the password

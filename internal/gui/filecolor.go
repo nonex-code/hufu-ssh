@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
 )
 
 // File kinds, as a file manager colors them: what it is comes before what it

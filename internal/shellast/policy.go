@@ -22,7 +22,7 @@ type Rule struct {
 type Verdict int
 
 const (
-	VerdictAllow  Verdict = iota
+	VerdictAllow Verdict = iota
 	VerdictReview
 	VerdictBlock
 )

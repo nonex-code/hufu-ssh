@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/appdir"
-	"github.com/nonex-code/ai-ssh/internal/update"
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/update"
 )
 
 // updateInterval keeps the automatic check from asking GitHub on every launch.
@@ -104,7 +104,7 @@ func (a *App) finishInstall(err error) {
 			a.updErr = tr("更新失败：") + err.Error()
 		} else {
 			a.updDone = true
-			a.flash = tr("更新已安装，重启 ai-ssh 后生效")
+			a.flash = tr("更新已安装，重启后生效")
 			a.flashStyle = flashSuccess
 		}
 		a.invalidateSettings()

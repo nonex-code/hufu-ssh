@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// spawn starts `ai-ssh agent --auto` with no console window. The agent is a
+// spawn starts `hufu-ssh agent --auto` with no console window. The agent is a
 // GUI process; it draws the password window itself.
 func spawn(o Options) (<-chan error, error) {
 	exe, err := os.Executable()
@@ -18,7 +18,7 @@ func spawn(o Options) (<-chan error, error) {
 		return nil, err
 	}
 	cmd := exec.Command(exe, agentArgs(o)...)
-	cmd.Env = append(os.Environ(), "AISSH_AGENT_CHILD=1")
+	cmd.Env = append(os.Environ(), "HUFU_AGENT_CHILD=1")
 	if lf := openAgentLog(); lf != nil {
 		cmd.Stdout = lf
 		cmd.Stderr = lf

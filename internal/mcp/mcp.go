@@ -1,4 +1,4 @@
-// Package mcp exposes the ai-ssh agent over the Model Context Protocol.
+// Package mcp exposes the hufu-ssh agent over the Model Context Protocol.
 //
 // This process is deliberately dumb: it is spawned by the AI host, so it lives
 // in the AI's trust domain and must never see a credential. It only translates
@@ -15,7 +15,7 @@ import (
 	"io"
 	"log"
 
-	"github.com/nonex-code/ai-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
 
 // protocolVersion is what we advertise when the client does not name a version
@@ -185,10 +185,10 @@ func (s *Server) initialize(params json.RawMessage) any {
 			"tools": map[string]any{},
 		},
 		"serverInfo": map[string]any{
-			"name":    "ai-ssh",
+			"name":    "hufu-ssh",
 			"version": s.cfg.Version,
 		},
-		"instructions": "SSH access on behalf of the user. Credentials are held by the ai-ssh agent, " +
+		"instructions": "SSH access on behalf of the user. Credentials are held by the hufu-ssh agent, " +
 			"a separate process; you can only ask it to run commands and move files. " +
 			"If no agent is running, the first call starts one and may open a window asking the user " +
 			"for the master password: wait for that call instead of retrying. Call ssh_list_hosts first. " +

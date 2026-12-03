@@ -1,8 +1,8 @@
-// Package update checks GitHub releases for a newer ai-ssh and installs the
+// Package update checks GitHub releases for a newer hufu-ssh and installs the
 // matching archive in place. It is used by the desktop window's settings.
 //
 // The release assets are the ones the Makefile produces: one archive per
-// platform named ai-ssh-<version>-<goos>-<goarch>.zip|tar.gz, plus a
+// platform named hufu-ssh-<version>-<goos>-<goarch>.zip|tar.gz, plus a
 // SHA256SUMS.txt over all of them.
 package update
 
@@ -28,7 +28,7 @@ import (
 )
 
 // Repo is the GitHub repository releases are read from.
-const Repo = "nonex-code/ai-ssh"
+const Repo = "nonex-code/hufu-ssh"
 
 const sumsAsset = "SHA256SUMS.txt"
 
@@ -64,7 +64,7 @@ func Check(ctx context.Context, current string) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "ai-ssh/"+current)
+	req.Header.Set("User-Agent", "hufu-ssh/"+current)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -104,6 +104,13 @@ func Check(ctx context.Context, current string) (*Release, error) {
 		}
 	}
 	if rel.ArchiveURL == "" {
+		// Releases published before the repository was renamed (or a release that
+		// forgot this platform) carry no hufu-ssh asset. If such a release is not
+		// newer than the running build, there is nothing to install: report it as
+		// up to date instead of turning the transition into an update error.
+		if !rel.Available {
+			return rel, nil
+		}
 		return nil, fmt.Errorf("release %s has no archive for %s/%s", tag, runtime.GOOS, runtime.GOARCH)
 	}
 	return rel, nil
@@ -111,7 +118,7 @@ func Check(ctx context.Context, current string) (*Release, error) {
 
 // ArchiveName is the release asset name for a version and platform.
 func ArchiveName(version, goos, goarch string) string {
-	name := fmt.Sprintf("ai-ssh-%s-%s-%s", version, goos, goarch)
+	name := fmt.Sprintf("hufu-ssh-%s-%s-%s", version, goos, goarch)
 	if goos == "windows" {
 		return name + ".zip"
 	}
@@ -194,7 +201,7 @@ func download(ctx context.Context, url, dst string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "ai-ssh-updater")
+	req.Header.Set("User-Agent", "hufu-ssh-updater")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", err
@@ -229,7 +236,7 @@ func remoteSum(ctx context.Context, url, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "ai-ssh-updater")
+	req.Header.Set("User-Agent", "hufu-ssh-updater")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", err
@@ -287,7 +294,7 @@ func installTo(archive, exe string) error {
 	}
 
 	dir := filepath.Dir(exe)
-	tmp, err := os.CreateTemp(dir, ".ai-ssh-update-*")
+	tmp, err := os.CreateTemp(dir, ".hufu-ssh-update-*")
 	if err != nil {
 		return fmt.Errorf("write next to %s: %w", exe, err)
 	}
@@ -338,12 +345,12 @@ func CleanupOld() {
 
 func entryName(exe string) string {
 	if runtime.GOOS == "windows" {
-		return "ai-ssh.exe"
+		return "hufu-ssh.exe"
 	}
 	if runtime.GOOS == "darwin" && strings.Contains(filepath.ToSlash(exe), ".app/Contents/MacOS/") {
-		return "ai-ssh.app/Contents/MacOS/ai-ssh"
+		return "hufu-ssh.app/Contents/MacOS/hufu-ssh"
 	}
-	return "ai-ssh"
+	return "hufu-ssh"
 }
 
 // readArchive returns the named executable and the archive's inner

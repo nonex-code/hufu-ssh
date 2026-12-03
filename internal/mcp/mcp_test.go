@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/mcp"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/mcp"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // --- a fake agent on the other end of the socket -----------------------------
@@ -24,7 +24,7 @@ func testEndpoint(t *testing.T) ipc.Endpoint {
 	t.Helper()
 	unique := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
 	if runtime.GOOS == "windows" {
-		return ipc.FromAddr(`\\.\pipe\ai-ssh-mcptest-` + unique)
+		return ipc.FromAddr(`\\.\pipe\hufu-ssh-mcptest-` + unique)
 	}
 	return ipc.FromAddr(filepath.Join(t.TempDir(), "agent.sock"))
 }
@@ -123,7 +123,7 @@ func TestInitialize(t *testing.T) {
 		t.Fatalf("protocolVersion = %v", result["protocolVersion"])
 	}
 	info := result["serverInfo"].(map[string]any)
-	if info["name"] != "ai-ssh" {
+	if info["name"] != "hufu-ssh" {
 		t.Fatalf("serverInfo = %v", info)
 	}
 	caps := result["capabilities"].(map[string]any)

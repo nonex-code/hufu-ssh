@@ -24,7 +24,7 @@ func TestLabelFor(t *testing.T) {
 }
 
 func TestExtraShells(t *testing.T) {
-	t.Setenv("AISSH_LOCAL_SHELLS", strings.Join([]string{
+	t.Setenv("HUFU_LOCAL_SHELLS", strings.Join([]string{
 		"My shell=/opt/mysh -l",
 		"/bin/other",
 		"=",

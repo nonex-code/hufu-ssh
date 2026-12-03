@@ -15,10 +15,10 @@ import (
 // "thin proxy" guarantee is gone.
 func TestMCPPathHasNoCredentialDependencies(t *testing.T) {
 	forbidden := []string{
-		"github.com/nonex-code/ai-ssh/internal/vault",
-		"github.com/nonex-code/ai-ssh/internal/config",
-		"github.com/nonex-code/ai-ssh/internal/daemon",
-		"github.com/nonex-code/ai-ssh/internal/agent",
+		"github.com/nonex-code/hufu-ssh/internal/vault",
+		"github.com/nonex-code/hufu-ssh/internal/config",
+		"github.com/nonex-code/hufu-ssh/internal/daemon",
+		"github.com/nonex-code/hufu-ssh/internal/agent",
 		"golang.org/x/crypto/ssh",
 		"github.com/pkg/sftp",
 	}

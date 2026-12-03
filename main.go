@@ -1,4 +1,4 @@
-// Command ai-ssh is one program: the desktop window, the AI-facing CLI, the
+// Command hufu-ssh is one program: the desktop window, the AI-facing CLI, the
 // MCP server and the credential-holding agent. Which one runs depends on the
 // arguments; the window opens when there are none.
 package main
@@ -11,17 +11,21 @@ import (
 	"os"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
-	"github.com/nonex-code/ai-ssh/internal/client"
-	"github.com/nonex-code/ai-ssh/internal/gui"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/onagent"
-	"github.com/nonex-code/ai-ssh/internal/proto"
-	"github.com/nonex-code/ai-ssh/internal/version"
-	"github.com/nonex-code/ai-ssh/internal/vtlib"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/gui"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/onagent"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/version"
+	"github.com/nonex-code/hufu-ssh/internal/vtlib"
 )
 
 func main() {
+	// An install upgraded from the pre-rename build keeps its vault: move
+	// ~/.ai-ssh to ~/.hufu-ssh once, before anything reads it.
+	_ = appdir.Migrate()
 	args := os.Args[1:]
 	if len(args) == 0 {
 		// Double-clicking the binary opens the window, with no console.
@@ -64,7 +68,7 @@ func run(args []string) int {
 	case "config":
 		return cmdConfig(rest)
 	case "version", "--version", "-v":
-		fmt.Printf("ai-ssh %s\n", version.Value)
+		fmt.Printf("hufu-ssh %s\n", version.Value)
 		return 0
 	case "help", "--help", "-h":
 		usage(os.Stdout)
@@ -76,44 +80,44 @@ func run(args []string) int {
 }
 
 func usage(w *os.File) {
-	fmt.Fprint(w, `ai-ssh `+version.Value+` - SSH access for AI agents, credentials never leave the agent.
+	fmt.Fprint(w, `hufu-ssh `+version.Value+` - Hufu, an SSH client for AI agents; credentials never leave the local agent.
 
-  ai-ssh
-        Open the desktop window (same as "ai-ssh gui"). This is the only
+  hufu-ssh
+        Open the desktop window (same as "hufu-ssh gui"). This is the only
         program to install: the window, the CLI, MCP and the agent are one
         binary.
 
-  ai-ssh gui [--vault PATH] [--endpoint ADDR]
+  hufu-ssh gui [--vault PATH] [--endpoint ADDR]
         Open the desktop window explicitly.
 
-  ai-ssh mcp [--endpoint ADDR] [--expose-addr]
+  hufu-ssh mcp [--endpoint ADDR] [--expose-addr]
         Speak the Model Context Protocol on stdin/stdout and forward tool calls
         to the agent. Contains no credentials: safe for an AI host to spawn.
         If no agent is running, one is started and the user is asked for the
         master password. stdout carries the protocol only; logs go to stderr.
 
-  ai-ssh init [--vault PATH] [--force]
+  hufu-ssh init [--vault PATH] [--force]
         Create the encrypted vault now (first unlock does this automatically).
 
-  ai-ssh passwd [--vault PATH] [--endpoint ADDR]
-        Change the master password. Lock the window or stop "ai-ssh daemon"
+  hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
+        Change the master password. Lock the window or stop "hufu-ssh daemon"
         first: a running agent keeps the old password and would undo the change
         on its next save. The window's 设置 › 安全 does it without locking.
 
-  ai-ssh config show [--vault PATH]
+  hufu-ssh config show [--vault PATH]
         Print the decrypted catalogue as JSON, with literal secrets masked.
-  ai-ssh config edit [--vault PATH] [--editor CMD]
+  hufu-ssh config edit [--vault PATH] [--editor CMD]
         Edit the catalogue in $EDITOR; it is re-sealed when you save and quit.
-  ai-ssh config import <file|-> [--vault PATH]
+  hufu-ssh config import <file|-> [--vault PATH]
         Replace the catalogue with a JSON file (stdin when the file is -).
 
-  ai-ssh hosts [--endpoint ADDR]
+  hufu-ssh hosts [--endpoint ADDR]
         List configured aliases (no credentials).
 
-  ai-ssh ping <host> [--timeout SECONDS]
+  hufu-ssh ping <host> [--timeout SECONDS]
         Verify connectivity, authentication and host key.
 
-  ai-ssh exec <host> [--workdir DIR] [--timeout SECONDS] [--max-bytes N]
+  hufu-ssh exec <host> [--workdir DIR] [--timeout SECONDS] [--max-bytes N]
                           [--tail] [--sudo] [--pty] [--endpoint ADDR]
                           -- <command...>
         Run a command. Output is JSON; nothing is ever written to a TTY.
@@ -121,15 +125,15 @@ func usage(w *os.File) {
         credential never leaves the agent. --pty forces a terminal (su, or
         sudo with requiretty) and merges stderr into stdout.
 
-  ai-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify]
-  ai-ssh download <host> <remote> <local> [--mode 0644] [--verify]
+  hufu-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify]
+  hufu-ssh download <host> <remote> <local> [--mode 0644] [--verify]
         Transfer a single file over SFTP.
 
-  ai-ssh daemon [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
+  hufu-ssh daemon [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
         Run the agent in the foreground yourself, for servers and debugging.
         Normally the CLI/MCP start it on demand instead.
 
-  ai-ssh agent --auto
+  hufu-ssh agent --auto
         Internal: the on-demand agent started by the CLI/MCP. It asks for the
         master password (window, terminal, or askpass) and exits when idle.
 
@@ -144,7 +148,7 @@ Every reply is one JSON object on stdout. Diagnostics go to stderr.
 // emit prints the response and converts it to a process exit code.
 func emit(resp proto.Response) int {
 	if err := client.Print(os.Stdout, resp); err != nil {
-		fmt.Fprintf(os.Stderr, "ai-ssh: write response: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hufu-ssh: write response: %v\n", err)
 		return proto.ExitUsage
 	}
 	return resp.ExitCodeFor()
@@ -177,7 +181,7 @@ func ensureAgent(ctx context.Context, ep ipc.Endpoint) error {
 	return onagent.Ensure(ctx, onagent.Options{
 		VaultPath: vp,
 		Endpoint:  ep,
-		Logger:    log.New(os.Stderr, "ai-ssh: ", log.LstdFlags),
+		Logger:    log.New(os.Stderr, "hufu-ssh: ", log.LstdFlags),
 	})
 }
 
@@ -202,11 +206,11 @@ func callAgent(ctx context.Context, ep ipc.Endpoint, req proto.Request) proto.Re
 func unlockMessage(err error) string {
 	switch {
 	case errors.Is(err, onagent.ErrNoAutostart):
-		return "vault 已锁定，且自动启动 agent 被禁用 (AISSH_NO_AUTOSTART)：请先运行 ai-ssh daemon"
+		return "vault 已锁定，且自动启动 agent 被禁用 (HUFU_NO_AUTOSTART)：请先运行 hufu-ssh daemon"
 	case errors.Is(err, onagent.ErrTimeout):
-		return "等待解锁超时：没有 agent 在运行，用户也没有完成主密码输入。请运行 ai-ssh daemon，或设置 AISSH_MASTER_PASSWORD / AISSH_ASKPASS"
+		return "等待解锁超时：没有 agent 在运行，用户也没有完成主密码输入。请运行 hufu-ssh daemon，或设置 HUFU_MASTER_PASSWORD / HUFU_ASKPASS"
 	}
-	return fmt.Sprintf("vault 已锁定，且无法拉起解锁窗口：%v。请运行 ai-ssh daemon，或设置 AISSH_MASTER_PASSWORD / AISSH_ASKPASS", err)
+	return fmt.Sprintf("vault 已锁定，且无法拉起解锁窗口：%v。请运行 hufu-ssh daemon，或设置 HUFU_MASTER_PASSWORD / HUFU_ASKPASS", err)
 }
 
 // cmdGUI opens the desktop window. It never attaches to a console: launching
@@ -215,16 +219,16 @@ func cmdGUI(args []string) int {
 	spec := map[string]bool{"vault": true, "endpoint": true, "version": true}
 	f, err := parseFlags(args, spec)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ai-ssh: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
 		return 1
 	}
 	if len(f.pos) > 0 {
-		fmt.Fprintf(os.Stderr, "ai-ssh: unexpected argument %q\n", f.pos[0])
+		fmt.Fprintf(os.Stderr, "hufu-ssh: unexpected argument %q\n", f.pos[0])
 		return 1
 	}
 	vp, err := agent.DefaultVaultPath(f.str("vault", ""))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ai-ssh: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
 		return 1
 	}
 	var ep ipc.Endpoint
@@ -242,7 +246,7 @@ func cmdGUI(args []string) int {
 		Endpoint:  ep,
 		Version:   f.str("version", version.Value),
 	}); err != nil {
-		fmt.Fprintf(os.Stderr, "ai-ssh: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
 		return 1
 	}
 	return 0
@@ -256,28 +260,28 @@ func cmdAgent(args []string) int {
 	}
 	f, err := parseFlags(args, spec)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ai-ssh: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
 		return 1
 	}
 	if !f.bool("auto") {
-		fmt.Fprintln(os.Stderr, "ai-ssh: the agent starts on demand; use \"ai-ssh daemon\" for a foreground daemon")
+		fmt.Fprintln(os.Stderr, "hufu-ssh: the agent starts on demand; use \"hufu-ssh daemon\" for a foreground daemon")
 		return proto.ExitUsage
 	}
 	vp, err := agent.DefaultVaultPath(f.str("vault", ""))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ai-ssh: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
 		return 1
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ai-ssh: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
 		return 1
 	}
 	var idle time.Duration
 	if v := f.str("idle-lock", ""); v != "" {
 		d, perr := time.ParseDuration(v)
 		if perr != nil {
-			fmt.Fprintf(os.Stderr, "ai-ssh: --idle-lock: %v\n", perr)
+			fmt.Fprintf(os.Stderr, "hufu-ssh: --idle-lock: %v\n", perr)
 			return 1
 		}
 		idle = d
@@ -288,10 +292,10 @@ func cmdAgent(args []string) int {
 		AuditPath:       f.str("audit-log", ""),
 		IdleLock:        idle,
 		DisableIdleLock: f.bool("no-idle-lock"),
-		Logger:          log.New(os.Stderr, "ai-ssh agent: ", log.LstdFlags),
+		Logger:          log.New(os.Stderr, "hufu-ssh agent: ", log.LstdFlags),
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ai-ssh agent: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hufu-ssh agent: %v\n", err)
 		return 1
 	}
 	return 0
@@ -316,7 +320,7 @@ func cmdPing(args []string) int {
 		return failResp(proto.OpPing, proto.ErrUsage, err.Error())
 	}
 	if len(f.pos) != 1 {
-		return failResp(proto.OpPing, proto.ErrUsage, "usage: ai-ssh ping <host>")
+		return failResp(proto.OpPing, proto.ErrUsage, "usage: hufu-ssh ping <host>")
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
@@ -337,7 +341,7 @@ func cmdExec(args []string) int {
 	}
 	if len(f.pos) < 2 {
 		return failResp(proto.OpExec, proto.ErrUsage,
-			"usage: ai-ssh exec <host> [flags] -- <command...>")
+			"usage: hufu-ssh exec <host> [flags] -- <command...>")
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
@@ -367,7 +371,7 @@ func cmdUpload(args []string) int {
 	}
 	if len(f.pos) != 3 {
 		return failResp(proto.OpUpload, proto.ErrUsage,
-			"usage: ai-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify]")
+			"usage: hufu-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify]")
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
@@ -393,7 +397,7 @@ func cmdDownload(args []string) int {
 	}
 	if len(f.pos) != 3 {
 		return failResp(proto.OpDownload, proto.ErrUsage,
-			"usage: ai-ssh download <host> <remote> <local> [--mode 0644] [--verify]")
+			"usage: hufu-ssh download <host> <remote> <local> [--mode 0644] [--verify]")
 	}
 	ep, err := endpointFor(f)
 	if err != nil {

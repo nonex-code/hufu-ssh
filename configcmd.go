@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/vault"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/vault"
 )
 
 // cmdConfig is the operator-facing side of the vault: it is the only place
@@ -26,7 +26,7 @@ import (
 // these commands are meant for the AI; they all need the master password.
 func cmdConfig(args []string) int {
 	if len(args) == 0 {
-		fatalf("usage: ai-ssh config show|edit|import [--vault PATH]")
+		fatalf("usage: hufu-ssh config show|edit|import [--vault PATH]")
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
@@ -59,7 +59,7 @@ func cmdConfigShow(args []string) int {
 	}
 	vp := vaultPath(f)
 	if _, err := os.Stat(vp); os.IsNotExist(err) {
-		fatalf("no vault at %s; run \"ai-ssh init\" to create one", vp)
+		fatalf("no vault at %s; run \"hufu-ssh init\" to create one", vp)
 	}
 	pw, err := terminalPrompter("master password")
 	if err != nil {
@@ -92,7 +92,7 @@ func cmdConfigImport(args []string) int {
 		fatalf("%v", err)
 	}
 	if len(f.pos) > 1 {
-		fatalf("usage: ai-ssh config import <file|-> [--force]")
+		fatalf("usage: hufu-ssh config import <file|-> [--force]")
 	}
 	src := "-"
 	if len(f.pos) == 1 {
@@ -127,7 +127,7 @@ func cmdConfigImport(args []string) int {
 	if err := saveConfig(vp, pw, cfg); err != nil {
 		fatalf("%v", err)
 	}
-	fmt.Fprintf(os.Stderr, "ai-ssh: wrote %s (%d host(s))\n", vp, len(cfg.Hosts))
+	fmt.Fprintf(os.Stderr, "hufu-ssh: wrote %s (%d host(s))\n", vp, len(cfg.Hosts))
 	return 0
 }
 
@@ -201,27 +201,27 @@ func cmdConfigEdit(args []string) int {
 		if err == nil {
 			break
 		}
-		fmt.Fprintf(os.Stderr, "ai-ssh: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
 		if attempts >= 3 || !term.IsTerminal(int(os.Stdin.Fd())) {
 			return fail("fix the config and run again (nothing was written)")
 		}
-		fmt.Fprintf(os.Stderr, "ai-ssh: opening the editor again; Ctrl-C to abort\n")
+		fmt.Fprintf(os.Stderr, "hufu-ssh: opening the editor again; Ctrl-C to abort\n")
 	}
 	if bytes.Equal(edited, original) {
-		fmt.Fprintf(os.Stderr, "ai-ssh: no changes\n")
+		fmt.Fprintf(os.Stderr, "hufu-ssh: no changes\n")
 		return 0
 	}
 	if err := saveConfig(vp, pw, cfg); err != nil {
 		return fail("%v", err)
 	}
-	fmt.Fprintf(os.Stderr, "ai-ssh: wrote %s (%d host(s))\n", vp, len(cfg.Hosts))
+	fmt.Fprintf(os.Stderr, "hufu-ssh: wrote %s (%d host(s))\n", vp, len(cfg.Hosts))
 	return 0
 }
 
 // openVault unlocks the vault, creating an empty one on first use. The password
 // is needed to re-seal the catalogue after an edit.
 func openVault(vp string) ([]byte, string, error) {
-	lg := log.New(os.Stderr, "ai-ssh: ", log.LstdFlags)
+	lg := log.New(os.Stderr, "hufu-ssh: ", log.LstdFlags)
 	return agent.Unlock(vp, terminalPrompter, lg)
 }
 

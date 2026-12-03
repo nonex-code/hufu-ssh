@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
 )
 
 // Approval modes.
@@ -416,9 +418,10 @@ func (c *Config) Marshal() ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-// EmptyPayload is what a freshly created vault holds: the defaults spelled out,
-// so `ai-ssh config edit` shows every knob, and no hosts yet. The GUI's
-// connection form or `config edit` adds the first one.
+// EmptyPayloadJSON is what a freshly created vault holds: the defaults spelled
+// out, so `hufu-ssh config edit` shows every knob, and no hosts yet. The GUI's
+// connection form or `config edit` adds the first one. The memory path is a
+// placeholder; EmptyPayload fills it from appdir.
 const EmptyPayloadJSON = `{
   "defaults": {
     "groups": [],
@@ -457,19 +460,48 @@ const EmptyPayloadJSON = `{
     },
     "memory": {
       "enabled": true,
-      "path": "~/.ai-ssh/ai-memory.md"
+      "path": "__HUFU_MEMORY_PATH__"
     }
   }
 }
 `
 
-// EmptyPayload validates and returns EmptyPayloadJSON.
+const (
+	memoryFileName = "ai-memory.md"
+	// legacyAppDirName is the pre-rename data directory. It is only used to
+	// move an existing vault's memory path to the new default.
+	legacyAppDirName = ".ai-ssh"
+)
+
+// memoryPathPlaceholder is replaced by EmptyPayload with the real memory file.
+const memoryPathPlaceholder = `"__HUFU_MEMORY_PATH__"`
+
+// EmptyPayload validates and returns EmptyPayloadJSON with the memory file
+// path filled in from appdir.
 func EmptyPayload() ([]byte, error) {
-	plain := []byte(EmptyPayloadJSON)
+	quoted, err := json.Marshal(defaultMemoryPath())
+	if err != nil {
+		return nil, fmt.Errorf("encode default memory path: %w", err)
+	}
+	plain := bytes.ReplaceAll([]byte(EmptyPayloadJSON), []byte(memoryPathPlaceholder), quoted)
 	if _, err := Parse(plain, ""); err != nil {
 		return nil, fmt.Errorf("built-in empty config is invalid: %w", err)
 	}
 	return plain, nil
+}
+
+// defaultMemoryPath is the AI memory file in the app's data directory. The
+// folder comes from appdir, so its name is not repeated in config defaults.
+// Forward slashes keep the stored path portable between platforms.
+func defaultMemoryPath() string {
+	return "~/" + appdir.Name + "/" + memoryFileName
+}
+
+// legacyMemoryPath reports the pre-rename default, so an existing vault does
+// not keep writing the memory file into the old folder.
+func legacyMemoryPath(p string) bool {
+	p = strings.TrimSpace(p)
+	return filepath.Base(p) == memoryFileName && filepath.Base(filepath.Dir(p)) == legacyAppDirName
 }
 
 // HostCount reports how many hosts a vault payload declares, without resolving
@@ -625,8 +657,8 @@ func (c *Config) prepareAI() error {
 	if ai.Context.RecentLines <= 0 {
 		ai.Context.RecentLines = 50
 	}
-	if ai.Memory.Path == "" {
-		ai.Memory.Path = "~/.ai-ssh/ai-memory.md"
+	if ai.Memory.Path == "" || legacyMemoryPath(ai.Memory.Path) {
+		ai.Memory.Path = defaultMemoryPath()
 	}
 	ai.Memory.Path = c.expand(ai.Memory.Path)
 

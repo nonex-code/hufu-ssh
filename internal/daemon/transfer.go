@@ -13,7 +13,7 @@ import (
 
 	"github.com/pkg/sftp"
 
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Response {

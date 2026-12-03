@@ -3,7 +3,7 @@
 //
 // Both front ends use it:
 //
-//   - the CLI (`ai-ssh daemon`) drives it with a terminal prompter
+//   - the CLI (`hufu-ssh daemon`) drives it with a terminal prompter
 //   - a GUI drives it with a dialog prompter in a goroutine
 //
 // Nothing in this package talks to the network directly.
@@ -20,11 +20,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/appdir"
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/daemon"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/vault"
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/vault"
 )
 
 // Prompter asks the human for a secret. A GUI can block this on a modal; the
@@ -70,7 +70,7 @@ func Open(opts Options) (*Agent, error) {
 		return nil, errors.New("agent: a Prompter is required")
 	}
 	if opts.Logger == nil {
-		opts.Logger = log.New(os.Stderr, "ai-ssh: ", log.LstdFlags)
+		opts.Logger = log.New(os.Stderr, "hufu-ssh: ", log.LstdFlags)
 	}
 
 	plain, password, err := unlock(opts.VaultPath, opts.Prompt, opts.Logger)
@@ -251,7 +251,7 @@ func DefaultVaultPath(flagValue string) (string, error) {
 	if flagValue != "" {
 		return filepath.Abs(flagValue)
 	}
-	if v := os.Getenv("AISSH_VAULT"); v != "" {
+	if v := os.Getenv("HUFU_VAULT"); v != "" {
 		return filepath.Abs(v)
 	}
 	return appdir.VaultPath()
@@ -300,7 +300,7 @@ func unlock(path string, prompt Prompter, logger *log.Logger) (plain []byte, pas
 }
 
 // CreateVault writes a fresh, empty vault at path. First start does this
-// automatically; `ai-ssh init` exposes it so the vault can be prepared before
+// automatically; `hufu-ssh init` exposes it so the vault can be prepared before
 // the daemon or the window runs. It is a no-op error if the vault exists.
 func CreateVault(path string, prompt Prompter) error {
 	if _, err := os.Stat(path); err == nil {

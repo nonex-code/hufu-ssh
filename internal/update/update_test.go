@@ -33,17 +33,17 @@ func TestCompare(t *testing.T) {
 }
 
 func TestArchiveName(t *testing.T) {
-	if got := ArchiveName("0.1.0", "windows", "amd64"); got != "ai-ssh-0.1.0-windows-amd64.zip" {
+	if got := ArchiveName("0.1.0", "windows", "amd64"); got != "hufu-ssh-0.1.0-windows-amd64.zip" {
 		t.Fatalf("windows = %q", got)
 	}
-	if got := ArchiveName("0.1.0", "linux", "arm64"); got != "ai-ssh-0.1.0-linux-arm64.tar.gz" {
+	if got := ArchiveName("0.1.0", "linux", "arm64"); got != "hufu-ssh-0.1.0-linux-arm64.tar.gz" {
 		t.Fatalf("linux = %q", got)
 	}
 }
 
 func TestFindSum(t *testing.T) {
-	text := "aa  ai-ssh\nbb  ai-ssh-0.1.0.tar.gz\n"
-	if got := findSum(strings.NewReader(text), "ai-ssh-0.1.0.tar.gz"); got != "bb" {
+	text := "aa  hufu-ssh\nbb  hufu-ssh-0.1.0.tar.gz\n"
+	if got := findSum(strings.NewReader(text), "hufu-ssh-0.1.0.tar.gz"); got != "bb" {
 		t.Fatalf("got %q", got)
 	}
 	if got := findSum(strings.NewReader(text), "missing"); got != "" {
@@ -53,9 +53,9 @@ func TestFindSum(t *testing.T) {
 
 func TestInstallToZip(t *testing.T) {
 	dir := t.TempDir()
-	entry := "ai-ssh"
+	entry := "hufu-ssh"
 	if runtime.GOOS == "windows" {
-		entry = "ai-ssh.exe"
+		entry = "hufu-ssh.exe"
 	}
 	target := filepath.Join(dir, entry)
 	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
@@ -91,7 +91,7 @@ func TestInstallToZip(t *testing.T) {
 
 func TestInstallToRejectsUnsupportedArchive(t *testing.T) {
 	dir := t.TempDir()
-	target := filepath.Join(dir, "ai-ssh")
+	target := filepath.Join(dir, "hufu-ssh")
 	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ func defaultEndpoint() (Endpoint, error) {
 	if dir == "" {
 		dir = os.TempDir()
 	}
-	base := filepath.Join(dir, fmt.Sprintf("ai-ssh-%d", os.Getuid()))
+	base := filepath.Join(dir, fmt.Sprintf("hufu-ssh-%d", os.Getuid()))
 	return Endpoint{Addr: filepath.Join(base, "agent.sock")}, nil
 }
 

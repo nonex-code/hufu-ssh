@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=hufu-ssh
+Name[zh_CN]=虎符
+GenericName=SSH for AI agents
+GenericName[zh_CN]=给 AI 用的 SSH
+Comment=SSH client for AI agents; credentials are held by a local agent
+Comment[zh_CN]=给 AI 用的 SSH 客户端；凭据只留在本机 agent
+Exec=hufu-ssh
+Icon=hufu-ssh
+Terminal=false
+Categories=Development;Network;Security;
+Keywords=ssh;terminal;agent;ai;tiger;tally;
+StartupWMClass=hufu-ssh

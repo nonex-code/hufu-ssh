@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/vault"
+	"github.com/nonex-code/hufu-ssh/internal/vault"
 )
 
 // resetPasswd clears the inline change-password form. The fields live in the

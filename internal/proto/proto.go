@@ -1,10 +1,10 @@
-// Package proto defines the wire protocol shared by the ai-ssh client and
+// Package proto defines the wire protocol shared by the hufu-ssh client and
 // daemon. The client (what an AI drives) is deliberately dumb: it can only
 // describe an *action*, never a credential.
 package proto
 
 // Operations understood by the daemon. There is intentionally no "get
-// credential" operation, and adding one would defeat the point of ai-ssh.
+// credential" operation, and adding one would defeat the point of hufu-ssh.
 const (
 	OpExec     = "exec"
 	OpUpload   = "upload"

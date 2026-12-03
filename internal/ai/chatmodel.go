@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/go-gocel/gocel/protocol"
-	"github.com/nonex-code/ai-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
 // chatModel implements protocol.ChatModel against an OpenAI-compatible API.

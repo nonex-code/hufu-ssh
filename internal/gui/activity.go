@@ -16,7 +16,7 @@ func (a *App) openActivity() {
 		return // headless: tests render activityView directly
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("ai-ssh AI 活动"),
+		Title:         tr("AI 活动"),
 		Width:         680,
 		Height:        480,
 		MinWidth:      480,

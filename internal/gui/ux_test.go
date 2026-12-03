@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/localshell"
+	"github.com/nonex-code/hufu-ssh/internal/localshell"
 )
 
 func TestWindowStateRoundTrip(t *testing.T) {

@@ -1,6 +1,6 @@
 package gui
 
-import "github.com/nonex-code/ai-ssh/internal/config"
+import "github.com/nonex-code/hufu-ssh/internal/config"
 
 // loadDraftForTest fills the draft from a parsed catalogue without opening a
 // window, so the form can be rendered headless.

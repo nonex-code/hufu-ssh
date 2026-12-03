@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 
-	"github.com/nonex-code/ai-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
 )
 
 // Forward is one port forward. Like Session and Files, it is for the window

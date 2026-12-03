@@ -8,8 +8,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // hostGroup is one section of the server list: a named group, or the ungrouped
@@ -223,7 +223,7 @@ func (a *App) showGroupWindow(title string) {
 		a.groupWin.Close()
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         "ai-ssh " + title,
+		Title:         title,
 		Width:         460,
 		Height:        250,
 		MinWidth:      400,

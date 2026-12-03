@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 
-	"github.com/nonex-code/ai-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
 )
 
 // Files is a remote file browser. Like Session, it is for the window only: no

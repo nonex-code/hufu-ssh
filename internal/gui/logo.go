@@ -11,12 +11,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The mark is a shield whose face holds an AI star and a terminal prompt:
-// access is bounded by the agent, the AI reasons about the task, and what it
-// gets is a shell the agent allows. It travels as an SVG so the window, the
-// dialogs and the icon all draw the same shape. The executable's own icon is
-// built from the same SVG (internal/gui/assets/logo.ico and
-// rsrc_windows_amd64.syso); run "make icon" after changing it.
+// The mark is an ink-and-paper tiger tally: a tiger head cut down the
+// middle into two halves that only match each other, the way an SSH key pair
+// and the agent's approval have to meet before access is granted. It travels
+// as an SVG so the window, the dialogs and the icon all draw the same shape. The
+// executable's own icon is built from the same SVG
+// (internal/gui/assets/logo.ico and rsrc_windows_amd64.syso); run "make icon"
+// after changing it.
 //
 //go:embed assets/logo.svg
 var logoSVG []byte
@@ -24,7 +25,7 @@ var logoSVG []byte
 var logo = ui.MustParseSVG(logoSVG)
 
 // logoMark draws the tile at a size. It is drawn with Image, not Icon: the
-// mark has two colors (ink plate, paper lock) and Icon would flatten it.
+// mark has two colors (ink plate, paper tally) and Icon would flatten it.
 func logoMark(c *ui.Context, size float32) ui.Element {
 	return ui.Image(c, logo).Size(size, size)
 }

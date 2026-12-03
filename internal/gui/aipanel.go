@@ -8,8 +8,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/nonex-code/ai-ssh/internal/ai"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/ai"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // ── Panel state ────────────────────────────────────────────────────────────
@@ -460,7 +460,7 @@ func (a *App) popOutAIPanel() {
 	a.aiPanel.open = false
 
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:     "AI Copilot — ai-ssh",
+		Title:     "AI Copilot",
 		Width:     480,
 		Height:    720,
 		MinWidth:  360,

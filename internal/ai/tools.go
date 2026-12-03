@@ -8,9 +8,9 @@ import (
 
 	"github.com/go-gocel/gocel/contract"
 	"github.com/go-gocel/gocel/protocol"
-	"github.com/nonex-code/ai-ssh/internal/client"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // sshExtension is the SSH tool set exposed to the gocel agent as an Extension.
@@ -29,10 +29,10 @@ func newSSHExtension(ep ipc.Endpoint) contract.Extension {
 	return &sshExtension{callables: cs}
 }
 
-func (e *sshExtension) Name() string                            { return "ssh" }
-func (e *sshExtension) Callables() []contract.Callable           { return e.callables }
+func (e *sshExtension) Name() string                               { return "ssh" }
+func (e *sshExtension) Callables() []contract.Callable             { return e.callables }
 func (e *sshExtension) RegisterHooks(rt contract.Registrar) func() { return nil }
-func (e *sshExtension) Release() error                           { return nil }
+func (e *sshExtension) Release() error                             { return nil }
 func (e *sshExtension) Info() contract.ExtensionInfo {
 	return contract.ExtensionInfo{
 		Name:      "ssh",
@@ -47,8 +47,10 @@ func (e *sshExtension) Info() contract.ExtensionInfo {
 
 type sshExecCallable struct{ ep ipc.Endpoint }
 
-func (c *sshExecCallable) Name() string        { return "ssh_exec" }
-func (c *sshExecCallable) Description() string { return "在远程主机上执行命令，返回 stdout/stderr。host 是配置的别名。" }
+func (c *sshExecCallable) Name() string { return "ssh_exec" }
+func (c *sshExecCallable) Description() string {
+	return "在远程主机上执行命令，返回 stdout/stderr。host 是配置的别名。"
+}
 func (c *sshExecCallable) Meta() protocol.ToolMeta {
 	return protocol.ToolMeta{
 		Kind:    protocol.ToolKindFunction,
@@ -101,8 +103,10 @@ func (c *sshExecCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 
 type sshUploadCallable struct{ ep ipc.Endpoint }
 
-func (c *sshUploadCallable) Name() string        { return "ssh_upload" }
-func (c *sshUploadCallable) Description() string { return "上传本地文件到远程主机（SFTP）。" }
+func (c *sshUploadCallable) Name() string { return "ssh_upload" }
+func (c *sshUploadCallable) Description() string {
+	return "上传本地文件到远程主机（SFTP）。"
+}
 func (c *sshUploadCallable) Meta() protocol.ToolMeta {
 	return protocol.ToolMeta{
 		Kind:    protocol.ToolKindFunction,
@@ -242,8 +246,10 @@ func (c *sshPingCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 
 type sshListHostsCallable struct{ ep ipc.Endpoint }
 
-func (c *sshListHostsCallable) Name() string        { return "ssh_list_hosts" }
-func (c *sshListHostsCallable) Description() string { return "列出所有配置的 SSH 主机别名。" }
+func (c *sshListHostsCallable) Name() string { return "ssh_list_hosts" }
+func (c *sshListHostsCallable) Description() string {
+	return "列出所有配置的 SSH 主机别名。"
+}
 func (c *sshListHostsCallable) Meta() protocol.ToolMeta {
 	return protocol.ToolMeta{
 		Kind:    protocol.ToolKindFunction,

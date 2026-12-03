@@ -11,8 +11,8 @@ func TestDecideBlock(t *testing.T) {
 	}
 
 	tests := []struct {
-		cmd     string
-		want    Verdict
+		cmd  string
+		want Verdict
 	}{
 		{"reboot", VerdictBlock},
 		{"reboot now", VerdictBlock},

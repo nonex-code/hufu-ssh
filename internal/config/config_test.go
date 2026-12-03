@@ -2,10 +2,14 @@ package config
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
 )
 
 func TestDurationJSONForms(t *testing.T) {
@@ -135,6 +139,47 @@ func TestEmptyPayloadIsValidAndEmpty(t *testing.T) {
 	}
 	if got := cfg.Defaults.Timeout.Or(DefaultTimeout); got != DefaultTimeout {
 		t.Fatalf("timeout default = %v", got)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMemory := filepath.Join(home, appdir.Name, "ai-memory.md")
+	if cfg.AI == nil || cfg.AI.Memory.Path != wantMemory {
+		t.Fatalf("memory path = %v, want %s", cfg.AI, wantMemory)
+	}
+	if strings.Contains(string(plain), "__HUFU_MEMORY_PATH__") {
+		t.Fatalf("memory placeholder left in the empty payload: %s", plain)
+	}
+}
+
+func TestEmptyMemoryPathUsesAppDir(t *testing.T) {
+	cfg, err := Parse([]byte(`{"ai": {"memory": {"enabled": true}}}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(home, appdir.Name, "ai-memory.md")
+	if cfg.AI == nil || cfg.AI.Memory.Path != want {
+		t.Fatalf("memory path = %v, want %s", cfg.AI, want)
+	}
+}
+
+func TestLegacyMemoryPathIsReset(t *testing.T) {
+	cfg, err := Parse([]byte(`{"ai": {"memory": {"path": "~/.ai-ssh/ai-memory.md"}}}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(home, appdir.Name, "ai-memory.md")
+	if cfg.AI == nil || cfg.AI.Memory.Path != want {
+		t.Fatalf("memory path = %v, want %s", cfg.AI, want)
 	}
 }
 

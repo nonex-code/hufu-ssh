@@ -217,7 +217,7 @@ func unquote(s string) string {
 
 // DefaultPath is where OpenSSH keeps the user's client config.
 func DefaultPath() string {
-	if p := os.Getenv("AISSH_SSH_CONFIG"); p != "" {
+	if p := os.Getenv("HUFU_SSH_CONFIG"); p != "" {
 		return p
 	}
 	home, err := os.UserHomeDir()

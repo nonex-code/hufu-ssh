@@ -8,8 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/nonex-code/ai-ssh/internal/mcp"
-	"github.com/nonex-code/ai-ssh/internal/version"
+	"github.com/nonex-code/hufu-ssh/internal/mcp"
+	"github.com/nonex-code/hufu-ssh/internal/version"
 )
 
 // cmdMCP is the AI-facing entry point. It is spawned by the AI host and must
@@ -29,7 +29,7 @@ func cmdMCP(args []string) int {
 	}
 
 	// stdout is the protocol channel; every diagnostic goes to stderr.
-	lg := log.New(os.Stderr, "ai-ssh mcp: ", log.LstdFlags)
+	lg := log.New(os.Stderr, "hufu-ssh mcp: ", log.LstdFlags)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

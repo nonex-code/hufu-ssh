@@ -16,8 +16,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 func TestCapWriterHead(t *testing.T) {
@@ -116,6 +116,38 @@ func TestCheckLocalPath(t *testing.T) {
 	}
 }
 
+func TestNoRootsAllowsAnyLocalPath(t *testing.T) {
+	inside := t.TempDir()
+	cfg, err := config.Parse([]byte(`{"hosts": {}}`), inside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{
+		Config:    cfg,
+		VaultPath: filepath.Join(inside, "vault"),
+		AuditPath: filepath.Join(inside, "audit.log"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.cfg.Defaults.UploadRoots) != 0 || len(s.cfg.Defaults.DownloadRoots) != 0 {
+		t.Fatalf("New must not inject the working directory as a root: %v / %v",
+			s.cfg.Defaults.UploadRoots, s.cfg.Defaults.DownloadRoots)
+	}
+
+	outside := t.TempDir()
+	file := filepath.Join(outside, "file.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.checkLocalPath(file, s.cfg.Defaults.UploadRoots, true); err != nil {
+		t.Fatalf("an empty root list must not restrict local paths: %v", err)
+	}
+	if _, err := s.checkLocalPath(filepath.Join(inside, "vault"), s.cfg.Defaults.UploadRoots, false); err == nil {
+		t.Fatal("the vault must stay protected even without roots")
+	}
+}
+
 func TestPasswordAuthIsAllowed(t *testing.T) {
 	cfg, err := config.Parse([]byte(`{
   "hosts": {
@@ -135,13 +167,13 @@ func TestPasswordAuthIsAllowed(t *testing.T) {
 }
 
 func TestSecretResolutionFromEnv(t *testing.T) {
-	t.Setenv("AISSH_TEST_PASS", "s3cret-value")
+	t.Setenv("HUFU_TEST_PASS", "s3cret-value")
 	cfg, err := config.Parse([]byte(`{
   "hosts": {
     "a": {
       "addr": "127.0.0.1:22",
       "user": "u",
-      "auth": {"type": "password", "password": "env:AISSH_TEST_PASS"}
+      "auth": {"type": "password", "password": "env:HUFU_TEST_PASS"}
     }
   }
 }`), t.TempDir())

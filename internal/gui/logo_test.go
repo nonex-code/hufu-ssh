@@ -10,22 +10,22 @@ import (
 )
 
 // TestLogoRenders keeps the mark parseable and proves the tile keeps its two
-// colors: a plate with a transparent outside, and a paper shield on it. Set
-// AISSH_GUI_SHOTS to keep the sizes for review.
+// colors: a plate with a transparent outside, and a paper tiger tally on it.
+// Set HUFU_GUI_SHOTS to keep the sizes for review.
 func TestLogoRenders(t *testing.T) {
 	for _, size := range []int{256, 64, 32, 16} {
 		img := logo.Image(size, size, nil)
 		if img == nil || img.Bounds().Dx() != size {
 			t.Fatalf("%d: bad image", size)
 		}
-		// The tile's corner is transparent; its middle is the paper shield.
+		// The tile's corner is transparent; its middle is the paper tally.
 		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
 			t.Fatalf("%d: the plate's corner should be transparent", size)
 		}
-		if r, g, b, a := img.At(size*3/5, size*3/5).RGBA(); a == 0 || r < 0x8000 || g < 0x8000 || b < 0x8000 {
-			t.Fatalf("%d: the shield should be paper, got %v", size, img.At(size*3/5, size*3/5))
+		if r, g, b, a := img.At(size*3/5, size/3).RGBA(); a == 0 || r < 0x8000 || g < 0x8000 || b < 0x8000 {
+			t.Fatalf("%d: the tally should be paper, got %v", size, img.At(size*3/5, size/3))
 		}
-		outDir := os.Getenv("AISSH_GUI_SHOTS")
+		outDir := os.Getenv("HUFU_GUI_SHOTS")
 		if outDir == "" {
 			continue
 		}

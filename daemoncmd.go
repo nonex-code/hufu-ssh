@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
 )
 
 func cmdInit(args []string) int {
@@ -42,10 +42,10 @@ func cmdInit(args []string) int {
 vault: %s
 
 Next steps:
-  1. Add a server: "ai-ssh config edit" (or use the desktop app's + button).
-  2. Start the agent yourself with "ai-ssh daemon". You will be asked for the
+  1. Add a server: "hufu-ssh config edit" (or use the desktop app's + button).
+  2. Start the agent yourself with "hufu-ssh daemon". You will be asked for the
      master password once; the catalogue is only ever decrypted in memory.
-  3. The agent only ever runs: ai-ssh mcp  (or exec/upload/download)
+  3. The agent only ever runs: hufu-ssh mcp  (or exec/upload/download)
 `, vp)
 	return 0
 }
@@ -81,7 +81,7 @@ func cmdDaemon(args []string) int {
 		override = d
 	}
 
-	lg := log.New(os.Stderr, "ai-ssh: ", log.LstdFlags)
+	lg := log.New(os.Stderr, "hufu-ssh: ", log.LstdFlags)
 	a, err := agent.Open(agent.Options{
 		VaultPath:       vp,
 		Endpoint:        ep,
@@ -109,7 +109,7 @@ func cmdDaemon(args []string) int {
 	lg.Printf("endpoint %s", a.Endpoint)
 	lg.Printf("%d host(s) available", len(a.Hosts))
 	if len(a.Hosts) == 0 {
-		lg.Printf("no hosts configured yet: add one with \"ai-ssh config edit\" (or the desktop app), then restart the daemon")
+		lg.Printf("no hosts configured yet: add one with \"hufu-ssh config edit\" (or the desktop app), then restart the daemon")
 	}
 	lg.Printf("upload roots: %s", strings.Join(cfg.Defaults.UploadRoots, ", "))
 	lg.Printf("download roots: %s", strings.Join(cfg.Defaults.DownloadRoots, ", "))
@@ -124,17 +124,17 @@ func cmdDaemon(args []string) int {
 	return 0
 }
 
-// terminalPrompter prefers AISSH_MASTER_PASSWORD so the daemon can run
+// terminalPrompter prefers HUFU_MASTER_PASSWORD so the daemon can run
 // unattended, otherwise it reads from the console without echo.
 func terminalPrompter(what string) (string, error) {
-	if v := os.Getenv("AISSH_MASTER_PASSWORD"); v != "" {
+	if v := os.Getenv("HUFU_MASTER_PASSWORD"); v != "" {
 		return v, nil
 	}
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
-		return "", fmt.Errorf("stdin is not a terminal: set AISSH_MASTER_PASSWORD to run unattended")
+		return "", fmt.Errorf("stdin is not a terminal: set HUFU_MASTER_PASSWORD to run unattended")
 	}
-	fmt.Fprintf(os.Stderr, "ai-ssh %s: ", what)
+	fmt.Fprintf(os.Stderr, "hufu-ssh %s: ", what)
 	b, err := term.ReadPassword(fd)
 	fmt.Fprintln(os.Stderr)
 	if err != nil {

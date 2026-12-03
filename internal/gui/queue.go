@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
 )
 
 // transferJob is one queued upload or download.

@@ -7,8 +7,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // openServers shows the server manager: every saved connection, grouped, with
@@ -23,7 +23,7 @@ func (a *App) openServers() {
 		return // headless: tests render serversView directly
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("ai-ssh 服务器"),
+		Title:         tr("服务器"),
 		Width:         760,
 		Height:        620,
 		MinWidth:      560,

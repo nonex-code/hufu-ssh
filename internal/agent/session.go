@@ -3,7 +3,7 @@ package agent
 import (
 	"context"
 
-	"github.com/nonex-code/ai-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
 )
 
 // Session is an interactive shell on a host, for the window (the human), not

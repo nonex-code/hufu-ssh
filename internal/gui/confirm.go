@@ -27,7 +27,7 @@ func (a *App) askConfirm(req confirmRequest) {
 	}
 	a.confirmReq = &req
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         "ai-ssh",
+		Title:         req.title,
 		Width:         480,
 		Height:        260,
 		MinWidth:      420,

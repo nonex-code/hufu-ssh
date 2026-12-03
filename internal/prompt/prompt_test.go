@@ -50,11 +50,11 @@ func TestChainRejectsEmptyPasswords(t *testing.T) {
 }
 
 func TestEnvChannel(t *testing.T) {
-	t.Setenv("AISSH_MASTER_PASSWORD", "secret")
+	t.Setenv("HUFU_MASTER_PASSWORD", "secret")
 	if pw, err := Env()("master password"); err != nil || pw != "secret" {
 		t.Fatalf("got %q, %v", pw, err)
 	}
-	t.Setenv("AISSH_MASTER_PASSWORD", "")
+	t.Setenv("HUFU_MASTER_PASSWORD", "")
 	if _, err := Env()("master password"); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("expected ErrUnavailable, got %v", err)
 	}

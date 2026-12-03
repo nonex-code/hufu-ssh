@@ -24,7 +24,7 @@ func TTYPrompt(message string) (string, error) {
 		return "", ErrUnavailable
 	}
 	in := os.Stdin
-	label := "ai-ssh " + strings.TrimSpace(message) + ": "
+	label := "hufu-ssh " + strings.TrimSpace(message) + ": "
 	if out, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0); err == nil {
 		fmt.Fprint(out, label)
 		out.Close()

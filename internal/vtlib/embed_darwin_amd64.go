@@ -1,4 +1,4 @@
-//go:build ai_ssh_embedvt && darwin && amd64
+//go:build hufu_ssh_embedvt && darwin && amd64
 
 package vtlib
 

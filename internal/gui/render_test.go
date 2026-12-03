@@ -9,14 +9,15 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/daemon"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // TestViewRenders proves the views actually rasterise, not just build a tree.
-// Set AISSH_GUI_SHOTS to a directory to keep the images for inspection.
+// Set HUFU_GUI_SHOTS to a directory to keep the images for inspection.
 func TestViewRenders(t *testing.T) {
 	type shot struct {
 		app  *App
@@ -49,7 +50,7 @@ func TestViewRenders(t *testing.T) {
 		"settings":          {readyApp(demoHosts...), (*App).settingsView, 840, 600, false},
 		"settings-dark":     {readyApp(demoHosts...), (*App).settingsView, 840, 600, true},
 	}
-	outDir := os.Getenv("AISSH_GUI_SHOTS")
+	outDir := os.Getenv("HUFU_GUI_SHOTS")
 
 	for name, c := range cases {
 		view := func(ctx *ui.Context) { c.view(c.app, ctx) }
@@ -245,7 +246,9 @@ func sessionApp() *App {
 
 func activityApp() *App {
 	a := readyApp(demoHosts...)
-	a.auditPath = "~/.ai-ssh/audit.log"
+	if p, err := appdir.AuditLogPath(); err == nil {
+		a.auditPath = p
+	}
 	a.activity = []auditEntry{
 		{Time: "2026-01-02T03:04:05.000Z", Op: "exec", Host: "prod", Command: "systemctl status nginx", OK: true, DurationMs: 42},
 		{Time: "2026-01-02T03:04:06.000Z", Op: "upload", Host: "prod", Local: "build/app.tar.gz", Remote: "/srv/app/app.tar.gz", OK: true, Bytes: 10485760, DurationMs: 812},

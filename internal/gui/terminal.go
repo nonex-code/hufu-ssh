@@ -11,9 +11,9 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
-	"github.com/nonex-code/ai-ssh/internal/daemon"
-	"github.com/nonex-code/ai-ssh/internal/localshell"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/localshell"
 )
 
 // terminalTab is one interactive session. The human's shells live in this
@@ -421,16 +421,16 @@ func (a *App) aiTerminalHelper(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	ui.Row(c).Height(28).Padding(4, 8).Gap(gapSmall).
 		Background(t.SurfaceHover).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
 		Children(func() {
-		ui.Text(c, "🤖").FontSize(fontSmall)
-		in := ui.TextInput(c, &a.aiTermInput).
-			Placeholder(tr("AI 助手 · 输入自然语言操作 SSH（Enter 发送）")).Grow(1)
-		canSend := strings.TrimSpace(a.aiTermInput) != "" && !a.aiPanel.streaming
-		if (in.Submitted() || ui.Button(c, "→").Disabled(!canSend).Clicked()) && canSend {
-			text := strings.TrimSpace(a.aiTermInput)
-			a.aiTermInput = ""
-			a.aiPanel.open = true
-			a.aiPanel.input = text
-			a.aiSend()
-		}
-	})
+			ui.Text(c, "🤖").FontSize(fontSmall)
+			in := ui.TextInput(c, &a.aiTermInput).
+				Placeholder(tr("AI 助手 · 输入自然语言操作 SSH（Enter 发送）")).Grow(1)
+			canSend := strings.TrimSpace(a.aiTermInput) != "" && !a.aiPanel.streaming
+			if (in.Submitted() || ui.Button(c, "→").Disabled(!canSend).Clicked()) && canSend {
+				text := strings.TrimSpace(a.aiTermInput)
+				a.aiTermInput = ""
+				a.aiPanel.open = true
+				a.aiPanel.input = text
+				a.aiSend()
+			}
+		})
 }

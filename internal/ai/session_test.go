@@ -8,7 +8,7 @@ import (
 
 	"github.com/go-gocel/gocel"
 	"github.com/go-gocel/gocel/protocol"
-	"github.com/nonex-code/ai-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
 // replayModel answers each streamed turn with the next canned reply, one

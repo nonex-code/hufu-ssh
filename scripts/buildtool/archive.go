@@ -14,14 +14,14 @@ import (
 
 // entryMode gives archive entries the mode they should have on Unix,
 // independent of the filesystem that built the archive: Windows reports
-// synthetic 0666 modes, which would make the extracted ai-ssh and
+// synthetic 0666 modes, which would make the extracted hufu-ssh and
 // install-icons.sh non-executable.
 func entryMode(rel string, isDir bool) fs.FileMode {
 	if isDir {
 		return 0o755
 	}
 	base := filepath.Base(rel)
-	if strings.HasSuffix(rel, ".sh") || base == "ai-ssh" || base == "ai-ssh.exe" {
+	if strings.HasSuffix(rel, ".sh") || base == "hufu-ssh" || base == "hufu-ssh.exe" {
 		return 0o755
 	}
 	return 0o644

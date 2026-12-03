@@ -19,8 +19,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/appdir"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
 
 // Errors callers turn into an unlock_required reply.
@@ -37,7 +37,7 @@ type Options struct {
 	// Timeout bounds the wait for a human to enter the password. Five minutes
 	// is long enough for a slow typist and short enough to fail an AI call.
 	Timeout time.Duration
-	// NoAutostart only probes; it never spawns. AISSH_NO_AUTOSTART does the
+	// NoAutostart only probes; it never spawns. HUFU_NO_AUTOSTART does the
 	// same for scripts and tests.
 	NoAutostart bool
 }
@@ -49,7 +49,7 @@ func Ensure(ctx context.Context, o Options) error {
 		return errors.New("onagent: empty endpoint")
 	}
 	if o.Logger == nil {
-		o.Logger = log.New(os.Stderr, "ai-ssh: ", log.LstdFlags)
+		o.Logger = log.New(os.Stderr, "hufu-ssh: ", log.LstdFlags)
 	}
 	if o.Timeout <= 0 {
 		o.Timeout = 5 * time.Minute
@@ -57,10 +57,10 @@ func Ensure(ctx context.Context, o Options) error {
 	if running(ctx, o.Endpoint) {
 		return nil
 	}
-	if o.NoAutostart || os.Getenv("AISSH_NO_AUTOSTART") != "" {
+	if o.NoAutostart || os.Getenv("HUFU_NO_AUTOSTART") != "" {
 		return ErrNoAutostart
 	}
-	if os.Getenv("AISSH_AGENT_CHILD") != "" {
+	if os.Getenv("HUFU_AGENT_CHILD") != "" {
 		// Only the client spawns; an agent that cannot unlock must fail
 		// visibly instead of forking another agent.
 		return errors.New("onagent: refusing to start an agent from an agent")
@@ -100,7 +100,7 @@ func Ensure(ctx context.Context, o Options) error {
 		done, err := spawn(o)
 		if err != nil {
 			lk.Close()
-			return fmt.Errorf("start %s: %w", "ai-ssh agent", err)
+			return fmt.Errorf("start %s: %w", "hufu-ssh agent", err)
 		}
 		err = waitReady(ctx, o, deadline, done)
 		lk.Close()

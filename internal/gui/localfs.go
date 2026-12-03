@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
 )
 
 // localList reads a local directory into the same shape the remote pane uses,

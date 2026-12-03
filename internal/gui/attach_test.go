@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 func testEndpoint(t *testing.T) ipc.Endpoint {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		return ipc.FromAddr(fmt.Sprintf(`\\.\pipe\ai-ssh-guitest-%d`, time.Now().UnixNano()))
+		return ipc.FromAddr(fmt.Sprintf(`\\.\pipe\hufu-ssh-guitest-%d`, time.Now().UnixNano()))
 	}
 	return ipc.FromAddr(filepath.Join(t.TempDir(), "agent.sock"))
 }

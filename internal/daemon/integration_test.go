@@ -23,11 +23,11 @@ import (
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/nonex-code/ai-ssh/internal/client"
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/daemon"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // --- a tiny in-process SSH server -------------------------------------------
@@ -273,7 +273,7 @@ func testEndpoint(t *testing.T) ipc.Endpoint {
 	t.Helper()
 	unique := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
 	if runtime.GOOS == "windows" {
-		return ipc.FromAddr(`\\.\pipe\ai-ssh-test-` + unique)
+		return ipc.FromAddr(`\\.\pipe\hufu-ssh-test-` + unique)
 	}
 	return ipc.FromAddr(filepath.Join(t.TempDir(), "agent.sock"))
 }
@@ -1568,7 +1568,7 @@ func TestApprovalPrefersTheDesktopWindow(t *testing.T) {
 }
 
 // Without a desktop window the on-demand agent is the front end, so approvals
-// can still be answered on a machine that only has `ai-ssh mcp` running.
+// can still be answered on a machine that only has `hufu-ssh mcp` running.
 func TestApprovalReachesTheAgentFrontEnd(t *testing.T) {
 	h := newHarnessCfg(t, harnessCfg{approval: "always"})
 	agentUI := attachRole(t, h.ep, proto.RoleAgent)

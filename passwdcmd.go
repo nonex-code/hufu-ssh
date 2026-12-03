@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/nonex-code/ai-ssh/internal/onagent"
-	"github.com/nonex-code/ai-ssh/internal/vault"
+	"github.com/nonex-code/hufu-ssh/internal/onagent"
+	"github.com/nonex-code/hufu-ssh/internal/vault"
 )
 
 // cmdPasswd changes the master password of a vault that no agent has open.
@@ -29,7 +29,7 @@ func cmdPasswd(args []string) int {
 	}
 	vp := vaultPath(f)
 	if _, err := os.Stat(vp); os.IsNotExist(err) {
-		fatalf("no vault at %s; run \"ai-ssh init\" to create one", vp)
+		fatalf("no vault at %s; run \"hufu-ssh init\" to create one", vp)
 	} else if err != nil {
 		fatalf("%v", err)
 	}
@@ -43,10 +43,10 @@ func cmdPasswd(args []string) int {
 	cancel()
 	if running {
 		fatalf("an agent is running on %s and holds the vault open: lock it first "+
-			"(the window's lock button, or Ctrl-C in \"ai-ssh daemon\") and run passwd again", ep)
+			"(the window's lock button, or Ctrl-C in \"hufu-ssh daemon\") and run passwd again", ep)
 	}
 
-	old := os.Getenv("AISSH_MASTER_PASSWORD")
+	old := os.Getenv("HUFU_MASTER_PASSWORD")
 	if old == "" {
 		if old, err = readPassword("current master password"); err != nil {
 			fatalf("%v", err)
@@ -70,18 +70,18 @@ func cmdPasswd(args []string) int {
 	if err := vault.ChangePassword(vp, old, next); err != nil {
 		fatalf("change master password: %v", err)
 	}
-	fmt.Fprintf(os.Stderr, "ai-ssh: master password changed; %s now opens with the new password\n", vp)
+	fmt.Fprintf(os.Stderr, "hufu-ssh: master password changed; %s now opens with the new password\n", vp)
 	return 0
 }
 
 // readPassword always reads the controlling terminal: the new password must be
-// typed, never taken from AISSH_MASTER_PASSWORD (which would make old == new).
+// typed, never taken from HUFU_MASTER_PASSWORD (which would make old == new).
 func readPassword(what string) (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
-		return "", fmt.Errorf("stdin is not a terminal: run \"ai-ssh passwd\" in one")
+		return "", fmt.Errorf("stdin is not a terminal: run \"hufu-ssh passwd\" in one")
 	}
-	fmt.Fprintf(os.Stderr, "ai-ssh %s: ", what)
+	fmt.Fprintf(os.Stderr, "hufu-ssh %s: ", what)
 	b, err := term.ReadPassword(fd)
 	fmt.Fprintln(os.Stderr)
 	if err != nil {

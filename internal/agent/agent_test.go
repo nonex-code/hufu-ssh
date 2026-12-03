@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
-	"github.com/nonex-code/ai-ssh/internal/client"
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/proto"
-	"github.com/nonex-code/ai-ssh/internal/vault"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/vault"
 )
 
 func testEndpoint(t *testing.T) ipc.Endpoint {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		return ipc.FromAddr(fmt.Sprintf(`\\.\pipe\ai-ssh-agenttest-%d`, time.Now().UnixNano()))
+		return ipc.FromAddr(fmt.Sprintf(`\\.\pipe\hufu-ssh-agenttest-%d`, time.Now().UnixNano()))
 	}
 	return ipc.FromAddr(filepath.Join(t.TempDir(), "agent.sock"))
 }
@@ -196,7 +196,7 @@ func TestDefaultVaultPath(t *testing.T) {
 	if got, err := agent.DefaultVaultPath("/tmp/explicit"); err != nil || !strings.HasSuffix(filepath.ToSlash(got), "/tmp/explicit") {
 		t.Fatalf("explicit path = %q, %v", got, err)
 	}
-	t.Setenv("AISSH_VAULT", "/tmp/from-env")
+	t.Setenv("HUFU_VAULT", "/tmp/from-env")
 	if got, err := agent.DefaultVaultPath(""); err != nil || !strings.HasSuffix(filepath.ToSlash(got), "/tmp/from-env") {
 		t.Fatalf("env path = %q, %v", got, err)
 	}

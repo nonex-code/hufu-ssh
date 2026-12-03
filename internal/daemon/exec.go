@@ -9,9 +9,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/proto"
-	"github.com/nonex-code/ai-ssh/internal/shellast"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/shellast"
 )
 
 // elevation describes one prepared privileged invocation.
@@ -193,7 +193,7 @@ func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval, po
 	switch code {
 	case proto.ErrApprovalUnavailable:
 		label = "unavailable"
-		msg = "this host requires human approval, but no front end is attached: open ai-ssh and unlock it"
+		msg = "this host requires human approval, but no front end is attached: open hufu-ssh and unlock it"
 	case proto.ErrApprovalTimeout:
 		label = "timeout"
 		msg = fmt.Sprintf("nobody approved the action within %s", wait)

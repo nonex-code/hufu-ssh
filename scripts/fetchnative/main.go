@@ -9,7 +9,8 @@
 //	MYGO_MIRROR=https://ghproxy.net go run scripts/fetchnative/main.go -out build/native
 //
 // build/native keeps a copy for development; release builds embed it into the
-// executable and extract it to ~/.ai-ssh/lib/vt on first use.
+// executable and extract it under the app data directory's lib/vt on first
+// use.
 package main
 
 import (
@@ -87,7 +88,7 @@ func main() {
 			fmt.Printf("%s is already present (sha256 %s)\n", dst, file.SHA256[:16]+"…")
 			return
 		}
-		fmt.Fprintf(os.Stderr, "fetchnative: %s does not match the manifest; if an ai-ssh window is running, close it first\n", dst)
+		fmt.Fprintf(os.Stderr, "fetchnative: %s does not match the manifest; if an hufu-ssh window is running, close it first\n", dst)
 	}
 	fmt.Printf("downloading %s\n  from %s\n", file.Name, url)
 
@@ -119,7 +120,7 @@ func main() {
 		fatal(fmt.Errorf("checksum mismatch: got %s, want %s", got, file.SHA256))
 	}
 	if err := os.Rename(tmp, dst); err != nil {
-		fatal(fmt.Errorf("%w (if an ai-ssh window is running, close it and retry)", err))
+		fatal(fmt.Errorf("%w (if an hufu-ssh window is running, close it and retry)", err))
 	}
 	fmt.Printf("wrote %s (%d bytes, sha256 %s)\n", dst, n, got[:16]+"…")
 }

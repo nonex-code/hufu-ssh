@@ -8,7 +8,7 @@ import (
 	"github.com/go-gocel/gocel"
 	"github.com/go-gocel/gocel/contract"
 	"github.com/go-gocel/gocel/protocol"
-	"github.com/nonex-code/ai-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
 // FrameDelta is one atomic change the UI should apply to the message list.

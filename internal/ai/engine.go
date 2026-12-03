@@ -1,4 +1,4 @@
-// Package ai wraps the gocel agent engine for the ai-ssh GUI. It owns the
+// Package ai wraps the gocel agent engine for the hufu-ssh GUI. It owns the
 // LLM provider adapter, the SSH tool set, conversation state and the channel
 // consumer that pushes streaming events to the UI.
 package ai
@@ -13,11 +13,11 @@ import (
 
 	"github.com/go-gocel/gocel"
 	"github.com/go-gocel/gocel/contract"
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
 
-// Engine is the embedded AI Copilot: a gocel Agent wired to ai-ssh's SSH
+// Engine is the embedded AI Copilot: a gocel Agent wired to hufu-ssh's SSH
 // agent over IPC, with an OpenAI-compatible LLM provider.
 type Engine struct {
 	agent  *gocel.Agent
@@ -39,7 +39,7 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 		return nil, errors.New("ai: api_key is empty")
 	}
 
-	logger := log.New(os.Stderr, "ai-ssh ai: ", log.LstdFlags)
+	logger := log.New(os.Stderr, "hufu-ssh ai: ", log.LstdFlags)
 
 	modelCfg := cfg.ActiveModelConfig()
 	model, err := newChatModel(cfg, modelCfg)
@@ -52,7 +52,7 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 	systemPrompt := buildSystemPrompt(cfg)
 
 	agent, err := gocel.New(
-		gocel.WithName("ai-ssh-copilot"),
+		gocel.WithName("hufu-ssh-copilot"),
 		gocel.WithModel(model),
 		gocel.With(sshExt),
 		gocel.WithSystemPrompt(systemPrompt),
@@ -103,7 +103,7 @@ func (e *Engine) Close() error {
 
 // buildSystemPrompt constructs the system prompt from the AI config.
 func buildSystemPrompt(_ config.AIConfig) string {
-	return `你是 ai-ssh 的 AI Copilot，一个嵌入在 SSH 客户端中的智能助手。
+	return `你是 hufu-ssh 的 AI Copilot，一个嵌入在 SSH 客户端中的智能助手。你只能通过受策略约束的工具访问远端，凭据始终留在本机 agent。
 
 ## 你的能力
 - 通过 ssh_exec 在远程服务器上执行命令（host 参数是配置的别名）

@@ -5,8 +5,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/localshell"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/localshell"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 func TestLanguageSettingTranslatesTheWindow(t *testing.T) {

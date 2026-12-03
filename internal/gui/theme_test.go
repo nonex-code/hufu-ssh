@@ -159,7 +159,7 @@ func TestSettingsViewAndPrefs(t *testing.T) {
 
 	a.settingsTab = "about"
 	tt.Frame()
-	for _, want := range []string{"给 AI 用的 SSH，凭证不出本机", "开源项目", "Ghostty", "mygo", "检查更新"} {
+	for _, want := range []string{"虎符合一，凭据不出本机", "虎符 hufu-ssh", "开源项目", "Ghostty", "mygo", "检查更新"} {
 		if !tt.HasText(want) {
 			t.Fatalf("about page is missing %q: %v", want, tt.Texts())
 		}

@@ -46,7 +46,7 @@ func ensureFonts() {
 			{"JetBrains Mono", jbmBold},
 		} {
 			if err := ui.RegisterFont(f.data, f.family); err != nil {
-				log.Printf("ai-ssh: register font %q: %v", f.family, err)
+				log.Printf("hufu-ssh: register font %q: %v", f.family, err)
 			}
 		}
 	})

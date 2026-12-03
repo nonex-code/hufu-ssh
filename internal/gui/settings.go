@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/ai"
-	"github.com/nonex-code/ai-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/ai"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
 // settingsItem is one page in the settings window's left column.
@@ -55,7 +55,7 @@ func (a *App) openSettings() {
 	}
 	a.resetPasswd()
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("ai-ssh 设置"),
+		Title:         tr("设置"),
 		Width:         840,
 		Height:        600,
 		MinWidth:      680,
@@ -156,7 +156,7 @@ func (a *App) settingsSidebar(c *ui.Context, t *ui.Theme) {
 		}
 
 		ui.Spacer(c)
-		ui.Text(c, "ai-ssh "+strings.TrimSpace(a.opts.Version)).
+		ui.Text(c, strings.TrimSpace(a.opts.Version)).
 			FontSize(fontMicro).TextColor(t.TextMuted).Padding(8, 0)
 	})
 }
@@ -236,14 +236,14 @@ func (a *App) aboutSettings(c *ui.Context, t *ui.Theme) {
 	ui.Row(c).Gap(gapMid).AlignItems(ui.Center).Children(func() {
 		logoMark(c, 40)
 		ui.Column(c).Gap(2).Children(func() {
-			ui.Text(c, "ai-ssh").FontSize(fontCard).Bold()
-			ui.Text(c, tr("给 AI 用的 SSH，凭证不出本机")).FontSize(fontSmall).TextColor(t.TextMuted)
+			ui.Text(c, tr("虎符 hufu-ssh")).FontSize(fontCard).Bold()
+			ui.Text(c, tr("虎符合一，凭据不出本机")).FontSize(fontSmall).TextColor(t.TextMuted)
 		})
 	})
 
 	section(c, t, tr("版本"))
 	ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "ai-ssh "+strings.TrimSpace(a.opts.Version)).Font(mono).FontSize(fontSmall)
+		ui.Text(c, strings.TrimSpace(a.opts.Version)).Font(mono).FontSize(fontSmall)
 		ui.Spacer(c)
 		if ui.Button(c.Key("upd:check"), tr("检查更新")).
 			Disabled(a.updChecking || a.updInstalling).Clicked() {
@@ -298,7 +298,7 @@ func (a *App) updateStatus(c *ui.Context, t *ui.Theme) {
 		ui.Text(c, a.updErr).FontSize(fontSmall).TextColor(t.Danger)
 	}
 	if a.updDone {
-		ui.Text(c, tr("更新已安装，重启 ai-ssh 后生效。")).FontSize(fontSmall).TextColor(t.Success)
+		ui.Text(c, tr("更新已安装，重启后生效。")).FontSize(fontSmall).TextColor(t.Success)
 		if ui.PrimaryButton(c.Key("upd:restart"), tr("重启并应用更新")).Clicked() {
 			mygo.App.Relaunch()
 		}
@@ -412,7 +412,7 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 
 	ui.Text(c, "API Key").FontSize(fontSmall).TextColor(t.TextMuted)
 	apiKey := aiCfg.APIKeyRef()
-	if ui.TextInput(c.Key("ai:apikey"), &apiKey).Placeholder("sk-… 或 env:AISSH_AI_KEY").Changed() {
+	if ui.TextInput(c.Key("ai:apikey"), &apiKey).Placeholder("sk-… 或 env:HUFU_AI_KEY").Changed() {
 		a.updateAIConfig(func(cfg *AIConfigUpdate) {
 			cfg.APIKey = apiKey
 		})
@@ -821,7 +821,7 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 	if newCfg.AI != nil && newCfg.AI.Enabled {
 		eng, err := ai.NewEngine(*newCfg.AI, a.opts.Endpoint)
 		if err != nil {
-			log.Printf("ai-ssh: AI copilot: %v", err)
+			log.Printf("hufu-ssh: AI copilot: %v", err)
 			a.aiErr = err.Error()
 		} else {
 			a.aiEng = eng

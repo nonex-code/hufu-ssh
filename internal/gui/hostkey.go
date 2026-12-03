@@ -6,8 +6,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
 )
 
 // hostKeyRequest is what the host-key window shows: a first meeting (unk) to
@@ -57,7 +57,7 @@ func (a *App) showHostKeyWindow(req *hostKeyRequest, width, height int) {
 	}
 	a.hostKeyReq = req
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("ai-ssh 主机密钥"),
+		Title:         tr("主机密钥"),
 		Width:         width,
 		Height:        height,
 		MinWidth:      width - 60,

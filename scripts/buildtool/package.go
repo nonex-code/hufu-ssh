@@ -12,7 +12,7 @@ import (
 // cmdPackage lays out one platform's release directory and archives it.
 //
 // The archive is named with the version and platform, and holds the files at
-// its root: the executable is always ai-ssh (ai-ssh.exe on Windows), never a
+// its root: the executable is always hufu-ssh (hufu-ssh.exe on Windows), never a
 // platform-suffixed name.
 func cmdPackage(args []string) {
 	fs := flag.NewFlagSet("package", flag.ExitOnError)
@@ -46,9 +46,9 @@ func cmdPackage(args []string) {
 		fatal(err)
 	}
 
-	binName := "ai-ssh"
+	binName := "hufu-ssh"
 	if *goos == "windows" {
-		binName = "ai-ssh.exe"
+		binName = "hufu-ssh.exe"
 	}
 	if err := copyFile(*bin, filepath.Join(*stage, binName), 0o755); err != nil {
 		fatal(err)
@@ -79,16 +79,16 @@ func cmdPackage(args []string) {
 			fatal(err)
 		}
 		// The raw binary is included too, for people who run it from a shell.
-		if err := copyFile(*bin, filepath.Join(*stage, "ai-ssh"), 0o755); err != nil {
+		if err := copyFile(*bin, filepath.Join(*stage, "hufu-ssh"), 0o755); err != nil {
 			fatal(err)
 		}
-		sums = append(sums, "ai-ssh.app/Contents/MacOS/ai-ssh")
+		sums = append(sums, "hufu-ssh.app/Contents/MacOS/hufu-ssh")
 
 	case "linux":
 		files := map[string]string{
-			"packaging/linux/ai-ssh.desktop":   "ai-ssh.desktop",
+			"packaging/linux/hufu-ssh.desktop": "hufu-ssh.desktop",
 			"packaging/linux/install.sh":       "install-icons.sh",
-			"internal/gui/assets/logo-512.png": "ai-ssh.png",
+			"internal/gui/assets/logo-512.png": "hufu-ssh.png",
 		}
 		for src, name := range files {
 			mode := os.FileMode(0o644)
@@ -111,7 +111,7 @@ func cmdPackage(args []string) {
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		fatal(err)
 	}
-	archive := filepath.Join(*out, fmt.Sprintf("ai-ssh-%s-%s-%s", ver, *goos, *goarch))
+	archive := filepath.Join(*out, fmt.Sprintf("hufu-ssh-%s-%s-%s", ver, *goos, *goarch))
 	if *goos == "windows" {
 		archive += ".zip"
 		if err := writeZip(*stage, archive); err != nil {
@@ -126,9 +126,9 @@ func cmdPackage(args []string) {
 	fmt.Printf("package: %s\n", archive)
 }
 
-// stageMacApp builds ai-ssh.app inside the staging directory.
+// stageMacApp builds hufu-ssh.app inside the staging directory.
 func stageMacApp(stage, bin, version string) error {
-	app := filepath.Join(stage, "ai-ssh.app")
+	app := filepath.Join(stage, "hufu-ssh.app")
 	macOS := filepath.Join(app, "Contents", "MacOS")
 	resources := filepath.Join(app, "Contents", "Resources")
 	if err := os.MkdirAll(macOS, 0o755); err != nil {
@@ -137,7 +137,7 @@ func stageMacApp(stage, bin, version string) error {
 	if err := os.MkdirAll(resources, 0o755); err != nil {
 		return err
 	}
-	if err := copyFile(bin, filepath.Join(macOS, "ai-ssh"), 0o755); err != nil {
+	if err := copyFile(bin, filepath.Join(macOS, "hufu-ssh"), 0o755); err != nil {
 		return err
 	}
 	if err := copyFile("internal/gui/assets/logo.icns", filepath.Join(resources, "logo.icns"), 0o644); err != nil {

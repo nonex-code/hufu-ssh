@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/update"
+	"github.com/nonex-code/hufu-ssh/internal/update"
 )
 
 func TestAboutShowsUpdateAndCredits(t *testing.T) {
@@ -14,7 +14,7 @@ func TestAboutShowsUpdateAndCredits(t *testing.T) {
 	a.settingsTab = "about"
 	a.upd = &update.Release{
 		Version:   "0.2.0",
-		PageURL:   "https://github.com/nonex-code/ai-ssh/releases",
+		PageURL:   "https://github.com/nonex-code/hufu-ssh/releases",
 		Available: true,
 	}
 	tt := ui.NewTester(a.settingsView, 840, 700)

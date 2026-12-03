@@ -1,4 +1,4 @@
-//go:build ai_ssh_embedvt && windows && arm64
+//go:build hufu_ssh_embedvt && windows && arm64
 
 package vtlib
 

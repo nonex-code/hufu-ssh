@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // Call sends one request to the daemon.

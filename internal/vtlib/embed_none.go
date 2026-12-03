@@ -1,4 +1,4 @@
-//go:build !ai_ssh_embedvt || !((windows || linux || darwin) && (amd64 || arm64))
+//go:build !hufu_ssh_embedvt || !((windows || linux || darwin) && (amd64 || arm64))
 
 package vtlib
 

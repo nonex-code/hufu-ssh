@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/ai"
+	"github.com/nonex-code/hufu-ssh/internal/ai"
 )
 
 // TestAIPanelKeepsInputVisible renders the whole window with the assistant

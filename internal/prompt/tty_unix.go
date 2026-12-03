@@ -20,7 +20,7 @@ func TTYPrompt(message string) (string, error) {
 	}
 	defer tty.Close()
 
-	label := "ai-ssh " + strings.TrimSpace(message) + ": "
+	label := "hufu-ssh " + strings.TrimSpace(message) + ": "
 	if _, err := fmt.Fprint(tty, label); err != nil {
 		return "", fmt.Errorf("write prompt: %w", err)
 	}

@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // syncApprovalWindow is the only thing that manages the authorization popup.
@@ -45,7 +45,7 @@ func (a *App) syncApprovalWindow() {
 	}
 
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("ai-ssh 授权"),
+		Title:         tr("授权"),
 		Width:         560,
 		Height:        360,
 		MinWidth:      480,

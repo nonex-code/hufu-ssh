@@ -88,7 +88,7 @@ func cmdBuild(args []string) {
 		goArgs = append(goArgs, "-tags", *tags)
 	}
 	ver := strings.TrimPrefix(*version, "v")
-	ld := "-s -w -X github.com/nonex-code/ai-ssh/internal/version.Value=" + ver
+	ld := "-s -w -X github.com/nonex-code/hufu-ssh/internal/version.Value=" + ver
 	if *windowsgui {
 		ld += " -H=windowsgui"
 	}
@@ -202,10 +202,10 @@ func cmdChecksums(args []string) {
 func cmdClean(args []string) {
 	var failed []string
 	for _, p := range []string{
-		"build", "ai-ssh", "ai-ssh.exe",
+		"build", "hufu-ssh", "hufu-ssh.exe",
 	} {
 		if err := os.RemoveAll(p); err != nil {
-			// A running ai-ssh can hold build/*.exe open on Windows; keep
+			// A running hufu-ssh can hold build/*.exe open on Windows; keep
 			// removing the rest, then say what is left.
 			failed = append(failed, fmt.Sprintf("%s: %v", p, err))
 		}

@@ -19,16 +19,16 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 
-	"github.com/nonex-code/ai-ssh/internal/agent"
-	"github.com/nonex-code/ai-ssh/internal/ai"
-	"github.com/nonex-code/ai-ssh/internal/appdir"
-	"github.com/nonex-code/ai-ssh/internal/client"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/localshell"
-	"github.com/nonex-code/ai-ssh/internal/proto"
-	"github.com/nonex-code/ai-ssh/internal/update"
+	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/ai"
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/localshell"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/update"
 )
 
 // Options configures the window.
@@ -205,7 +205,7 @@ func Run(opts Options) error {
 	// A saved appearance must be in effect before the first window exists.
 	mygo.Theme.SetSource(mygo.ThemeSource(a.prefs.source()))
 	wopts := mygo.WindowOptions{
-		Title:     "ai-ssh",
+		Title:     "hufu-ssh",
 		Width:     state.Width,
 		Height:    state.Height,
 		X:         state.X,
@@ -442,7 +442,7 @@ func (a *App) unlock() {
 			if cfg.AI != nil && cfg.AI.Enabled {
 				eng, aiErr := ai.NewEngine(*cfg.AI, a.opts.Endpoint)
 				if aiErr != nil {
-					log.Printf("ai-ssh: AI copilot: %v", aiErr)
+					log.Printf("hufu-ssh: AI copilot: %v", aiErr)
 					a.aiErr = aiErr.Error()
 				} else {
 					a.aiEng = eng
@@ -669,7 +669,7 @@ func (a *App) copyMCPConfig() {
 func (a *App) mcpSnippet() string {
 	exe, err := os.Executable()
 	if err != nil {
-		exe = "ai-ssh"
+		exe = "hufu-ssh"
 	}
 	return fmt.Sprintf(`{
   "mcpServers": {

@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-// spawn starts `ai-ssh agent --auto` detached from the client.
+// spawn starts `hufu-ssh agent --auto` detached from the client.
 //
 // When the client has a controlling terminal, the agent keeps the same
 // session: that is what lets it prompt on /dev/tty when there is no display.
@@ -20,7 +20,7 @@ func spawn(o Options) (<-chan error, error) {
 		return nil, err
 	}
 	cmd := exec.Command(exe, agentArgs(o)...)
-	cmd.Env = append(os.Environ(), "AISSH_AGENT_CHILD=1")
+	cmd.Env = append(os.Environ(), "HUFU_AGENT_CHILD=1")
 	if lf := openAgentLog(); lf != nil {
 		cmd.Stdout = lf
 		cmd.Stderr = lf

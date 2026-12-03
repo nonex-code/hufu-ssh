@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>ai-ssh</string>
+  <string>hufu-ssh</string>
   <key>CFBundleDisplayName</key>
-  <string>ai-ssh</string>
+  <string>虎符</string>
   <key>CFBundleIdentifier</key>
-  <string>dev.ai-ssh.app</string>
+  <string>dev.hufu-ssh.app</string>
   <key>CFBundleExecutable</key>
-  <string>ai-ssh</string>
+  <string>hufu-ssh</string>
   <key>CFBundleIconFile</key>
   <string>logo</string>
   <key>CFBundlePackageType</key>

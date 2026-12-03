@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
 // ExecHuman runs one command for the window, without going through the AI's

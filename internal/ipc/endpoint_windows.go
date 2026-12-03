@@ -20,7 +20,7 @@ const defaultNetwork = "pipe"
 const pipeSDDL = "D:P(A;;GA;;;OW)(A;;GA;;;SY)(A;;GA;;;BA)"
 
 func defaultEndpoint() (Endpoint, error) {
-	name := `\\.\pipe\ai-ssh-agent`
+	name := `\\.\pipe\hufu-ssh-agent`
 	if user := os.Getenv("USERNAME"); user != "" {
 		name += "-" + sanitize(user)
 	}

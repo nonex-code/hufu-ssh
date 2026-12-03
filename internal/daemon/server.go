@@ -16,10 +16,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/appdir"
-	"github.com/nonex-code/ai-ssh/internal/config"
-	"github.com/nonex-code/ai-ssh/internal/ipc"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // Options configures a daemon instance.
@@ -76,23 +76,11 @@ func New(opts Options) (*Server, error) {
 		return nil, errors.New("daemon: nil config")
 	}
 	if opts.Logger == nil {
-		opts.Logger = log.New(os.Stderr, "ai-ssh[d] ", log.LstdFlags)
+		opts.Logger = log.New(os.Stderr, "hufu-ssh[d] ", log.LstdFlags)
 	}
 	max := opts.MaxConcurrent
 	if max <= 0 {
 		max = 4
-	}
-
-	cwd, err := os.Getwd()
-	if err != nil {
-		cwd = "."
-	}
-	// With no explicit roots, the daemon only guards its own start directory.
-	if len(opts.Config.Defaults.UploadRoots) == 0 {
-		opts.Config.Defaults.UploadRoots = []string{cwd}
-	}
-	if len(opts.Config.Defaults.DownloadRoots) == 0 {
-		opts.Config.Defaults.DownloadRoots = []string{cwd}
 	}
 
 	s := &Server{

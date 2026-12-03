@@ -1,5 +1,5 @@
-// Package ipc is the platform-neutral transport between the ai-ssh client and
-// the ai-ssh daemon. On Unix it is a 0600 UNIX socket, on Windows a named pipe
+// Package ipc is the platform-neutral transport between the hufu-ssh client and
+// the hufu-ssh daemon. On Unix it is a 0600 UNIX socket, on Windows a named pipe
 // with an explicit security descriptor.
 package ipc
 
@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // Endpoint identifies the local daemon.
@@ -26,7 +26,7 @@ func (e Endpoint) String() string { return e.Network + ":" + e.Addr }
 // Default returns the endpoint the client and daemon agree on without any
 // configuration file (an endpoint path is not a secret).
 func Default() (Endpoint, error) {
-	if v := os.Getenv("AISSH_ENDPOINT"); v != "" {
+	if v := os.Getenv("HUFU_ENDPOINT"); v != "" {
 		return Endpoint{Network: networkFor(v), Addr: v}, nil
 	}
 	ep, err := defaultEndpoint()
@@ -57,7 +57,7 @@ func (e Endpoint) Dial(ctx context.Context) (net.Conn, error) {
 }
 
 // ErrNoDaemon is returned when nothing is listening on the endpoint.
-var ErrNoDaemon = errors.New("ai-ssh daemon is not running")
+var ErrNoDaemon = errors.New("hufu-ssh daemon is not running")
 
 // RoundTrip performs one stateless request/response exchange over a fresh
 // connection. Simple beats clever here: no session state to desynchronise.

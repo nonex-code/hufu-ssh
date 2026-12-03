@@ -104,6 +104,6 @@ func (f *flags) int64(name string, def int64) int64 {
 // fatalf is for operator-facing commands (daemon, init) where a human is
 // watching; agent-facing commands always emit JSON instead.
 func fatalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "ai-ssh: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "hufu-ssh: "+format+"\n", args...)
 	os.Exit(1)
 }

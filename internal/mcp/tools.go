@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nonex-code/ai-ssh/internal/client"
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 type tool struct {
@@ -60,7 +60,7 @@ func toolDefs() []tool {
 		},
 		{
 			Name:        "ssh_upload",
-			Description: "Upload one local file to a server over SFTP. The local path must be inside the directory the user allowed.",
+			Description: "Upload one local file to a server over SFTP. If the user configured defaults.upload_roots, the local path must be inside one of them; the vault and ~/.ssh are always refused.",
 			InputSchema: object(map[string]any{
 				"host":   str("Server alias."),
 				"local":  str("Local file path on the machine running the agent."),
@@ -283,8 +283,8 @@ func (s *Server) ping(ctx context.Context, raw json.RawMessage) (any, *rpcError)
 
 func (s *Server) render(resp proto.Response) any {
 	if resp.Error != nil && resp.Error.Code == proto.ErrDaemonDown {
-		resp.Error.Message = "the ai-ssh agent stopped or the vault is locked. " +
-			"Ask the user to unlock it (ai-ssh starts the agent on demand). " + resp.Error.Message
+		resp.Error.Message = "the hufu-ssh agent stopped or the vault is locked. " +
+			"Ask the user to unlock it (hufu-ssh starts the agent on demand). " + resp.Error.Message
 	}
 	// A non-zero remote exit code is a legitimate result, not a tool failure:
 	// only infrastructure or policy errors set isError.

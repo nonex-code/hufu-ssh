@@ -1,14 +1,15 @@
-# ai-ssh
+# 虎符 hufu-ssh
 
 [中文](README.md) | [English](README.en.md)
 
-<img src="internal/gui/assets/logo.svg" width="112" height="112" alt="ai-ssh：盾牌里的 AI 星芒与终端提示符">
+<img src="internal/gui/assets/logo.svg" width="112" height="112" alt="虎符：墨底白符，虎首中轴有一道互锁的符缝">
 
-**给 AI 用的 SSH，凭证不出本机。**
+**虎符合一，凭据不出本机。**
 
-ai-ssh 是一个单二进制的 SSH 客户端：桌面窗口、给 AI 用的 CLI、MCP 服务器和持有凭据的
-agent 都在同一个程序里。AI 只能通过受策略约束的 `exec` / 上传 / 下载访问服务器；主密码、
-私钥、登录口令和提权口令只存在于本机 agent 内存和 Argon2id + AES-256-GCM 加密的 vault 里。
+hufu-ssh 是一个单二进制的 SSH 客户端：桌面窗口、给 AI 用的 CLI、MCP 服务器和
+持有凭据的 agent 都在同一个程序里。客户端与 agent 各持一半凭据，合上才生效：AI 只拿到
+受策略约束的 `exec` / 上传 / 下载通道，主密码、私钥、登录口令和提权口令则只存在于
+本机 agent 内存和 Argon2id + AES-256-GCM 加密的 vault 中。
 
 > 项目还在 1.0 之前；CLI 的 JSON 结构和退出码已经当作稳定契约维护。
 
@@ -27,16 +28,16 @@ agent 都在同一个程序里。AI 只能通过受策略约束的 `exec` / 上�
 
 ### 使用发布包
 
-从 [GitHub Releases](https://github.com/nonex-code/ai-ssh/releases) 下载对应平台的压缩包：
+从 [GitHub Releases](https://github.com/nonex-code/hufu-ssh/releases) 下载对应平台的压缩包：
 
 | 平台 | 文件 | 解压后 |
 |---|---|---|
-| Windows | `ai-ssh-<version>-windows-amd64.zip` | `ai-ssh.exe` + `logo.ico` |
-| Linux | `ai-ssh-<version>-linux-{amd64,arm64}.tar.gz` | `ai-ssh` + 桌面图标/入口 |
-| macOS | `ai-ssh-<version>-darwin-arm64.tar.gz` | `ai-ssh.app` + 裸 `ai-ssh` |
+| Windows | `hufu-ssh-<version>-windows-amd64.zip` | `hufu-ssh.exe` + `logo.ico` |
+| Linux | `hufu-ssh-<version>-linux-{amd64,arm64}.tar.gz` | `hufu-ssh` + 桌面图标/入口 |
+| macOS | `hufu-ssh-<version>-darwin-arm64.tar.gz` | `hufu-ssh.app` + 裸 `hufu-ssh` |
 
-Windows 解压后双击 `ai-ssh.exe` 打开窗口；Linux 解压后运行 `./ai-ssh`，需要应用菜单图标时再运行
-`install-icons.sh`；macOS 解压出 `ai-ssh.app`，首次打开可能需要在 Finder 里右键 → 打开
+Windows 解压后双击 `hufu-ssh.exe` 打开窗口；Linux 解压后运行 `./hufu-ssh`，需要应用菜单图标时再运行
+`install-icons.sh`；macOS 解压出 `hufu-ssh.app`，首次打开可能需要在 Finder 里右键 → 打开
 （包未签名/公证）。Windows 的二进制是 `windowsgui` 子系统，双击不会弹控制台黑窗。
 
 ### 从源码构建
@@ -44,7 +45,7 @@ Windows 解压后双击 `ai-ssh.exe` 打开窗口；Linux 解压后运行 `./ai-
 需要 Go 1.27+（版本以 `go.mod` 为准）和 Git。Linux 构建不需要 cgo。
 
 ```bash
-make build          # → build/ai-ssh（Windows：build/ai-ssh.exe），已内嵌终端库
+make build          # → build/hufu-ssh（Windows：build/hufu-ssh.exe），已内嵌终端库
 make run            # 构建并运行
 make test           # 单元 + 进程内 SSH/SFTP 端到端 + 无窗口 UI 测试
 make vet
@@ -57,20 +58,20 @@ make vet
 ## 命令行
 
 ```bash
-ai-ssh                      # 打开桌面窗口（同 ai-ssh gui）
-ai-ssh gui [--vault PATH] [--endpoint ADDR]
-ai-ssh mcp                  # 在 stdin/stdout 上说 MCP，无凭据
-ai-ssh daemon               # 前台常驻 agent
-ai-ssh agent --auto         # 内部：CLI/MCP 按需拉起
-ai-ssh init [--vault PATH] [--force]
-ai-ssh passwd [--vault PATH] [--endpoint ADDR]
-ai-ssh config show|edit|import
-ai-ssh hosts
-ai-ssh ping <host>
-ai-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
-ai-ssh upload <host> <local> <remote> [--mkdir] [--verify]
-ai-ssh download <host> <remote> <local> [--verify]
-ai-ssh version
+hufu-ssh                      # 打开桌面窗口（同 hufu-ssh gui）
+hufu-ssh gui [--vault PATH] [--endpoint ADDR]
+hufu-ssh mcp                  # 在 stdin/stdout 上说 MCP，无凭据
+hufu-ssh daemon               # 前台常驻 agent
+hufu-ssh agent --auto         # 内部：CLI/MCP 按需拉起
+hufu-ssh init [--vault PATH] [--force]
+hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
+hufu-ssh config show|edit|import
+hufu-ssh hosts
+hufu-ssh ping <host>
+hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
+hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
+hufu-ssh download <host> <remote> <local> [--verify]
+hufu-ssh version
 ```
 
 除 `version`/`help` 外，CLI 每次输出一个 JSON 对象，诊断信息走 stderr。退出码：
@@ -86,7 +87,7 @@ ai-ssh version
 | 6 | agent 不可用 |
 | 124 | 超时 |
 
-CLI/MCP 发现端点不存在时会自动拉起 `ai-ssh agent --auto`，由它询问主密码。
+CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它询问主密码。
 
 ## 桌面窗口
 
@@ -103,7 +104,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `ai-ssh agent --auto`，由它�
   拖到 `+` 移到末尾；右键可复制/断开。主页标签固定。
 - **本地终端**：首页和 `+` 菜单可以直接开本机 shell。Windows 探测 PowerShell 7、
   Windows PowerShell、cmd、Git Bash/MSYS 和已安装的 WSL 发行版；macOS/Linux 探测 `$SHELL`、
-  zsh、bash、fish、nushell、elvish、xonsh 等。可用 `AISSH_LOCAL_SHELLS` 增加自定义项。
+  zsh、bash、fish、nushell、elvish、xonsh 等。可用 `HUFU_LOCAL_SHELLS` 增加自定义项。
   本地会话不经过 agent，也不会暴露给 AI。
 - **服务器管理**：分组显示、搜索、双击/按钮连接、编辑、删除；每行可移动到分组或新建分组；
   分组可以重命名、解散，空分组会保留。分组顺序存在 `defaults.groups`。
@@ -139,7 +140,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `ai-ssh agent --auto`，由它�
 {
   "mcpServers": {
     "ssh": {
-      "command": "C:\\path\\to\\ai-ssh.exe",
+      "command": "C:\\path\\to\\hufu-ssh.exe",
       "args": ["mcp"]
     }
   }
@@ -150,14 +151,18 @@ CLI/MCP 发现端点不存在时会自动拉起 `ai-ssh agent --auto`，由它�
 
 主要工具：`ssh_list_hosts`、`ssh_ping`、`ssh_exec`、`ssh_upload`、`ssh_download`。
 `ssh_exec` 支持 `sudo`、PTY、超时和输出截断；所有动作受主机 `deny`/`allow`、
-`approval` 和路径根限制。
+`approval` 和可选的路径根限制。
 
 ## 配置
 
-唯一的配置文件是加密的 **vault**（默认 `~/.ai-ssh/vault`，Windows 为
-`C:\Users\<你>\.ai-ssh\vault`），从创建第一刻起就是密文。没有明文配置阶段。
+唯一的配置文件是加密的 **vault**（默认 `~/.hufu-ssh/vault`，Windows 为
+`C:\Users\<你>\.hufu-ssh\vault`），从创建第一刻起就是密文。没有明文配置阶段。
 
-GUI 的连接表单、`ai-ssh config edit`、`ai-ssh config import` 都可以改配置。
+从旧的 `ai-ssh` 升级时，首次启动会把整个 `~/.ai-ssh` 目录改名为 `~/.hufu-ssh`，
+已有的 vault、审计日志和窗口状态都跟着走。环境变量的前缀同时由 `AISSH_` 改为
+`HUFU_`（例如 `HUFU_MASTER_PASSWORD`），旧的 `AISSH_*` 不再读取。
+
+GUI 的连接表单、`hufu-ssh config edit`、`hufu-ssh config import` 都可以改配置。
 vault 内的 JSON 结构：
 
 ```json
@@ -192,14 +197,14 @@ vault 内的 JSON 结构：
       "auth": {
         "type": "key",
         "key": "~/.ssh/id_ed25519",
-        "passphrase": "env:AISSH_PROD_PASSPHRASE"
+        "passphrase": "env:HUFU_PROD_PASSPHRASE"
       },
       "host_key": "tofu",
       "workdir": "/srv/app",
       "approval": "always",
       "elevate": {
         "mode": "sudo",
-        "password": "env:AISSH_PROD_SUDO"
+        "password": "env:HUFU_PROD_SUDO"
       }
     }
   }
@@ -211,8 +216,10 @@ vault 内的 JSON 结构：
 - `host_key`：`tofu`（默认）、`known_hosts`、一个 known_hosts 路径、`insecure`（危险，仅测试）
   或 `SHA256:...` 固定指纹（多个用逗号分隔）。指纹就存在这里，所以
   **不需要 `~/.ssh/known_hosts`**；`known_hosts` 模式找不到文件时按“首次连接”处理，不报错，
-  但那个文件属于 OpenSSH，ai-ssh 只读不写。
+  但那个文件属于 OpenSSH，hufu-ssh 只读不写。
 - `approval`：`auto` / `elevate` / `always`。
+- `upload_roots` / `download_roots`：本地文件路径的可选白名单。留空表示不限制目录
+  （vault、审计日志和 `~/.ssh` 仍禁止）；填写后 AI / CLI 的本地文件只能位于这些目录下。
 - `defaults.policy`：全局 shell 命令策略，基于 AST 解析。`block` 命中的命令直接拒绝；
   `review` 命中的命令弹出审批窗口让人确认；两个列表之外的命令直接放行。
   规则字段：`cmd`（命令名）、`arg`（参数包含匹配）、`path`（路径前缀匹配），为空则不限制。
@@ -222,15 +229,15 @@ vault 内的 JSON 结构：
 配置命令：
 
 ```bash
-ai-ssh config show      # 打印（字面量密钥显示为 ***）
-ai-ssh config edit      # $EDITOR 编辑后重新加密
-ai-ssh config import <file|-> [--force]
+hufu-ssh config show      # 打印（字面量密钥显示为 ***）
+hufu-ssh config edit      # $EDITOR 编辑后重新加密
+hufu-ssh config import <file|-> [--force]
 ```
 
 修改主密码：
 
 ```bash
-ai-ssh passwd           # 先锁定窗口或停掉 daemon
+hufu-ssh passwd           # 先锁定窗口或停掉 daemon
 ```
 
 窗口里的「设置 → 安全」由进程内 agent 直接重加密，不需要锁定。
@@ -242,7 +249,7 @@ ai-ssh passwd           # 先锁定窗口或停掉 daemon
 - 主密码只进入本机 agent 进程，CLI / MCP / AI 进程不持有主密码、私钥或登录口令；
 - 交互式 shell 只在 GUI 进程内通过 `agent.OpenSession` 打开，不在 AI 的协议里；
 - AI 只能发 `exec` / `upload` / `download` 等受限操作，受 `deny` / `allow`、提权策略、
-  路径根和审批控制；
+  可选的路径根和审批控制；
 - 审批弹窗、审计日志、host key 校验都不经过 AI；
 - 首次连接的主机密钥：窗口在时由人核对后钉住；没有窗口时（AI / MCP / 脚本）由 daemon
   信任一次并写审计（`host_key_trust`，含指纹），同时把指钉进 `host_key`，
@@ -256,18 +263,20 @@ ai-ssh passwd           # 先锁定窗口或停掉 daemon
 - 运行中的进程和已解锁的 agent 内存仍可能被同用户权限的恶意程序读取；
 - AI 首次连上一台未固定的主机时不会被拦住（否则无人值守的机器上 AI 寸步难行），
   这一次信任记录在审计日志里，事后可查；
+- 本地文件路径默认不设目录白名单：除了 vault、审计日志和 `~/.ssh`，AI 可以上传/下载任意
+  本机文件；需要限制时配置 `upload_roots` / `download_roots`；
 - 自动更新依赖 GitHub Releases；仓库还没发布版本时只会在设置页显示提示。
 
 ## 环境变量
 
 | 变量 | 用途 |
 |---|---|
-| `AISSH_VAULT` | 覆盖 vault 路径 |
-| `AISSH_ENDPOINT` | 覆盖 IPC 端点（named pipe / unix socket） |
-| `AISSH_MASTER_PASSWORD` | 无人值守时提供主密码（显式降级） |
-| `AISSH_ASKPASS` / `SSH_ASKPASS` | 无 TTY 时的外部取密码程序 |
-| `AISSH_NO_AUTOSTART` | 禁止 CLI/MCP 自动拉起 agent |
-| `AISSH_LOCAL_SHELLS` | 本地 shell 自定义项：`标签=命令 参数…`，多项用系统路径分隔符 |
+| `HUFU_VAULT` | 覆盖 vault 路径 |
+| `HUFU_ENDPOINT` | 覆盖 IPC 端点（named pipe / unix socket） |
+| `HUFU_MASTER_PASSWORD` | 无人值守时提供主密码（显式降级） |
+| `HUFU_ASKPASS` / `SSH_ASKPASS` | 无 TTY 时的外部取密码程序 |
+| `HUFU_NO_AUTOSTART` | 禁止 CLI/MCP 自动拉起 agent |
+| `HUFU_LOCAL_SHELLS` | 本地 shell 自定义项：`标签=命令 参数…`，多项用系统路径分隔符 |
 | `MYGO_GHOSTTY_VT` | 指定 libghostty-vt 路径（覆盖内嵌库） |
 | `MYGO_MIRROR` | `make native` 的下载镜像前缀 |
 
@@ -280,7 +289,7 @@ Makefile 只有一个输出目录：
 - `build/` 被 `.gitignore` 忽略，不会提交。
 
 ```bash
-make build                      # 自包含的 build/ai-ssh(.exe)
+make build                      # 自包含的 build/hufu-ssh(.exe)
 make build-dev                  # 快速开发构建，终端库运行时下载
 make run                        # 构建并运行（ARGS=...）
 make package VERSION=0.1.0         # 当前平台一个发布包
@@ -296,13 +305,13 @@ make clean
 
 ```text
 build/
-├── ai-ssh(.exe)                                  # make build
-├── ai-ssh-0.1.0-windows-amd64.zip                # make package
-├── ai-ssh-0.1.0-linux-amd64.tar.gz
-├── ai-ssh-0.1.0-linux-arm64.tar.gz
-├── ai-ssh-0.1.0-darwin-arm64.tar.gz
+├── hufu-ssh(.exe)                                  # make build
+├── hufu-ssh-0.1.0-windows-amd64.zip                # make package
+├── hufu-ssh-0.1.0-linux-amd64.tar.gz
+├── hufu-ssh-0.1.0-linux-arm64.tar.gz
+├── hufu-ssh-0.1.0-darwin-arm64.tar.gz
 ├── SHA256SUMS.txt                                # make checksums
-├── <goos>-<goarch>/ai-ssh(.exe)                  # 打包用中间二进制
+├── <goos>-<goarch>/hufu-ssh(.exe)                  # 打包用中间二进制
 ├── pkg/<goos>-<goarch>/                          # staging
 └── native/<goos>-<goarch>/                       # 下载的终端库
 ```
@@ -311,15 +320,15 @@ build/
 
 ```text
 # Windows zip
-ai-ssh.exe  logo.ico  README.md  README.en.md  OFL-*.txt  SHA256SUMS.txt
+hufu-ssh.exe  logo.ico  README.md  README.en.md  OFL-*.txt  SHA256SUMS.txt
 
 # Linux tar.gz
-ai-ssh  ai-ssh.desktop  ai-ssh.png  install-icons.sh
+hufu-ssh  hufu-ssh.desktop  hufu-ssh.png  install-icons.sh
 README.md  README.en.md  OFL-Inter.txt  OFL-JetBrainsMono.txt  SHA256SUMS.txt
 
 # macOS tar.gz
-ai-ssh  ai-ssh.app/  README.md  README.en.md  OFL-*.txt  SHA256SUMS.txt
-ai-ssh.app/Contents/{Info.plist,MacOS/ai-ssh,Resources/logo.icns}
+hufu-ssh  hufu-ssh.app/  README.md  README.en.md  OFL-*.txt  SHA256SUMS.txt
+hufu-ssh.app/Contents/{Info.plist,MacOS/hufu-ssh,Resources/logo.icns}
 ```
 
 包内 `SHA256SUMS.txt` 覆盖包内可执行文件；发布页的 `SHA256SUMS.txt`（本地在 `build/SHA256SUMS.txt`）覆盖全部压缩包。
@@ -335,8 +344,8 @@ ai-ssh.app/Contents/{Info.plist,MacOS/ai-ssh,Resources/logo.icns}
 | macOS amd64 / arm64 | `libghostty-vt-darwin-<arch>.dylib` |
 
 `make native` 用 `scripts/fetchnative` 从 mygo 的 manifest 下载并校验 sha256，
-`make embed` 把它放到 `internal/vtlib/`，构建标签 `ai_ssh_embedvt` 将它编进二进制。
-首次打开终端时会释放到 `~/.ai-ssh/lib/vt/<sha256>/`，之后复用；`MYGO_GHOSTTY_VT`
+`make embed` 把它放到 `internal/vtlib/`，构建标签 `hufu_ssh_embedvt` 将它编进二进制。
+首次打开终端时会释放到 `~/.hufu-ssh/lib/vt/<sha256>/`，之后复用；`MYGO_GHOSTTY_VT`
 可以覆盖。`make build` 会先为目标平台下载并嵌入库；`make build-dev` 和 `go test`
 不要求本机有库（运行终端时由 mygo 缓存/下载）。
 
@@ -350,7 +359,7 @@ ai-ssh.app/Contents/{Info.plist,MacOS/ai-ssh,Resources/logo.icns}
 - 每个 job 上传自己的压缩包 artifact；
 - release job 下载全部 artifact，运行 `make checksums`，自动创建 GitHub Release 并上传
   压缩包和 `SHA256SUMS.txt`。
-- tag 的 `v` 前缀会在版本里去掉：`v0.1.0` → `ai-ssh-0.1.0-*`。
+- tag 的 `v` 前缀会在版本里去掉：`v0.1.0` → `hufu-ssh-0.1.0-*`。
 
 ## 使用的开源项目
 

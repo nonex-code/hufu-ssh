@@ -6,13 +6,14 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// checkLocalPath confines a client-supplied path to the configured roots. This
-// is the guard that stops an agent from using `upload` to exfiltrate arbitrary
-// local files (e.g. its own private key) and `download` to overwrite the
-// ai-ssh binary or the vault.
+// checkLocalPath confines a client-supplied path to the protected paths and,
+// when the user configured them, the allowed roots. An empty root list means
+// "no directory restriction": the deny-list still keeps the vault, the audit
+// log and the user's SSH directory out of reach, but the old behaviour of
+// restricting uploads to the daemon's working directory is gone.
 func (s *Server) checkLocalPath(p string, roots []string, mustExist bool) (string, error) {
 	if strings.TrimSpace(p) == "" {
 		return "", errf(proto.ErrUsage, "local path is required")
@@ -36,6 +37,12 @@ func (s *Server) checkLocalPath(p string, roots []string, mustExist bool) (strin
 		if withinPath(prot, real) || withinPath(prot, abs) {
 			return "", errf(proto.ErrPathDenied, "local path %s is protected", abs)
 		}
+	}
+
+	// No roots configured: allow any non-protected path. Users who want a
+	// narrower policy can set defaults.upload_roots / download_roots.
+	if len(roots) == 0 {
+		return abs, nil
 	}
 
 	for _, root := range roots {

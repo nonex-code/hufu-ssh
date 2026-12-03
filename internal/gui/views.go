@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/ai-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // view is the whole window. The layout is the one a browser uses: a tab strip
@@ -62,9 +62,9 @@ func (a *App) syncTitle() {
 	if w == nil {
 		return
 	}
-	want := "ai-ssh"
+	want := "hufu-ssh"
 	if tb := a.activeTerminal(); tb != nil {
-		want = "ai-ssh — " + tb.host
+		want = "hufu-ssh — " + tb.host
 	}
 	if want != a.lastTitle {
 		a.lastTitle = want
@@ -471,8 +471,8 @@ func (a *App) startPage(c *ui.Context, t *ui.Theme, s uiState) {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(0, 0, 0, gapSmall).Children(func() {
 				logoMark(c, 34)
 				ui.Column(c).Gap(1).Children(func() {
-					ui.Text(c, "ai-ssh").FontSize(fontPage).Bold()
-					ui.Text(c, tr("给 AI 用的 SSH，凭证不出本机")).
+					ui.Text(c, "hufu-ssh").FontSize(fontPage).Bold()
+					ui.Text(c, tr("虎符合一，凭据不出本机")).
 						FontSize(fontMicro).TextColor(t.TextMuted)
 				})
 			})
