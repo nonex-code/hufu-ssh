@@ -14,11 +14,18 @@ import (
 
 // ── Panel state ────────────────────────────────────────────────────────────
 
+// aiPanelDefaultMainShare is where the main area and the panel start: the
+// main area keeps this percentage of the split and the panel takes the rest.
+// A double click on the divider puts them back there.
+const aiPanelDefaultMainShare = 70
+
 // aiPanelState is the UI state for the right-side AI Copilot panel.
 type aiPanelState struct {
-	open  bool    // toggled by Ctrl+Shift+A
-	width float32 // percentage, default 30
-	tab   string  // "chat" | "history" | "context"
+	open bool // toggled by Ctrl+Shift+A
+	// mainShare is the percentage of the split the main area keeps while the
+	// panel is open; the divider between them drags it. 0 until first shown.
+	mainShare float32
+	tab       string // "chat" | "history" | "context"
 
 	// Chat tab.
 	messages      []aiPanelMsg

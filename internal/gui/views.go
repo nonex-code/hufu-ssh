@@ -39,18 +39,17 @@ func (a *App) view(c *ui.Context) {
 		}
 
 		if aiOpen {
-			// Grow(1) takes the height left under the tab strip: Fill() would
-			// make the row as tall as the whole window and its bottom, the
-			// input row, would fall off the window as messages grow.
-			ui.Row(c).Grow(1).FillWidth().Children(func() {
-				ui.Column(c).Grow(3).FillHeight().Children(func() {
-					mainArea()
-				})
-				ui.Box(c).Width(1).FillHeight().Background(t.Border)
-				ui.Column(c).Grow(1).FillHeight().Children(func() {
-					a.aiPanelView(c, t)
-				})
-			})
+			// SplitPercent gives its first pane, the main area, a percentage of
+			// the room: the divider between the panes drags to resize the panel.
+			// Grow(1) takes the height left under the tab strip; Fill() would
+			// make the split as tall as the whole window, and the panel's input
+			// row would fall off the bottom as soon as messages arrived.
+			if a.aiPanel.mainShare == 0 {
+				a.aiPanel.mainShare = aiPanelDefaultMainShare
+			}
+			ui.SplitPercent(c, &a.aiPanel.mainShare, mainArea, func() {
+				a.aiPanelView(c, t)
+			}).Grow(1).FillWidth().SplitReset(aiPanelDefaultMainShare)
 		} else {
 			mainArea()
 		}
