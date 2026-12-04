@@ -365,5 +365,4 @@ var enCatalog = map[string]string{
 	"主机健康详情":     "Host health details",
 	"记忆 & 审计":    "Memory & audit",
 	"长期记忆":       "Long-term memory",
-	"AI 助手 · 输入自然语言操作 SSH（Enter 发送）": "AI assistant · type in natural language to operate SSH (Enter to send)",
 }

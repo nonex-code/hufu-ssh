@@ -153,7 +153,6 @@ type App struct {
 	ag              *agent.Agent
 	aiEng           *ai.Engine
 	aiErr           string   // non-empty when AI init failed
-	aiTermInput     string   // terminal helper AI input
 	aiModels        []string // detected model list
 	aiModelsErr     string   // detection error
 	aiModelsLoading bool     // detection in progress
