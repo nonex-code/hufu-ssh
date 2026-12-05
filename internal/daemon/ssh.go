@@ -177,7 +177,8 @@ func (s *Server) hostKeyCallback(h *config.Host, human bool) (ssh.HostKeyCallbac
 	unknown := s.firstMeeting(h, human)
 	switch {
 	case mode == config.HostKeyInsecure:
-		s.log.Printf("WARNING: host %q has host_key=insecure, verification is disabled", h.Alias)
+		s.serverLogEvent(logWarn, "ssh", "", "host key verification is disabled",
+			"host", h.Alias, "host_key", config.HostKeyInsecure)
 		return ssh.InsecureIgnoreHostKey(), nil
 
 	case strings.HasPrefix(mode, "SHA256:"):
@@ -229,11 +230,12 @@ func (s *Server) firstMeeting(h *config.Host, human bool) func(hostname string, 
 // connection is verified instead of trusted again. A known_hosts host is left
 // alone: that file belongs to OpenSSH, so the acceptance lasts one connection.
 func (s *Server) trustOnFirstUse(h *config.Host, fingerprint string) {
-	s.audit.write(auditEntry{
+	s.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "host_key_trust", Host: h.Alias, Detail: fingerprint, OK: true,
-	})
-	s.log.Printf("WARNING: host %q was trusted on first use (%s)", h.Alias, fingerprint)
+	}))
+	s.serverLogEvent(logWarn, "ssh", "", "host key trusted on first use",
+		"host", h.Alias, "fingerprint", fingerprint)
 	if mode := strings.TrimSpace(h.HostKey); mode != "" && mode != config.HostKeyTOFU {
 		return
 	}
@@ -241,7 +243,8 @@ func (s *Server) trustOnFirstUse(h *config.Host, fingerprint string) {
 		return
 	}
 	if err := s.pinHostKey(h.Alias, fingerprint); err != nil {
-		s.log.Printf("could not save the host key for %q (%v); the next connection trusts it again", h.Alias, err)
+		s.serverLogEvent(logWarn, "ssh", "", "could not save the trust-on-first-use pin",
+			"host", h.Alias, "err", err)
 	}
 }
 

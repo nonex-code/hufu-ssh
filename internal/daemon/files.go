@@ -121,10 +121,10 @@ func (f *Files) Mkdir(p string) error {
 	if err := f.sc.MkdirAll(p); err != nil {
 		return err
 	}
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "mkdir", Host: f.host, Remote: p, OK: true,
-	})
+	}))
 	return nil
 }
 
@@ -133,10 +133,10 @@ func (f *Files) Rename(from, to string) error {
 	if err := f.sc.Rename(from, to); err != nil {
 		return err
 	}
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "rename", Host: f.host, Remote: from + " → " + to, OK: true,
-	})
+	}))
 	return nil
 }
 
@@ -179,10 +179,10 @@ func (f *Files) Remove(p string, recursive bool) error {
 		return err
 	}
 
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "remove", Host: f.host, Remote: p, OK: true,
-	})
+	}))
 	return nil
 }
 
@@ -255,10 +255,10 @@ func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer)
 		return n, cerr
 	}
 	_ = f.sc.Chmod(remote, fi.Mode().Perm())
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "upload", Host: f.host, Remote: remote, OK: true, Bytes: n,
-	})
+	}))
 	return n, nil
 }
 
@@ -309,10 +309,10 @@ func (f *Files) Download(ctx context.Context, remote, local string, opts Transfe
 	if cerr != nil {
 		return n, cerr
 	}
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "download", Host: f.host, Remote: remote, Local: local, OK: true, Bytes: n,
-	})
+	}))
 	return n, nil
 }
 
@@ -430,10 +430,10 @@ func (f *Files) UploadDir(ctx context.Context, localDir, remoteDir string, opts 
 	if opts.Progress != nil {
 		opts.Progress(done, total) // already at 100%
 	}
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "upload", Host: f.host, Local: root, Remote: remoteDir, OK: true, Bytes: done,
-	})
+	}))
 	return files, done, nil
 }
 
@@ -502,9 +502,9 @@ func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opt
 	if opts.Progress != nil {
 		opts.Progress(done, total)
 	}
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "download", Host: f.host, Remote: remoteDir, Local: localDir, OK: true, Bytes: done,
-	})
+	}))
 	return files, done, nil
 }

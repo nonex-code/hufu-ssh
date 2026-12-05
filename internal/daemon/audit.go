@@ -5,15 +5,36 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 const transferTimeout = 30 * time.Minute
 
+// Defaults for the audit trail. They are deliberately modest: a workstation
+// should not fill its disk with history, and the operator can raise or lower
+// them with HUFU_AUDIT_MAX_BYTES / HUFU_AUDIT_RETENTION_DAYS.
+const (
+	defaultAuditMaxBytes  = 16 << 20 // 16 MiB per active file
+	defaultAuditRetention = 30 * 24 * time.Hour
+)
+
+// auditEntry is one append-only JSONL record. Actor and Source say who did it
+// (human vs AI) while Tool and SessionID link an AI call back to the model
+// turn that produced it. The daemon owns the file; the client has no path into
+// it, so an agent cannot rewrite history.
 type auditEntry struct {
-	Time       string `json:"ts"`
-	Op         string `json:"op"`
+	Time string `json:"ts"`
+	Op   string `json:"op"`
+	// Actor is "human" or "ai". Source is the wire source (ai/cli/gui/mcp).
+	Actor      string `json:"actor,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
 	Host       string `json:"host,omitempty"`
 	Command    string `json:"command,omitempty"`
 	Detail     string `json:"detail,omitempty"`
@@ -28,17 +49,28 @@ type auditEntry struct {
 	Bytes      int64  `json:"bytes,omitempty"`
 }
 
-// auditLog is a best-effort append-only JSONL trail the agent cannot rewrite
-// (the daemon owns the file and the client has no path into it).
+// auditLog is a best-effort append-only JSONL trail the agent cannot rewrite.
+// Rotation renames the whole file aside before the next append; it never
+// rewrites records that are already on disk.
 type auditLog struct {
-	mu   sync.Mutex
-	path string
-	log  *log.Logger
-	warn bool
+	mu        sync.Mutex
+	path      string
+	log       *log.Logger
+	warn      bool
+	maxBytes  int64
+	retention time.Duration
+	now       func() time.Time
+	redact    func(string) string
 }
 
 func newAuditLog(path string, lg *log.Logger) *auditLog {
-	return &auditLog{path: path, log: lg}
+	return &auditLog{
+		path:      path,
+		log:       lg,
+		maxBytes:  envInt64("HUFU_AUDIT_MAX_BYTES", defaultAuditMaxBytes),
+		retention: envDuration("HUFU_AUDIT_RETENTION_DAYS", defaultAuditRetention, 24*time.Hour),
+		now:       time.Now,
+	}
 }
 
 // write appends one entry. A daemon built without an audit log (tests, mostly)
@@ -47,10 +79,13 @@ func (a *auditLog) write(e auditEntry) {
 	if a == nil || a.path == "" {
 		return
 	}
+	e = a.redacted(e)
 	line, err := json.Marshal(e)
 	if err != nil {
 		return
 	}
+	line = append(line, '\n')
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -58,15 +93,32 @@ func (a *auditLog) write(e auditEntry) {
 		a.warnOnce(err)
 		return
 	}
+	a.rotateLocked(int64(len(line)))
 	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		a.warnOnce(err)
 		return
 	}
 	defer f.Close()
-	if _, err := f.Write(append(line, '\n')); err != nil {
+	if _, err := f.Write(line); err != nil {
 		a.warnOnce(err)
 	}
+}
+
+// redacted scrubs every free-text field. The response path and the log path do
+// this too; doing it here as well means a new caller cannot accidentally write
+// a secret by forgetting to call s.redact first.
+func (a *auditLog) redacted(e auditEntry) auditEntry {
+	if a == nil || a.redact == nil {
+		return e
+	}
+	e.Command = a.redact(e.Command)
+	e.Detail = a.redact(e.Detail)
+	e.Local = a.redact(e.Local)
+	e.Remote = a.redact(e.Remote)
+	e.Tool = a.redact(e.Tool)
+	e.SessionID = a.redact(e.SessionID)
+	return e
 }
 
 func (a *auditLog) warnOnce(err error) {
@@ -75,6 +127,173 @@ func (a *auditLog) warnOnce(err error) {
 	}
 	a.warn = true
 	if a.log != nil {
-		a.log.Printf("audit log disabled (%s): %v", a.path, err)
+		logEvent(a.log, "warn", "audit", "", "audit log disabled", "path", a.path, "err", err)
+	}
+}
+
+// rotateLocked renames the active file aside when appending incoming bytes
+// would exceed maxBytes, then prunes rotated files older than retention.
+func (a *auditLog) rotateLocked(incoming int64) {
+	if a.maxBytes <= 0 {
+		return
+	}
+	fi, err := os.Stat(a.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return
+		}
+		a.warnOnce(err)
+		return
+	}
+	if fi.Size() == 0 || fi.Size()+incoming <= a.maxBytes {
+		return
+	}
+	now := time.Now()
+	if a.now != nil {
+		now = a.now()
+	}
+	stamp := now.UTC().Format("20060102T150405.000000000")
+	if err := os.Rename(a.path, a.path+"."+stamp); err != nil {
+		a.warnOnce(err)
+		return
+	}
+	a.pruneLocked(now)
+}
+
+func (a *auditLog) pruneLocked(now time.Time) {
+	if a.retention <= 0 {
+		return
+	}
+	cutoff := now.Add(-a.retention)
+	dir := filepath.Dir(a.path)
+	base := filepath.Base(a.path) + "."
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasPrefix(de.Name(), base) {
+			continue
+		}
+		info, err := de.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, de.Name()))
+		}
+	}
+}
+
+// humanAudit labels an entry written by the window's own in-process panes.
+func humanAudit(e auditEntry) auditEntry {
+	if e.Actor == "" {
+		e.Actor = "human"
+	}
+	if e.Source == "" {
+		e.Source = proto.SourceGUI
+	}
+	return e
+}
+
+// auditFromRequest builds the record for one protocol call, including refusals
+// (policy blocks, approval denials and failures all pass through here).
+func auditFromRequest(req proto.Request, resp proto.Response, redact func(string) string) auditEntry {
+	source := req.SourceOrDefault()
+	code := 0
+	if resp.ExitCode != nil {
+		code = *resp.ExitCode
+	}
+	errCode := ""
+	if resp.Error != nil {
+		errCode = resp.Error.Code
+	}
+	command := strings.Join(req.Command, " ")
+	local, remote := req.Local, req.Remote
+	if redact != nil {
+		command, local, remote = redact(command), redact(local), redact(remote)
+	}
+	return auditEntry{
+		Time:       time.Now().UTC().Format(time.RFC3339Nano),
+		Op:         req.Op,
+		Actor:      actorForSource(source),
+		Source:     source,
+		Tool:       toolForRequest(req, source),
+		SessionID:  req.SessionID,
+		Host:       req.Host,
+		Command:    command,
+		Local:      local,
+		Remote:     remote,
+		Elevated:   resp.Elevated,
+		Approval:   resp.Approval,
+		OK:         resp.OK,
+		ExitCode:   code,
+		ErrorCode:  errCode,
+		DurationMs: resp.DurationMs,
+		Bytes:      resp.Bytes,
+	}
+}
+
+// actorForSource collapses the four entry points into the two parties the
+// audit trail is about: a person, or a model acting for them.
+func actorForSource(source string) string {
+	switch source {
+	case proto.SourceAI, proto.SourceMCP:
+		return "ai"
+	default:
+		return "human"
+	}
+}
+
+// toolForRequest records the AI/MCP tool name when the caller did not supply
+// one. Human CLI/GUI actions have no tool label: the op is the action.
+func toolForRequest(req proto.Request, source string) string {
+	if req.Tool != "" {
+		return req.Tool
+	}
+	if source != proto.SourceAI && source != proto.SourceMCP {
+		return ""
+	}
+	switch req.Op {
+	case proto.OpExec:
+		return "ssh_exec"
+	case proto.OpUpload:
+		return "ssh_upload"
+	case proto.OpDownload:
+		return "ssh_download"
+	case proto.OpPing:
+		return "ssh_ping"
+	case proto.OpHosts:
+		return "ssh_list_hosts"
+	default:
+		return req.Op
+	}
+}
+
+func envInt64(name string, def int64) int64 {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 {
+		return def
+	}
+	return n
+}
+
+func envDuration(name string, def, unit time.Duration) time.Duration {
+	n := envInt64(name, int64(def/unit))
+	return time.Duration(n) * unit
+}
+
+func envBool(name string, def bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
 	}
 }

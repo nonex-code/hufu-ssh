@@ -1,0 +1,142 @@
+package gui
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+)
+
+// F5.2.1: the activity page filters by actor, source, host and result.
+func TestActivityFilter(t *testing.T) {
+	entries := []auditEntry{
+		{Op: "exec", Host: "prod", Actor: "ai", Source: proto.SourceAI, Command: "uptime", OK: true},
+		{Op: "exec", Host: "staging", Actor: "human", Source: proto.SourceCLI, Command: "df -h", OK: true},
+		{Op: "exec", Host: "prod", Actor: "ai", Source: proto.SourceMCP, Command: "rm -rf /", ErrorCode: proto.ErrApprovalDenied, Approval: "denied"},
+	}
+	cases := []struct {
+		name string
+		f    auditFilter
+		want int
+	}{
+		{"actor", auditFilter{Actor: "ai"}, 2},
+		{"source", auditFilter{Source: "cli"}, 1},
+		{"host", auditFilter{Host: "prod"}, 2},
+		{"ok", auditFilter{Result: "ok"}, 2},
+		{"failed", auditFilter{Result: "failed"}, 1},
+		{"denied", auditFilter{Result: "denied"}, 1},
+		{"combined", auditFilter{Result: "failed", Host: "prod"}, 1},
+		{"all", auditFilter{Result: "all"}, 3},
+	}
+	for _, c := range cases {
+		if got := len(filterAudit(entries, c.f)); got != c.want {
+			t.Errorf("%s: got %d entries, want %d", c.name, got, c.want)
+		}
+	}
+
+	// A record written before actor/source existed still filters as human/cli.
+	legacy := []auditEntry{{Op: "exec", Host: "old", OK: true}}
+	if !(auditFilter{Actor: "human", Source: "cli"}).match(legacy[0]) {
+		t.Fatal("legacy entry did not fall back to human/cli")
+	}
+}
+
+func TestActivityViewAppliesFilters(t *testing.T) {
+	a := readyApp(demoHosts...)
+	a.activity = []auditEntry{
+		{Time: "2026-01-02T03:04:05.000Z", Op: "exec", Host: "prod", Actor: "ai", Source: proto.SourceAI, Command: "uptime", OK: true},
+		{Time: "2026-01-02T03:04:06.000Z", Op: "exec", Host: "staging", Actor: "human", Source: proto.SourceCLI, Command: "df -h", OK: true},
+	}
+	st := a.activityFilter()
+	st.filter = auditFilter{Actor: "human"}
+	t.Cleanup(func() { activityState.Delete(a) })
+
+	tt := ui.NewTester(a.activityView, 760, 520)
+	if !tt.HasText("df -h") {
+		t.Fatalf("filtered row missing: %v", tt.Texts())
+	}
+	if tt.HasText("uptime") {
+		t.Fatalf("filter did not hide the AI row: %v", tt.Texts())
+	}
+	if !tt.HasText("清除筛选") || !tt.HasText("导出 CSV") {
+		t.Fatalf("filter/export controls missing: %v", tt.Texts())
+	}
+}
+
+// F5.2.2: JSONL round-trips and CSV carries the audit labels.
+func TestAuditExports(t *testing.T) {
+	entries := []auditEntry{{
+		Time: "2026-01-02T03:04:05Z", Op: "exec", Actor: "ai", Source: proto.SourceAI,
+		Tool: "ssh_exec", SessionID: "chat-1", Host: "prod", Command: "uptime",
+		OK: true, DurationMs: 12,
+	}, {
+		Time: "2026-01-02T03:04:06Z", Op: "exec", Actor: "human", Source: proto.SourceCLI,
+		Host: "staging", Command: "false", ErrorCode: proto.ErrRemote, ExitCode: 1,
+	}}
+
+	var jsonl bytes.Buffer
+	if err := exportAuditJSONL(&jsonl, entries); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(jsonl.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("JSONL lines = %d", len(lines))
+	}
+	var round auditEntry
+	if err := json.Unmarshal([]byte(lines[0]), &round); err != nil {
+		t.Fatal(err)
+	}
+	if round.Actor != "ai" || round.Source != proto.SourceAI || round.Tool != "ssh_exec" || round.SessionID != "chat-1" {
+		t.Fatalf("round trip = %+v", round)
+	}
+
+	var csvBuf bytes.Buffer
+	if err := exportAuditCSV(&csvBuf, entries); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(csvBuf.String())).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("CSV rows = %d", len(rows))
+	}
+	if got := strings.Join(rows[0][:5], ","); got != "ts,actor,source,tool,session_id" {
+		t.Fatalf("CSV header = %q", got)
+	}
+	if rows[1][1] != "ai" || rows[1][2] != proto.SourceAI || rows[1][3] != "ssh_exec" {
+		t.Fatalf("CSV AI row = %v", rows[1])
+	}
+	if rows[2][13] != "false" {
+		t.Fatalf("CSV ok column = %v", rows[2])
+	}
+}
+
+func writeFile(path, body string) error {
+	return os.WriteFile(path, []byte(body), 0o600)
+}
+
+func TestReadAuditAll(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+	body := `{"ts":"2026-01-02T03:04:05Z","op":"exec","actor":"ai","source":"ai","ok":true}` + "\n" +
+		`not json` + "\n" +
+		`{"ts":"2026-01-02T03:04:06Z","op":"exec","actor":"human","source":"cli","ok":false}` + "\n"
+	if err := writeFile(path, body); err != nil {
+		t.Fatal(err)
+	}
+	got := readAuditAll(path)
+	if len(got) != 2 || got[0].Actor != "ai" || got[1].Actor != "human" {
+		t.Fatalf("entries = %+v", got)
+	}
+	if got := readAuditAll(filepath.Join(dir, "missing")); got != nil {
+		t.Fatalf("missing file = %+v", got)
+	}
+}

@@ -261,7 +261,8 @@ func findSum(r io.Reader, name string) string {
 }
 
 // Install replaces the running executable with the one in archive. The caller
-// must restart the app afterwards.
+// must restart the app afterwards. The previous binary is kept beside it as
+// .old until the next successful start, so a failed install can be rolled back.
 func Install(archive string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -276,6 +277,12 @@ func Install(archive string) error {
 // installTo is Install with the target named, so tests do not replace the
 // running test binary.
 func installTo(archive, exe string) error {
+	return installToWith(archive, exe, os.Rename)
+}
+
+// installToWith injects the rename operation so the rollback path can be
+// tested without racing the running executable.
+func installToWith(archive, exe string, rename func(string, string) error) error {
 	entry := entryName(exe)
 	data, sums, err := readArchive(archive, entry)
 	if err != nil {
@@ -312,35 +319,68 @@ func installTo(archive, exe string) error {
 		return err
 	}
 
-	if runtime.GOOS == "windows" {
-		old := exe + ".old"
-		_ = os.Remove(old)
-		if err := os.Rename(exe, old); err != nil {
-			return fmt.Errorf("rename running executable: %w", err)
-		}
-		if err := os.Rename(tmpName, exe); err != nil {
-			_ = os.Rename(old, exe) // put the old one back
-			return fmt.Errorf("install new executable: %w", err)
-		}
-		return nil
+	// Move the old binary aside first. If the new one cannot take its place,
+	// put the old one back before returning: an update must never leave the
+	// user without a runnable hufu-ssh.
+	old := exe + ".old"
+	_ = os.Remove(old)
+	if err := rename(exe, old); err != nil {
+		return fmt.Errorf("back up running executable: %w", err)
 	}
-	if err := os.Rename(tmpName, exe); err != nil {
-		return fmt.Errorf("install new executable: %w", err)
+	if err := rename(tmpName, exe); err != nil {
+		if rerr := rename(old, exe); rerr != nil {
+			return fmt.Errorf("install new executable: %v; rollback failed: %v", err, rerr)
+		}
+		return fmt.Errorf("install new executable: %w (rolled back)", err)
 	}
 	return nil
 }
 
-// CleanupOld removes the previous executable a Windows update renamed aside.
-// It is a no-op elsewhere.
-func CleanupOld() {
-	if runtime.GOOS != "windows" {
-		return
+// Rollback restores the previous executable kept as .old. It is the last
+// resort for a window that cannot start after an update; a normal install
+// already rolls back when the rename fails.
+func Rollback() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find executable: %w", err)
 	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return rollbackTo(exe, os.Rename)
+}
+
+func rollbackTo(exe string, rename func(string, string) error) error {
+	old := exe + ".old"
+	if _, err := os.Stat(old); err != nil {
+		return fmt.Errorf("no previous executable at %s: %w", old, err)
+	}
+	failed := exe + ".failed"
+	_ = os.Remove(failed)
+	if err := rename(exe, failed); err != nil {
+		return fmt.Errorf("move failed executable aside: %w", err)
+	}
+	if err := rename(old, exe); err != nil {
+		_ = rename(failed, exe) // keep the new one rather than nothing
+		return fmt.Errorf("restore previous executable: %w", err)
+	}
+	_ = os.Remove(failed)
+	return nil
+}
+
+// CleanupOld removes the previous executable after a successful update. The
+// next start calls this, which also means a crash-on-start can still be
+// recovered with Rollback while the old file exists.
+func CleanupOld() {
 	exe, err := os.Executable()
 	if err != nil {
 		return
 	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
 	_ = os.Remove(exe + ".old")
+	_ = os.Remove(exe + ".failed")
 }
 
 func entryName(exe string) string {

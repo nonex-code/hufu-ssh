@@ -1,0 +1,223 @@
+package daemon
+
+import (
+	"bufio"
+	"encoding/json"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+)
+
+func readAuditEntries(t *testing.T, path string) []auditEntry {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []auditEntry
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var e auditEntry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("bad audit line %q: %v", line, err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// F5.1.1 / F5.1.4: one record for a success, a failure and an approval
+// denial, from both an AI tool and a human CLI.
+func TestAuditRecordsActorSourceToolAndOutcome(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	al := newAuditLog(path, nil)
+
+	exit0, exit2 := 0, 2
+	al.write(auditFromRequest(proto.Request{
+		Op: proto.OpExec, Source: proto.SourceAI, Tool: "ssh_exec",
+		SessionID: "chat-7", Host: "prod", Command: []string{"uptime"},
+	}, proto.Response{OK: true, ExitCode: &exit0, DurationMs: 12}, nil))
+
+	al.write(auditFromRequest(proto.Request{
+		Op: proto.OpExec, Source: proto.SourceCLI, Host: "prod", Command: []string{"false"},
+	}, proto.Response{OK: false, ExitCode: &exit2, DurationMs: 3,
+		Error: &proto.Error{Code: proto.ErrRemote}}, nil))
+
+	al.write(auditFromRequest(proto.Request{
+		Op: proto.OpExec, Source: proto.SourceMCP, Host: "prod", Command: []string{"rm -rf /"},
+	}, proto.Response{OK: false, Approval: "denied", DurationMs: 1,
+		Error: &proto.Error{Code: proto.ErrApprovalDenied}}, nil))
+
+	got := readAuditEntries(t, path)
+	if len(got) != 3 {
+		t.Fatalf("entries = %d, want 3 (%+v)", len(got), got)
+	}
+
+	ai := got[0]
+	if ai.Actor != "ai" || ai.Source != proto.SourceAI || ai.Tool != "ssh_exec" || ai.SessionID != "chat-7" {
+		t.Fatalf("AI entry labels = %+v", ai)
+	}
+	if !ai.OK || ai.ExitCode != 0 {
+		t.Fatalf("AI success = %+v", ai)
+	}
+
+	human := got[1]
+	if human.Actor != "human" || human.Source != proto.SourceCLI || human.Tool != "" {
+		t.Fatalf("human entry labels = %+v", human)
+	}
+	if human.OK || human.ExitCode != 2 || human.ErrorCode != proto.ErrRemote {
+		t.Fatalf("failure entry = %+v", human)
+	}
+
+	denied := got[2]
+	if denied.Actor != "ai" || denied.Source != proto.SourceMCP || denied.Tool != "ssh_exec" {
+		t.Fatalf("MCP entry labels = %+v", denied)
+	}
+	if denied.OK || denied.ErrorCode != proto.ErrApprovalDenied || denied.Approval != "denied" {
+		t.Fatalf("denied entry = %+v", denied)
+	}
+}
+
+// F5.1.2: policy blocks travel through the same record path. This mirrors what
+// handleExec returns before it ever dials the host.
+func TestAuditRecordsPolicyBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	al := newAuditLog(path, nil)
+	resp := fail(proto.ErrBlocked, "policy blocks: rm", "prod")
+	al.write(auditFromRequest(proto.Request{
+		Op: proto.OpExec, Source: proto.SourceAI, Host: "prod", Command: []string{"rm", "-rf", "/"},
+	}, resp, nil))
+
+	got := readAuditEntries(t, path)
+	if len(got) != 1 || got[0].OK || got[0].ErrorCode != proto.ErrBlocked {
+		t.Fatalf("blocked operation was not audited: %+v", got)
+	}
+	if got[0].Command != "rm -rf /" {
+		t.Fatalf("command = %q", got[0].Command)
+	}
+}
+
+// F5.1.3: a write never rewrites what is already in the file.
+func TestAuditIsAppendOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	old := `{"ts":"2026-01-01T00:00:00Z","op":"exec","ok":true}` + "\n"
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	al := newAuditLog(path, nil)
+	al.write(auditEntry{Time: "2026-01-02T00:00:00Z", Op: "upload", OK: true})
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(data), old) {
+		t.Fatalf("existing audit record changed:\n%s", data)
+	}
+	if !strings.Contains(string(data), `"op":"upload"`) {
+		t.Fatalf("new record missing:\n%s", data)
+	}
+}
+
+// F5.2.3: size rotation keeps completed records and starts a fresh active file.
+func TestAuditRotationBySize(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+	al := newAuditLog(path, nil)
+	al.maxBytes = 180
+	al.retention = time.Hour
+	al.now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
+
+	for i := 0; i < 5; i++ {
+		al.write(auditEntry{Time: "2026-01-02T03:04:05Z", Op: "exec", Host: "prod", Command: strings.Repeat("x", 60), OK: true})
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rotated int
+	for _, de := range entries {
+		if strings.HasPrefix(de.Name(), "audit.log.") {
+			rotated++
+		}
+	}
+	if rotated == 0 {
+		t.Fatalf("audit file was not rotated: %v", entries)
+	}
+	if got := readAuditEntries(t, path); len(got) == 0 {
+		t.Fatal("active audit file is empty after rotation")
+	}
+}
+
+func TestAuditRetentionPrunesRotatedFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+	old := filepath.Join(dir, "audit.log.20240101T000000.000000000")
+	if err := os.WriteFile(old, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	al := &auditLog{path: path, retention: 30 * 24 * time.Hour}
+	al.pruneLocked(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("expired rotated file survived: %v", err)
+	}
+}
+
+func TestAuditRedactsSecrets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	al := newAuditLog(path, nil)
+	al.redact = func(s string) string { return strings.ReplaceAll(s, "hunter2", "***") }
+	al.write(auditEntry{
+		Time: "2026-01-02T00:00:00Z", Op: "exec",
+		Command: "mysql -p'hunter2'", Local: "/tmp/hunter2", Remote: "/srv/hunter2",
+		Detail: "hunter2", OK: true,
+	})
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "hunter2") {
+		t.Fatalf("secret reached the audit log: %s", data)
+	}
+	if !strings.Contains(string(data), "***") {
+		t.Fatalf("redaction marker missing: %s", data)
+	}
+}
+
+func TestAuditWriteDisabled(t *testing.T) {
+	al := newAuditLog("", nil)
+	al.write(auditEntry{Op: "exec", OK: true}) // must not panic
+	var nilLog *auditLog
+	nilLog.write(auditEntry{Op: "exec"})
+}
+
+func TestAuditLoggerWarnsOnce(t *testing.T) {
+	var buf strings.Builder
+	al := newAuditLog(filepath.Join(t.TempDir(), "missing", "audit.log"), log.New(&buf, "", 0))
+	// A file where a directory must be makes MkdirAll fail.
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocked, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	al.path = filepath.Join(blocked, "audit.log")
+	al.write(auditEntry{Op: "exec"})
+	al.write(auditEntry{Op: "exec"})
+	if got := strings.Count(buf.String(), "audit log disabled"); got != 1 {
+		t.Fatalf("warning count = %d: %s", got, buf.String())
+	}
+}

@@ -19,6 +19,15 @@ const (
 	OpDecide = "decide"
 )
 
+// Request sources. The daemon uses them to pick an approval policy: AI traffic
+// follows ai.policy.approval, humans follow the host and defaults policy.
+const (
+	SourceAI  = "ai"
+	SourceCLI = "cli"
+	SourceGUI = "gui"
+	SourceMCP = "mcp"
+)
+
 // Event types pushed to attached front ends.
 const (
 	EventApprovalRequest = "approval_request"
@@ -51,6 +60,24 @@ type Request struct {
 	// desktop window is running. Empty is treated as "gui", so older
 	// attachments keep working.
 	Role string `json:"role,omitempty"`
+
+	// Source says who asked: ai, cli, gui or mcp. Empty is treated as cli, so
+	// older clients keep the human policy.
+	Source string `json:"source,omitempty"`
+	// Tool and SessionID are optional audit labels. An AI or MCP front end
+	// sets them to the tool name (ssh_exec, ...) and the conversation id so
+	// the append-only audit trail can link one model turn to the operations
+	// it caused. They never carry credentials.
+	Tool      string `json:"tool,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+}
+
+// SourceOrDefault maps an empty source to cli.
+func (r Request) SourceOrDefault() string {
+	if r.Source == "" {
+		return SourceCLI
+	}
+	return r.Source
 }
 
 // Attachment roles.

@@ -59,6 +59,10 @@ func run(args []string) int {
 		return cmdAgent(rest)
 	case "daemon":
 		return cmdDaemon(rest)
+	case "doctor", "diag":
+		return cmdDoctor(rest)
+	case "replay":
+		return cmdReplay(rest)
 	case "mcp":
 		return cmdMCP(rest)
 	case "init":
@@ -132,6 +136,13 @@ func usage(w *os.File) {
   hufu-ssh daemon [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
         Run the agent in the foreground yourself, for servers and debugging.
         Normally the CLI/MCP start it on demand instead.
+
+  hufu-ssh doctor [--vault PATH] [--endpoint ADDR] [--json]
+        Print version, vault/config paths, endpoint, audit log, log target and
+        whether a daemon is answering. Alias: diag. Never unlocks the vault.
+
+  hufu-ssh replay <recording.cast>
+        Play a recorded shell session with asciinema (it must be installed).
 
   hufu-ssh agent --auto
         Internal: the on-demand agent started by the CLI/MCP. It asks for the

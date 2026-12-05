@@ -41,6 +41,11 @@ type Options struct {
 	OnHostKeyPinned func(alias, fingerprint string) error
 	// OnListen runs once the endpoint is accepting connections.
 	OnListen func()
+	// RedactTokens also masks well-known token shapes (Bearer creds, AWS
+	// access keys) in output, logs and the audit trail. It is opt-in: a
+	// false positive changes what the user sees. HUFU_REDACT_TOKENS=1 turns
+	// it on without changing the caller.
+	RedactTokens bool
 }
 
 // Server holds the only copy of the credentials in the whole system. The client
@@ -50,6 +55,7 @@ type Server struct {
 	cfg      *config.Config
 	ep       ipc.Endpoint
 	log      *log.Logger
+	logFile  *os.File
 	ln       net.Listener
 	idle     time.Duration
 	sem      chan struct{}
@@ -66,8 +72,9 @@ type Server struct {
 	onListen    func()
 	pinHostKey  func(alias, fingerprint string) error
 
-	protected []string
-	secrets   []string
+	protected    []string
+	secrets      []string
+	redactTokens bool
 }
 
 // New builds a daemon server. It does not start listening.
@@ -78,21 +85,35 @@ func New(opts Options) (*Server, error) {
 	if opts.Logger == nil {
 		opts.Logger = log.New(os.Stderr, "hufu-ssh[d] ", log.LstdFlags)
 	}
+	// An operator-facing daemon can keep a log file as well as stderr. The
+	// doctor command reports this path, and structured records go to both
+	// destinations unchanged.
+	var logFile *os.File
+	if path := strings.TrimSpace(os.Getenv("HUFU_LOG_FILE")); path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+			if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
+				logFile = f
+				opts.Logger.SetOutput(io.MultiWriter(os.Stderr, f))
+			}
+		}
+	}
 	max := opts.MaxConcurrent
 	if max <= 0 {
 		max = 4
 	}
 
 	s := &Server{
-		cfg:        opts.Config,
-		onListen:   opts.OnListen,
-		pinHostKey: opts.OnHostKeyPinned,
-		ep:         opts.Endpoint,
-		log:        opts.Logger,
-		idle:       opts.Config.Defaults.IdleLock.Or(config.DefaultIdleLock),
-		sem:        make(chan struct{}, max),
-		closed:     make(chan struct{}),
-		secrets:    append([]string{}, opts.Config.Secrets()...),
+		cfg:          opts.Config,
+		onListen:     opts.OnListen,
+		pinHostKey:   opts.OnHostKeyPinned,
+		ep:           opts.Endpoint,
+		log:          opts.Logger,
+		logFile:      logFile,
+		idle:         opts.Config.Defaults.IdleLock.Or(config.DefaultIdleLock),
+		sem:          make(chan struct{}, max),
+		closed:       make(chan struct{}),
+		secrets:      append([]string{}, opts.Config.Secrets()...),
+		redactTokens: opts.RedactTokens || envBool("HUFU_REDACT_TOKENS", false),
 	}
 
 	auditPath := opts.AuditPath
@@ -112,7 +133,9 @@ func New(opts Options) (*Server, error) {
 	s.sessionInit = opts.SessionInit
 	s.initCache = map[string]string{}
 	s.audit = newAuditLog(auditPath, s.log)
+	s.audit.redact = s.redact
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
+	s.hub.redact = s.redact
 
 	s.lastUse.Store(time.Now().UnixNano())
 	return s, nil
@@ -255,6 +278,9 @@ func (s *Server) Shutdown() {
 		if s.hub != nil {
 			s.hub.closeAll()
 		}
+		if s.logFile != nil {
+			_ = s.logFile.Close()
+		}
 	})
 }
 
@@ -271,7 +297,8 @@ func (s *Server) watchIdle() {
 		case <-t.C:
 			last := time.Unix(0, s.lastUse.Load())
 			if time.Since(last) >= s.idle {
-				s.log.Printf("idle for %s, locking and exiting", s.idle.Round(time.Second))
+				s.serverLogEvent(logInfo, "daemon", "", "idle, locking and exiting",
+					"idle", s.idle.Round(time.Second))
 				s.Shutdown()
 				return
 			}
@@ -288,7 +315,7 @@ func (s *Server) serveConn(conn net.Conn) {
 		// A bare connect-and-close is how clients check "is an agent
 		// running?"; it is not an error worth logging.
 		if !errors.Is(err, io.EOF) {
-			s.log.Printf("malformed request: %v", err)
+			s.serverLogEvent(logWarn, "daemon", "", "malformed request", "err", err)
 		}
 		return
 	}
@@ -309,13 +336,14 @@ func (s *Server) serveConn(conn net.Conn) {
 	enc := json.NewEncoder(conn)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(resp); err != nil {
-		s.log.Printf("write response: %v", err)
+		s.serverLogEvent(logWarn, "daemon", "", "write response", "err", err)
 	}
 }
 
 func (s *Server) handle(conn net.Conn, req proto.Request) proto.Response {
 	start := time.Now()
-	ctx, cancel := context.WithCancel(context.Background())
+	reqID := newID()[:12]
+	ctx, cancel := context.WithCancel(withRequestID(context.Background(), reqID))
 	defer cancel()
 
 	// If the client goes away (Ctrl-C, crashed agent), stop the remote work.
@@ -343,7 +371,7 @@ func (s *Server) handle(conn net.Conn, req proto.Request) proto.Response {
 	}
 	resp.DurationMs = time.Since(start).Milliseconds()
 	s.redactResponse(&resp)
-	s.record(req, resp)
+	s.record(req, resp, reqID)
 	return resp
 }
 
@@ -464,34 +492,27 @@ func (s *Server) redact(in string) string {
 			in = strings.ReplaceAll(in, sec, "***")
 		}
 	}
+	if s.redactTokens {
+		in = redactTokenPatterns(in)
+	}
 	return in
 }
 
-func (s *Server) record(req proto.Request, resp proto.Response) {
-	code := 0
-	if resp.ExitCode != nil {
-		code = *resp.ExitCode
-	}
-	errCode := ""
-	if resp.Error != nil {
-		errCode = resp.Error.Code
-	}
-	s.log.Printf("op=%s host=%q elevated=%v ok=%v exit=%d err=%q dur=%dms bytes=%d",
-		req.Op, req.Host, resp.Elevated, resp.OK, code, errCode, resp.DurationMs, resp.Bytes)
-
-	s.audit.write(auditEntry{
-		Time:       time.Now().UTC().Format(time.RFC3339Nano),
-		Op:         req.Op,
-		Host:       req.Host,
-		Command:    s.redact(strings.Join(req.Command, " ")),
-		Local:      s.redact(req.Local),
-		Remote:     s.redact(req.Remote),
-		Elevated:   resp.Elevated,
-		Approval:   resp.Approval,
-		OK:         resp.OK,
-		ExitCode:   code,
-		ErrorCode:  errCode,
-		DurationMs: resp.DurationMs,
-		Bytes:      resp.Bytes,
-	})
+func (s *Server) record(req proto.Request, resp proto.Response, reqID string) {
+	entry := auditFromRequest(req, resp, s.redact)
+	s.audit.write(entry)
+	s.serverLogEvent(logInfo, "daemon", reqID, "request",
+		"op", req.Op,
+		"host", req.Host,
+		"source", entry.Source,
+		"actor", entry.Actor,
+		"tool", entry.Tool,
+		"elevated", resp.Elevated,
+		"ok", resp.OK,
+		"exit_code", entry.ExitCode,
+		"error_code", entry.ErrorCode,
+		"approval", resp.Approval,
+		"duration_ms", resp.DurationMs,
+		"bytes", resp.Bytes,
+	)
 }

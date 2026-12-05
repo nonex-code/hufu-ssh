@@ -22,10 +22,12 @@ import (
 type Shell struct {
 	srv     *Server
 	host    string
+	id      string
 	client  *ssh.Client
 	session *ssh.Session
 	stdin   io.WriteCloser
 	stdout  io.Reader
+	rec     *castRecorder
 
 	mu     sync.Mutex
 	closed bool
@@ -98,23 +100,38 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 	sh := &Shell{
 		srv:     s,
 		host:    h.Alias,
+		id:      newID()[:12],
 		client:  client,
 		session: sess,
 		stdin:   stdin,
 		stdout:  stdout,
 		opened:  time.Now(),
 	}
+	rec, recErr := newCastRecorder(cols, rows, s.redact)
+	logRecordingFailure(s.log, recErr)
+	sh.rec = rec
 
 	// A session is the human's, so it is not gated by the approval policy, but
 	// it is recorded: opening a raw shell is a privileged act.
-	s.audit.write(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "session",
-		Host: h.Alias,
-		OK:   true,
-	})
-	s.log.Printf("op=session host=%q opened", h.Alias)
+	s.audit.write(humanAudit(auditEntry{
+		Time:      time.Now().UTC().Format(time.RFC3339Nano),
+		Op:        "session",
+		Host:      h.Alias,
+		SessionID: sh.id,
+		Detail:    recPath(rec),
+		OK:        true,
+	}))
+	s.serverLogEvent(logInfo, "shell", "", "session opened",
+		"host", h.Alias, "session_id", sh.id, "recording", recPath(rec))
 	return sh, nil
+}
+
+// recPath is the cast file for this session, or "" when recording is off.
+func recPath(r *castRecorder) string {
+	if r == nil {
+		return ""
+	}
+	return r.path
 }
 
 // shellProbe asks the login shell and the remote OS in one round trip: both
@@ -197,7 +214,14 @@ func sessionInitFor(shell, osName string) string {
 		"'; printf '\\r\\033[1A\\033[2K'\n"
 }
 
-func (sh *Shell) Read(p []byte) (int, error)  { return sh.stdout.Read(p) }
+func (sh *Shell) Read(p []byte) (int, error) {
+	n, err := sh.stdout.Read(p)
+	if n > 0 && sh.rec != nil {
+		sh.rec.output(p[:n])
+	}
+	return n, err
+}
+
 func (sh *Shell) Write(p []byte) (int, error) { return sh.stdin.Write(p) }
 
 // Resize tells the remote PTY the new size, as a terminal emulator does.
@@ -227,15 +251,22 @@ func (sh *Shell) Close() error {
 	_ = sh.session.Close()
 	err := sh.client.Close()
 
+	if sh.rec != nil {
+		sh.rec.close()
+	}
 	if sh.srv != nil {
-		sh.srv.audit.write(auditEntry{
+		sh.srv.audit.write(humanAudit(auditEntry{
 			Time:       time.Now().UTC().Format(time.RFC3339Nano),
 			Op:         "session",
 			Host:       sh.host,
+			SessionID:  sh.id,
+			Detail:     recPath(sh.rec),
 			OK:         true,
 			DurationMs: time.Since(sh.opened).Milliseconds(),
-		})
-		sh.srv.log.Printf("op=session host=%q closed after %s", sh.host, time.Since(sh.opened).Round(time.Second))
+		}))
+		sh.srv.serverLogEvent(logInfo, "shell", "", "session closed",
+			"host", sh.host, "session_id", sh.id, "recording", recPath(sh.rec),
+			"duration_ms", time.Since(sh.opened).Milliseconds())
 	}
 	return err
 }
