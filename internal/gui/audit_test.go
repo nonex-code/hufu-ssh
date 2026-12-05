@@ -123,6 +123,43 @@ func writeFile(path, body string) error {
 	return os.WriteFile(path, []byte(body), 0o600)
 }
 
+// F5.2.2: exporting must be lossless. A daemon record with jump_path (written
+// by the dispatch layer for F1.2.5) has to survive a re-read and both export
+// formats instead of being silently dropped.
+func TestAuditExportKeepsJumpPath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+	body := `{"ts":"2026-01-02T03:04:05Z","op":"exec","actor":"human","source":"cli","host":"prod","jump_path":"bastion,prod","command":"uptime","ok":true}` + "\n"
+	if err := writeFile(path, body); err != nil {
+		t.Fatal(err)
+	}
+	entries := readAuditAll(path)
+	if len(entries) != 1 || entries[0].JumpPath != "bastion,prod" {
+		t.Fatalf("read entries = %+v", entries)
+	}
+
+	var jsonl bytes.Buffer
+	if err := exportAuditJSONL(&jsonl, entries); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(jsonl.String(), `"jump_path":"bastion,prod"`) {
+		t.Fatalf("JSONL lost jump_path: %s", jsonl.String())
+	}
+
+	var csvBuf bytes.Buffer
+	if err := exportAuditCSV(&csvBuf, entries); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(csvBuf.String())).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := len(rows[0]) - 1
+	if rows[0][last] != "jump_path" || rows[1][last] != "bastion,prod" {
+		t.Fatalf("CSV jump_path column = %q / %q", rows[0][last], rows[1][last])
+	}
+}
+
 func TestReadAuditAll(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "audit.log")

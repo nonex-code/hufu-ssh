@@ -24,6 +24,7 @@ type auditEntry struct {
 	Tool       string `json:"tool,omitempty"`
 	SessionID  string `json:"session_id,omitempty"`
 	Host       string `json:"host"`
+	JumpPath   string `json:"jump_path,omitempty"`
 	Command    string `json:"command"`
 	Detail     string `json:"detail"`
 	Local      string `json:"local"`
@@ -199,7 +200,7 @@ func exportAuditCSV(w io.Writer, entries []auditEntry) error {
 	header := []string{
 		"ts", "actor", "source", "tool", "session_id", "host", "op",
 		"command", "detail", "local", "remote", "elevated", "approval",
-		"ok", "exit_code", "error_code", "duration_ms", "bytes",
+		"ok", "exit_code", "error_code", "duration_ms", "bytes", "jump_path",
 	}
 	if err := cw.Write(header); err != nil {
 		return err
@@ -210,7 +211,7 @@ func exportAuditCSV(w io.Writer, entries []auditEntry) error {
 			e.Command, e.Detail, e.Local, e.Remote,
 			strconv.FormatBool(e.Elevated), e.Approval, strconv.FormatBool(e.OK),
 			strconv.Itoa(e.ExitCode), e.ErrorCode, strconv.FormatInt(e.DurationMs, 10),
-			strconv.FormatInt(e.Bytes, 10),
+			strconv.FormatInt(e.Bytes, 10), e.JumpPath,
 		}
 		if err := cw.Write(row); err != nil {
 			return err

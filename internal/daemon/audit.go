@@ -66,6 +66,10 @@ type auditLog struct {
 	retention time.Duration
 	now       func() time.Time
 	redact    func(string) string
+	// openedAt is when the active file was created. It cannot come from the
+	// file's mtime because every append refreshes that, so an active daemon
+	// would never reach the daily rotation threshold.
+	openedAt time.Time
 }
 
 func newAuditLog(path string, lg *log.Logger) *auditLog {
@@ -99,10 +103,11 @@ func (a *auditLog) write(e auditEntry) {
 		a.warnOnce(err)
 		return
 	}
-	a.rotateLocked(a.nowTime(), int64(len(line)))
+	now := a.nowTime()
+	a.rotateLocked(now, int64(len(line)))
 	// Retention is enforced on every append, not only when a byte limit is
 	// crossed: a quiet daemon would otherwise keep expired archives forever.
-	a.pruneLocked(a.nowTime())
+	a.pruneLocked(now)
 	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		a.warnOnce(err)
@@ -111,6 +116,10 @@ func (a *auditLog) write(e auditEntry) {
 	defer f.Close()
 	if _, err := f.Write(line); err != nil {
 		a.warnOnce(err)
+		return
+	}
+	if a.openedAt.IsZero() {
+		a.openedAt = now
 	}
 }
 
@@ -162,15 +171,22 @@ func (a *auditLog) rotateLocked(now time.Time, incoming int64) {
 	if fi.Size() == 0 {
 		return
 	}
+	if a.openedAt.IsZero() {
+		// A daemon restarted with an existing trail has no in-memory start
+		// time; the last write is a safe lower bound for the file's age.
+		a.openedAt = fi.ModTime()
+	}
 	bySize := a.maxBytes > 0 && fi.Size()+incoming > a.maxBytes
-	byAge := a.rotate > 0 && now.Sub(fi.ModTime()) >= a.rotate
+	byAge := a.rotate > 0 && !a.openedAt.IsZero() && now.Sub(a.openedAt) >= a.rotate
 	if !bySize && !byAge {
 		return
 	}
 	stamp := now.UTC().Format("20060102T150405.000000000")
 	if err := os.Rename(a.path, a.path+"."+stamp); err != nil {
 		a.warnOnce(err)
+		return
 	}
+	a.openedAt = now
 }
 
 func (a *auditLog) pruneLocked(now time.Time) {

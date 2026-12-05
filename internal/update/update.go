@@ -373,11 +373,20 @@ func rollbackTo(exe string, rename func(string, string) error) error {
 	return nil
 }
 
+// startupProbeEnv marks the child process spawned by probeExecutable. The probe
+// runs the new build itself; without this guard that child would run
+// StartupCheck again while exe.old is still on disk, spawning another probe and
+// recursively rolling back a perfectly healthy update.
+const startupProbeEnv = "HUFU_STARTUP_PROBE"
+
 // StartupCheck runs once at process start. When an update left a backup
 // (exe.old) and the current executable does not pass a quick self probe, the
 // backup is restored so a broken release cannot brick the installation.
 // probe is injectable for tests; nil uses "<exe> version".
 func StartupCheck(probe func(string) error) error {
+	if os.Getenv(startupProbeEnv) != "" {
+		return nil // this process is the probe child; the parent owns rollback
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("find executable: %w", err)
@@ -411,6 +420,8 @@ func probeExecutable(exe string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "version")
+	// Keep the probe child from re-entering StartupCheck and recursing.
+	cmd.Env = append(os.Environ(), startupProbeEnv+"=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s version: %w (%s)", filepath.Base(exe), err, strings.TrimSpace(string(out)))
 	}

@@ -82,6 +82,7 @@ type Server struct {
 	hostDialSems map[string]chan struct{}
 
 	protected    []string
+	secretsMu    sync.RWMutex
 	secrets      []string
 	redactTokens bool
 }
@@ -257,6 +258,11 @@ func (s *Server) SetConfig(cfg *config.Config) {
 	s.cfgMu.Lock()
 	s.cfg = cfg
 	s.cfgMu.Unlock()
+	// A password saved while the daemon runs must join the redaction set now,
+	// not after a restart, or it can leak into stdout, the audit trail and logs.
+	s.secretsMu.Lock()
+	s.secrets = append([]string{}, cfg.Secrets()...)
+	s.secretsMu.Unlock()
 	// A saved host may point at a new address, user or jump chain. Reusing a
 	// client dialled from the old catalogue would silently talk to the wrong
 	// machine, so every entry is retired. In-flight requests keep their client
@@ -612,7 +618,10 @@ func (s *Server) redactResponse(r *proto.Response) {
 }
 
 func (s *Server) redact(in string) string {
-	for _, sec := range s.secrets {
+	s.secretsMu.RLock()
+	secrets := s.secrets
+	s.secretsMu.RUnlock()
+	for _, sec := range secrets {
 		if sec != "" {
 			in = strings.ReplaceAll(in, sec, "***")
 		}

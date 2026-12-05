@@ -283,6 +283,39 @@ func TestAuditRotatesByAge(t *testing.T) {
 	}
 }
 
+// F5.2.3 regression: an active daemon appends every day, so the file's mtime
+// is always fresh. Rotation must still happen once per interval instead of
+// only after the trail has been idle for a full day.
+func TestAuditRotatesDailyWhileActive(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+	clock := time.Date(2024, 3, 1, 9, 0, 0, 0, time.UTC)
+	al := newAuditLog(path, nil)
+	al.maxBytes = 1 << 30
+	al.rotate = 24 * time.Hour
+	al.retention = 0 // keep the rotated files so this test can count them
+	al.now = func() time.Time { return clock }
+
+	for day := 0; day < 4; day++ {
+		al.write(auditEntry{Op: "exec", OK: true})
+		clock = clock.Add(24 * time.Hour)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rotated int
+	for _, de := range entries {
+		if strings.HasPrefix(de.Name(), "audit.log.") {
+			rotated++
+		}
+	}
+	if rotated != 3 {
+		t.Fatalf("rotated files = %d, want 3 (%v)", rotated, entries)
+	}
+}
+
 // A1's audit contract and A7's labels must coexist: jump_path is written by
 // the daemon dispatch and must not be lost when actor/source/tool/session_id
 // were added.

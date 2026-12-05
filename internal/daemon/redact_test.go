@@ -1,9 +1,15 @@
 package daemon
 
 import (
+	"io"
+	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -56,6 +62,48 @@ func TestRedactResponseCoversStreamsAndErrors(t *testing.T) {
 		if strings.Contains(val, "hunter2") {
 			t.Fatalf("%s leaked the secret: %q", field, val)
 		}
+	}
+}
+
+// F5.4.1 regression: a password saved while the daemon runs used to stay out
+// of the redaction set until restart. It must be scrubbed from responses,
+// logs and the audit trail immediately after SetConfig.
+func TestRedactTracksSecretsSavedAtRuntime(t *testing.T) {
+	dir := t.TempDir()
+	parse := func(pass string) *config.Config {
+		cfg, err := config.Parse([]byte(`{"hosts": {"a": {"addr": "127.0.0.1:22", "user": "u", "auth": {"type": "password", "password": "`+pass+`"}}}}`), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	s, err := New(Options{
+		Config:    parse("startup-secret"),
+		Logger:    log.New(io.Discard, "", 0),
+		AuditPath: filepath.Join(dir, "audit.log"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.redact("startup-secret"); strings.Contains(got, "startup-secret") {
+		t.Fatalf("startup secret not redacted: %q", got)
+	}
+
+	s.SetConfig(parse("rotated-secret"))
+
+	if got := s.redact("password=rotated-secret"); strings.Contains(got, "rotated-secret") {
+		t.Fatalf("secret saved at runtime was not redacted: %q", got)
+	}
+	s.audit.write(auditEntry{
+		Time: time.Now().UTC().Format(time.RFC3339Nano), Op: "exec",
+		Command: "echo rotated-secret", OK: true,
+	})
+	data, err := os.ReadFile(s.audit.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "rotated-secret") {
+		t.Fatalf("runtime secret reached the audit trail: %s", data)
 	}
 }
 
