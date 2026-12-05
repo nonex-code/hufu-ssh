@@ -66,6 +66,7 @@ func (s *Server) StartForward(ctx context.Context, alias, kind, listen, target s
 	if err != nil {
 		return nil, err
 	}
+	s.startConnKeepAlive(client, h.Alias, s.config().KeepAlive(h))
 
 	f := &Forward{srv: s, host: h.Alias, kind: kind, target: target, client: client}
 	runCtx, cancel := context.WithCancel(context.Background())

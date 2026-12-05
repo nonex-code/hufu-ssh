@@ -75,6 +75,7 @@ func (s *Server) OpenFiles(ctx context.Context, alias string) (*Files, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.startConnKeepAlive(client, h.Alias, s.config().KeepAlive(h))
 	sc, err := sftp.NewClient(client.Client)
 	if err != nil {
 		_ = client.Close()

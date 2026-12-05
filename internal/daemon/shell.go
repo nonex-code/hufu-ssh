@@ -51,6 +51,7 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 	if err != nil {
 		return nil, err
 	}
+	s.startConnKeepAlive(client, h.Alias, s.config().KeepAlive(h))
 
 	sess, err := client.NewSession()
 	if err != nil {
