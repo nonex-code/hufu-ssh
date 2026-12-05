@@ -35,5 +35,8 @@ func TestMCPToolsTagRequestsAsMCP(t *testing.T) {
 		if req.Source != proto.SourceMCP {
 			t.Fatalf("call %d sent source=%q, want %q (MCP traffic must follow ai.policy)", i, req.Source, proto.SourceMCP)
 		}
+		if req.SessionID == "" || req.Tool == "" {
+			t.Fatalf("call %d missing audit labels: %+v", i, req)
+		}
 	}
 }

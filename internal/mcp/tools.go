@@ -163,7 +163,7 @@ type hostView struct {
 }
 
 func (s *Server) listHosts(ctx context.Context) any {
-	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{Op: proto.OpHosts, Source: proto.SourceMCP})
+	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{Op: proto.OpHosts, Source: proto.SourceMCP, Tool: "ssh_list_hosts", SessionID: s.sid})
 
 	views := make([]hostView, 0, len(resp.Hosts))
 	for _, h := range resp.Hosts {
@@ -209,15 +209,17 @@ func (s *Server) exec(ctx context.Context, raw json.RawMessage) (any, *rpcError)
 		return usageResult("host and command are required"), nil
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-		Op:       proto.OpExec,
-		Source:   proto.SourceMCP,
-		Host:     a.Host,
-		Command:  []string{a.Command},
-		Timeout:  a.Timeout,
-		Workdir:  a.Workdir,
-		Elevate:  a.Elevate,
-		Tail:     a.Tail,
-		MaxBytes: a.MaxBytes,
+		Op:        proto.OpExec,
+		Source:    proto.SourceMCP,
+		Tool:      "ssh_exec",
+		SessionID: s.sid,
+		Host:      a.Host,
+		Command:   []string{a.Command},
+		Timeout:   a.Timeout,
+		Workdir:   a.Workdir,
+		Elevate:   a.Elevate,
+		Tail:      a.Tail,
+		MaxBytes:  a.MaxBytes,
 	})
 	return s.render(resp), nil
 }
@@ -241,14 +243,16 @@ func (s *Server) upload(ctx context.Context, raw json.RawMessage) (any, *rpcErro
 	// shared contract and the tool schema must not promise what the wire cannot
 	// carry.
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-		Op:     proto.OpUpload,
-		Source: proto.SourceMCP,
-		Host:   a.Host,
-		Local:  a.Local,
-		Remote: a.Remote,
-		Mkdir:  a.Mkdir,
-		Mode:   a.Mode,
-		Verify: a.Verify,
+		Op:        proto.OpUpload,
+		Source:    proto.SourceMCP,
+		Tool:      "ssh_upload",
+		SessionID: s.sid,
+		Host:      a.Host,
+		Local:     a.Local,
+		Remote:    a.Remote,
+		Mkdir:     a.Mkdir,
+		Mode:      a.Mode,
+		Verify:    a.Verify,
 	})
 	return s.render(resp), nil
 }
@@ -268,13 +272,15 @@ func (s *Server) download(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 		return usageResult("host, remote and local are required"), nil
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-		Op:     proto.OpDownload,
-		Source: proto.SourceMCP,
-		Host:   a.Host,
-		Remote: a.Remote,
-		Local:  a.Local,
-		Mode:   a.Mode,
-		Verify: a.Verify,
+		Op:        proto.OpDownload,
+		Source:    proto.SourceMCP,
+		Tool:      "ssh_download",
+		SessionID: s.sid,
+		Host:      a.Host,
+		Remote:    a.Remote,
+		Local:     a.Local,
+		Mode:      a.Mode,
+		Verify:    a.Verify,
 	})
 	return s.render(resp), nil
 }
@@ -291,7 +297,7 @@ func (s *Server) ping(ctx context.Context, raw json.RawMessage) (any, *rpcError)
 		return usageResult("host is required"), nil
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-		Op: proto.OpPing, Source: proto.SourceMCP, Host: a.Host, Timeout: a.Timeout,
+		Op: proto.OpPing, Source: proto.SourceMCP, Tool: "ssh_ping", SessionID: s.sid, Host: a.Host, Timeout: a.Timeout,
 	})
 	return s.render(resp), nil
 }

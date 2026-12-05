@@ -64,7 +64,7 @@ func (c *sshHealthCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshHealthCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshHealthCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var args struct {
 		Host      string `json:"host"`
 		SessionID string `json:"session_id"`
@@ -113,7 +113,7 @@ func (c *sshSampleCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshSampleCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshSampleCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var args struct {
 		Host     string `json:"host"`
 		Samples  int    `json:"samples"`
@@ -124,13 +124,14 @@ func (c *sshSampleCallable) Run(ctx context.Context, _ contract.RunContext, args
 		return "", fmt.Errorf("ssh_sample: %w", err)
 	}
 	resp := callAI(ctx, c.ep, proto.Request{
-		Op:       proto.OpSample,
-		Source:   proto.SourceAI,
-		Tool:     "ssh_sample",
-		Host:     args.Host,
-		Samples:  args.Samples,
-		Interval: args.Interval,
-		Timeout:  args.Timeout,
+		Op:        proto.OpSample,
+		Source:    proto.SourceAI,
+		Tool:      "ssh_sample",
+		SessionID: runSessionID(env),
+		Host:      args.Host,
+		Samples:   args.Samples,
+		Interval:  args.Interval,
+		Timeout:   args.Timeout,
 	})
 	if resp.Error != nil {
 		if resp.Health != nil {
