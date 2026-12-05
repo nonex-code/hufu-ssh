@@ -16,6 +16,7 @@ import (
 	"github.com/go-gocel/gocel/protocol"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/mcpclient"
 )
 
 // Engine is the embedded AI Copilot: a gocel Agent wired to hufu-ssh's SSH
@@ -28,13 +29,20 @@ type Engine struct {
 	logger       *log.Logger
 	systemPrompt string
 	ctxProvider  ContextProvider
+	mcp          *mcpclient.Extension
 
 	mu  sync.Mutex
 	cur *Session // current conversation, nil when idle
 }
 
-// NewEngine creates the AI engine. ep is the agent IPC endpoint for SSH tools.
+// NewEngine creates the AI engine without external MCP servers.
 func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
+	return NewEngineWithMCP(cfg, config.MCPConfig{}, nil, ep)
+}
+
+// NewEngineWithMCP creates the AI engine and connects the configured MCP
+// servers. A broken server is logged, not fatal: the built-in tools remain.
+func NewEngineWithMCP(cfg config.AIConfig, mcp config.MCPConfig, perm func(string, string) string, ep ipc.Endpoint) (*Engine, error) {
 	if !cfg.Enabled {
 		return nil, errors.New("ai: copilot is disabled")
 	}
@@ -61,13 +69,21 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 		logger.Printf("memory: %v", merr)
 	}
 
-	agent, err := gocel.New(
+	opts := []gocel.Option{
 		gocel.WithName("hufu-ssh-copilot"),
 		gocel.WithModel(model),
 		gocel.With(sshExt, localExt),
 		gocel.WithSystemPrompt(systemPrompt),
 		gocel.WithMaxSteps(20),
-	)
+	}
+	var mcpExt *mcpclient.Extension
+	if len(mcp.Servers) > 0 {
+		mcpExt = mcpclient.NewExtension(mcp, perm, logger)
+		if len(mcpExt.Callables()) > 0 {
+			opts = append(opts, gocel.With(mcpExt))
+		}
+	}
+	agent, err := gocel.New(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("ai: gocel agent: %w", err)
 	}
@@ -79,6 +95,7 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 		ep:           ep,
 		logger:       logger,
 		systemPrompt: systemPrompt,
+		mcp:          mcpExt,
 	}
 	return e, nil
 }
@@ -141,8 +158,13 @@ func (e *Engine) ListModels(ctx context.Context) ([]string, error) {
 // Close releases the engine's resources.
 func (e *Engine) Close() error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	mcp := e.mcp
+	e.mcp = nil
 	e.cur = nil
+	e.mu.Unlock()
+	if mcp != nil {
+		return mcp.Release()
+	}
 	return nil
 }
 

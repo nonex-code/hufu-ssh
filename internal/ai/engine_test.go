@@ -67,3 +67,30 @@ func TestRestoreSessionKeepsTranscript(t *testing.T) {
 		t.Fatalf("snapshot = %+v", got)
 	}
 }
+
+func TestEngineWithBrokenMCPKeepsBuiltinTools(t *testing.T) {
+	eng, err := NewEngineWithMCP(config.AIConfig{
+		Enabled:     true,
+		Endpoint:    "http://127.0.0.1:1/v1",
+		APIKey:      "test-key",
+		Models:      []config.AIModel{{ID: "test-model"}},
+		ActiveModel: "test-model",
+	}, config.MCPConfig{Servers: []config.MCPServer{{Name: "bad", Enabled: true, Command: "definitely-not-a-real-command"}}}, nil, ipc.Endpoint{})
+	if err != nil {
+		t.Fatalf("NewEngineWithMCP: %v", err)
+	}
+	defer eng.Close()
+	var names []string
+	for _, c := range eng.agent.Registry().List(context.Background()) {
+		names = append(names, c.Name())
+	}
+	found := false
+	for _, n := range names {
+		if n == "ssh_exec" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("built-in tools missing: %v", names)
+	}
+}

@@ -434,6 +434,7 @@ type Config struct {
 	Defaults Defaults         `json:"defaults"`
 	Hosts    map[string]*Host `json:"hosts"`
 	AI       *AIConfig        `json:"ai,omitempty"`
+	MCP      MCPConfig        `json:"mcp,omitempty"`
 
 	// Derived, never marshalled.
 	Dir     string `json:"-"`
