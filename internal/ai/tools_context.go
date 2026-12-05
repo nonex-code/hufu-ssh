@@ -32,13 +32,18 @@ func contextToolProvider(ep ipc.Endpoint) []contract.Callable {
 // runSSHCommand sends one read-only command and returns stdout, or an error
 // with stderr appended. The daemon still decides whether the command needs a
 // human, so these tools cannot bypass policy.
-func runSSHCommand(ctx context.Context, ep ipc.Endpoint, tool, host, command string) (string, error) {
+func runSSHCommand(ctx context.Context, ep ipc.Endpoint, tool, host, command string, sessionID ...string) (string, error) {
+	sid := ""
+	if len(sessionID) > 0 {
+		sid = sessionID[0]
+	}
 	resp := callAI(ctx, ep, proto.Request{
-		Op:      proto.OpExec,
-		Source:  proto.SourceAI,
-		Tool:    tool,
-		Host:    host,
-		Command: []string{command},
+		Op:        proto.OpExec,
+		Source:    proto.SourceAI,
+		Tool:      tool,
+		SessionID: sid,
+		Host:      host,
+		Command:   []string{command},
 	})
 	if resp.Error != nil {
 		if resp.Stderr != "" {
@@ -92,7 +97,7 @@ func (c *sshReadFileCallable) Schema() map[string]any {
 		"required": []any{"host", "path"},
 	}
 }
-func (c *sshReadFileCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshReadFileCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var a struct {
 		Host      string `json:"host"`
 		Path      string `json:"path"`
@@ -107,7 +112,7 @@ func (c *sshReadFileCallable) Run(ctx context.Context, _ contract.RunContext, ar
 		return "", fmt.Errorf("ssh_read_file: host and path are required")
 	}
 	cmd := readFileCommand(a.Path, a.StartLine, a.EndLine, a.MaxBytes)
-	return runSSHCommand(ctx, c.ep, "ssh_read_file", a.Host, cmd)
+	return runSSHCommand(ctx, c.ep, "ssh_read_file", a.Host, cmd, runSessionID(env))
 }
 
 func readFileCommand(path string, start, end, maxBytes int) string {
@@ -146,7 +151,7 @@ func (c *sshTailCallable) Schema() map[string]any {
 		"required": []any{"host", "path"},
 	}
 }
-func (c *sshTailCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshTailCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var a struct {
 		Host     string `json:"host"`
 		Path     string `json:"path"`
@@ -159,7 +164,7 @@ func (c *sshTailCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 	if strings.TrimSpace(a.Host) == "" || strings.TrimSpace(a.Path) == "" {
 		return "", fmt.Errorf("ssh_tail: host and path are required")
 	}
-	return runSSHCommand(ctx, c.ep, "ssh_tail", a.Host, tailCommand(a.Path, a.Lines, a.MaxBytes))
+	return runSSHCommand(ctx, c.ep, "ssh_tail", a.Host, tailCommand(a.Path, a.Lines, a.MaxBytes), runSessionID(env))
 }
 
 func tailCommand(path string, lines, maxBytes int) string {
@@ -190,7 +195,7 @@ func (c *sshServiceCallable) Schema() map[string]any {
 		"required": []any{"host", "name"},
 	}
 }
-func (c *sshServiceCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshServiceCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var a struct {
 		Host string `json:"host"`
 		Name string `json:"name"`
@@ -201,7 +206,7 @@ func (c *sshServiceCallable) Run(ctx context.Context, _ contract.RunContext, arg
 	if strings.TrimSpace(a.Host) == "" || strings.TrimSpace(a.Name) == "" {
 		return "", fmt.Errorf("ssh_service: host and name are required")
 	}
-	return runSSHCommand(ctx, c.ep, "ssh_service", a.Host, serviceCommand(a.Name))
+	return runSSHCommand(ctx, c.ep, "ssh_service", a.Host, serviceCommand(a.Name), runSessionID(env))
 }
 
 func serviceCommand(name string) string {
@@ -235,7 +240,7 @@ func (c *sshProcessCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshProcessCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshProcessCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var a struct {
 		Host   string `json:"host"`
 		Sort   string `json:"sort"`
@@ -248,7 +253,7 @@ func (c *sshProcessCallable) Run(ctx context.Context, _ contract.RunContext, arg
 	if strings.TrimSpace(a.Host) == "" {
 		return "", fmt.Errorf("ssh_process: host is required")
 	}
-	return runSSHCommand(ctx, c.ep, "ssh_process", a.Host, processCommand(a.Sort, a.Filter, a.Limit))
+	return runSSHCommand(ctx, c.ep, "ssh_process", a.Host, processCommand(a.Sort, a.Filter, a.Limit), runSessionID(env))
 }
 
 func processCommand(sortBy, filter string, limit int) string {
@@ -285,7 +290,7 @@ func (c *sshDiskCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshDiskCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshDiskCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var a struct {
 		Host string `json:"host"`
 	}
@@ -295,5 +300,5 @@ func (c *sshDiskCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 	if strings.TrimSpace(a.Host) == "" {
 		return "", fmt.Errorf("ssh_disk: host is required")
 	}
-	return runSSHCommand(ctx, c.ep, "ssh_disk", a.Host, "df -P -h; echo; df -P -i")
+	return runSSHCommand(ctx, c.ep, "ssh_disk", a.Host, "df -P -h; echo; df -P -i", runSessionID(env))
 }

@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"sync/atomic"
+	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
@@ -57,7 +59,10 @@ type Config struct {
 // Server is a single MCP stdio session.
 type Server struct {
 	cfg Config
+	sid string
 }
+
+var mcpSessionSeq atomic.Uint64
 
 // New builds a server.
 func New(cfg Config) *Server {
@@ -67,7 +72,7 @@ func New(cfg Config) *Server {
 	if cfg.Log == nil {
 		cfg.Log = log.New(io.Discard, "", 0)
 	}
-	return &Server{cfg: cfg}
+	return &Server{cfg: cfg, sid: fmt.Sprintf("mcp-%d-%d", time.Now().UnixNano(), mcpSessionSeq.Add(1))}
 }
 
 type rpcRequest struct {

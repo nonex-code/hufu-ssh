@@ -89,7 +89,7 @@ func (c *sshExecCallable) Schema() map[string]any {
 		"required": []any{"host", "command"},
 	}
 }
-func (c *sshExecCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshExecCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var args struct {
 		Host    string   `json:"host"`
 		Command []string `json:"command"`
@@ -101,13 +101,15 @@ func (c *sshExecCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 		return "", fmt.Errorf("ssh_exec: %w", err)
 	}
 	resp := callAI(ctx, c.ep, proto.Request{
-		Op:      proto.OpExec,
-		Source:  proto.SourceAI,
-		Host:    args.Host,
-		Command: args.Command,
-		Elevate: args.Elevate,
-		Workdir: args.Workdir,
-		Timeout: args.Timeout,
+		Op:        proto.OpExec,
+		Source:    proto.SourceAI,
+		Tool:      "ssh_exec",
+		SessionID: runSessionID(env),
+		Host:      args.Host,
+		Command:   args.Command,
+		Elevate:   args.Elevate,
+		Workdir:   args.Workdir,
+		Timeout:   args.Timeout,
 	})
 	if resp.Error != nil {
 		return "", fmt.Errorf("ssh_exec %s: %s", args.Host, resp.Error.Message)
@@ -146,7 +148,7 @@ func (c *sshUploadCallable) Schema() map[string]any {
 		"required": []any{"host", "local", "remote"},
 	}
 }
-func (c *sshUploadCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshUploadCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var args struct {
 		Host   string `json:"host"`
 		Local  string `json:"local"`
@@ -158,13 +160,15 @@ func (c *sshUploadCallable) Run(ctx context.Context, _ contract.RunContext, args
 		return "", fmt.Errorf("ssh_upload: %w", err)
 	}
 	resp := callAI(ctx, c.ep, proto.Request{
-		Op:     proto.OpUpload,
-		Source: proto.SourceAI,
-		Host:   args.Host,
-		Local:  args.Local,
-		Remote: args.Remote,
-		Mkdir:  args.Mkdir,
-		Verify: args.Verify,
+		Op:        proto.OpUpload,
+		Source:    proto.SourceAI,
+		Tool:      "ssh_upload",
+		SessionID: runSessionID(env),
+		Host:      args.Host,
+		Local:     args.Local,
+		Remote:    args.Remote,
+		Mkdir:     args.Mkdir,
+		Verify:    args.Verify,
 	})
 	if resp.Error != nil {
 		return "", fmt.Errorf("ssh_upload %s: %s", args.Host, resp.Error.Message)
@@ -197,7 +201,7 @@ func (c *sshDownloadCallable) Schema() map[string]any {
 		"required": []any{"host", "remote", "local"},
 	}
 }
-func (c *sshDownloadCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshDownloadCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var args struct {
 		Host   string `json:"host"`
 		Remote string `json:"remote"`
@@ -208,12 +212,14 @@ func (c *sshDownloadCallable) Run(ctx context.Context, _ contract.RunContext, ar
 		return "", fmt.Errorf("ssh_download: %w", err)
 	}
 	resp := callAI(ctx, c.ep, proto.Request{
-		Op:     proto.OpDownload,
-		Source: proto.SourceAI,
-		Host:   args.Host,
-		Remote: args.Remote,
-		Local:  args.Local,
-		Verify: args.Verify,
+		Op:        proto.OpDownload,
+		Source:    proto.SourceAI,
+		Tool:      "ssh_download",
+		SessionID: runSessionID(env),
+		Host:      args.Host,
+		Remote:    args.Remote,
+		Local:     args.Local,
+		Verify:    args.Verify,
 	})
 	if resp.Error != nil {
 		return "", fmt.Errorf("ssh_download %s: %s", args.Host, resp.Error.Message)
@@ -244,7 +250,7 @@ func (c *sshPingCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshPingCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *sshPingCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	var args struct {
 		Host    string `json:"host"`
 		Timeout int    `json:"timeout"`
@@ -253,10 +259,12 @@ func (c *sshPingCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 		return "", fmt.Errorf("ssh_ping: %w", err)
 	}
 	resp := callAI(ctx, c.ep, proto.Request{
-		Op:      proto.OpPing,
-		Source:  proto.SourceAI,
-		Host:    args.Host,
-		Timeout: args.Timeout,
+		Op:        proto.OpPing,
+		Source:    proto.SourceAI,
+		Tool:      "ssh_ping",
+		SessionID: runSessionID(env),
+		Host:      args.Host,
+		Timeout:   args.Timeout,
 	})
 	if resp.Error != nil {
 		return "", fmt.Errorf("ssh_ping %s: %s", args.Host, resp.Error.Message)
@@ -285,8 +293,8 @@ func (c *sshListHostsCallable) Schema() map[string]any {
 		"properties": map[string]any{},
 	}
 }
-func (c *sshListHostsCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
-	resp := callAI(ctx, c.ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceAI})
+func (c *sshListHostsCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+	resp := callAI(ctx, c.ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceAI, Tool: "ssh_list_hosts", SessionID: runSessionID(env)})
 	if resp.Error != nil {
 		return "", fmt.Errorf("ssh_list_hosts: %s", resp.Error.Message)
 	}

@@ -110,13 +110,14 @@ func (s *Server) sample(ctx context.Context, raw json.RawMessage) any {
 		return usageResult("host is required")
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-		Op:       proto.OpSample,
-		Source:   proto.SourceMCP,
-		Tool:     "ssh_sample",
-		Host:     a.Host,
-		Samples:  a.Samples,
-		Interval: a.Interval,
-		Timeout:  a.Timeout,
+		Op:        proto.OpSample,
+		Source:    proto.SourceMCP,
+		Tool:      "ssh_sample",
+		SessionID: s.sid,
+		Host:      a.Host,
+		Samples:   a.Samples,
+		Interval:  a.Interval,
+		Timeout:   a.Timeout,
 	})
 	return s.renderHealth(resp)
 }

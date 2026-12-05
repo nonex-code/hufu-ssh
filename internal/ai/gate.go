@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 
+	"github.com/go-gocel/gocel/contract"
+
 	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -28,6 +30,15 @@ func SetMaxConcurrent(n int) {
 		return
 	}
 	gate = make(chan struct{}, n)
+}
+
+// runSessionID returns the gocel session id when tests or old callers pass a
+// nil RunContext.
+func runSessionID(env contract.RunContext) string {
+	if env == nil {
+		return ""
+	}
+	return env.SessionID()
 }
 
 func acquireAI(ctx context.Context) func() {

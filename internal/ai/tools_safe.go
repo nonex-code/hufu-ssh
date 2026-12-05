@@ -71,7 +71,7 @@ func (c *safeToolCallable) Meta() protocol.ToolMeta {
 		Effects: []protocol.Effect{protocol.EffectExec, protocol.EffectWrite}}
 }
 func (c *safeToolCallable) Schema() map[string]any { return c.schema }
-func (c *safeToolCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *safeToolCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
 	spec, err := c.build(json.RawMessage(argsJSON))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", c.name, err)
@@ -85,7 +85,7 @@ func (c *safeToolCallable) Run(ctx context.Context, _ contract.RunContext, argsJ
 	if execute {
 		script = spec.Real
 	}
-	out, err := runSSHCommand(ctx, c.ep, c.name, spec.Host, script)
+	out, err := runSSHCommand(ctx, c.ep, c.name, spec.Host, script, runSessionID(env))
 	if err != nil {
 		return "", err
 	}
