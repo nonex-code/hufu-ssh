@@ -173,7 +173,12 @@ func (s *Server) acquireHostDial(ctx context.Context, alias string) (func(), err
 	case sem <- struct{}{}:
 		return func() { <-sem }, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, errf(proto.ErrTimeout,
+				"timed out waiting for a free connection slot to %q (max_concurrent_per_host=%d): another handshake is still running",
+				alias, limit)
+		}
+		return nil, errf(proto.ErrConnect, "waiting for a connection slot to %q was cancelled: %v", alias, ctx.Err())
 	case <-s.closed:
 		return nil, errors.New("daemon: shutting down")
 	}
@@ -510,6 +515,9 @@ func (s *Server) handleHosts() proto.Response {
 			Elevate:  elevate,
 			Group:    h.Group,
 			Favorite: h.Favorite,
+			Tags:     append([]string(nil), h.Tags...),
+			Notes:    h.Notes,
+			Jump:     append([]string(nil), h.Jump...),
 		})
 	}
 	return proto.Response{OK: true, Hosts: out}

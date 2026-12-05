@@ -103,6 +103,7 @@ func (c *sshExecCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 	}
 	resp := client.Call(ctx, c.ep, proto.Request{
 		Op:      proto.OpExec,
+		Source:  proto.SourceAI,
 		Host:    args.Host,
 		Command: args.Command,
 		Elevate: args.Elevate,
@@ -159,6 +160,7 @@ func (c *sshUploadCallable) Run(ctx context.Context, _ contract.RunContext, args
 	}
 	resp := client.Call(ctx, c.ep, proto.Request{
 		Op:     proto.OpUpload,
+		Source: proto.SourceAI,
 		Host:   args.Host,
 		Local:  args.Local,
 		Remote: args.Remote,
@@ -208,6 +210,7 @@ func (c *sshDownloadCallable) Run(ctx context.Context, _ contract.RunContext, ar
 	}
 	resp := client.Call(ctx, c.ep, proto.Request{
 		Op:     proto.OpDownload,
+		Source: proto.SourceAI,
 		Host:   args.Host,
 		Remote: args.Remote,
 		Local:  args.Local,
@@ -252,6 +255,7 @@ func (c *sshPingCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 	}
 	resp := client.Call(ctx, c.ep, proto.Request{
 		Op:      proto.OpPing,
+		Source:  proto.SourceAI,
 		Host:    args.Host,
 		Timeout: args.Timeout,
 	})
@@ -283,7 +287,7 @@ func (c *sshListHostsCallable) Schema() map[string]any {
 	}
 }
 func (c *sshListHostsCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
-	resp := client.Call(ctx, c.ep, proto.Request{Op: proto.OpHosts})
+	resp := client.Call(ctx, c.ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceAI})
 	if resp.Error != nil {
 		return "", fmt.Errorf("ssh_list_hosts: %s", resp.Error.Message)
 	}

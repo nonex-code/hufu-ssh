@@ -298,9 +298,13 @@ type runResult struct {
 	stdoutBytes, stderrBytes int64
 	truncated                bool
 	exitCode                 int
-	timedOut                 bool
-	broken                   bool
-	runErr                   error
+	// started says the remote side accepted the exec request. Retrying after
+	// that point would run a non-idempotent command twice, so reconnect only
+	// covers failures before Start.
+	started  bool
+	timedOut bool
+	broken   bool
+	runErr   error
 }
 
 // runCommand executes one command on an existing client. Every call uses a
@@ -345,9 +349,12 @@ func (s *Server) runCommand(ctx context.Context, client *conn, command, stdinTex
 	select {
 	case waitErr = <-done:
 	case <-ctx.Done():
-		_ = client.Close()
+		// The *conn is shared through the pool: closing it would kill every
+		// other session on the same host+user. Closing just this session tears
+		// down the one remote command.
+		_ = session.Close()
 		<-done
-		r := runResult{timedOut: true, broken: true, exitCode: 124}
+		r := runResult{timedOut: true, exitCode: 124, started: true}
 		var kept int64
 		r.stdout, kept, r.stdoutBytes = out.snapshot()
 		r.truncated = kept < r.stdoutBytes
@@ -359,7 +366,7 @@ func (s *Server) runCommand(ctx context.Context, client *conn, command, stdinTex
 		return r
 	}
 
-	res := runResult{}
+	res := runResult{started: true}
 	var exitErr *ssh.ExitError
 	var missing *ssh.ExitMissingError
 	switch {
@@ -429,7 +436,7 @@ func (s *Server) runWithReconnect(ctx context.Context, h *config.Host, fn func(*
 		}
 		s.drop(entry)
 		lastErr = res.runErr
-		if res.timedOut || ctx.Err() != nil {
+		if res.timedOut || res.started || ctx.Err() != nil {
 			return path, res, nil
 		}
 	}

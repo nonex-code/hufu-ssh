@@ -71,6 +71,9 @@ func (s *testSSH) closeAll() {
 type fakeOpts struct {
 	sudoPassword string // password sudo expects; empty = no password accepted
 	requireTTY   bool   // emulate `Defaults requiretty`
+	// execs counts accepted exec requests, so a test can prove a command was
+	// not replayed after the transport dropped mid-flight.
+	execs atomic.Int64
 }
 
 func startSSHServer(t *testing.T, authorized ssh.PublicKey, opts *fakeOpts) *testSSH {
@@ -186,6 +189,9 @@ func handleSession(ch ssh.Channel, reqs <-chan *ssh.Request, opts *fakeOpts) {
 		case "exec":
 			var payload struct{ Command string }
 			_ = ssh.Unmarshal(req.Payload, &payload)
+			if opts != nil {
+				opts.execs.Add(1)
+			}
 			_ = req.Reply(true, nil)
 			go runFakeCommand(ch, payload.Command, hasPTY, opts)
 		case "shell":

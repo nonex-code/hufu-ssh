@@ -154,7 +154,7 @@ type hostView struct {
 }
 
 func (s *Server) listHosts(ctx context.Context) any {
-	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{Op: proto.OpHosts})
+	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{Op: proto.OpHosts, Source: proto.SourceMCP})
 
 	views := make([]hostView, 0, len(resp.Hosts))
 	for _, h := range resp.Hosts {
@@ -199,6 +199,7 @@ func (s *Server) exec(ctx context.Context, raw json.RawMessage) (any, *rpcError)
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
 		Op:       proto.OpExec,
+		Source:   proto.SourceMCP,
 		Host:     a.Host,
 		Command:  []string{a.Command},
 		Timeout:  a.Timeout,
@@ -227,6 +228,7 @@ func (s *Server) upload(ctx context.Context, raw json.RawMessage) (any, *rpcErro
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
 		Op:     proto.OpUpload,
+		Source: proto.SourceMCP,
 		Host:   a.Host,
 		Local:  a.Local,
 		Remote: a.Remote,
@@ -253,6 +255,7 @@ func (s *Server) download(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
 		Op:     proto.OpDownload,
+		Source: proto.SourceMCP,
 		Host:   a.Host,
 		Remote: a.Remote,
 		Local:  a.Local,
@@ -274,7 +277,7 @@ func (s *Server) ping(ctx context.Context, raw json.RawMessage) (any, *rpcError)
 		return usageResult("host is required"), nil
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-		Op: proto.OpPing, Host: a.Host, Timeout: a.Timeout,
+		Op: proto.OpPing, Source: proto.SourceMCP, Host: a.Host, Timeout: a.Timeout,
 	})
 	return s.render(resp), nil
 }

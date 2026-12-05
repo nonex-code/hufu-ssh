@@ -629,3 +629,262 @@ func TestAuthenticationFailureIsActionable(t *testing.T) {
 		t.Fatalf("message should be actionable: %q", resp.Error.Message)
 	}
 }
+
+// F4.4.2 / P1: the OpHosts payload carries the non-secret host assets so the
+// CLI, GUI and AI all see the same tags, notes and jump chain.
+func TestOpHostsExposesTagsNotesAndJump(t *testing.T) {
+	dir := t.TempDir()
+	hosts := strings.Join([]string{
+		`"bastion": {"addr": "127.0.0.1:1", "user": "u", "auth": {"type": "password", "password": "x"}, "host_key": "insecure"}`,
+		`"target": {"addr": "127.0.0.1:2", "user": "u", "auth": {"type": "password", "password": "x"}, "host_key": "insecure", "tags": ["prod", "db"], "notes": "primary", "jump": "bastion"}`,
+	}, ", ")
+	_, ep := startDaemonFor(t, fmt.Sprintf(`{"hosts": {%s}}`, hosts), dir, daemon.Options{})
+
+	resp := call(t, ep, proto.Request{Op: proto.OpHosts})
+	if resp.Error != nil {
+		t.Fatalf("hosts: %+v", resp.Error)
+	}
+	var got *proto.HostInfo
+	for i := range resp.Hosts {
+		if resp.Hosts[i].Alias == "target" {
+			got = &resp.Hosts[i]
+		}
+	}
+	if got == nil {
+		t.Fatalf("target missing from %+v", resp.Hosts)
+	}
+	if len(got.Tags) != 2 || got.Tags[0] != "prod" || got.Tags[1] != "db" {
+		t.Fatalf("tags = %v", got.Tags)
+	}
+	if got.Notes != "primary" {
+		t.Fatalf("notes = %q", got.Notes)
+	}
+	if len(got.Jump) != 1 || got.Jump[0] != "bastion" {
+		t.Fatalf("jump = %v", got.Jump)
+	}
+}
+
+// F1.1.5/F1.1.6: waiting for a per-host handshake slot must time out with the
+// timeout bucket, not "internal".
+func TestPerHostQueueTimeoutIsReportedAsTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var mu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			held = append(held, c)
+			mu.Unlock()
+		}
+	}()
+	defer func() {
+		mu.Lock()
+		conns := append([]net.Conn(nil), held...)
+		mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+
+	dir := t.TempDir()
+	cfgJSON := fmt.Sprintf(`{
+	  "defaults": {"timeout": "5s", "dial_timeout": "5s", "handshake_timeout": "5s", "auth_timeout": "5s", "max_concurrent_per_host": 1},
+	  "hosts": {"local": {"addr": %q, "user": "tester", "auth": {"type": "password", "password": "x"}, "host_key": "insecure"}}
+	}`, ln.Addr().String())
+	_, ep := startDaemonFor(t, cfgJSON, dir, daemon.Options{})
+
+	firstDone := make(chan proto.Response, 1)
+	go func() {
+		firstDone <- call(t, ep, proto.Request{Op: proto.OpExec, Host: "local", Command: []string{"echo", "hi"}})
+	}()
+	// Give the first request time to take the only handshake slot.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(held)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	start := time.Now()
+	resp := call(t, ep, proto.Request{Op: proto.OpExec, Host: "local", Command: []string{"echo", "hi"}, Timeout: 1})
+	if resp.Error == nil || resp.Error.Code != proto.ErrTimeout {
+		t.Fatalf("queue timeout should be %q, got %+v", proto.ErrTimeout, resp)
+	}
+	if !strings.Contains(resp.Error.Message, "max_concurrent_per_host") {
+		t.Fatalf("message should name the queue/limit: %q", resp.Error.Message)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("queue timeout took %s", elapsed)
+	}
+
+	// Unblock the first handshake so the test can finish cleanly.
+	mu.Lock()
+	for _, c := range held {
+		_ = c.Close()
+	}
+	held = nil
+	mu.Unlock()
+	select {
+	case <-firstDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first request never returned")
+	}
+}
+
+// P1: a command that hits its own timeout must only close its session, not the
+// pooled transport every concurrent request shares.
+func TestPoolTimeoutDoesNotKillConcurrentSession(t *testing.T) {
+	h := newHarness(t)
+
+	type humanResult struct {
+		err     error
+		elapsed time.Duration
+	}
+	humanDone := make(chan humanResult, 1)
+	go func() {
+		start := time.Now()
+		_, _, err := h.srv.RunHuman(context.Background(), "local", "sleep", 3*time.Second)
+		humanDone <- humanResult{err: err, elapsed: time.Since(start)}
+	}()
+	time.Sleep(200 * time.Millisecond)
+
+	resp := h.call(t, proto.Request{
+		Op: proto.OpExec, Host: "local", Command: []string{"sleep"}, Timeout: 1,
+	})
+	if resp.Error == nil || resp.Error.Code != proto.ErrTimeout {
+		t.Fatalf("expected a timeout for the short command, got %+v", resp)
+	}
+
+	// The concurrent session must still be running right after that timeout.
+	select {
+	case r := <-humanDone:
+		t.Fatalf("the exec timeout killed the other session after %s (err=%v)", r.elapsed, r.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+
+	select {
+	case r := <-humanDone:
+		if r.err == nil {
+			t.Fatalf("RunHuman should end on its own timeout, got err=nil after %s", r.elapsed)
+		}
+		if r.elapsed < 2500*time.Millisecond {
+			t.Fatalf("RunHuman ended early after %s (its own timeout was 3s)", r.elapsed)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("RunHuman never returned")
+	}
+}
+
+// P1: the auth_timeout budget must not include the time a human spends typing
+// an OTP into the local agent.
+func TestMFAPromptBudgetIndependentOfAuthTimeout(t *testing.T) {
+	dir := t.TempDir()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(priv)
+	const code = "654321"
+	srv := startMFAServer(t, signer.PublicKey(), code)
+
+	cfgJSON := func(authTimeout string) string {
+		extra := ""
+		if authTimeout != "" {
+			extra = fmt.Sprintf(`, "auth_timeout": %q`, authTimeout)
+		}
+		return fmt.Sprintf(`{
+		  "defaults": {"timeout": "30s", "max_output": 4096, "audit_log": "audit.log", "keepalive": "-1s", "handshake_timeout": "5s"%s},
+		  "hosts": {"mfa": {"addr": %q, "user": "tester", "host_key": %q, "auth": {"type": "keyboard-interactive", "password": ""}}}
+		}`, extra, srv.addr, srv.fp)
+	}
+
+	t.Run("prompt slower than auth_timeout", func(t *testing.T) {
+		_, ep := startDaemonFor(t, cfgJSON("150ms"), dir, daemon.Options{
+			MFAPrompt: func(host, name, instruction string, questions []string, echos []bool) ([]string, error) {
+				time.Sleep(600 * time.Millisecond)
+				return []string{code}, nil
+			},
+		})
+		resp := call(t, ep, proto.Request{Op: proto.OpExec, Host: "mfa", Command: []string{"echo", "hi"}})
+		if resp.Error != nil || !resp.OK {
+			t.Fatalf("MFA prompt longer than auth_timeout must succeed: %+v", resp)
+		}
+	})
+
+	t.Run("prompt slower than the 10s default", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("takes just over the 10s production auth timeout")
+		}
+		_, ep := startDaemonFor(t, cfgJSON(""), dir, daemon.Options{
+			MFAPrompt: func(host, name, instruction string, questions []string, echos []bool) ([]string, error) {
+				time.Sleep(10 * time.Second)
+				return []string{code}, nil
+			},
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		resp := client.Call(ctx, ep, proto.Request{Op: proto.OpExec, Host: "mfa", Command: []string{"echo", "hi"}})
+		if resp.Error != nil || !resp.OK {
+			t.Fatalf("MFA prompt longer than the default auth timeout must succeed: %+v", resp)
+		}
+	})
+}
+
+// P1: a transport that dies after the exec request was accepted must not replay
+// the command on a fresh connection.
+func TestReconnectDoesNotReplayStartedCommand(t *testing.T) {
+	dir := t.TempDir()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(priv)
+	keyPath := filepath.Join(dir, "id_ed25519")
+	writeKey(t, keyPath, priv)
+
+	opts := &fakeOpts{}
+	srv := startSSHServer(t, signer.PublicKey(), opts)
+	hosts := `"local": ` + hostJSON(srv.addr, keyPath, srv.fp, "")
+	cfgJSON := fmt.Sprintf(`{"defaults": {"timeout": "8s", "audit_log": "audit.log", "keepalive": "-1s",
+	  "reconnect": {"attempts": 2, "backoff": "50ms"}}, "hosts": {%s}}`, hosts)
+	_, ep := startDaemonFor(t, cfgJSON, dir, daemon.Options{})
+
+	done := make(chan proto.Response, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		done <- client.Call(ctx, ep, proto.Request{Op: proto.OpExec, Host: "local", Command: []string{"sleep"}})
+	}()
+	// Wait for the exec request to be accepted, then drop the transport.
+	deadline := time.Now().Add(3 * time.Second)
+	for opts.execs.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if opts.execs.Load() == 0 {
+		t.Fatal("the fake server never accepted the exec request")
+	}
+	srv.closeActive()
+
+	var resp proto.Response
+	select {
+	case resp = <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("exec never returned after the transport dropped")
+	}
+	if got := opts.execs.Load(); got != 1 {
+		t.Fatalf("the command ran %d times, want 1 (started commands must not be replayed)", got)
+	}
+	if got := srv.acceptCount(); got != 1 {
+		t.Fatalf("TCP accepts = %d, want 1 (no redial after the command started)", got)
+	}
+	if resp.OK {
+		t.Fatalf("a command whose transport died must not be reported as ok: %+v", resp)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -63,13 +64,13 @@ func (s *Server) dialChain(ctx context.Context, h *config.Host, human bool) (*co
 			}
 			return nil, nil, hopError(next.Alias, i < len(chain)-2, errf(code, "connect %s: %s", next.Addr, msg))
 		}
-		cfg, err := s.clientConfig(next, human)
+		cfg, timing, err := s.clientConfig(next, human)
 		if err != nil {
 			_ = raw.Close()
 			closeClients(clients)
 			return nil, nil, hopError(next.Alias, i < len(chain)-2, err)
 		}
-		nc, err := s.handshake(ctx, raw, next, cfg)
+		nc, err := s.handshake(ctx, raw, next, cfg, timing)
 		if err != nil {
 			closeClients(clients)
 			return nil, nil, hopError(next.Alias, i < len(chain)-2, err)
@@ -142,7 +143,7 @@ func closeClients(clients []*ssh.Client) {
 // dialDirect opens one hop. It is not pooled: the caller either owns a
 // long-lived human resource or the pool owns the whole chain.
 func (s *Server) dialDirect(ctx context.Context, h *config.Host, human bool) (*ssh.Client, error) {
-	cfg, err := s.clientConfig(h, human)
+	cfg, timing, err := s.clientConfig(h, human)
 	if err != nil {
 		return nil, err
 	}
@@ -153,30 +154,83 @@ func (s *Server) dialDirect(ctx context.Context, h *config.Host, human bool) (*s
 	if err != nil {
 		return nil, classifyDialError(h, err, dialTimeout)
 	}
-	return s.handshake(ctx, raw, h, cfg)
+	return s.handshake(ctx, raw, h, cfg, timing)
 }
 
-func (s *Server) clientConfig(h *config.Host, human bool) (*ssh.ClientConfig, error) {
-	auth, err := s.authMethods(h)
+// authTiming keeps the socket deadline aligned with the phase currently on the
+// wire. TCP and key exchange are bounded by handshake_timeout, authentication by
+// auth_timeout, and a keyboard-interactive prompt (a human typing an OTP) stops
+// the clock entirely: nobody can answer within a fixed 10s budget.
+type authTiming struct {
+	mu     sync.Mutex
+	raw    net.Conn
+	authTO time.Duration
+	inAsk  bool
+}
+
+func (t *authTiming) attach(raw net.Conn) {
+	t.mu.Lock()
+	t.raw = raw
+	t.mu.Unlock()
+}
+
+// beginAuth switches from the handshake budget to the authentication budget.
+// HostKeyCallback runs after key exchange and before authentication, which makes
+// it the exact point where the phase changes.
+func (t *authTiming) beginAuth() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.raw == nil || t.inAsk {
+		return
+	}
+	if t.authTO > 0 {
+		_ = t.raw.SetDeadline(time.Now().Add(t.authTO))
+	}
+}
+
+// beginAsk removes the deadline while the local human answers an MFA prompt; the
+// server is not slow, the person is simply taking their time.
+func (t *authTiming) beginAsk() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.inAsk = true
+	if t.raw != nil {
+		_ = t.raw.SetDeadline(time.Time{})
+	}
+}
+
+func (t *authTiming) endAsk() {
+	t.mu.Lock()
+	t.inAsk = false
+	t.mu.Unlock()
+	t.beginAuth()
+}
+
+func (s *Server) clientConfig(h *config.Host, human bool) (*ssh.ClientConfig, *authTiming, error) {
+	timing := &authTiming{authTO: s.config().AuthTimeout(h)}
+	auth, err := s.authMethods(h, timing)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	hostKey, err := s.hostKeyCallback(h, human)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return &ssh.ClientConfig{User: h.User, Auth: auth, HostKeyCallback: hostKey}, nil
+	cfg := &ssh.ClientConfig{User: h.User, Auth: auth, HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		timing.beginAuth()
+		return hostKey(hostname, remote, key)
+	}}
+	return cfg, timing, nil
 }
 
 // handshake performs the SSH version exchange, key exchange and authentication.
 // The TCP socket already exists, so the context only has to tear it down if the
 // caller gives up.
-func (s *Server) handshake(ctx context.Context, raw net.Conn, h *config.Host, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+func (s *Server) handshake(ctx context.Context, raw net.Conn, h *config.Host, cfg *ssh.ClientConfig, timing *authTiming) (*ssh.Client, error) {
 	handshakeTO := s.config().HandshakeTimeout(h)
-	authTO := s.config().AuthTimeout(h)
 	budget := handshakeTO
-	if authTO > 0 && authTO < budget {
-		budget = authTO
+	if timing != nil {
+		timing.attach(raw)
 	}
 	if budget > 0 {
 		_ = raw.SetDeadline(time.Now().Add(budget))
@@ -252,7 +306,7 @@ func classifyHandshake(h *config.Host, err error, budget time.Duration) error {
 	}
 }
 
-func (s *Server) authMethods(h *config.Host) ([]ssh.AuthMethod, error) {
+func (s *Server) authMethods(h *config.Host, timing *authTiming) ([]ssh.AuthMethod, error) {
 	var methods []ssh.AuthMethod
 	switch h.Auth.Type {
 	case "key":
@@ -281,7 +335,7 @@ func (s *Server) authMethods(h *config.Host) ([]ssh.AuthMethod, error) {
 	// of) the primary method. Only the local agent can answer it, so the
 	// challenge is installed when a local prompt exists.
 	if h.Auth.Type == "keyboard-interactive" || s.mfaPrompt != nil {
-		methods = append(methods, ssh.KeyboardInteractive(s.keyboardInteractive(h)))
+		methods = append(methods, ssh.KeyboardInteractive(s.keyboardInteractive(h, timing)))
 	}
 	if len(methods) == 0 {
 		return nil, errf(proto.ErrConfig, "host %q: auth.type=%s has no usable method", h.Alias, h.Auth.Type)
@@ -292,11 +346,15 @@ func (s *Server) authMethods(h *config.Host) ([]ssh.AuthMethod, error) {
 // keyboardInteractive routes MFA/OTP questions to the local agent. The answers
 // are never logged, never written to the audit trail and never sent to the
 // client: they exist only in this process for the duration of the handshake.
-func (s *Server) keyboardInteractive(h *config.Host) ssh.KeyboardInteractiveChallenge {
+func (s *Server) keyboardInteractive(h *config.Host, timing *authTiming) ssh.KeyboardInteractiveChallenge {
 	return func(name, instruction string, questions []string, echos []bool) ([]string, error) {
 		if s.mfaPrompt == nil {
 			return nil, errf(proto.ErrAuth,
 				"host %q requires keyboard-interactive (MFA), but no local prompt is available: unlock the desktop app and try again", h.Alias)
+		}
+		if timing != nil {
+			timing.beginAsk()
+			defer timing.endAsk()
 		}
 		answers, err := s.mfaPrompt(h.Alias, name, instruction, questions, echos)
 		if err != nil {
