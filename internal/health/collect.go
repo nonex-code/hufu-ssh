@@ -30,8 +30,10 @@ type Collector struct {
 	Host    string
 	Exec    ExecFunc
 	Command string
-	Timeout time.Duration
-	Retries int
+	// Services overrides the critical services in the Linux script.
+	Services []string
+	Timeout  time.Duration
+	Retries  int
 	// MaxFailed is how many consecutive failures open the breaker; ResetAfter
 	// is how long it stays open.
 	MaxFailed  int
@@ -89,7 +91,11 @@ func (c *Collector) Collect(ctx context.Context) (Result, error) {
 			timeout = DefaultTimeout
 		}
 		runCtx, cancel := context.WithTimeout(ctx, timeout)
-		out, err := c.Exec(runCtx, c.Command)
+		command := c.Command
+		if len(c.Services) > 0 {
+			command = CollectCommandFor(c.Services)
+		}
+		out, err := c.Exec(runCtx, command)
 		cancel()
 		if err == nil {
 			res := Parse(out, c.now())

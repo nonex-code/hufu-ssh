@@ -94,3 +94,13 @@ func TestHealthMarshalRoundTrip(t *testing.T) {
 		t.Fatalf("policy after reload = %+v", res)
 	}
 }
+
+func TestHostHealthThresholdValidatedAfterMerge(t *testing.T) {
+	_, err := Parse([]byte(`{
+	  "defaults": {"health": {"warn": 80, "crit": 90}},
+	  "hosts": {"a": {"health": {"warn": 95}}}
+	}`), "")
+	if err == nil {
+		t.Fatal("host warn 95 with inherited crit 90 was accepted")
+	}
+}

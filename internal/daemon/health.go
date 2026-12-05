@@ -20,6 +20,12 @@ const healthSource = "daemon session sampler"
 // onDemandSource labels samples collected by ssh_sample, which needs no window.
 const onDemandSource = "on-demand ssh_sample"
 
+// A single tool call cannot hold a daemon goroutine for hours.
+const (
+	maxSampleInterval = 5 * time.Minute
+	maxSampleTimeout  = 10 * time.Minute
+)
+
 // healthSampler is the collector bound to one interactive session. It starts
 // when the shell opens, keeps a bounded ring of samples and stops (releasing
 // the ring) when the shell closes.
@@ -76,6 +82,7 @@ func (s *Server) startHealthSampler(sh *Shell) *healthSampler {
 		status:     health.StatusSampling,
 	}
 	col := health.NewCollector(sh.host, sh.execHealth)
+	col.Services = policy.Services
 	col.Timeout = policy.Timeout
 	col.Retries = policy.Retries
 	col.Ring = health.NewRing(policy.Retain)
@@ -191,7 +198,7 @@ func (hs *healthSampler) snapshot() proto.HealthSnapshot {
 	if state == "" {
 		state = health.StateDisconnected
 	}
-	snap := health.BuildSnapshot(hs.host, hs.id, samples, hs.thresholds, state, status, reason, hs.source, hs.interval)
+	snap := health.BuildSnapshot(hs.host, hs.id, samples, hs.thresholds, state, status, reason, hs.source, hs.interval, hs.collector.Ring.Baseline())
 	if len(samples) > 0 {
 		snap.TS = samples[len(samples)-1].Time
 	} else {
@@ -352,6 +359,9 @@ func (s *Server) handleSample(ctx context.Context, req proto.Request) proto.Resp
 	if interval <= 0 {
 		interval = 10 * time.Second
 	}
+	if interval > maxSampleInterval {
+		return fail(proto.ErrUsage, "interval_s is too large", req.Host)
+	}
 
 	approval, denied := s.gate(ctx, h, proto.Approval{
 		Op:      proto.OpSample,
@@ -364,6 +374,9 @@ func (s *Server) handleSample(ctx context.Context, req proto.Request) proto.Resp
 	total := time.Duration(req.Timeout) * time.Second
 	if total <= 0 {
 		total = time.Duration(n)*interval + policy.Timeout + 10*time.Second
+	}
+	if total > maxSampleTimeout {
+		return fail(proto.ErrUsage, "timeout_s is too large", req.Host)
 	}
 	ctx, cancel := context.WithTimeout(ctx, total)
 	defer cancel()
@@ -381,6 +394,7 @@ func (s *Server) handleSample(ctx context.Context, req proto.Request) proto.Resp
 	col.Timeout = policy.Timeout
 	col.Retries = policy.Retries
 	col.Ring = health.NewRing(n)
+	col.Services = policy.Services
 
 	var lastErr error
 	for i := 0; i < n; i++ {

@@ -146,11 +146,46 @@ func (c *Config) prepareHealth() error {
 		if h == nil || h.Health == nil {
 			continue
 		}
-		if err := validateHealth("host "+alias+".health", *h.Health); err != nil {
+		merged := mergeHealthSettings(*hs, *h.Health)
+		if err := validateHealth("host "+alias+".health", merged); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// mergeHealthSettings overlays a host block on the global defaults. Validation
+// uses the merged values, so warn=95 against the default crit=90 is caught.
+func mergeHealthSettings(base, over HealthSettings) HealthSettings {
+	out := base
+	if over.Interval > 0 {
+		out.Interval = over.Interval
+	}
+	if over.Timeout > 0 {
+		out.Timeout = over.Timeout
+	}
+	if over.Retries > 0 {
+		out.Retries = over.Retries
+	}
+	if over.Retain > 0 {
+		out.Retain = over.Retain
+	}
+	if over.Warn > 0 {
+		out.Warn = over.Warn
+	}
+	if over.Crit > 0 {
+		out.Crit = over.Crit
+	}
+	if over.Cooldown > 0 {
+		out.Cooldown = over.Cooldown
+	}
+	if len(over.Services) > 0 {
+		out.Services = over.Services
+	}
+	if over.Notify {
+		out.Notify = true
+	}
+	return out
 }
 
 func validateHealth(where string, hs HealthSettings) error {

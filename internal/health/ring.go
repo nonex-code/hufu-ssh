@@ -14,9 +14,10 @@ const DefaultRetain = 120
 // full, the oldest sample is dropped, so a forgotten tab cannot grow without
 // limit.
 type Ring struct {
-	mu   sync.Mutex
-	size int
-	buf  []Sample
+	mu       sync.Mutex
+	size     int
+	buf      []Sample
+	baseline *Sample
 }
 
 // NewRing builds a ring of at most n samples.
@@ -34,6 +35,10 @@ func (r *Ring) Add(s Sample) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if len(r.buf) == 0 && r.baseline == nil {
+		b := s
+		r.baseline = &b
+	}
 	if len(r.buf) >= r.size {
 		copy(r.buf, r.buf[1:])
 		r.buf = r.buf[:len(r.buf)-1]
@@ -51,6 +56,21 @@ func (r *Ring) Samples() []Sample {
 	out := make([]Sample, len(r.buf))
 	copy(out, r.buf)
 	return out
+}
+
+// Baseline returns the first sample of the session, even after the ring has
+// evicted it. It is the correct "since session start" reference.
+func (r *Ring) Baseline() *Sample {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.baseline == nil {
+		return nil
+	}
+	b := *r.baseline
+	return &b
 }
 
 // Len reports how many samples the ring holds.
@@ -74,6 +94,12 @@ func (r *Ring) Cap() int {
 // Deltas compares the newest sample with the one before and with the first
 // sample of the session. samples is oldest first; nil means "no data yet".
 func Deltas(samples []Sample) []Delta {
+	return DeltasWithBaseline(samples, nil)
+}
+
+// DeltasWithBaseline is Deltas with an explicit session-start sample. The
+// ring keeps its first sample after eviction so SinceStart does not slide.
+func DeltasWithBaseline(samples []Sample, baseline *Sample) []Delta {
 	if len(samples) == 0 {
 		return nil
 	}
@@ -83,6 +109,9 @@ func Deltas(samples []Sample) []Delta {
 		prev = samples[len(samples)-2]
 	}
 	start := samples[0]
+	if baseline != nil {
+		start = *baseline
+	}
 
 	fields := []struct {
 		name  string
@@ -148,13 +177,17 @@ func abs(v float64) float64 {
 }
 
 // BuildSnapshot assembles the unified structure from the sample buffer.
-func BuildSnapshot(host, sessionID string, samples []Sample, th Thresholds, state, status, reason, source string, interval time.Duration) Snapshot {
+func BuildSnapshot(host, sessionID string, samples []Sample, th Thresholds, state, status, reason, source string, interval time.Duration, baseline ...*Sample) Snapshot {
+	var base *Sample
+	if len(baseline) > 0 {
+		base = baseline[0]
+	}
 	snap := Snapshot{
 		Host:            host,
 		SessionID:       sessionID,
 		TS:              time.Now(),
 		Samples:         samples,
-		Deltas:          Deltas(samples),
+		Deltas:          DeltasWithBaseline(samples, base),
 		Thresholds:      th,
 		ConnectionState: state,
 		Status:          status,
