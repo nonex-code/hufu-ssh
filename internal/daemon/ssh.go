@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -21,52 +22,262 @@ import (
 // dial opens an authenticated SSH connection. human says whether the caller can
 // put a host key question in front of a person (the window's own calls) or
 // whether it must trust an unpinned key on first use (anything over the socket).
-// The returned client owns the underlying TCP connection and must be closed by
-// the caller.
-func (s *Server) dial(ctx context.Context, h *config.Host, human bool) (*ssh.Client, error) {
-	auth, err := s.authMethods(h)
+// The returned conn owns every TCP connection in the jump chain and must be
+// closed by the caller.
+func (s *Server) dial(ctx context.Context, h *config.Host, human bool) (*conn, error) {
+	c, _, err := s.dialChain(ctx, h, human)
+	return c, err
+}
+
+// dialChain opens the ProxyJump chain (if any) and returns the final client,
+// the jump aliases used, and the full connection. Every intermediate client is
+// kept alive because the next hop's channel rides over it.
+func (s *Server) dialChain(ctx context.Context, h *config.Host, human bool) (*conn, []string, error) {
+	release, err := s.acquireHostDial(ctx, h.Alias)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+
+	chain, path, err := s.jumpChain(h)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	first, err := s.dialDirect(ctx, chain[0], human)
+	if err != nil {
+		if chain[0].Alias != h.Alias {
+			return nil, nil, hopError(chain[0].Alias, true, err)
+		}
+		return nil, nil, err
+	}
+
+	clients := []*ssh.Client{first}
+	current := first
+	for i, next := range chain[1:] {
+		raw, err := current.DialContext(ctx, "tcp", next.Addr)
+		if err != nil {
+			closeClients(clients)
+			code, msg := codeOf(err)
+			if code == "" || code == proto.ErrInternal {
+				code, msg = proto.ErrConnect, err.Error()
+			}
+			return nil, nil, hopError(next.Alias, i < len(chain)-2, errf(code, "connect %s: %s", next.Addr, msg))
+		}
+		cfg, timing, err := s.clientConfig(next, human)
+		if err != nil {
+			_ = raw.Close()
+			closeClients(clients)
+			return nil, nil, hopError(next.Alias, i < len(chain)-2, err)
+		}
+		nc, err := s.handshake(ctx, raw, next, cfg, timing)
+		if err != nil {
+			closeClients(clients)
+			return nil, nil, hopError(next.Alias, i < len(chain)-2, err)
+		}
+		clients = append(clients, nc)
+		current = nc
+	}
+
+	return &conn{Client: current, closers: clients}, path, nil
+}
+
+// hopError labels a failure with the hop it happened on, which is the piece of
+// information that turns "connect failed" into something actionable.
+func hopError(alias string, isJump bool, err error) error {
+	code, msg := codeOf(err)
+	if code == "" || code == proto.ErrInternal {
+		code, msg = proto.ErrConnect, err.Error()
+	}
+	if isJump {
+		return errf(code, "jump host %q: %s", alias, msg)
+	}
+	return errf(code, "via jump %q: %s", alias, msg)
+}
+
+// jumpChain flattens the configured jump graph into the order to connect:
+// outermost jump first, target last. It also detects a cycle that appeared
+// after the catalogue was parsed (SetConfig can swap hosts while running).
+func (s *Server) jumpChain(h *config.Host) ([]*config.Host, []string, error) {
+	cfg := s.config()
+	var hops []*config.Host
+	seen := map[string]bool{h.Alias: true}
+
+	var walk func(cur *config.Host) error
+	walk = func(cur *config.Host) error {
+		for _, alias := range cur.Jump {
+			if seen[alias] {
+				return errf(proto.ErrConfig, "jump cycle: %s -> %s", cur.Alias, alias)
+			}
+			seen[alias] = true
+			jh, err := cfg.Host(alias)
+			if err != nil {
+				return errf(proto.ErrConfig, "host %q: jump host %q is not configured", cur.Alias, alias)
+			}
+			if err := walk(jh); err != nil {
+				return err
+			}
+			hops = append(hops, jh)
+		}
+		return nil
+	}
+	if err := walk(h); err != nil {
+		return nil, nil, err
+	}
+
+	path := make([]string, 0, len(hops))
+	for _, hop := range hops {
+		path = append(path, hop.Alias)
+	}
+	return append(hops, h), path, nil
+}
+
+func closeClients(clients []*ssh.Client) {
+	for i := len(clients) - 1; i >= 0; i-- {
+		if clients[i] != nil {
+			_ = clients[i].Close()
+		}
+	}
+}
+
+// dialDirect opens one hop. It is not pooled: the caller either owns a
+// long-lived human resource or the pool owns the whole chain.
+func (s *Server) dialDirect(ctx context.Context, h *config.Host, human bool) (*ssh.Client, error) {
+	cfg, timing, err := s.clientConfig(h, human)
 	if err != nil {
 		return nil, err
+	}
+
+	dialTimeout := s.config().DialTimeout(h)
+	d := net.Dialer{Timeout: dialTimeout}
+	raw, err := d.DialContext(ctx, "tcp", h.Addr)
+	if err != nil {
+		return nil, classifyDialError(h, err, dialTimeout)
+	}
+	return s.handshake(ctx, raw, h, cfg, timing)
+}
+
+// authTiming keeps the socket deadline aligned with the phase currently on the
+// wire. TCP and key exchange are bounded by handshake_timeout, authentication by
+// auth_timeout, and a keyboard-interactive prompt (a human typing an OTP) stops
+// the clock entirely: nobody can answer within a fixed 10s budget.
+type authTiming struct {
+	mu     sync.Mutex
+	raw    net.Conn
+	authTO time.Duration
+	inAsk  bool
+}
+
+func (t *authTiming) attach(raw net.Conn) {
+	t.mu.Lock()
+	t.raw = raw
+	t.mu.Unlock()
+}
+
+// beginAuth switches from the handshake budget to the authentication budget.
+// HostKeyCallback runs after key exchange and before authentication, which makes
+// it the exact point where the phase changes.
+func (t *authTiming) beginAuth() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.raw == nil || t.inAsk {
+		return
+	}
+	if t.authTO > 0 {
+		_ = t.raw.SetDeadline(time.Now().Add(t.authTO))
+	}
+}
+
+// beginAsk removes the deadline while the local human answers an MFA prompt; the
+// server is not slow, the person is simply taking their time.
+func (t *authTiming) beginAsk() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.inAsk = true
+	if t.raw != nil {
+		_ = t.raw.SetDeadline(time.Time{})
+	}
+}
+
+func (t *authTiming) endAsk() {
+	t.mu.Lock()
+	t.inAsk = false
+	t.mu.Unlock()
+	t.beginAuth()
+}
+
+func (s *Server) clientConfig(h *config.Host, human bool) (*ssh.ClientConfig, *authTiming, error) {
+	timing := &authTiming{authTO: s.config().AuthTimeout(h)}
+	auth, err := s.authMethods(h, timing)
+	if err != nil {
+		return nil, nil, err
 	}
 	hostKey, err := s.hostKeyCallback(h, human)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	cfg := &ssh.ClientConfig{User: h.User, Auth: auth, HostKeyCallback: func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		timing.beginAuth()
+		return hostKey(hostname, remote, key)
+	}}
+	return cfg, timing, nil
+}
+
+// handshake performs the SSH version exchange, key exchange and authentication.
+// The TCP socket already exists, so the context only has to tear it down if the
+// caller gives up.
+func (s *Server) handshake(ctx context.Context, raw net.Conn, h *config.Host, cfg *ssh.ClientConfig, timing *authTiming) (*ssh.Client, error) {
+	handshakeTO := s.config().HandshakeTimeout(h)
+	budget := handshakeTO
+	if timing != nil {
+		timing.attach(raw)
+	}
+	if budget > 0 {
+		_ = raw.SetDeadline(time.Now().Add(budget))
 	}
 
-	cfg := &ssh.ClientConfig{
-		User:            h.User,
-		Auth:            auth,
-		HostKeyCallback: hostKey,
-		Timeout:         time.Duration(s.config().Defaults.ConnectTimeout),
-	}
-
-	d := net.Dialer{Timeout: time.Duration(s.config().Defaults.ConnectTimeout)}
-	raw, err := d.DialContext(ctx, "tcp", h.Addr)
-	if err != nil {
-		return nil, errf(proto.ErrConnect, "connect %s: %v", h.Addr, err)
-	}
-
-	// Cancelling the context must tear down the socket, otherwise a hung
-	// handshake outlives the command timeout.
-	done := make(chan struct{})
-	defer close(done)
+	stop := make(chan struct{})
 	go func() {
 		select {
 		case <-ctx.Done():
 			_ = raw.Close()
-		case <-done:
+		case <-stop:
 		}
 	}()
 
 	conn, chans, reqs, err := ssh.NewClientConn(raw, h.Addr, cfg)
+	close(stop)
 	if err != nil {
 		_ = raw.Close()
-		return nil, classifyHandshake(h, err)
+		return nil, classifyHandshake(h, err, budget)
 	}
+	_ = raw.SetDeadline(time.Time{})
 	return ssh.NewClient(conn, chans, reqs), nil
 }
 
-func classifyHandshake(h *config.Host, err error) error {
+func classifyDialError(h *config.Host, err error, timeout time.Duration) error {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded),
+		strings.Contains(msg, "i/o timeout"), strings.Contains(msg, "timed out"):
+		return errf(proto.ErrTimeout,
+			"connect %s: timed out after %s (check the network/firewall, or raise defaults.dial_timeout)", h.Addr, timeout)
+	case strings.Contains(msg, "connection refused"):
+		return errf(proto.ErrConnect,
+			"connect %s: connection refused (is sshd running, and is defaults.addr/port right?)", h.Addr)
+	case strings.Contains(msg, "no such host"), strings.Contains(msg, "name or service not known"),
+		strings.Contains(msg, "temporary failure in name resolution"):
+		return errf(proto.ErrConnect,
+			"connect %s: name resolution failed (check the host name and DNS)", h.Addr)
+	case strings.Contains(msg, "permission denied"):
+		return errf(proto.ErrConnect,
+			"connect %s: permission denied (a local firewall or privilege restriction refused the socket)", h.Addr)
+	default:
+		return errf(proto.ErrConnect, "connect %s: %v", h.Addr, err)
+	}
+}
+
+func classifyHandshake(h *config.Host, err error, budget time.Duration) error {
 	var hk hostKeyError
 	if errors.As(err, &hk) {
 		return hk
@@ -82,16 +293,21 @@ func classifyHandshake(h *config.Host, err error) error {
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "unable to authenticate"),
-		strings.Contains(msg, "no supported methods remain"):
-		return errf(proto.ErrAuth, "%s: authentication failed for user %q: %v", h.Addr, h.User, err)
+		strings.Contains(msg, "no supported methods remain"),
+		strings.Contains(msg, "keyboard-interactive"),
+		strings.Contains(msg, "permission denied"):
+		return errf(proto.ErrAuth,
+			"%s: authentication failed for user %q (check auth.key/auth.password and the remote authorized_keys): %v", h.Addr, h.User, err)
 	case strings.Contains(msg, "i/o timeout"), errors.Is(err, context.DeadlineExceeded):
-		return errf(proto.ErrTimeout, "%s: handshake timed out: %v", h.Addr, err)
+		return errf(proto.ErrTimeout,
+			"%s: SSH handshake/authentication timed out after %s (check handshake_timeout/auth_timeout)", h.Addr, budget)
 	default:
 		return errf(proto.ErrConnect, "%s: %v", h.Addr, err)
 	}
 }
 
-func (s *Server) authMethods(h *config.Host) ([]ssh.AuthMethod, error) {
+func (s *Server) authMethods(h *config.Host, timing *authTiming) ([]ssh.AuthMethod, error) {
+	var methods []ssh.AuthMethod
 	switch h.Auth.Type {
 	case "key":
 		signer, err := loadSigner(h.Auth.Key, h.Auth.Passphrase)
@@ -104,11 +320,50 @@ func (s *Server) authMethods(h *config.Host) ([]ssh.AuthMethod, error) {
 				return nil, errf(proto.ErrConfig, "host %q: %v", h.Alias, err)
 			}
 		}
-		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
+		methods = append(methods, ssh.PublicKeys(signer))
 	case "password":
-		return []ssh.AuthMethod{ssh.Password(h.Auth.Password)}, nil
+		if h.Auth.Password != "" {
+			methods = append(methods, ssh.Password(h.Auth.Password))
+		}
+	case "keyboard-interactive":
+		// The prompt is the method; nothing is pre-seeded.
 	default:
 		return nil, errf(proto.ErrConfig, "host %q: unsupported auth type %q", h.Alias, h.Auth.Type)
+	}
+
+	// A server behind MFA often offers keyboard-interactive after (or instead
+	// of) the primary method. Only the local agent can answer it, so the
+	// challenge is installed when a local prompt exists.
+	if h.Auth.Type == "keyboard-interactive" || s.mfaPrompt != nil {
+		methods = append(methods, ssh.KeyboardInteractive(s.keyboardInteractive(h, timing)))
+	}
+	if len(methods) == 0 {
+		return nil, errf(proto.ErrConfig, "host %q: auth.type=%s has no usable method", h.Alias, h.Auth.Type)
+	}
+	return methods, nil
+}
+
+// keyboardInteractive routes MFA/OTP questions to the local agent. The answers
+// are never logged, never written to the audit trail and never sent to the
+// client: they exist only in this process for the duration of the handshake.
+func (s *Server) keyboardInteractive(h *config.Host, timing *authTiming) ssh.KeyboardInteractiveChallenge {
+	return func(name, instruction string, questions []string, echos []bool) ([]string, error) {
+		if s.mfaPrompt == nil {
+			return nil, errf(proto.ErrAuth,
+				"host %q requires keyboard-interactive (MFA), but no local prompt is available: unlock the desktop app and try again", h.Alias)
+		}
+		if timing != nil {
+			timing.beginAsk()
+			defer timing.endAsk()
+		}
+		answers, err := s.mfaPrompt(h.Alias, name, instruction, questions, echos)
+		if err != nil {
+			return nil, errf(proto.ErrAuth, "host %q: MFA prompt failed: %v", h.Alias, err)
+		}
+		if len(answers) != len(questions) {
+			return nil, errf(proto.ErrAuth, "host %q: MFA prompt returned %d answers for %d questions", h.Alias, len(answers), len(questions))
+		}
+		return answers, nil
 	}
 }
 

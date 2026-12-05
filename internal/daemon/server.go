@@ -35,6 +35,10 @@ type Options struct {
 	SessionInit bool
 	// MaxConcurrent caps simultaneous remote operations.
 	MaxConcurrent int
+	// MFAPrompt asks the local human for keyboard-interactive answers. It is
+	// set by the in-process agent (GUI modal or terminal); it is never
+	// reachable over the wire.
+	MFAPrompt MFAPrompt
 	// OnHostKeyPinned persists a key trusted on first use (host aliases the AI
 	// reaches without a window in the loop). nil keeps the pin in this process
 	// only.
@@ -71,11 +75,20 @@ type Server struct {
 	initCache   map[string]string
 	onListen    func()
 	pinHostKey  func(alias, fingerprint string) error
+	mfaPrompt   MFAPrompt
+	pool        *connPool
+
+	hostDialMu   sync.Mutex
+	hostDialSems map[string]chan struct{}
 
 	protected    []string
 	secrets      []string
 	redactTokens bool
 }
+
+// MFAPrompt asks the local human for keyboard-interactive answers, usually an
+// OTP. The answers stay in this process.
+type MFAPrompt func(host, name, instruction string, questions []string, echos []bool) ([]string, error)
 
 // New builds a daemon server. It does not start listening.
 func New(opts Options) (*Server, error) {
@@ -98,6 +111,9 @@ func New(opts Options) (*Server, error) {
 		}
 	}
 	max := opts.MaxConcurrent
+	if max <= 0 {
+		max = opts.Config.Defaults.MaxConcurrent
+	}
 	if max <= 0 {
 		max = 4
 	}
@@ -131,14 +147,78 @@ func New(opts Options) (*Server, error) {
 	}
 
 	s.sessionInit = opts.SessionInit
+	s.mfaPrompt = opts.MFAPrompt
 	s.initCache = map[string]string{}
 	s.audit = newAuditLog(auditPath, s.log)
 	s.audit.redact = s.redact
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
 	s.hub.redact = s.redact
 
+	s.hostDialSems = map[string]chan struct{}{}
+	s.pool = newConnPool(s.dialChain, func(h *config.Host) time.Duration {
+		return s.config().KeepAlive(h)
+	}, s.log)
+
 	s.lastUse.Store(time.Now().UnixNano())
 	return s, nil
+}
+
+// acquire returns a pooled connection plus the entry the caller must release
+// (or drop) when done.
+func (s *Server) acquire(ctx context.Context, h *config.Host, human bool) (*conn, []string, *poolEntry, error) {
+	if s.pool == nil {
+		c, path, err := s.dialChain(ctx, h, human)
+		return c, path, nil, err
+	}
+	return s.pool.acquire(ctx, h, human)
+}
+
+// acquireHostDial caps simultaneous handshakes to one host. It is a queue, not
+// a failure: a burst of AI calls waits its turn instead of opening a hundred
+// sockets to the same machine.
+func (s *Server) acquireHostDial(ctx context.Context, alias string) (func(), error) {
+	limit := s.config().Defaults.MaxConcurrentPerHost
+	if limit <= 0 {
+		return func() {}, nil
+	}
+	s.hostDialMu.Lock()
+	if s.hostDialSems == nil {
+		s.hostDialSems = map[string]chan struct{}{}
+	}
+	sem := s.hostDialSems[alias]
+	if sem == nil {
+		sem = make(chan struct{}, limit)
+		s.hostDialSems[alias] = sem
+	}
+	s.hostDialMu.Unlock()
+
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, errf(proto.ErrTimeout,
+				"timed out waiting for a free connection slot to %q (max_concurrent_per_host=%d): another handshake is still running",
+				alias, limit)
+		}
+		return nil, errf(proto.ErrConnect, "waiting for a connection slot to %q was cancelled: %v", alias, ctx.Err())
+	case <-s.closed:
+		return nil, errors.New("daemon: shutting down")
+	}
+}
+
+// release returns a pooled connection without closing it.
+func (s *Server) release(e *poolEntry) {
+	if s.pool != nil {
+		s.pool.release(e)
+	}
+}
+
+// drop closes a pooled connection that failed, so the next request redials.
+func (s *Server) drop(e *poolEntry) {
+	if s.pool != nil {
+		s.pool.drop(e)
+	}
 }
 
 // protectedPaths is the deny-list for client supplied local paths. It is
@@ -177,6 +257,13 @@ func (s *Server) SetConfig(cfg *config.Config) {
 	s.cfgMu.Lock()
 	s.cfg = cfg
 	s.cfgMu.Unlock()
+	// A saved host may point at a new address, user or jump chain. Reusing a
+	// client dialled from the old catalogue would silently talk to the wrong
+	// machine, so every entry is retired. In-flight requests keep their client
+	// until they release it.
+	if s.pool != nil {
+		s.pool.closeAll()
+	}
 }
 
 // TestHost dials a host that is not (or not yet) in the catalogue, as the
@@ -210,13 +297,16 @@ func (s *Server) RunHuman(ctx context.Context, alias, command string, timeout ti
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	client, err := s.dial(ctx, h, true) // the monitor pane has a human behind it
+	client, _, entry, err := s.acquire(ctx, h, true) // the monitor pane has a human behind it
 	if err != nil {
 		return "", "", err
 	}
-	defer client.Close()
+	defer s.release(entry)
 
 	res := s.runCommand(ctx, client, command, "", false, 256<<10, false)
+	if res.broken {
+		s.drop(entry)
+	}
 	if res.timedOut {
 		return res.stdout, res.stderr, fmt.Errorf("timed out after %s", timeout)
 	}
@@ -278,6 +368,9 @@ func (s *Server) Shutdown() {
 		if s.hub != nil {
 			s.hub.closeAll()
 		}
+		if s.pool != nil {
+			s.pool.closeAll()
+		}
 		if s.logFile != nil {
 			_ = s.logFile.Close()
 		}
@@ -329,14 +422,34 @@ func (s *Server) serveConn(conn net.Conn) {
 		return
 	}
 
-	s.sem <- struct{}{}
+	release, err := s.acquireSlot(context.Background())
+	if err != nil {
+		return
+	}
 	resp := s.handle(conn, req)
-	<-s.sem
+	release()
 
 	enc := json.NewEncoder(conn)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(resp); err != nil {
 		s.serverLogEvent(logWarn, "daemon", "", "write response", "err", err)
+	}
+}
+
+// acquireSlot queues a request when the daemon is already at MaxConcurrent.
+// The wait is bounded by ctx and by shutdown, so a locked agent cannot leave
+// clients hanging forever.
+func (s *Server) acquireSlot(ctx context.Context) (func(), error) {
+	if s.sem == nil {
+		return func() {}, nil
+	}
+	select {
+	case s.sem <- struct{}{}:
+		return func() { <-s.sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.closed:
+		return nil, errors.New("daemon: shutting down")
 	}
 }
 
@@ -397,6 +510,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleHosts()
 	case proto.OpPing:
 		return s.handlePing(ctx, req)
+	case proto.OpHealth:
+		return s.handleHealth(ctx, req)
 	case proto.OpLock:
 		go func() {
 			time.Sleep(50 * time.Millisecond)
@@ -428,6 +543,9 @@ func (s *Server) handleHosts() proto.Response {
 			Elevate:  elevate,
 			Group:    h.Group,
 			Favorite: h.Favorite,
+			Tags:     append([]string(nil), h.Tags...),
+			Notes:    h.Notes,
+			Jump:     append([]string(nil), h.Jump...),
 		})
 	}
 	return proto.Response{OK: true, Hosts: out}
@@ -441,25 +559,32 @@ func (s *Server) handlePing(ctx context.Context, req proto.Request) proto.Respon
 	ctx, cancel := context.WithTimeout(ctx, s.config().Timeout(h))
 	defer cancel()
 
-	client, err := s.dial(ctx, h, false)
+	run := func(client *conn) runResult {
+		session, err := client.NewSession()
+		if err != nil {
+			return runResult{runErr: err, broken: isConnError(err)}
+		}
+		defer session.Close()
+		// Cheap round trip proving the channel works, no output required.
+		if _, err := session.Output("true"); err != nil {
+			return runResult{runErr: err, broken: isConnError(err)}
+		}
+		return runResult{}
+	}
+	jumpPath, res, err := s.runWithReconnect(ctx, h, run)
 	if err != nil {
 		code, msg := codeOf(err)
 		return fail(code, msg, req.Host)
 	}
-	defer client.Close()
-
-	session, err := client.NewSession()
-	if err != nil {
-		return fail(proto.ErrRemote, err.Error(), req.Host)
+	if res.timedOut {
+		return fail(proto.ErrTimeout, fmt.Sprintf("ping timed out after %s", s.config().Timeout(h)), req.Host)
 	}
-	defer session.Close()
-
-	// Cheap round trip proving the channel works, no output required.
-	if _, err := session.Output("true"); err != nil {
-		return fail(proto.ErrRemote, err.Error(), req.Host)
+	if res.runErr != nil {
+		return fail(proto.ErrRemote, res.runErr.Error(), req.Host)
 	}
 	resp := ok(proto.OpPing, req.Host)
 	resp.Remote = h.Addr
+	resp.JumpPath = jumpPath
 	return resp
 }
 

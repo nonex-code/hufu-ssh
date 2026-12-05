@@ -36,6 +36,7 @@ type auditEntry struct {
 	Tool       string `json:"tool,omitempty"`
 	SessionID  string `json:"session_id,omitempty"`
 	Host       string `json:"host,omitempty"`
+	JumpPath   string `json:"jump_path,omitempty"`
 	Command    string `json:"command,omitempty"`
 	Detail     string `json:"detail,omitempty"`
 	Local      string `json:"local,omitempty"`
@@ -221,6 +222,7 @@ func auditFromRequest(req proto.Request, resp proto.Response, redact func(string
 		Tool:       toolForRequest(req, source),
 		SessionID:  req.SessionID,
 		Host:       req.Host,
+		JumpPath:   strings.Join(resp.JumpPath, ","),
 		Command:    command,
 		Local:      local,
 		Remote:     remote,

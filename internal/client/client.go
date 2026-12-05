@@ -13,8 +13,12 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// Call sends one request to the daemon.
+// Call sends one request to the daemon. An empty source means the human CLI:
+// AI, MCP and GUI entry points set their own source explicitly.
 func Call(ctx context.Context, ep ipc.Endpoint, req proto.Request) proto.Response {
+	if req.Source == "" {
+		req.Source = proto.SourceCLI
+	}
 	resp, err := ipc.RoundTrip(ctx, ep, req)
 	if err != nil {
 		return proto.Response{

@@ -32,8 +32,8 @@ func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Resp
 	}
 
 	approval, denied := s.gate(ctx, h, proto.Approval{
-		Op: proto.OpUpload, Local: local, Remote: remote,
-	}, false)
+		Op: proto.OpUpload, Local: local, Remote: remote, Source: req.SourceOrDefault(),
+	}, false, req.SourceOrDefault())
 	if denied != nil {
 		return *denied
 	}
@@ -41,15 +41,16 @@ func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Resp
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
 	defer cancel()
 
-	client, err := s.dial(ctx, h, false)
+	client, jumpPath, entry, err := s.acquire(ctx, h, false)
 	if err != nil {
 		code, msg := codeOf(err)
 		return fail(code, msg, req.Host)
 	}
-	defer client.Close()
+	defer s.release(entry)
 
-	sc, err := sftp.NewClient(client)
+	sc, err := sftp.NewClient(client.Client)
 	if err != nil {
+		s.drop(entry)
 		return fail(proto.ErrTransfer, "start sftp: "+err.Error(), req.Host)
 	}
 	defer sc.Close()
@@ -111,6 +112,7 @@ func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Resp
 	}
 
 	resp := ok(proto.OpUpload, req.Host)
+	resp.JumpPath = jumpPath
 	resp.Local = local
 	resp.Remote = remote
 	resp.Bytes = written
@@ -138,8 +140,8 @@ func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Re
 	}
 
 	approval, denied := s.gate(ctx, h, proto.Approval{
-		Op: proto.OpDownload, Local: local, Remote: remote,
-	}, false)
+		Op: proto.OpDownload, Local: local, Remote: remote, Source: req.SourceOrDefault(),
+	}, false, req.SourceOrDefault())
 	if denied != nil {
 		return *denied
 	}
@@ -147,15 +149,16 @@ func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Re
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
 	defer cancel()
 
-	client, err := s.dial(ctx, h, false)
+	client, jumpPath, entry, err := s.acquire(ctx, h, false)
 	if err != nil {
 		code, msg := codeOf(err)
 		return fail(code, msg, req.Host)
 	}
-	defer client.Close()
+	defer s.release(entry)
 
-	sc, err := sftp.NewClient(client)
+	sc, err := sftp.NewClient(client.Client)
 	if err != nil {
+		s.drop(entry)
 		return fail(proto.ErrTransfer, "start sftp: "+err.Error(), req.Host)
 	}
 	defer sc.Close()
@@ -206,6 +209,7 @@ func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Re
 	}
 
 	resp := ok(proto.OpDownload, req.Host)
+	resp.JumpPath = jumpPath
 	resp.Local = local
 	resp.Remote = remote
 	resp.Bytes = written

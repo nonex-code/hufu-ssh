@@ -1,0 +1,471 @@
+package gui
+
+// AI Copilot settings live here so A4 can grow the page without touching the
+// generic settings shell. The page is registered from settings.go.
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strconv"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/hufu-ssh/internal/ai"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+)
+
+// aiSettings is the AI Copilot settings page.
+func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
+	if a.ag == nil {
+		ui.Text(c, tr("请先解锁 vault")).FontSize(fontSmall).TextColor(t.TextMuted)
+		return
+	}
+	cfg := a.ag.Config()
+	if cfg.AI == nil {
+		return
+	}
+	aiCfg := cfg.AI
+
+	// ══════════════════════════════════════════════════════════════════
+	// Section 1: LLM 连接（全局配置）
+	// ══════════════════════════════════════════════════════════════════
+	section(c, t, "LLM 连接")
+
+	ui.Row(c).Gap(gapMid).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "启用 Copilot").FontSize(fontBody)
+		enabled := aiCfg.Enabled
+		if ui.Checkbox(c.Key("ai:enabled"), &enabled, "").Changed() {
+			a.updateAIConfig(func(cfg *AIConfigUpdate) {
+				cfg.Enabled = &enabled
+			})
+		}
+	})
+
+	ui.Text(c, "API Endpoint").FontSize(fontSmall).TextColor(t.TextMuted)
+	endpoint := aiCfg.Endpoint
+	if ui.TextInput(c.Key("ai:endpoint"), &endpoint).Placeholder("https://api.openai.com/v1").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.Endpoint = endpoint
+		})
+	}
+
+	ui.Text(c, "API Key").FontSize(fontSmall).TextColor(t.TextMuted)
+	apiKey := aiCfg.APIKeyRef()
+	if ui.TextInput(c.Key("ai:apikey"), &apiKey).Placeholder("sk-… 或 env:HUFU_AI_KEY").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.APIKey = apiKey
+		})
+	}
+
+	ui.Spacer(c).Height(gapMid)
+	ui.Divider(c)
+	ui.Spacer(c).Height(gapMid)
+
+	// ══════════════════════════════════════════════════════════════════
+	// Section 2: 模型管理（每个模型独立配置 Temperature / MaxTokens）
+	// ══════════════════════════════════════════════════════════════════
+	section(c, t, "模型管理")
+	ui.Text(c, "选择活跃模型，并为每个模型单独设置参数。").FontSize(fontMicro).TextColor(t.TextMuted)
+
+	models := aiCfg.Models
+	activeModel := aiCfg.ActiveModel
+
+	// Render each model row.
+	toDelete := -1
+	for i := range models {
+		m := &models[i]
+		isActive := m.ID == activeModel
+
+		// Model card: subtle background to group per-model fields.
+		ui.Column(c).FillWidth().Padding(10, 12).Gap(6).
+			Border(1, t.Border).Radius(8).Children(func() {
+
+			// Row 1: active radio + editable model ID + delete button.
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				// Active radio.
+				active := isActive
+				if ui.Checkbox(c.Key("ai:model:active:"+m.ID), &active, "").Changed() {
+					a.updateAIConfig(func(cfg *AIConfigUpdate) {
+						cfg.ActiveModel = m.ID
+					})
+				}
+
+				// Editable model ID.
+				modelID := m.ID
+				idInput := ui.TextInput(c.Key("ai:model:id:"+m.ID), &modelID).
+					Grow(1).Height(controlH).Placeholder("gpt-4o")
+				if idInput.Changed() && modelID != "" && modelID != m.ID {
+					a.updateAIConfig(func(cfg *AIConfigUpdate) {
+						newModels := copyModels(aiCfg.Models)
+						if i < len(newModels) {
+							oldID := newModels[i].ID
+							newModels[i].ID = modelID
+							cfg.Models = newModels
+							if cfg.ActiveModel == "" || cfg.ActiveModel == oldID {
+								cfg.ActiveModel = modelID
+							}
+						}
+					})
+				}
+
+				// Delete button.
+				delBtn := ui.ButtonBase(c.Key("ai:model:del:" + m.ID)).
+					Width(controlH).Height(controlH).Radius(radiusTab)
+				delBtn.Children(func() {
+					ui.Text(c, "✕").FontSize(fontSmall).TextColor(t.TextMuted)
+				})
+				if delBtn.Hovered() {
+					delBtn.Background(t.SurfaceHover)
+				}
+				if delBtn.Clicked() {
+					toDelete = i
+				}
+			})
+
+			// Row 2: Temperature + MaxTokens.
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				// Temperature.
+				ui.Text(c, "Temp").FontSize(fontMicro).TextColor(t.TextMuted)
+				tempStr := ""
+				if m.Temperature > 0 {
+					tempStr = fmt.Sprintf("%.1f", m.Temperature)
+				}
+				ti := ui.TextInput(c.Key("ai:model:temp:"+m.ID), &tempStr).
+					Width(60).Height(controlH).Placeholder("0.3")
+				if ti.Changed() {
+					v := 0.0
+					if tempStr != "" {
+						var err error
+						v, err = strconv.ParseFloat(tempStr, 64)
+						if err != nil || v < 0 || v > 2 {
+							v = 0 // ignore invalid input
+						}
+					}
+					a.updateAIConfig(func(cfg *AIConfigUpdate) {
+						newModels := copyModels(aiCfg.Models)
+						if i < len(newModels) {
+							newModels[i].Temperature = v
+						}
+						cfg.Models = newModels
+					})
+				}
+
+				ui.Spacer(c).Width(gapSmall)
+
+				// MaxTokens.
+				ui.Text(c, "MaxTokens").FontSize(fontMicro).TextColor(t.TextMuted)
+				tokStr := ""
+				if m.MaxTokens > 0 {
+					tokStr = strconv.Itoa(m.MaxTokens)
+				}
+				ti2 := ui.TextInput(c.Key("ai:model:tok:"+m.ID), &tokStr).
+					Width(80).Height(controlH).Placeholder("4096")
+				if ti2.Changed() {
+					v := 0
+					if tokStr != "" {
+						var err error
+						v, err = strconv.Atoi(tokStr)
+						if err != nil || v < 0 {
+							v = 0
+						}
+					}
+					a.updateAIConfig(func(cfg *AIConfigUpdate) {
+						newModels := copyModels(aiCfg.Models)
+						if i < len(newModels) {
+							newModels[i].MaxTokens = v
+						}
+						cfg.Models = newModels
+					})
+				}
+			})
+		})
+	}
+
+	// Handle deletion after rendering all rows.
+	if toDelete >= 0 {
+		newModels := make([]config.AIModel, 0, len(models)-1)
+		for i, m := range models {
+			if i != toDelete {
+				newModels = append(newModels, m)
+			}
+		}
+		newActive := activeModel
+		if models[toDelete].ID == activeModel {
+			newActive = ""
+			if len(newModels) > 0 {
+				newActive = newModels[0].ID
+			}
+		}
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.Models = newModels
+			cfg.ActiveModel = newActive
+		})
+	}
+
+	ui.Spacer(c).Height(8)
+
+	// Action buttons: detect models + manual add.
+	ui.Row(c).Gap(gapSmall).Children(func() {
+		// Detect models button: probes API and auto-saves all.
+		detectBtn := ui.Button(c.Key("ai:listmodels"), "🔍 探测模型")
+		if detectBtn.Clicked() {
+			go a.detectAndSaveModels()
+		}
+
+		// Manual add.
+		if ui.Button(c.Key("ai:addmodel"), "＋ 手动添加").Clicked() {
+			a.updateAIConfig(func(cfg *AIConfigUpdate) {
+				newModels := copyModels(aiCfg.Models)
+				newModels = append(newModels, config.AIModel{
+					ID:          "new-model",
+					Temperature: 0.3,
+					MaxTokens:   4096,
+				})
+				cfg.Models = newModels
+				if cfg.ActiveModel == "" || activeModel == "" {
+					cfg.ActiveModel = "new-model"
+				}
+			})
+		}
+	})
+
+	// Show detection result inline (not on main window).
+	if a.modelDetectMsg != "" {
+		clr := t.Success
+		if !a.modelDetectOK {
+			clr = t.Danger
+		}
+		ui.Text(c, a.modelDetectMsg).FontSize(fontSmall).TextColor(clr)
+	}
+
+	ui.Spacer(c).Height(gapMid)
+	ui.Divider(c)
+	ui.Spacer(c).Height(gapMid)
+
+	// ══════════════════════════════════════════════════════════════════
+	// Section 3: 执行策略
+	// ══════════════════════════════════════════════════════════════════
+	section(c, t, "执行策略")
+
+	approvalSel := indexOf([]string{"auto", "elevate", "always"}, aiCfg.Policy.Approval)
+	if approvalSel < 0 {
+		approvalSel = 0
+	}
+	if ui.Segmented(c.Key("ai:approval"), &approvalSel, "auto 自动执行", "elevate 提权审批", "always 全部审批").Changed() {
+		modes := []string{"auto", "elevate", "always"}
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.Approval = modes[approvalSel]
+		})
+	}
+
+	ui.Spacer(c).Height(gapMid)
+	ui.Divider(c)
+	ui.Spacer(c).Height(gapMid)
+
+	// ══════════════════════════════════════════════════════════════════
+	// Section 4: 上下文设置
+	// ══════════════════════════════════════════════════════════════════
+	section(c, t, "上下文设置")
+
+	ctxRec := aiCfg.Context.IncludeRecentOutput
+	if ui.Checkbox(c.Key("ai:ctx:output"), &ctxRec, "最近终端输出").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.IncludeRecentOutput = &ctxRec
+		})
+	}
+	ctxSrv := aiCfg.Context.IncludeServerInfo
+	if ui.Checkbox(c.Key("ai:ctx:server"), &ctxSrv, "当前主机信息").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.IncludeServerInfo = &ctxSrv
+		})
+	}
+	ctxHlt := aiCfg.Context.IncludeHealth
+	if ui.Checkbox(c.Key("ai:ctx:health"), &ctxHlt, "主机健康详情").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.IncludeHealth = &ctxHlt
+		})
+	}
+
+	ui.Spacer(c).Height(gapMid)
+	ui.Divider(c)
+	ui.Spacer(c).Height(gapMid)
+
+	// ══════════════════════════════════════════════════════════════════
+	// Section 5: 记忆 & 审计
+	// ══════════════════════════════════════════════════════════════════
+	section(c, t, "记忆 & 审计")
+
+	memEn := aiCfg.Memory.Enabled
+	if ui.Checkbox(c.Key("ai:mem"), &memEn, "长期记忆").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.MemoryEnabled = &memEn
+		})
+	}
+	auditEn := aiCfg.Audit
+	if ui.Checkbox(c.Key("ai:audit"), &auditEn, "AI 操作审计").Changed() {
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.Audit = &auditEn
+		})
+	}
+}
+
+// detectAndSaveModels probes the API and automatically saves all returned
+// models into the config. Existing models keep their parameters; new ones
+// get sensible defaults.
+func (a *App) detectAndSaveModels() {
+	if a.aiEng == nil {
+		return
+	}
+	ids, err := a.aiEng.ListModels(context.Background())
+	a.window().Update(func() {
+		if err != nil {
+			a.modelDetectMsg = "无法获取模型列表: " + err.Error()
+			a.modelDetectOK = false
+			a.invalidateSettings()
+			return
+		}
+
+		cfg := a.ag.Config()
+		existing := map[string]config.AIModel{}
+		if cfg.AI != nil {
+			for _, m := range cfg.AI.Models {
+				existing[m.ID] = m
+			}
+		}
+
+		merged := make([]config.AIModel, 0, len(ids))
+		added := 0
+		for _, id := range ids {
+			if m, ok := existing[id]; ok {
+				merged = append(merged, m)
+			} else {
+				merged = append(merged, config.AIModel{ID: id, Temperature: 0.3, MaxTokens: 4096})
+				added++
+			}
+		}
+
+		currentActive := ""
+		if cfg.AI != nil {
+			currentActive = cfg.AI.ActiveModel
+		}
+		newActive := currentActive
+		if newActive == "" || !hasModel(merged, newActive) {
+			if len(merged) > 0 {
+				newActive = merged[0].ID
+			}
+		}
+
+		a.updateAIConfig(func(upd *AIConfigUpdate) {
+			upd.Models = merged
+			upd.ActiveModel = newActive
+		})
+
+		a.modelDetectMsg = fmt.Sprintf("探测到 %d 个模型（新增 %d 个），已全部保存", len(merged), added)
+		a.modelDetectOK = true
+		a.invalidateSettings()
+	})
+}
+
+// copyModels returns a shallow copy of the model slice.
+func copyModels(src []config.AIModel) []config.AIModel {
+	if src == nil {
+		return nil
+	}
+	out := make([]config.AIModel, len(src))
+	copy(out, src)
+	return out
+}
+
+// hasModel checks whether a model id exists in the list.
+func hasModel(models []config.AIModel, id string) bool {
+	for _, m := range models {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// AIConfigUpdate carries the fields the settings page may change.
+// Bool fields are pointers so we can tell "not set" from "set to false".
+type AIConfigUpdate struct {
+	Enabled                                               *bool
+	Endpoint, APIKey, Model                               string
+	Approval                                              string
+	IncludeRecentOutput, IncludeServerInfo, IncludeHealth *bool
+	MemoryEnabled                                         *bool
+	Audit                                                 *bool
+	// Model management.
+	Models      []config.AIModel // full replacement of the model list
+	ActiveModel string           // separate from Model for clarity
+}
+
+func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
+	if a.ag == nil {
+		return
+	}
+	upd := &AIConfigUpdate{}
+	fn(upd)
+	_ = a.ag.UpdateConfig(func(cfg *config.Config) error {
+		if cfg.AI == nil {
+			return nil
+		}
+		aiCfg := cfg.AI
+		if upd.Enabled != nil {
+			aiCfg.Enabled = *upd.Enabled
+		}
+		if upd.Endpoint != "" {
+			aiCfg.Endpoint = upd.Endpoint
+		}
+		if upd.APIKey != "" {
+			aiCfg.APIKey = upd.APIKey
+		}
+		if upd.Model != "" {
+			aiCfg.ActiveModel = upd.Model
+		}
+		if upd.ActiveModel != "" {
+			aiCfg.ActiveModel = upd.ActiveModel
+		}
+		if upd.Approval != "" {
+			aiCfg.Policy.Approval = upd.Approval
+		}
+		if upd.Models != nil {
+			aiCfg.Models = upd.Models
+		}
+		if upd.IncludeRecentOutput != nil {
+			aiCfg.Context.IncludeRecentOutput = *upd.IncludeRecentOutput
+		}
+		if upd.IncludeServerInfo != nil {
+			aiCfg.Context.IncludeServerInfo = *upd.IncludeServerInfo
+		}
+		if upd.IncludeHealth != nil {
+			aiCfg.Context.IncludeHealth = *upd.IncludeHealth
+		}
+		if upd.MemoryEnabled != nil {
+			aiCfg.Memory.Enabled = *upd.MemoryEnabled
+		}
+		if upd.Audit != nil {
+			aiCfg.Audit = *upd.Audit
+		}
+		return nil
+	})
+
+	// Restart AI engine with new config.
+	if a.aiEng != nil {
+		a.aiEng.Close()
+		a.aiEng = nil
+		a.aiErr = ""
+	}
+	newCfg := a.ag.Config()
+	if newCfg.AI != nil && newCfg.AI.Enabled {
+		eng, err := ai.NewEngine(*newCfg.AI, a.opts.Endpoint)
+		if err != nil {
+			log.Printf("hufu-ssh: AI copilot: %v", err)
+			a.aiErr = err.Error()
+		} else {
+			a.aiEng = eng
+		}
+	}
+	a.invalidateSettings()
+}

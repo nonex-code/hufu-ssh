@@ -6,7 +6,6 @@ package gui
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -25,7 +24,6 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -118,6 +116,8 @@ type App struct {
 	hostKeyReq  *hostKeyRequest
 	confirmWin  *mygo.Window
 	confirmReq  *confirmRequest
+	mfaWin      *mygo.Window
+	mfaReq      *mfaRequest
 	serverQuery string
 
 	// Changing the master password, inline in the settings window. Main thread
@@ -411,6 +411,7 @@ func (a *App) unlock() {
 				}
 				return pw, nil
 			},
+			MFAPrompt: a.promptMFA,
 		})
 		if err != nil {
 			a.onMain(func() {
@@ -470,27 +471,6 @@ func (a *App) unlock() {
 	}()
 }
 
-// bootstrapInfo asks the freshly started agent for its host list and works out
-// where its audit log lives.
-func (a *App) bootstrapInfo(ctx context.Context, ag *agent.Agent) ([]proto.HostInfo, string) {
-	select {
-	case <-ag.Ready():
-	case <-time.After(5 * time.Second):
-		return nil, ""
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	resp := client.Call(pingCtx, a.opts.Endpoint, proto.Request{Op: proto.OpHosts})
-
-	audit := ag.Config().Defaults.AuditLog
-	if audit == "" {
-		if p, err := appdir.AuditLogPath(); err == nil {
-			audit = p
-		}
-	}
-	return resp.Hosts, audit
-}
-
 // lock drops the keys and the socket, and puts the window back to the unlock
 // screen.
 func (a *App) lock() {
@@ -539,6 +519,7 @@ func (a *App) lock() {
 	a.closeServers()
 	a.closeHostKey()
 	a.closeConfirm()
+	a.closeMFA()
 	a.closeGroupDialog()
 	a.closeSettings()
 	a.resetPasswd()
@@ -658,41 +639,6 @@ func (a *App) dropPending(id string) {
 	a.mu.Unlock()
 	a.syncApprovalWindow()
 	a.invalidate()
-}
-
-// --- host actions ------------------------------------------------------------
-
-func (a *App) copyMCPConfig() {
-	snippet := a.mcpSnippet()
-	a.copyText(snippet)
-	a.mu.Lock()
-	a.copied = true
-	a.mu.Unlock()
-	a.invalidate()
-	go func() {
-		time.Sleep(2 * time.Second)
-		a.onMain(func() {
-			a.mu.Lock()
-			a.copied = false
-			a.mu.Unlock()
-			a.invalidate()
-		})
-	}()
-}
-
-func (a *App) mcpSnippet() string {
-	exe, err := os.Executable()
-	if err != nil {
-		exe = "hufu-ssh"
-	}
-	return fmt.Sprintf(`{
-  "mcpServers": {
-    "ssh": {
-      "command": %q,
-      "args": ["mcp"]
-    }
-  }
-}`, exe)
 }
 
 // --- audit ---------------------------------------------------------------
