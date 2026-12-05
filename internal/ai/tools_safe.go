@@ -242,6 +242,7 @@ func buildSafeRM(raw json.RawMessage) (safeSpec, error) {
 	real.WriteString("set -e; TS=$(date +%Y%m%d-%H%M%S); TRASH=.hufu-trash/$TS; mkdir -p \"$TRASH\"; ")
 	for _, p := range s.Paths {
 		real.WriteString(realPathGuard(p))
+		real.WriteString("DIR=$(dirname -- " + shellQuote(p) + "); [ \"$(stat -c %d -- \"$DIR\")\" = \"$(stat -c %d -- .)\" ] || { echo 'cross-filesystem move refused: " + strings.ReplaceAll(p, "'", "") + "'; exit 1; }; ")
 		real.WriteString("mv -- " + shellQuote(p) + " \"$TRASH\"/; ")
 	}
 	real.WriteString("echo \"$TRASH\"")
@@ -277,12 +278,18 @@ func buildSafeWrite(raw json.RawMessage) (safeSpec, error) {
 	ts := "<timestamp>"
 	bak := s.Path + ".hufu-bak." + ts
 	plan := []string{"写入 " + s.Path, "备份到 " + bak, "原子替换并保留权限"}
-	real := "set -e; " + realPathGuard(s.Path) + "TS=$(date +%Y%m%d-%H%M%S); BAK=" + shellQuote(s.Path+".hufu-bak.") + "$TS; " +
+	needKB := len(s.Content)/1024 + 1024
+	real := "set -e; " + realPathGuard(s.Path) +
+		"AVAIL=$(df -Pk -- " + shellQuote(path.Dir(s.Path)) + " | awk 'NR==2{print $4}'); " +
+		"[ \"$AVAIL\" -ge " + strconv.Itoa(needKB) + " ] || { echo 'not enough free space'; exit 1; }; " +
+		"TS=$(date +%Y%m%d-%H%M%S); BAK=" + shellQuote(s.Path+".hufu-bak.") + "$TS; " +
 		"cp -a -- " + shellQuote(s.Path) + " \"$BAK\"; " +
 		"TMP=$(mktemp " + shellQuote(s.Path+".hufu-tmp.XXXXXX") + "); " +
 		"printf '%s' " + shellQuote(s.Content) + " > \"$TMP\"; "
 	if s.Mode != "" {
 		real += "chmod " + shellQuote(s.Mode) + " \"$TMP\"; "
+	} else {
+		real += "if [ -e " + shellQuote(s.Path) + " ]; then chmod --reference=" + shellQuote(s.Path) + " \"$TMP\"; chown --reference=" + shellQuote(s.Path) + " \"$TMP\"; fi; "
 	}
 	real += "mv -f -- \"$TMP\" " + shellQuote(s.Path) + "; echo \"$BAK\""
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: bak, Rollback: "cp -a " + bak + " " + s.Path}
@@ -361,7 +368,12 @@ func buildSafeDD(raw json.RawMessage) (safeSpec, error) {
 		bs = "4M"
 	}
 	plan := []string{"dd if=" + s.Input + " of=" + s.Output + " bs=" + bs + " count=" + strconv.Itoa(s.Count)}
-	real := "set -e; dd if=" + shellQuote(s.Input) + " of=" + shellQuote(s.Output) + " bs=" + shellQuote(bs)
+	real := "set -e; "
+	if !strings.HasPrefix(s.Output, "/dev/") {
+		real += "AVAIL=$(df -Pk -- " + shellQuote(path.Dir(s.Output)) + " | awk 'NR==2{print $4}'); " +
+			"[ \"$AVAIL\" -gt 0 ] || { echo 'not enough free space'; exit 1; }; "
+	}
+	real += "dd if=" + shellQuote(s.Input) + " of=" + shellQuote(s.Output) + " bs=" + shellQuote(bs)
 	if s.Count > 0 {
 		real += " count=" + strconv.Itoa(s.Count)
 	}
@@ -395,7 +407,8 @@ func buildSafeMkfs(raw json.RawMessage) (safeSpec, error) {
 	}
 	plan := []string{"mkfs -t " + s.FSType + " " + s.Device, "执行前确认设备未挂载"}
 	real := "set -e; if mount | grep -q " + shellQuote(" "+s.Device+" ") + "; then echo 'device is mounted'; exit 1; fi; " +
-		"mkfs -t " + shellQuote(s.FSType) + " " + shellQuote(s.Device)
+		"echo 'before:'; lsblk -o NAME,FSTYPE,SIZE,MOUNTPOINT " + shellQuote(s.Device) + " 2>/dev/null || true; blkid " + shellQuote(s.Device) + " 2>/dev/null || true; " +
+		"mkfs -t " + shellQuote(s.FSType) + " " + shellQuote(s.Device) + "; echo 'after:'; blkid " + shellQuote(s.Device) + " 2>/dev/null || true"
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
@@ -430,10 +443,10 @@ func buildSafeMount(raw json.RawMessage) (safeSpec, error) {
 	var real string
 	if s.Action == "umount" {
 		plan = []string{"umount " + s.Target, "拒绝根路径；失败时保留挂载"}
-		real = "set -e; " + realPathGuard(s.Target) + "umount -- " + shellQuote(s.Target) + " && findmnt " + shellQuote(s.Target)
+		real = "set -e; " + realPathGuard(s.Target) + "if fuser -m " + shellQuote(s.Target) + " >/dev/null 2>&1; then echo 'mount point is busy'; exit 1; fi; umount -- " + shellQuote(s.Target) + " && findmnt " + shellQuote(s.Target)
 	} else {
 		plan = []string{"mount " + s.Source + " " + s.Target, "检查挂载点后执行"}
-		real = "set -e; " + realPathGuard(s.Target) + "mkdir -p " + shellQuote(s.Target) + "; mount "
+		real = "set -e; " + realPathGuard(s.Target) + "if findmnt " + shellQuote(s.Target) + " >/dev/null 2>&1; then echo 'already mounted'; exit 1; fi; grep -q " + shellQuote(" "+s.Target+" ") + " /etc/fstab && echo 'fstab entry exists'; mkdir -p " + shellQuote(s.Target) + "; mount "
 		if s.FSType != "" {
 			real += "-t " + shellQuote(s.FSType) + " "
 		}
@@ -515,7 +528,8 @@ func safeKillSchema() map[string]any {
 	return safeBaseSchema(map[string]any{
 		"pid":    map[string]any{"type": "integer", "description": "进程 PID"},
 		"name":   map[string]any{"type": "string", "description": "进程名，必须匹配"},
-		"signal": map[string]any{"type": "string", "description": "信号，默认 TERM；KILL 需二次确认"},
+		"signal": map[string]any{"type": "string", "description": "信号，默认 TERM；KILL 需 force=true"},
+		"force":  map[string]any{"type": "boolean", "description": "signal=KILL 时必须为 true"},
 	}, "pid", "name")
 }
 
@@ -525,6 +539,7 @@ func buildSafeKill(raw json.RawMessage) (safeSpec, error) {
 		PID    int    `json:"pid"`
 		Name   string `json:"name"`
 		Signal string `json:"signal"`
+		Force  bool   `json:"force"`
 	}
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return safeSpec{}, err
@@ -535,9 +550,12 @@ func buildSafeKill(raw json.RawMessage) (safeSpec, error) {
 	if strings.TrimSpace(s.Name) == "" {
 		return safeSpec{}, fmt.Errorf("name is required")
 	}
-	sig := s.Signal
+	sig := strings.ToUpper(s.Signal)
 	if sig == "" {
 		sig = "TERM"
+	}
+	if sig == "KILL" && !s.Force {
+		return safeSpec{}, fmt.Errorf("signal KILL requires force=true")
 	}
 	plan := []string{"kill -" + sig + " " + strconv.Itoa(s.PID) + " (" + s.Name + ")", "先校验 PID 与进程名"}
 	real := "set -e; ps -p " + strconv.Itoa(s.PID) + " -o comm= | grep -qx " + shellQuote(s.Name) + "; " +
@@ -579,7 +597,8 @@ func buildSafeService(raw json.RawMessage) (safeSpec, error) {
 	if criticalService(s.Name) {
 		plan = append(plan, "关键服务：需要审批")
 	}
-	real := "set -e; systemctl " + shellQuote(action) + " " + shellQuote(s.Name) + "; " +
+	real := "set -e; systemctl list-dependencies --reverse " + shellQuote(s.Name) + " | head -n 30; " +
+		"systemctl " + shellQuote(action) + " " + shellQuote(s.Name) + "; " +
 		"systemctl is-active " + shellQuote(s.Name) + " || true"
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
 	applyCommon(s.safeCommon, &spec)
@@ -605,12 +624,16 @@ func buildSafeFirewall(raw json.RawMessage) (safeSpec, error) {
 	if strings.TrimSpace(s.Command) == "" {
 		return safeSpec{}, fmt.Errorf("command is required")
 	}
-	plan := []string{"备份 " + s.Backend + " 规则", "执行：" + s.Command, "确认 SSH 端口仍放行"}
+	plan := []string{"备份 " + s.Backend + " 规则", "执行：" + s.Command, "60 秒内未确认则自动回滚", "确认 SSH 端口仍放行"}
 	real := "set -e; TS=$(date +%Y%m%d-%H%M%S); mkdir -p /var/backups/hufu-ssh; " +
-		"case " + shellQuote(s.Backend) + " in iptables) iptables-save > /var/backups/hufu-ssh/iptables.$TS;; " +
-		"nft) nft list ruleset > /var/backups/hufu-ssh/nft.$TS;; ufw) ufw status verbose > /var/backups/hufu-ssh/ufw.$TS;; " +
-		"firewalld) firewall-cmd --list-all > /var/backups/hufu-ssh/firewalld.$TS;; esac; " +
-		s.Command + "; echo 'rules applied'; true"
+		"BACKUP=/var/backups/hufu-ssh/" + s.Backend + ".$TS; RESTORE=; " +
+		"case " + shellQuote(s.Backend) + " in iptables) iptables-save > \"$BACKUP\"; RESTORE=\"iptables-restore < $BACKUP\";; " +
+		"nft) nft list ruleset > \"$BACKUP\"; RESTORE=\"nft -f $BACKUP\";; " +
+		"ufw) ufw status verbose > \"$BACKUP\"; RESTORE=\"ufw --force reset\";; " +
+		"firewalld) firewall-cmd --list-all > \"$BACKUP\"; RESTORE=\"firewall-cmd --reload\";; " +
+		"*) echo 'unsupported firewall backend'; exit 1;; esac; " +
+		"rm -f /tmp/hufu-fw-ok; if [ -n \"$RESTORE\" ]; then ( sleep 60; [ -f /tmp/hufu-fw-ok ] || eval \"$RESTORE\" ) & fi; " +
+		s.Command + "; echo 'rules applied; verify SSH then: touch /tmp/hufu-fw-ok'; true"
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: "/var/backups/hufu-ssh/"}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
@@ -639,16 +662,16 @@ func buildSafeSystem(raw json.RawMessage) (safeSpec, error) {
 	switch s.Action {
 	case "reboot":
 		plan = []string{"reboot", "检查活跃会话与维护标记"}
-		real = "set -e; [ -f /etc/hufu-maintenance ] || { echo 'maintenance marker missing'; exit 1; }; reboot"
+		real = "set -e; [ -f /etc/hufu-maintenance ] || { echo 'maintenance marker missing'; exit 1; }; [ \"$(who | wc -l)\" -eq 0 ] || { echo 'active sessions; refusing reboot'; exit 1; }; reboot"
 	case "shutdown":
 		plan = []string{"shutdown -h now", "检查活跃会话与维护标记"}
-		real = "set -e; [ -f /etc/hufu-maintenance ] || { echo 'maintenance marker missing'; exit 1; }; shutdown -h now"
+		real = "set -e; [ -f /etc/hufu-maintenance ] || { echo 'maintenance marker missing'; exit 1; }; [ \"$(who | wc -l)\" -eq 0 ] || { echo 'active sessions; refusing shutdown'; exit 1; }; shutdown -h now"
 	case "sysctl":
 		if s.Key == "" {
 			return safeSpec{}, fmt.Errorf("key is required")
 		}
 		plan = []string{"sysctl " + s.Key + "=" + s.Value, "备份 /etc/sysctl.conf"}
-		real = "set -e; cp -a /etc/sysctl.conf /etc/sysctl.conf.hufu-bak.$(date +%Y%m%d-%H%M%S); sysctl " + shellQuote(s.Key+"="+s.Value)
+		real = "set -e; BAK=/etc/sysctl.conf.hufu-bak.$(date +%Y%m%d-%H%M%S); cp -a /etc/sysctl.conf \"$BAK\"; sysctl " + shellQuote(s.Key+"="+s.Value) + "; echo \"backup: $BAK\""
 	default:
 		return safeSpec{}, fmt.Errorf("unknown action %q", s.Action)
 	}
@@ -675,9 +698,11 @@ func buildSafeAccount(raw json.RawMessage) (safeSpec, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return safeSpec{}, err
 	}
-	plan := []string{"备份 passwd/shadow/sudoers/sshd_config", "执行 " + s.Action + " " + s.User, "校验 sshd -t / visudo -c"}
+	plan := []string{"备份 passwd/shadow/group/sudoers/sshd_config", "执行 " + s.Action + " " + s.User, "校验至少一个 sudo 用户、sshd -t、visudo -c"}
 	real := "set -e; TS=$(date +%Y%m%d-%H%M%S); mkdir -p /var/backups/hufu-ssh; " +
-		"cp -a /etc/passwd /etc/shadow /etc/sudoers /etc/ssh/sshd_config /var/backups/hufu-ssh/ 2>/dev/null || true; "
+		"cp -a /etc/passwd /etc/shadow /etc/group /etc/sudoers /etc/ssh/sshd_config /var/backups/hufu-ssh/ 2>/dev/null || true; " +
+		"SUDO_BEFORE=$(getent group sudo wheel | cut -d: -f4 | tr ',' ' ' | wc -w); " +
+		"[ \"$SUDO_BEFORE\" -ge 1 ] || { echo 'no sudo user before change'; exit 1; }; "
 	switch s.Action {
 	case "useradd":
 		real += "useradd " + shellQuote(s.User) + " " + s.Args
@@ -692,7 +717,8 @@ func buildSafeAccount(raw json.RawMessage) (safeSpec, error) {
 	default:
 		return safeSpec{}, fmt.Errorf("unknown action %q", s.Action)
 	}
-	real += "; sshd -t; visudo -c"
+	real += "SUDO_AFTER=$(getent group sudo wheel | cut -d: -f4 | tr ',' ' ' | wc -w); " +
+		"if [ \"$SUDO_AFTER\" -lt 1 ]; then cp -a /var/backups/hufu-ssh/passwd /var/backups/hufu-ssh/shadow /var/backups/hufu-ssh/group /etc/ 2>/dev/null || true; echo 'would leave no sudo user; rolled back'; exit 1; fi; sshd -t; visudo -c"
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: "/var/backups/hufu-ssh/"}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
@@ -721,18 +747,24 @@ func buildSafePackage(raw json.RawMessage) (safeSpec, error) {
 		return safeSpec{}, fmt.Errorf("unknown package action %q", s.Action)
 	}
 	plan := []string{"检查依赖影响", s.Action + " " + s.Package, "记录可回滚版本"}
+	dry := planScript(plan...)
+	if s.Action == "remove" || s.Action == "downgrade" {
+		dry = "set -e; if command -v apt-get >/dev/null; then apt-get -s " + map[string]string{"remove": "remove", "downgrade": "install --allow-downgrades"}[s.Action] + " " + shellQuote(s.Package) + " | sed -n '1,120p'; " +
+			"elif command -v dnf >/dev/null; then dnf repoquery --whatrequires " + shellQuote(s.Package) + " 2>/dev/null | head -50; else echo 'unsupported package manager'; exit 1; fi"
+	}
 	real := "set -e; if command -v apt-get >/dev/null; then "
 	switch s.Action {
 	case "remove":
-		real += "apt-get remove -y " + shellQuote(s.Package)
+		real += "apt-get -s remove " + shellQuote(s.Package) + " | grep -Eq 'Remv (systemd|openssh-server|linux-image|glibc|libc6|sudo)' && { echo 'refusing to remove a critical dependency'; exit 1; }; " +
+			"apt-get remove -y " + shellQuote(s.Package)
 	case "downgrade":
-		real += "apt-get install -y --allow-downgrades " + shellQuote(s.Package)
+		real += "apt-cache policy " + shellQuote(s.Package) + "; apt-get install -y --allow-downgrades " + shellQuote(s.Package)
 	default:
 		real += "apt-get install -y " + shellQuote(s.Package)
 	}
 	real += "; elif command -v dnf >/dev/null; then dnf " + shellQuote(s.Action) + " -y " + shellQuote(s.Package) +
 		"; else echo 'unsupported package manager'; exit 1; fi"
-	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
+	spec := safeSpec{Plan: plan, Dry: dry, Real: real}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
 }
@@ -763,7 +795,7 @@ func buildSafeCron(raw json.RawMessage) (safeSpec, error) {
 	} else {
 		real += "printf '%s' " + shellQuote(s.Content) + " | crontab -"
 	}
-	real += "; crontab -l || true"
+	real += "; crontab -l > /tmp/hufu-crontab-new.$TS 2>/dev/null || true; diff -u /tmp/hufu-crontab.$TS /tmp/hufu-crontab-new.$TS || true"
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: "/tmp/hufu-crontab.<timestamp>", Rollback: "crontab /tmp/hufu-crontab.<timestamp>"}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil

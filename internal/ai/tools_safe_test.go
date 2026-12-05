@@ -64,11 +64,18 @@ func TestSafeWriteBacksUp(t *testing.T) {
 	if !strings.Contains(spec.Real, "cp -a -- '/tmp/app.conf'") || !strings.Contains(spec.Real, "mktemp") || !strings.Contains(spec.Real, "chmod '0640'") {
 		t.Fatalf("real = %s", spec.Real)
 	}
+	plain, err := buildSafeWrite(json.RawMessage(`{"host":"prod","path":"/tmp/app.conf","content":"x"}`))
+	if err != nil || !strings.Contains(plain.Real, "chmod --reference='/tmp/app.conf'") {
+		t.Fatalf("mode preservation = %+v err=%v", plain, err)
+	}
 }
 
 func TestSafeKillAndCriticalRefusals(t *testing.T) {
 	if _, err := buildSafeKill(json.RawMessage(`{"host":"prod","pid":1,"name":"systemd"}`)); err == nil {
 		t.Fatal("PID 1 was accepted")
+	}
+	if _, err := buildSafeKill(json.RawMessage(`{"host":"prod","pid":42,"name":"nginx","signal":"KILL"}`)); err == nil {
+		t.Fatal("KILL without force was accepted")
 	}
 	if _, err := buildSafePackage(json.RawMessage(`{"host":"prod","action":"remove","package":"openssh-server"}`)); err == nil {
 		t.Fatal("critical package was accepted")
@@ -104,5 +111,36 @@ func TestSafeLinuxGuardAndSymlinkGuard(t *testing.T) {
 	g := realPathGuard("/tmp/link")
 	if !strings.Contains(g, "readlink -f") || !strings.Contains(g, "/etc") {
 		t.Fatalf("path guard = %q", g)
+	}
+}
+
+func TestSafeDeepGuards(t *testing.T) {
+	rm, err := buildSafeRM(json.RawMessage(`{"host":"h","paths":["/tmp/x"]}`))
+	if err != nil || !strings.Contains(rm.Real, "cross-filesystem move refused") {
+		t.Fatalf("rm = %+v err=%v", rm, err)
+	}
+	fw, err := buildSafeFirewall(json.RawMessage(`{"host":"h","backend":"iptables","command":"iptables -A INPUT -p tcp --dport 22 -j ACCEPT"}`))
+	if err != nil || !strings.Contains(fw.Real, "sleep 60") || !strings.Contains(fw.Real, "iptables-restore") {
+		t.Fatalf("firewall = %+v err=%v", fw, err)
+	}
+	acct, err := buildSafeAccount(json.RawMessage(`{"host":"h","action":"useradd","user":"deploy"}`))
+	if err != nil || !strings.Contains(acct.Real, "SUDO_BEFORE") || !strings.Contains(acct.Real, "rolled back") {
+		t.Fatalf("account = %+v err=%v", acct, err)
+	}
+	pkg, err := buildSafePackage(json.RawMessage(`{"host":"h","action":"remove","package":"nginx"}`))
+	if err != nil || !strings.Contains(pkg.Dry, "apt-get -s remove") || !strings.Contains(pkg.Real, "critical dependency") {
+		t.Fatalf("package = %+v err=%v", pkg, err)
+	}
+	sys, err := buildSafeSystem(json.RawMessage(`{"host":"h","action":"reboot"}`))
+	if err != nil || !strings.Contains(sys.Real, "who | wc -l") {
+		t.Fatalf("system = %+v err=%v", sys, err)
+	}
+	mkfs, err := buildSafeMkfs(json.RawMessage(`{"host":"h","device":"/dev/sdb1","fstype":"ext4"}`))
+	if err != nil || !strings.Contains(mkfs.Real, "lsblk") {
+		t.Fatalf("mkfs = %+v err=%v", mkfs, err)
+	}
+	mnt, err := buildSafeMount(json.RawMessage(`{"host":"h","action":"umount","target":"/mnt/data"}`))
+	if err != nil || !strings.Contains(mnt.Real, "fuser -m") {
+		t.Fatalf("mount = %+v err=%v", mnt, err)
 	}
 }
