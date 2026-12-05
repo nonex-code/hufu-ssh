@@ -34,6 +34,11 @@ func (f *Files) transferWithRetry(ctx context.Context, opts Transfer, once func(
 		err error
 	)
 	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			// The failure that triggered the retry was most likely a dropped
+			// channel; retrying on the same client would fail identically.
+			_ = f.reconnect(ctx)
+		}
 		resume := opts.Resume || i > 0
 		n, err = once(resume)
 		if err == nil {

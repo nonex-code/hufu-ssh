@@ -138,8 +138,12 @@ func usage(w *os.File) {
         --output also writes the matrix to a file.
 
   hufu-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify]
+                          [--resume] [--retry N]
   hufu-ssh download <host> <remote> <local> [--mode 0644] [--verify]
-        Transfer a single file over SFTP.
+                          [--resume] [--retry N]
+        Transfer a single file over SFTP. --resume continues a partial file
+        and --retry re-attempts a failed transfer (default 2 extra attempts),
+        each retry resuming from the bytes already transferred.
 
   hufu-ssh daemon [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
         Run the agent in the foreground yourself, for servers and debugging.
@@ -474,6 +478,7 @@ func cmdExecBatch(f *flags) int {
 func cmdUpload(args []string) int {
 	spec := map[string]bool{
 		"endpoint": true, "mkdir": false, "mode": true, "verify": false,
+		"resume": false, "retry": true,
 	}
 	f, err := parseFlags(args, spec)
 	if err != nil {
@@ -481,7 +486,7 @@ func cmdUpload(args []string) int {
 	}
 	if len(f.pos) != 3 {
 		return failResp(proto.OpUpload, proto.ErrUsage,
-			"usage: hufu-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify]")
+			"usage: hufu-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify] [--resume] [--retry N]")
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
@@ -495,19 +500,24 @@ func cmdUpload(args []string) int {
 		Mkdir:  f.bool("mkdir"),
 		Mode:   f.str("mode", ""),
 		Verify: f.bool("verify"),
+		Resume: f.bool("resume"),
+		Retry:  f.int("retry", 2),
 	}
 	return emit(callAgent(context.Background(), ep, req))
 }
 
 func cmdDownload(args []string) int {
-	spec := map[string]bool{"endpoint": true, "mode": true, "verify": false}
+	spec := map[string]bool{
+		"endpoint": true, "mode": true, "verify": false,
+		"resume": false, "retry": true,
+	}
 	f, err := parseFlags(args, spec)
 	if err != nil {
 		return failResp(proto.OpDownload, proto.ErrUsage, err.Error())
 	}
 	if len(f.pos) != 3 {
 		return failResp(proto.OpDownload, proto.ErrUsage,
-			"usage: hufu-ssh download <host> <remote> <local> [--mode 0644] [--verify]")
+			"usage: hufu-ssh download <host> <remote> <local> [--mode 0644] [--verify] [--resume] [--retry N]")
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
@@ -520,6 +530,8 @@ func cmdDownload(args []string) int {
 		Remote: f.pos[1],
 		Mode:   f.str("mode", ""),
 		Verify: f.bool("verify"),
+		Resume: f.bool("resume"),
+		Retry:  f.int("retry", 2),
 	}
 	return emit(callAgent(context.Background(), ep, req))
 }

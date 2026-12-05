@@ -3,8 +3,12 @@ package gui
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -157,9 +161,12 @@ func TestRunBatchExecSyncMatrix(t *testing.T) {
 
 func TestRunBatchTransferSync(t *testing.T) {
 	a := hostAssetsApp()
-	a.hostsUI.uploadFn = func(_ context.Context, host, local, remote string) (int64, error) {
+	a.hostsUI.uploadFn = func(_ context.Context, host, local, remote string, filter daemon.FileFilter) (int64, error) {
 		if local != "/tmp/app.tar.gz" || remote != "/srv/app" {
 			t.Errorf("paths = %q %q", local, remote)
+		}
+		if !filter.Empty() {
+			t.Errorf("filter = %+v, want none", filter)
 		}
 		if host == "db1" {
 			return 0, errors.New("permission denied")
@@ -169,7 +176,7 @@ func TestRunBatchTransferSync(t *testing.T) {
 	a.toggleHostSelected("web1")
 	a.toggleHostSelected("db1")
 	report, err := a.runBatchTransferSync(context.Background(), a.selectedAliases(),
-		"/tmp/app.tar.gz", "/srv/app", daemon.BatchOptions{Concurrency: 2})
+		"/tmp/app.tar.gz", "/srv/app", daemon.FileFilter{}, daemon.BatchOptions{Concurrency: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,5 +325,165 @@ func TestEditorFormShowsTagsAndNotes(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
 		}
+	}
+}
+
+func TestBatchTransferPassesFilterToUpload(t *testing.T) {
+	a := hostAssetsApp()
+	a.toggleHostSelected("web1")
+	var got daemon.FileFilter
+	a.hostsUI.uploadFn = func(_ context.Context, host, local, remote string, filter daemon.FileFilter) (int64, error) {
+		got = filter
+		return 7, nil
+	}
+	a.hostsUI.batch = batchState{
+		mode: "transfer", local: t.TempDir(), remote: "/srv/app",
+		include: "tar.gz, log", exclude: "tmp", concurrency: 2,
+	}
+	done := batchDoneChan(a)
+	a.startBatch()
+	waitBatchDone(t, done)
+	if strings.Join(got.Include, ",") != "tar.gz,log" {
+		t.Fatalf("include = %v", got.Include)
+	}
+	if strings.Join(got.Exclude, ",") != "tmp" {
+		t.Fatalf("exclude = %v", got.Exclude)
+	}
+	if len(a.hostsUI.batch.report.Results) != 1 || a.hostsUI.batch.report.Results[0].Bytes != 7 {
+		t.Fatalf("report = %+v", a.hostsUI.batch.report)
+	}
+}
+
+func TestBatchViewShowsTransferFilterFields(t *testing.T) {
+	a := hostAssetsApp()
+	a.toggleHostSelected("web1")
+	a.hostsUI.batch = batchState{mode: "transfer", local: "/tmp/a", remote: "/srv/a", concurrency: 5}
+	tt := ui.NewTester(a.batchView, 760, 640)
+	for _, want := range []string{"包含后缀", "排除后缀"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in %v", want, tt.Texts())
+		}
+	}
+}
+
+func TestBatchExportWritesReport(t *testing.T) {
+	a := hostAssetsApp()
+	code := 0
+	a.hostsUI.batch = batchState{
+		mode: "exec", command: "uptime", concurrency: 5,
+		report: daemon.BatchReport{
+			Op: proto.OpExec, Targets: []string{"web1"}, OK: true,
+			Results: []daemon.BatchResult{
+				{Host: "web1", Status: daemon.BatchOK, ExitCode: &code, DurationMs: 5, Stdout: "ok\n"},
+			},
+		},
+	}
+	tt := ui.NewTester(a.batchView, 760, 640)
+	if !tt.HasText("导出结果") {
+		t.Fatalf("export button missing: %v", tt.Texts())
+	}
+	path := filepath.Join(t.TempDir(), "report.json")
+	a.hostsUI.saveBatchFn = func() (string, error) { return path, nil }
+	a.exportBatchReport()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(path); err == nil {
+			if !strings.Contains(string(b), `"host": "web1"`) {
+				t.Fatalf("report content = %s", b)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("report was never written")
+}
+
+func TestBatchViewEnglishHasNoChinese(t *testing.T) {
+	a := hostAssetsApp()
+	setLanguage("en")
+	t.Cleanup(func() { setLanguage("zh") })
+	a.toggleHostSelected("web1")
+	code := 0
+	a.hostsUI.batch = batchState{
+		mode: "exec", command: "uptime", concurrency: 5,
+		report: daemon.BatchReport{
+			Op: proto.OpExec, Targets: []string{"web1"}, OK: true,
+			Results: []daemon.BatchResult{
+				{Host: "web1", Status: daemon.BatchOK, ExitCode: &code, DurationMs: 5, Stdout: "ok\n"},
+			},
+		},
+	}
+	tt := ui.NewTester(a.batchView, 760, 640)
+	for _, text := range tt.Texts() {
+		if containsHan(text) {
+			t.Fatalf("batch view leaked Chinese: %q (all: %v)", text, tt.Texts())
+		}
+	}
+}
+
+func TestLockClearsHostSelection(t *testing.T) {
+	a := hostAssetsApp()
+	a.hostsUI.tagFilter = "env=prod"
+	a.hostsUI.groupFilter = "prod"
+	a.toggleHostSelected("web1")
+	a.lock()
+	if got := a.selectedAliases(); len(got) != 0 {
+		t.Fatalf("selection survived lock: %v", got)
+	}
+	if a.hostsUI.tagFilter != "" || a.hostsUI.groupFilter != "" {
+		t.Fatalf("filters survived lock: %q %q", a.hostsUI.tagFilter, a.hostsUI.groupFilter)
+	}
+}
+
+func TestReopenedBatchIgnoresStaleWorker(t *testing.T) {
+	a := hostAssetsApp()
+	a.toggleHostSelected("web1")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls int32
+	a.hostsUI.execFn = func(_ context.Context, host, command string) proto.Response {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			close(started)
+			<-release
+			return proto.Response{OK: true, Host: host, Stdout: "old\n"}
+		}
+		return proto.Response{OK: true, Host: host, Stdout: "new\n"}
+	}
+	a.openBatch("exec")
+	a.hostsUI.batch.command = "first"
+	a.startBatch()
+	<-started
+
+	a.openBatch("exec")
+	a.hostsUI.batch.command = "second"
+	done := batchDoneChan(a)
+	a.startBatch()
+	waitBatchDone(t, done)
+	if got := a.hostsUI.batch.report.Command; got != "second" {
+		t.Fatalf("report command = %q", got)
+	}
+
+	close(release)
+	time.Sleep(50 * time.Millisecond)
+	if got := a.hostsUI.batch.report.Command; got != "second" {
+		t.Fatalf("stale worker overwrote the report: %q", got)
+	}
+	if len(a.hostsUI.batch.report.Results) != 1 || !strings.Contains(a.hostsUI.batch.report.Results[0].Stdout, "new") {
+		t.Fatalf("report = %+v", a.hostsUI.batch.report)
+	}
+}
+
+func batchDoneChan(a *App) chan struct{} {
+	ch := make(chan struct{}, 1)
+	a.hostsUI.batchDone = func() { ch <- struct{}{} }
+	return ch
+}
+
+func waitBatchDone(t *testing.T, ch chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("batch did not finish")
 	}
 }

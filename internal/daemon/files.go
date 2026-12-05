@@ -38,6 +38,9 @@ type Files struct {
 	host   string
 	client *conn
 	sc     *sftp.Client
+	// source says who drives this pane: gui for the window, cli for a
+	// scripted session. It is audited so the trail can tell them apart.
+	source string
 
 	mu     sync.Mutex
 	closed bool
@@ -58,7 +61,7 @@ func (s *Server) OpenFiles(ctx context.Context, alias string) (*Files, error) {
 		_ = client.Close()
 		return nil, errf(proto.ErrTransfer, "start sftp: %v", err)
 	}
-	return &Files{srv: s, host: h.Alias, client: client, sc: sc}, nil
+	return &Files{srv: s, host: h.Alias, client: client, sc: sc, source: proto.SourceGUI}, nil
 }
 
 // Home is the directory the pane opens at: the host's workdir, else the login
@@ -71,6 +74,66 @@ func (f *Files) Home() string {
 		return wd
 	}
 	return "/"
+}
+
+// sourceName is the audited origin, defaulting to the window.
+func (f *Files) sourceName() string {
+	if f.source == "" {
+		return proto.SourceGUI
+	}
+	return f.source
+}
+
+// auditTransfer records one transfer, success or failure. A failed attempt is
+// as important as a successful one: the operator needs to see what did not
+// move, not only what did.
+func (f *Files) auditTransfer(op, remote, local string, n int64, err error) {
+	if f.srv == nil {
+		return
+	}
+	e := auditEntry{
+		Time: time.Now().UTC().Format(time.RFC3339Nano),
+		Op:   op, Host: f.host, Remote: remote, Local: local,
+		Actor: "human", Source: f.sourceName(), OK: err == nil, Bytes: n,
+	}
+	if err != nil {
+		e.ErrorCode = proto.ErrTransfer
+		e.Detail = err.Error()
+	}
+	f.srv.audit.write(e)
+}
+
+// reconnect replaces a dead SFTP session with a fresh one. Retrying on the same
+// broken channel cannot recover from the drop that caused the failure, so the
+// retry loop calls this before every attempt after the first.
+func (f *Files) reconnect(ctx context.Context) error {
+	if f.srv == nil {
+		return nil
+	}
+	h, err := f.srv.config().Host(f.host)
+	if err != nil {
+		return err
+	}
+	client, err := f.srv.dial(ctx, h, true)
+	if err != nil {
+		return err
+	}
+	sc, err := sftp.NewClient(client.Client)
+	if err != nil {
+		_ = client.Close()
+		return err
+	}
+	f.mu.Lock()
+	oldSc, oldClient := f.sc, f.client
+	f.sc, f.client, f.closed = sc, client, false
+	f.mu.Unlock()
+	if oldSc != nil {
+		_ = oldSc.Close()
+	}
+	if oldClient != nil {
+		_ = oldClient.Close()
+	}
+	return nil
 }
 
 // Close ends the SFTP session. Safe to call twice.
@@ -206,9 +269,11 @@ type Transfer struct {
 // Upload copies a local file to the remote path. A failed attempt is retried
 // when Transfer.Retries says so, resuming from the remote size.
 func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer) (int64, error) {
-	return f.transferWithRetry(ctx, opts, func(resume bool) (int64, error) {
+	n, err := f.transferWithRetry(ctx, opts, func(resume bool) (int64, error) {
 		return f.uploadOnce(ctx, local, remote, opts, resume)
 	})
+	f.auditTransfer("upload", remote, local, n, err)
+	return n, err
 }
 
 func (f *Files) uploadOnce(ctx context.Context, local, remote string, opts Transfer, resume bool) (int64, error) {
@@ -269,19 +334,17 @@ func (f *Files) uploadOnce(ctx context.Context, local, remote string, opts Trans
 		return n, cerr
 	}
 	_ = f.sc.Chmod(remote, fi.Mode().Perm())
-	f.srv.audit.write(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "upload", Host: f.host, Remote: remote, OK: true, Bytes: n,
-	})
 	return n, nil
 }
 
 // Download copies a remote file to the local path. Retries resume from the
 // local size, so a dropped connection does not restart a large file.
 func (f *Files) Download(ctx context.Context, remote, local string, opts Transfer) (int64, error) {
-	return f.transferWithRetry(ctx, opts, func(resume bool) (int64, error) {
+	n, err := f.transferWithRetry(ctx, opts, func(resume bool) (int64, error) {
 		return f.downloadOnce(ctx, remote, local, opts, resume)
 	})
+	f.auditTransfer("download", remote, local, n, err)
+	return n, err
 }
 
 func (f *Files) downloadOnce(ctx context.Context, remote, local string, opts Transfer, resume bool) (int64, error) {
@@ -330,10 +393,6 @@ func (f *Files) downloadOnce(ctx context.Context, remote, local string, opts Tra
 	if cerr != nil {
 		return n, cerr
 	}
-	f.srv.audit.write(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "download", Host: f.host, Remote: remote, Local: local, OK: true, Bytes: n,
-	})
 	return n, nil
 }
 
@@ -387,6 +446,7 @@ func cleanRemotePath(p string) string {
 
 // UploadDir copies a whole local directory tree into remoteDir, creating it.
 func (f *Files) UploadDir(ctx context.Context, localDir, remoteDir string, opts Transfer) (files int64, bytes int64, err error) {
+	defer func() { f.auditTransfer("upload", remoteDir, localDir, bytes, err) }()
 	type item struct {
 		local, remote string
 		dir           bool
@@ -457,15 +517,12 @@ func (f *Files) UploadDir(ctx context.Context, localDir, remoteDir string, opts 
 	if opts.Progress != nil {
 		opts.Progress(done, total) // already at 100%
 	}
-	f.srv.audit.write(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "upload", Host: f.host, Local: root, Remote: remoteDir, OK: true, Bytes: done,
-	})
 	return files, done, nil
 }
 
 // DownloadDir copies a remote directory tree into localDir, creating it.
 func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opts Transfer) (files int64, bytes int64, err error) {
+	defer func() { f.auditTransfer("download", remoteDir, localDir, bytes, err) }()
 	type item struct {
 		local, remote string
 		dir           bool
@@ -535,9 +592,5 @@ func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opt
 	if opts.Progress != nil {
 		opts.Progress(done, total)
 	}
-	f.srv.audit.write(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "download", Host: f.host, Remote: remoteDir, Local: localDir, OK: true, Bytes: done,
-	})
 	return files, done, nil
 }

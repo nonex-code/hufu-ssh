@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -135,27 +134,58 @@ func TestRunExecMapsInfrastructureError(t *testing.T) {
 	}
 }
 
+// concurrencyBarrier runs one task per worker and releases them only after the
+// whole pool has arrived, so the measured maximum is a real value and not a
+// coincidence of scheduling: a serial runner would deadlock waiting for the
+// pool to fill, and the test would fail instead of passing with maxSeen = 1.
+func concurrencyBarrier(t *testing.T, limit int) (maxSeen *int32, run func(context.Context, string) BatchResult, wait func()) {
+	t.Helper()
+	arrived := make(chan struct{}, limit)
+	release := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < limit; i++ {
+			select {
+			case <-arrived:
+			case <-done:
+				return
+			}
+		}
+		close(release)
+	}()
+	var peak, current, sent int32
+	run = func(context.Context, string) BatchResult {
+		n := atomic.AddInt32(&current, 1)
+		for {
+			old := atomic.LoadInt32(&peak)
+			if n <= old || atomic.CompareAndSwapInt32(&peak, old, n) {
+				break
+			}
+		}
+		// Only the first pool-sized wave waits for the barrier; later tasks
+		// find release already closed and simply run.
+		if atomic.AddInt32(&sent, 1) <= int32(limit) {
+			arrived <- struct{}{}
+			<-release
+		}
+		atomic.AddInt32(&current, -1)
+		return BatchResult{Status: BatchOK}
+	}
+	wait = func() { close(done) }
+	return &peak, run, wait
+}
+
 func TestRunTasksHonoursConcurrencyLimit(t *testing.T) {
 	const limit = 3
-	var current, maxSeen int32
+	maxSeen, task, stop := concurrencyBarrier(t, limit)
+	defer stop()
 	report, err := RunTasks(context.Background(), []string{"a", "b", "c", "d", "e", "f", "g", "h"},
-		BatchOptions{Concurrency: limit}, func(context.Context, string) BatchResult {
-			n := atomic.AddInt32(&current, 1)
-			for {
-				old := atomic.LoadInt32(&maxSeen)
-				if n <= old || atomic.CompareAndSwapInt32(&maxSeen, old, n) {
-					break
-				}
-			}
-			time.Sleep(20 * time.Millisecond)
-			atomic.AddInt32(&current, -1)
-			return BatchResult{Status: BatchOK}
-		})
+		BatchOptions{Concurrency: limit}, task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := atomic.LoadInt32(&maxSeen); got > limit {
-		t.Fatalf("ran %d tasks at once, limit %d", got, limit)
+	if got := atomic.LoadInt32(maxSeen); got != limit {
+		t.Fatalf("ran %d tasks at once, want exactly %d", got, limit)
 	}
 	if report.Concurrency != limit || len(report.Results) != 8 {
 		t.Fatalf("report = %+v", report)
@@ -164,29 +194,17 @@ func TestRunTasksHonoursConcurrencyLimit(t *testing.T) {
 
 func TestRunTasksDefaultConcurrencyIsFive(t *testing.T) {
 	targets := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
-	var mu sync.Mutex
-	running, maxSeen := 0, 0
-	report, err := RunTasks(context.Background(), targets, BatchOptions{}, func(context.Context, string) BatchResult {
-		mu.Lock()
-		running++
-		if running > maxSeen {
-			maxSeen = running
-		}
-		mu.Unlock()
-		time.Sleep(15 * time.Millisecond)
-		mu.Lock()
-		running--
-		mu.Unlock()
-		return BatchResult{Status: BatchOK}
-	})
+	maxSeen, task, stop := concurrencyBarrier(t, DefaultBatchConcurrency)
+	defer stop()
+	report, err := RunTasks(context.Background(), targets, BatchOptions{}, task)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Concurrency != DefaultBatchConcurrency {
 		t.Fatalf("concurrency = %d", report.Concurrency)
 	}
-	if maxSeen > DefaultBatchConcurrency {
-		t.Fatalf("ran %d at once", maxSeen)
+	if got := atomic.LoadInt32(maxSeen); got != DefaultBatchConcurrency {
+		t.Fatalf("ran %d tasks at once, want exactly %d", got, DefaultBatchConcurrency)
 	}
 }
 

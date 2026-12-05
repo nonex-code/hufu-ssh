@@ -223,6 +223,8 @@ func (s *Server) upload(ctx context.Context, raw json.RawMessage) (any, *rpcErro
 		Mkdir  bool   `json:"mkdir"`
 		Mode   string `json:"mode"`
 		Verify bool   `json:"verify"`
+		Resume bool   `json:"resume"`
+		Retry  int    `json:"retry"`
 	}
 	if rerr := decodeArgs(raw, &a); rerr != nil {
 		return nil, rerr
@@ -239,6 +241,8 @@ func (s *Server) upload(ctx context.Context, raw json.RawMessage) (any, *rpcErro
 		Mkdir:  a.Mkdir,
 		Mode:   a.Mode,
 		Verify: a.Verify,
+		Resume: a.Resume,
+		Retry:  a.Retry,
 	})
 	return s.render(resp), nil
 }
@@ -250,6 +254,8 @@ func (s *Server) download(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 		Local  string `json:"local"`
 		Mode   string `json:"mode"`
 		Verify bool   `json:"verify"`
+		Resume bool   `json:"resume"`
+		Retry  int    `json:"retry"`
 	}
 	if rerr := decodeArgs(raw, &a); rerr != nil {
 		return nil, rerr
@@ -265,6 +271,8 @@ func (s *Server) download(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 		Local:  a.Local,
 		Mode:   a.Mode,
 		Verify: a.Verify,
+		Resume: a.Resume,
+		Retry:  a.Retry,
 	})
 	return s.render(resp), nil
 }

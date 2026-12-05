@@ -525,6 +525,11 @@ func (a *App) lock() {
 	a.closeMFA()
 	a.closeGroupDialog()
 	a.closeBatch()
+	// A locked vault must not keep a host selection: after unlocking, the same
+	// aliases could mean different hosts and a batch would silently target
+	// machines the user did not tick this time.
+	a.clearSelection()
+	a.hostsUI.tagFilter, a.hostsUI.groupFilter = "", ""
 	a.closeSettings()
 	a.resetPasswd()
 	a.syncApprovalWindow()

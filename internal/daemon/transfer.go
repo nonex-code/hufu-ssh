@@ -14,6 +14,7 @@ import (
 
 	"github.com/pkg/sftp"
 
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -24,8 +25,32 @@ const transferRetryDelay = 200 * time.Millisecond
 // remote already holds. Only transfer failures are retried: a path denial or a
 // bad mode would fail identically every time.
 func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Response {
+	h, err := s.config().Host(req.Host)
+	if err != nil {
+		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
+	}
+	remote, err := cleanRemote(req.Remote)
+	if err != nil {
+		return fail(proto.ErrUsage, err.Error(), req.Host)
+	}
+	local, err := s.checkLocalPath(req.Local, s.config().Defaults.UploadRoots, true)
+	if err != nil {
+		code, msg := codeOf(err)
+		return fail(code, msg, req.Host)
+	}
+
+	// Ask for approval once, before the first attempt: retrying a transfer must
+	// not pop a second dialog (and approval=always would otherwise re-ask on
+	// every retry).
+	approval, denied := s.gate(ctx, h, proto.Approval{
+		Op: proto.OpUpload, Local: local, Remote: remote, Source: req.SourceOrDefault(),
+	}, false, req.SourceOrDefault())
+	if denied != nil {
+		return *denied
+	}
+
 	return s.retryTransfer(ctx, req, func(resume bool) proto.Response {
-		return s.handleUploadOnce(ctx, req, resume)
+		return s.handleUploadOnce(ctx, req, h, local, remote, resume, approval)
 	})
 }
 
@@ -55,28 +80,7 @@ func (s *Server) retryTransfer(ctx context.Context, req proto.Request, once func
 	return resp
 }
 
-func (s *Server) handleUploadOnce(ctx context.Context, req proto.Request, resume bool) proto.Response {
-	h, err := s.config().Host(req.Host)
-	if err != nil {
-		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
-	}
-	remote, err := cleanRemote(req.Remote)
-	if err != nil {
-		return fail(proto.ErrUsage, err.Error(), req.Host)
-	}
-	local, err := s.checkLocalPath(req.Local, s.config().Defaults.UploadRoots, true)
-	if err != nil {
-		code, msg := codeOf(err)
-		return fail(code, msg, req.Host)
-	}
-
-	approval, denied := s.gate(ctx, h, proto.Approval{
-		Op: proto.OpUpload, Local: local, Remote: remote, Source: req.SourceOrDefault(),
-	}, false, req.SourceOrDefault())
-	if denied != nil {
-		return *denied
-	}
-
+func (s *Server) handleUploadOnce(ctx context.Context, req proto.Request, h *config.Host, local, remote string, resume bool, approval string) proto.Response {
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
 	defer cancel()
 
@@ -192,12 +196,6 @@ func (s *Server) handleUploadOnce(ctx context.Context, req proto.Request, resume
 // handleDownload is the download half of handleUpload's retry and resume
 // behaviour.
 func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Response {
-	return s.retryTransfer(ctx, req, func(resume bool) proto.Response {
-		return s.handleDownloadOnce(ctx, req, resume)
-	})
-}
-
-func (s *Server) handleDownloadOnce(ctx context.Context, req proto.Request, resume bool) proto.Response {
 	h, err := s.config().Host(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
@@ -222,6 +220,12 @@ func (s *Server) handleDownloadOnce(ctx context.Context, req proto.Request, resu
 		return *denied
 	}
 
+	return s.retryTransfer(ctx, req, func(resume bool) proto.Response {
+		return s.handleDownloadOnce(ctx, req, h, local, remote, resume, approval)
+	})
+}
+
+func (s *Server) handleDownloadOnce(ctx context.Context, req proto.Request, h *config.Host, local, remote string, resume bool, approval string) proto.Response {
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
 	defer cancel()
 

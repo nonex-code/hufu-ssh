@@ -316,6 +316,7 @@ type Host struct {
 	Elevate  *Elevate  `json:"elevate,omitempty"`
 	// Approval overrides defaults.approval for this host.
 	Approval string `json:"approval,omitempty"`
+
 	// Per-host connection overrides. Zero means "inherit the default".
 	DialTimeout      Duration `json:"dial_timeout,omitempty"`
 	HandshakeTimeout Duration `json:"handshake_timeout,omitempty"`
@@ -818,7 +819,7 @@ func (c *Config) prepareHost(h *Host) error {
 	// Workdir is a *remote* path: never resolve it against the local FS.
 	h.Workdir = strings.TrimSpace(h.Workdir)
 	h.Group = strings.TrimSpace(h.Group)
-	h.Tags = NormalizeTags(h.Tags)
+	h.Tags = normalizeTags(h.Tags)
 	h.Notes = strings.TrimSpace(h.Notes)
 	h.Jump = normalizeJumpList(h.Jump)
 

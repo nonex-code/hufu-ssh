@@ -1,0 +1,137 @@
+package daemon_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+)
+
+// A retried transfer must not re-ask a human: one approval covers every attempt
+// of the same upload, otherwise approval=always would pop up to six dialogs.
+func TestTransferRetryAsksForApprovalOnce(t *testing.T) {
+	h := newHarnessCfg(t, harnessCfg{approval: "always"})
+	ui := attachUI(t, h.ep)
+
+	src := filepath.Join(h.workDir, "blocked.bin")
+	if err := os.WriteFile(src, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// "blocked" is a regular file, so creating a directory below it fails and
+	// every retry fails the same way.
+	blocked := filepath.Join(h.remote, "blocked")
+	if err := os.WriteFile(blocked, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.ToSlash(filepath.Join(blocked, "sub", "x.bin"))
+
+	done := make(chan proto.Response, 1)
+	go func() {
+		done <- h.call(t, proto.Request{
+			Op: proto.OpUpload, Host: "local", Local: src, Remote: remote,
+			Mkdir: true, Retry: 2,
+		})
+	}()
+
+	ev := ui.nextEvent(t)
+	if ev.Approval == nil || ev.Approval.Op != proto.OpUpload {
+		t.Fatalf("expected an upload approval, got %+v", ev)
+	}
+	ui.decide(t, ev.Approval.ID, true)
+
+	select {
+	case resp := <-done:
+		if resp.Error == nil {
+			t.Fatalf("the transfer should fail")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("upload never returned")
+	}
+
+	// approval_closed is expected; a second approval_request is not.
+	_ = ui.conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	for {
+		var extra proto.Event
+		if err := ui.dec.Decode(&extra); err != nil {
+			break
+		}
+		if extra.Approval != nil {
+			t.Fatalf("a retry asked for approval again: %+v", extra.Approval)
+		}
+	}
+}
+
+// A failed GUI transfer must still reach the audit trail, with the shared
+// actor/source fields.
+func TestFilesUploadFailureIsAudited(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	f, err := h.srv.OpenFiles(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	src := filepath.Join(h.workDir, "audit-fail.txt")
+	if err := os.WriteFile(src, []byte("nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(h.remote, "blocked-file")
+	if err := os.WriteFile(blocked, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.ToSlash(filepath.Join(blocked, "sub", "out.txt"))
+	if _, err := f.Upload(ctx, src, remote, daemon.Transfer{}); err == nil {
+		t.Fatal("expected the upload to fail")
+	}
+
+	b, err := os.ReadFile(h.cfg.Defaults.AuditLog)
+	if err != nil {
+		t.Fatalf("read audit log: %v", err)
+	}
+	log := string(b)
+	for _, want := range []string{`"op":"upload"`, `"ok":false`, `"source":"gui"`, `"actor":"human"`} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("audit log missing %s:\n%s", want, log)
+		}
+	}
+}
+
+// A retry must dial again; reusing the dropped SFTP client cannot recover.
+func TestFilesTransferReconnectsBeforeRetry(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	f, err := h.srv.OpenFiles(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(h.workDir, "reconnect.txt")
+	body := []byte(strings.Repeat("retry-me ", 2000))
+	if err := os.WriteFile(src, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.ToSlash(filepath.Join(h.remote, "reconnect.txt"))
+
+	// Break the session: the first attempt fails on the closed client and the
+	// retry loop has to establish a fresh one.
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := f.Upload(ctx, src, remote, daemon.Transfer{Retries: 1})
+	if err != nil {
+		t.Fatalf("upload never recovered: %v", err)
+	}
+	if n != int64(len(body)) {
+		t.Fatalf("uploaded %d bytes, want %d", n, len(body))
+	}
+	got, err := os.ReadFile(filepath.FromSlash(remote))
+	if err != nil || len(got) != len(body) {
+		t.Fatalf("remote file = %d bytes, %v", len(got), err)
+	}
+}

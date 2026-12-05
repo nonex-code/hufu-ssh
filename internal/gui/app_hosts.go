@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -54,7 +55,13 @@ type hostAssets struct {
 
 	// Tests replace these; nil means the real agent/client.
 	execFn   func(ctx context.Context, host, command string) proto.Response
-	uploadFn func(ctx context.Context, host, local, remote string) (int64, error)
+	uploadFn func(ctx context.Context, host, local, remote string, filter daemon.FileFilter) (int64, error)
+	// saveBatchFn replaces the native save dialog in tests.
+	saveBatchFn func() (string, error)
+	// batchDone signals a finished worker to a test; nil in production, where
+	// the window repaints through onMain instead.
+	batchDone func()
+	batchGen  int
 }
 
 // batchState is the bulk dialog: exec and transfer share the layout and the
@@ -64,10 +71,14 @@ type batchState struct {
 	command     string
 	local       string
 	remote      string
+	include     string // directory transfer suffix allow-list
+	exclude     string // directory transfer suffix deny-list
 	concurrency int
 	failFast    bool
 	running     bool
 	err         string
+	saved       string
+	cancel      context.CancelFunc
 	report      daemon.BatchReport
 }
 
@@ -237,6 +248,12 @@ func protoHostMeta(h proto.HostInfo) config.HostMeta {
 // openBatch opens the bulk dialog in exec or transfer mode. It is a no-op head
 // first when there is no window; tests render batchView directly.
 func (a *App) openBatch(mode string) {
+	// A new dialog owns a new generation: whatever the previous worker is still
+	// doing must not write into this state when it finishes.
+	if a.hostsUI.batch.cancel != nil {
+		a.hostsUI.batch.cancel()
+	}
+	a.hostsUI.batchGen++
 	a.hostsUI.batch = batchState{mode: mode, concurrency: daemon.DefaultBatchConcurrency}
 	if a.hostsUI.batchWin != nil {
 		a.hostsUI.batchWin.Close()
@@ -270,6 +287,12 @@ func (a *App) openBatch(mode string) {
 }
 
 func (a *App) closeBatch() {
+	if a.hostsUI.batch.cancel != nil {
+		a.hostsUI.batch.cancel()
+		a.hostsUI.batch.cancel = nil
+	}
+	a.hostsUI.batchGen++
+	a.hostsUI.batch.running = false
 	if a.hostsUI.batchWin != nil {
 		a.hostsUI.batchWin.Close()
 		a.hostsUI.batchWin = nil
@@ -281,6 +304,46 @@ func (a *App) invalidateBatch() {
 		a.hostsUI.batchWin.Invalidate()
 	}
 	a.invalidateServers()
+}
+
+// exportBatchReport saves the last matrix where the operator picks. It is
+// asynchronous because the native save dialog must run off the UI thread.
+func (a *App) exportBatchReport() {
+	st := &a.hostsUI.batch
+	if len(st.report.Results) == 0 {
+		return
+	}
+	report := st.report
+	save := a.hostsUI.saveBatchFn
+	win := a.hostsUI.batchWin
+	go func() {
+		var (
+			path string
+			err  error
+		)
+		if save != nil {
+			path, err = save()
+		} else {
+			path, err = mygo.Dialog.Save(mygo.SaveDialogOptions{
+				Parent:      win,
+				Title:       tr("导出批量结果"),
+				DefaultPath: "batch-report.json",
+				Filters:     []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+			})
+		}
+		if err != nil || path == "" {
+			return
+		}
+		err = daemon.WriteBatchReport(path, report)
+		a.onMain(func() {
+			if err != nil {
+				st.err = tr("导出失败：") + err.Error()
+			} else {
+				st.saved = path
+			}
+			a.invalidateBatch()
+		})
+	}()
 }
 
 // startBatch validates the dialog, then runs the selection off the main thread.
@@ -295,6 +358,10 @@ func (a *App) startBatch() {
 	targets := a.selectedAliases()
 	mode := st.mode
 	command, local, remote := st.command, st.local, st.remote
+	filter := daemon.FileFilter{
+		Include: config.ParseTags(st.include),
+		Exclude: config.ParseTags(st.exclude),
+	}
 	switch {
 	case len(targets) == 0:
 		st.err = tr("还没有选择主机：先勾选服务器，或按标签/分组全选。")
@@ -310,9 +377,13 @@ func (a *App) startBatch() {
 		return
 	}
 	st.err = ""
+	st.saved = ""
 	st.report = daemon.BatchReport{}
 	st.running = true
 	opts := daemon.BatchOptions{Concurrency: st.concurrency, FailFast: st.failFast}
+	ctx, cancel := context.WithCancel(context.Background())
+	st.cancel = cancel
+	gen := a.hostsUI.batchGen
 	a.invalidateBatch()
 
 	go func() {
@@ -321,12 +392,16 @@ func (a *App) startBatch() {
 			err    error
 		)
 		if mode == "transfer" {
-			report, err = a.runBatchTransferSync(context.Background(), targets, local, remote, opts)
+			report, err = a.runBatchTransferSync(ctx, targets, local, remote, filter, opts)
 		} else {
-			report, err = a.runBatchExecSync(context.Background(), targets, command, opts)
+			report, err = a.runBatchExecSync(ctx, targets, command, opts)
 		}
 		a.onMain(func() {
+			if a.hostsUI.batchGen != gen {
+				return // the dialog was closed or reopened; this run is stale
+			}
 			st.running = false
+			st.cancel = nil
 			if err != nil {
 				st.err = err.Error()
 			} else {
@@ -334,6 +409,9 @@ func (a *App) startBatch() {
 			}
 			a.invalidateBatch()
 			a.invalidate()
+			if done := a.hostsUI.batchDone; done != nil {
+				done()
+			}
 		})
 	}()
 }
@@ -347,6 +425,7 @@ func (a *App) runBatchExecSync(ctx context.Context, targets []string, command st
 		}
 		return client.Call(ctx, ep, proto.Request{
 			Op:      proto.OpExec,
+			Source:  proto.SourceGUI,
 			Host:    host,
 			Command: []string{command},
 		})
@@ -355,9 +434,9 @@ func (a *App) runBatchExecSync(ctx context.Context, targets []string, command st
 	return report, err
 }
 
-func (a *App) runBatchTransferSync(ctx context.Context, targets []string, local, remote string, opts daemon.BatchOptions) (daemon.BatchReport, error) {
+func (a *App) runBatchTransferSync(ctx context.Context, targets []string, local, remote string, filter daemon.FileFilter, opts daemon.BatchOptions) (daemon.BatchReport, error) {
 	report, err := daemon.RunTasks(ctx, targets, opts, func(ctx context.Context, host string) daemon.BatchResult {
-		n, uerr := a.uploadToHost(ctx, host, local, remote)
+		n, uerr := a.uploadToHost(ctx, host, local, remote, filter)
 		row := daemon.BatchResult{Host: host, Status: daemon.BatchOK, Bytes: n}
 		if uerr != nil {
 			row.Status = daemon.BatchFailed
@@ -371,9 +450,9 @@ func (a *App) runBatchTransferSync(ctx context.Context, targets []string, local,
 	return report, err
 }
 
-func (a *App) uploadToHost(ctx context.Context, host, local, remote string) (int64, error) {
+func (a *App) uploadToHost(ctx context.Context, host, local, remote string, filter daemon.FileFilter) (int64, error) {
 	if a.hostsUI.uploadFn != nil {
-		return a.hostsUI.uploadFn(ctx, host, local, remote)
+		return a.hostsUI.uploadFn(ctx, host, local, remote, filter)
 	}
 	ag := a.agentRef()
 	if ag == nil {
@@ -384,7 +463,32 @@ func (a *App) uploadToHost(ctx context.Context, host, local, remote string) (int
 		return 0, err
 	}
 	defer f.Close()
-	return f.Upload(ctx, local, remote, daemon.Transfer{Resume: true, Retries: 2})
+	opts := daemon.Transfer{Resume: true, Retries: 2, Filter: filter}
+	// A directory is a filtered tree walk; a single file ignores Include and
+	// Exclude, exactly like the CLI's `scp`-style upload.
+	if fi, serr := os.Stat(local); serr == nil && fi.IsDir() {
+		n, _, uerr := f.UploadDir(ctx, local, remote, opts)
+		return n, uerr
+	}
+	return f.Upload(ctx, local, remote, opts)
+}
+
+// batchSummaryLine is the localized counterpart of BatchReport.SummaryLine: the
+// daemon stays language-free, the window renders the same counts in the current
+// language.
+func batchSummaryLine(r daemon.BatchReport) string {
+	ok, failed, skipped := 0, 0, 0
+	for _, row := range r.Results {
+		switch row.Status {
+		case daemon.BatchOK:
+			ok++
+		case daemon.BatchSkipped, daemon.BatchCancelled:
+			skipped++
+		default:
+			failed++
+		}
+	}
+	return fmt.Sprintf(tr("%d 台：%d 成功，%d 失败，%d 跳过"), len(r.Results), ok, failed, skipped)
 }
 
 func batchStatusLabel(status string) string {
@@ -461,6 +565,16 @@ func (a *App) batchView(c *ui.Context) {
 				a.field(c, t, tr("远端目录"), func() ui.Element {
 					return ui.TextInput(c.Key("batch:remote"), &st.remote).Placeholder("/srv/app")
 				})
+				ui.Row(c).FillWidth().Gap(gapMid).Children(func() {
+					a.fieldGrow(c, t, tr("包含后缀"), func() ui.Element {
+						return ui.TextInput(c.Key("batch:include"), &st.include).
+							Placeholder(tr("可空，例如：tar.gz, log"))
+					})
+					a.fieldGrow(c, t, tr("排除后缀"), func() ui.Element {
+						return ui.TextInput(c.Key("batch:exclude"), &st.exclude).
+							Placeholder(tr("可空，例如：tmp, lock"))
+					})
+				})
 			} else {
 				a.field(c, t, tr("命令"), func() ui.Element {
 					return ui.TextInput(c.Key("batch:command"), &st.command).Placeholder("uptime")
@@ -498,8 +612,14 @@ func (a *App) batchView(c *ui.Context) {
 				a.closeBatch()
 			}
 			ui.Spacer(c)
+			if st.saved != "" {
+				ui.Text(c, tr("已导出到 ")+st.saved).FontSize(fontSmall).TextColor(t.Success)
+			}
 			if len(st.report.Results) > 0 {
-				ui.Text(c, st.report.SummaryLine()).FontSize(fontSmall).TextColor(t.TextMuted)
+				ui.Text(c, batchSummaryLine(st.report)).FontSize(fontSmall).TextColor(t.TextMuted)
+				if ui.Button(c.Key("batch:export"), tr("导出结果")).Clicked() {
+					a.exportBatchReport()
+				}
 			}
 		})
 	})

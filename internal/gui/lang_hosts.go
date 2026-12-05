@@ -30,6 +30,7 @@ func init() {
 		"开始上传":            "Start upload",
 		"结果矩阵":            "Result matrix",
 		"主机":              "Host",
+		"状态":              "Status",
 		"退出码":             "Exit",
 		"耗时":              "Time",
 		"输出摘要":            "Output",
@@ -39,6 +40,16 @@ func init() {
 		"已取消":             "Cancelled",
 		"命令不能为空。":         "The command is required.",
 		"批量传输需要本地路径和远端目录。": "Bulk transfer needs a local path and a remote directory.",
+		"包含后缀":                   "Include suffixes",
+		"排除后缀":                   "Exclude suffixes",
+		"可空，例如：tar.gz, log":      "Optional, e.g. tar.gz, log",
+		"可空，例如：tmp, lock":        "Optional, e.g. tmp, lock",
+		"导出结果":                   "Export results",
+		"导出批量结果":                 "Export bulk results",
+		"导出失败：":                  "Export failed: ",
+		"已导出到 ":                  "Exported to ",
+		"agent 未就绪":              "the agent is not ready",
+		"%d 台：%d 成功，%d 失败，%d 跳过": "%d hosts: %d ok, %d failed, %d skipped",
 	}
 	for k, v := range en {
 		enCatalog[k] = v
