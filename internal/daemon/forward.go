@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -31,7 +29,7 @@ type Forward struct {
 	listen string
 	target string
 
-	client *ssh.Client
+	client *conn
 	ln     net.Listener
 	cancel context.CancelFunc
 	wg     sync.WaitGroup

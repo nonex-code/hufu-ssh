@@ -12,9 +12,15 @@ import (
 const transferTimeout = 30 * time.Minute
 
 type auditEntry struct {
-	Time       string `json:"ts"`
-	Op         string `json:"op"`
+	Time string `json:"ts"`
+	Op   string `json:"op"`
+	// Actor and Source say who did it: a human (cli/gui) or an AI/MCP tool.
+	Actor      string `json:"actor,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Tool       string `json:"tool,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
 	Host       string `json:"host,omitempty"`
+	JumpPath   string `json:"jump_path,omitempty"`
 	Command    string `json:"command,omitempty"`
 	Detail     string `json:"detail,omitempty"`
 	Local      string `json:"local,omitempty"`

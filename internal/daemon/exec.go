@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -83,7 +84,8 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 		Op:       proto.OpExec,
 		Command:  raw,
 		Elevated: wantElevation,
-	}, policyReview)
+		Source:   req.SourceOrDefault(),
+	}, policyReview, req.SourceOrDefault())
 	if denied != nil {
 		return *denied
 	}
@@ -100,14 +102,25 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	client, err := s.dial(ctx, h, false)
+	run := func(client *conn) runResult {
+		res := s.runCommand(ctx, client, elev.command, elev.stdin, elev.pty, maxBytes, req.Tail)
+		// Some distributions ship `Defaults requiretty`. sudo refuses to run
+		// without a terminal, and the command itself never executed, so a
+		// single retry with a PTY is safe.
+		if !res.timedOut && !res.broken && elev.mode != "" && !elev.pty && needsTTY(res.stderr) {
+			elev.pty = true
+			res = s.runCommand(ctx, client, elev.command, elev.stdin, true, maxBytes, req.Tail)
+		}
+		return res
+	}
+
+	jumpPath, res, err := s.runWithReconnect(ctx, h, run)
 	if err != nil {
 		code, msg := codeOf(err)
-		return fail(code, msg, req.Host)
+		resp := fail(code, msg, req.Host)
+		resp.JumpPath = jumpPath
+		return resp
 	}
-	defer client.Close()
-
-	res := s.runCommand(ctx, client, elev.command, elev.stdin, elev.pty, maxBytes, req.Tail)
 
 	if res.timedOut {
 		resp := fail(proto.ErrTimeout, fmt.Sprintf("command timed out after %s", timeout), req.Host)
@@ -119,22 +132,12 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 		resp.ElevateMode = elev.mode
 		resp.Merged = elev.pty
 		resp.Approval = approval
+		resp.JumpPath = jumpPath
 		return resp
 	}
 
 	if res.runErr != nil {
 		return fail(proto.ErrRemote, res.runErr.Error(), req.Host)
-	}
-
-	// Some distributions ship `Defaults requiretty`. sudo refuses to run
-	// without a terminal, and the command itself never executed, so a single
-	// retry with a PTY is safe.
-	if elev.mode != "" && !elev.pty && needsTTY(res.stderr) {
-		elev.pty = true
-		res = s.runCommand(ctx, client, elev.command, elev.stdin, true, maxBytes, req.Tail)
-		if res.runErr != nil {
-			return fail(proto.ErrRemote, res.runErr.Error(), req.Host)
-		}
 	}
 
 	resp := proto.Response{
@@ -150,6 +153,7 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 		ElevateMode: elev.mode,
 		Merged:      elev.pty,
 		Approval:    approval,
+		JumpPath:    jumpPath,
 	}
 	if elev.mode != "" {
 		if msg := elevationFailure(res); msg != "" {
@@ -163,8 +167,17 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 // policy flagged the command for review. It returns the approval label for
 // the response ("" when nothing asked) and, when the action must be refused,
 // the prepared failure.
-func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval, policyReview bool) (string, *proto.Response) {
-	need, why := s.config().NeedsApproval(h, ap.Elevated)
+func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval, policyReview bool, source string) (string, *proto.Response) {
+	cfg := s.config()
+	var need bool
+	var why string
+	if source == proto.SourceAI || source == proto.SourceMCP {
+		// AI and MCP traffic follow the AI policy; the human policy stays
+		// exactly as configured for CLI and GUI actions.
+		need, why = cfg.NeedsAIApproval(ap.Elevated)
+	} else {
+		need, why = cfg.NeedsApproval(h, ap.Elevated)
+	}
 	if policyReview && !need {
 		need = true
 		why = "command matches policy review list"
@@ -286,15 +299,16 @@ type runResult struct {
 	truncated                bool
 	exitCode                 int
 	timedOut                 bool
+	broken                   bool
 	runErr                   error
 }
 
 // runCommand executes one command on an existing client. Every call uses a
 // fresh session, which is what makes the PTY retry possible.
-func (s *Server) runCommand(ctx context.Context, client *ssh.Client, command, stdinText string, pty bool, maxBytes int64, tail bool) runResult {
+func (s *Server) runCommand(ctx context.Context, client *conn, command, stdinText string, pty bool, maxBytes int64, tail bool) runResult {
 	session, err := client.NewSession()
 	if err != nil {
-		return runResult{runErr: err}
+		return runResult{runErr: err, broken: isConnError(err)}
 	}
 	defer session.Close()
 
@@ -321,7 +335,7 @@ func (s *Server) runCommand(ctx context.Context, client *ssh.Client, command, st
 	session.Stdin = strings.NewReader(stdinText)
 
 	if err := session.Start(command); err != nil {
-		return runResult{runErr: err}
+		return runResult{runErr: err, broken: isConnError(err)}
 	}
 
 	done := make(chan error, 1)
@@ -333,7 +347,7 @@ func (s *Server) runCommand(ctx context.Context, client *ssh.Client, command, st
 	case <-ctx.Done():
 		_ = client.Close()
 		<-done
-		r := runResult{timedOut: true, exitCode: 124}
+		r := runResult{timedOut: true, broken: true, exitCode: 124}
 		var kept int64
 		r.stdout, kept, r.stdoutBytes = out.snapshot()
 		r.truncated = kept < r.stdoutBytes
@@ -377,6 +391,108 @@ func (s *Server) runCommand(ctx context.Context, client *ssh.Client, command, st
 		res.stderrBytes = 0
 	}
 	return res
+}
+
+// runWithReconnect runs fn on a pooled connection, dropping and redialling when
+// the transport died. fn itself may retry a session on the same client (the
+// sudo/requiretty path). Timeouts are final: a command that hit its budget must
+// not run twice.
+func (s *Server) runWithReconnect(ctx context.Context, h *config.Host, fn func(*conn) runResult) ([]string, runResult, error) {
+	rc := s.config().ReconnectSettings()
+	attempts := 1
+	if rc.IsEnabled() {
+		attempts += rc.AttemptCount()
+	}
+	backoff := rc.BackoffOr(config.DefaultReconnectBackoff)
+
+	var path []string
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 && !sleepCtx(ctx, backoff) {
+			break
+		}
+		client, p, entry, err := s.acquire(ctx, h, false)
+		if err != nil {
+			lastErr = err
+			if attempt+1 < attempts && ctx.Err() == nil && retryableDial(err) {
+				continue
+			}
+			return path, runResult{}, err
+		}
+		if path == nil {
+			path = p
+		}
+		res := fn(client)
+		if !res.broken && (res.runErr == nil || !isConnError(res.runErr)) {
+			s.release(entry)
+			return path, res, nil
+		}
+		s.drop(entry)
+		lastErr = res.runErr
+		if res.timedOut || ctx.Err() != nil {
+			return path, res, nil
+		}
+	}
+	if lastErr == nil {
+		lastErr = errf(proto.ErrConnect, "connection lost")
+	}
+	code, msg := codeOf(lastErr)
+	if code == "" || code == proto.ErrInternal {
+		code, msg = proto.ErrConnect, lastErr.Error()
+	}
+	return path, runResult{}, errf(code, "reconnect failed after %d attempt(s): %s", attempts, msg)
+}
+
+// retryableDial says whether another handshake could plausibly succeed. Auth,
+// host key and configuration errors will not.
+func retryableDial(err error) bool {
+	code, _ := codeOf(err)
+	switch code {
+	case proto.ErrConnect, proto.ErrDaemonDown:
+		return true
+	}
+	return false
+}
+
+// isConnError spots the errors an SSH transport produces when the socket is
+// gone. A remote command that simply exits non-zero is not one of them.
+func isConnError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"use of closed network connection",
+		"connection reset",
+		"broken pipe",
+		"connection refused",
+		"eof",
+		"ssh: disconnect",
+		"ssh: handshake failed",
+		"ssh: transport",
+		"no route to host",
+		"network is unreachable",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	var ne net.Error
+	return errors.As(err, &ne)
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // normalizePTY undoes terminal line discipline artefacts and the su prompt.

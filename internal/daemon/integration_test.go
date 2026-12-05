@@ -17,6 +17,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +38,33 @@ type testSSH struct {
 	addr string
 	fp   string
 	pub  ssh.PublicKey
+
+	accepts atomic.Int64
+	mu      sync.Mutex
+	ln      net.Listener
+	conns   []net.Conn
+}
+
+func (s *testSSH) acceptCount() int64 { return s.accepts.Load() }
+
+// closeActive drops every live transport, as a network outage or an sshd
+// restart would. The listener stays up so reconnect can succeed.
+func (s *testSSH) closeActive() {
+	s.mu.Lock()
+	conns := append([]net.Conn(nil), s.conns...)
+	s.conns = nil
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+// closeAll stops accepting and drops live transports.
+func (s *testSSH) closeAll() {
+	if s.ln != nil {
+		_ = s.ln.Close()
+	}
+	s.closeActive()
 }
 
 // fakeOpts controls how the in-process sshd emulates sudo/su.
@@ -72,21 +101,26 @@ func startSSHServer(t *testing.T, authorized ssh.PublicKey, opts *fakeOpts) *tes
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 
+	srv := &testSSH{
+		addr: ln.Addr().String(),
+		fp:   ssh.FingerprintSHA256(hostSigner.PublicKey()),
+		pub:  hostSigner.PublicKey(),
+		ln:   ln,
+	}
 	go func() {
 		for {
 			nc, err := ln.Accept()
 			if err != nil {
 				return
 			}
+			srv.accepts.Add(1)
+			srv.mu.Lock()
+			srv.conns = append(srv.conns, nc)
+			srv.mu.Unlock()
 			go serveSSHConn(nc, cfg, opts)
 		}
 	}()
-
-	return &testSSH{
-		addr: ln.Addr().String(),
-		fp:   ssh.FingerprintSHA256(hostSigner.PublicKey()),
-		pub:  hostSigner.PublicKey(),
-	}
+	return srv
 }
 
 func serveSSHConn(nc net.Conn, cfg *ssh.ServerConfig, opts *fakeOpts) {
@@ -300,6 +334,7 @@ type harness struct {
 	keyPath string
 	sshAddr string
 	sshFP   string
+	ssh     *testSSH
 }
 
 func newHarness(t *testing.T) *harness {
@@ -328,6 +363,11 @@ type harnessCfg struct {
 	approval      string
 	approvalAfter string
 	workdir       string
+	maxConcurrent int
+	aiApproval    string
+	mfaPrompt     daemon.MFAPrompt
+	dialTimeout   string
+	noReconnect   bool
 }
 
 func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
@@ -386,6 +426,15 @@ func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
 	if hc.approvalAfter != "" {
 		defaultsFields = append(defaultsFields, fmt.Sprintf(`"approval_timeout": %q`, hc.approvalAfter))
 	}
+	if hc.dialTimeout != "" {
+		defaultsFields = append(defaultsFields,
+			fmt.Sprintf(`"dial_timeout": %q`, hc.dialTimeout),
+			fmt.Sprintf(`"handshake_timeout": %q`, hc.dialTimeout),
+			fmt.Sprintf(`"auth_timeout": %q`, hc.dialTimeout))
+	}
+	if hc.noReconnect {
+		defaultsFields = append(defaultsFields, `"reconnect": {"enabled": false}`)
+	}
 	// Global shell policy: block reboot everywhere (replaces legacy per-host deny).
 	defaultsFields = append(defaultsFields, `"policy": {"block": [{"cmd": "reboot"}]}`)
 
@@ -422,6 +471,9 @@ func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
 
 	cfgJSON := fmt.Sprintf("{\n  \"defaults\": {%s},\n  \"hosts\": {\n    \"local\": {%s}\n  }\n}",
 		strings.Join(defaultsFields, ", "), strings.Join(hostFields, ", "))
+	if hc.aiApproval != "" {
+		cfgJSON = strings.TrimSuffix(cfgJSON, "}") + fmt.Sprintf(`, "ai": {"policy": {"approval": %q}}}`, hc.aiApproval)
+	}
 
 	cfg, err := config.Parse([]byte(cfgJSON), tmp)
 	if err != nil {
@@ -432,11 +484,13 @@ func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
 	ep := testEndpoint(t)
 	var srv *daemon.Server
 	srv, err = daemon.New(daemon.Options{
-		Config:    cfg,
-		Endpoint:  ep,
-		VaultPath: filepath.Join(tmp, "vault"),
-		AuditPath: filepath.Join(tmp, "audit.log"),
-		Logger:    log.New(io.Discard, "", 0),
+		Config:        cfg,
+		Endpoint:      ep,
+		VaultPath:     filepath.Join(tmp, "vault"),
+		AuditPath:     filepath.Join(tmp, "audit.log"),
+		Logger:        log.New(io.Discard, "", 0),
+		MaxConcurrent: hc.maxConcurrent,
+		MFAPrompt:     hc.mfaPrompt,
 		// The real agent re-seals the vault here; the harness keeps the same
 		// catalogue in memory and swaps it in, so the next dial verifies.
 		OnHostKeyPinned: func(alias, fingerprint string) error {
@@ -478,6 +532,7 @@ func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
 		keyPath: keyPath,
 		sshAddr: sshSrv.addr,
 		sshFP:   sshSrv.fp,
+		ssh:     sshSrv,
 	}
 }
 

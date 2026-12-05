@@ -3,6 +3,8 @@
 // describe an *action*, never a credential.
 package proto
 
+import "time"
+
 // Operations understood by the daemon. There is intentionally no "get
 // credential" operation, and adding one would defeat the point of hufu-ssh.
 const (
@@ -17,6 +19,18 @@ const (
 	OpAttach = "attach"
 	// OpDecide answers a pending approval on an attached connection.
 	OpDecide = "decide"
+	// OpHealth returns a HealthSnapshot for one host (or the most recently
+	// active session). A3 implements the sampler behind it.
+	OpHealth = "health"
+)
+
+// Request sources. The daemon uses them to pick an approval policy: AI traffic
+// follows ai.policy.approval, humans follow the host and defaults policy.
+const (
+	SourceAI  = "ai"
+	SourceCLI = "cli"
+	SourceGUI = "gui"
+	SourceMCP = "mcp"
 )
 
 // Event types pushed to attached front ends.
@@ -51,6 +65,18 @@ type Request struct {
 	// desktop window is running. Empty is treated as "gui", so older
 	// attachments keep working.
 	Role string `json:"role,omitempty"`
+
+	// Source says who asked: ai, cli, gui or mcp. Empty is treated as cli by
+	// client.Call, so older clients keep the human policy.
+	Source string `json:"source,omitempty"`
+}
+
+// SourceOrDefault maps an empty source to cli.
+func (r Request) SourceOrDefault() string {
+	if r.Source == "" {
+		return SourceCLI
+	}
+	return r.Source
 }
 
 // Attachment roles.
@@ -108,6 +134,9 @@ type Approval struct {
 	Elevated bool   `json:"elevated,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 	TimeoutS int    `json:"timeout_s,omitempty"`
+	// Source is the request source that triggered the approval, so the
+	// window can label AI and human actions differently.
+	Source string `json:"source,omitempty"`
 }
 
 // Event is one message on an attached connection.
@@ -135,8 +164,11 @@ type HostInfo struct {
 	// Elevate is the configured privilege mode ("sudo", "su") or empty.
 	Elevate string `json:"elevate,omitempty"`
 	// Group is the display group, empty when ungrouped.
-	Group    string `json:"group,omitempty"`
-	Favorite bool   `json:"favorite,omitempty"`
+	Group    string   `json:"group,omitempty"`
+	Favorite bool     `json:"favorite,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+	Notes    string   `json:"notes,omitempty"`
+	Jump     []string `json:"jump,omitempty"`
 }
 
 // Response is a single daemon -> client reply.
@@ -152,6 +184,10 @@ type Response struct {
 	StderrBytes int64  `json:"stderr_bytes,omitempty"`
 	Truncated   bool   `json:"truncated,omitempty"`
 
+	// JumpPath is the ProxyJump chain used for this request, oldest hop first.
+	// It is also written to the audit entry.
+	JumpPath []string `json:"jump_path,omitempty"`
+
 	Local  string `json:"local,omitempty"`
 	Remote string `json:"remote,omitempty"`
 	Bytes  int64  `json:"bytes,omitempty"`
@@ -166,10 +202,32 @@ type Response struct {
 	// timeout or unavailable.
 	Approval string `json:"approval,omitempty"`
 
-	Hosts []HostInfo `json:"hosts,omitempty"`
+	Hosts  []HostInfo      `json:"hosts,omitempty"`
+	Health *HealthSnapshot `json:"health,omitempty"`
 
 	DurationMs int64  `json:"duration_ms"`
 	Error      *Error `json:"error,omitempty"`
+}
+
+// HealthSnapshot is the uniform shape of connection health data. It is shared
+// by the GUI's monitor, the AI tool and the MCP tool so all three see the same
+// numbers and a missing session looks the same everywhere.
+type HealthSnapshot struct {
+	Host            string             `json:"host"`
+	SessionID       string             `json:"session_id,omitempty"`
+	TS              time.Time          `json:"ts"`
+	Current         map[string]float64 `json:"current,omitempty"`
+	Samples         []HealthSample     `json:"samples,omitempty"`
+	Deltas          map[string]float64 `json:"deltas,omitempty"`
+	Thresholds      map[string]float64 `json:"thresholds,omitempty"`
+	ConnectionState string             `json:"connection_state,omitempty"`
+}
+
+// HealthSample is one point in a time series. Values keeps the metric set open
+// (cpu, memory, disk, load, ...) without another schema change per metric.
+type HealthSample struct {
+	TS     time.Time          `json:"ts"`
+	Values map[string]float64 `json:"values,omitempty"`
 }
 
 // Process exit codes. Stable contract for agents.

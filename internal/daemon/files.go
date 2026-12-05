@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
-	"golang.org/x/crypto/ssh"
 
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -37,7 +36,7 @@ type FileEntry struct {
 type Files struct {
 	srv    *Server
 	host   string
-	client *ssh.Client
+	client *conn
 	sc     *sftp.Client
 
 	mu     sync.Mutex
@@ -54,7 +53,7 @@ func (s *Server) OpenFiles(ctx context.Context, alias string) (*Files, error) {
 	if err != nil {
 		return nil, err
 	}
-	sc, err := sftp.NewClient(client)
+	sc, err := sftp.NewClient(client.Client)
 	if err != nil {
 		_ = client.Close()
 		return nil, errf(proto.ErrTransfer, "start sftp: %v", err)

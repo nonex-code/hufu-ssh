@@ -22,7 +22,7 @@ import (
 type Shell struct {
 	srv     *Server
 	host    string
-	client  *ssh.Client
+	client  *conn
 	session *ssh.Session
 	stdin   io.WriteCloser
 	stdout  io.Reader
@@ -90,7 +90,7 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 	// only add the alias the user's rc did not; it goes in before the shell
 	// reads, and clears the line it was echoed on.
 	if s.sessionInit {
-		if init := s.shellInit(h.Alias, client); init != "" {
+		if init := s.shellInit(h.Alias, client.Client); init != "" {
 			_, _ = io.WriteString(stdin, init)
 		}
 	}

@@ -1,6 +1,11 @@
 package proto
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestExitCodeContract(t *testing.T) {
 	cases := map[string]int{
@@ -35,5 +40,60 @@ func TestExitCodeContract(t *testing.T) {
 	rc := 7
 	if got := (Response{ExitCode: &rc}).ExitCodeFor(); got != ExitRemote {
 		t.Fatalf("remote: exit %d, want %d", got, ExitRemote)
+	}
+}
+
+func TestRequestSourceDefaultsToCLI(t *testing.T) {
+	if got := (Request{}).SourceOrDefault(); got != SourceCLI {
+		t.Fatalf("empty source = %q", got)
+	}
+	for _, src := range []string{SourceAI, SourceCLI, SourceGUI, SourceMCP} {
+		if got := (Request{Source: src}).SourceOrDefault(); got != src {
+			t.Fatalf("source %q became %q", src, got)
+		}
+	}
+}
+
+func TestHealthSnapshotJSONShape(t *testing.T) {
+	ts := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	snap := HealthSnapshot{
+		Host:            "web",
+		SessionID:       "s1",
+		TS:              ts,
+		Current:         map[string]float64{"cpu": 12.5},
+		Samples:         []HealthSample{{TS: ts, Values: map[string]float64{"cpu": 12.5}}},
+		Deltas:          map[string]float64{"cpu": 1.5},
+		Thresholds:      map[string]float64{"cpu": 90},
+		ConnectionState: "connected",
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(b)
+	for _, key := range []string{`"host"`, `"session_id"`, `"ts"`, `"current"`, `"samples"`, `"deltas"`, `"thresholds"`, `"connection_state"`} {
+		if !strings.Contains(js, key) {
+			t.Fatalf("snapshot JSON is missing %s: %s", key, js)
+		}
+	}
+	var back HealthSnapshot
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.Host != "web" || back.Current["cpu"] != 12.5 || back.ConnectionState != "connected" {
+		t.Fatalf("round trip lost data: %+v", back)
+	}
+	if !back.TS.Equal(ts) {
+		t.Fatalf("ts = %v", back.TS)
+	}
+}
+
+func TestHostInfoCarriesAssets(t *testing.T) {
+	h := HostInfo{Alias: "web", Tags: []string{"prod"}, Notes: "primary", Jump: []string{"bastion"}}
+	b, _ := json.Marshal(h)
+	for _, want := range []string{`"tags":["prod"]`, `"notes":"primary"`, `"jump":["bastion"]`} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("missing %s in %s", want, b)
+		}
 	}
 }
