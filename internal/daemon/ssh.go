@@ -64,7 +64,7 @@ func (s *Server) dialChain(ctx context.Context, h *config.Host, human bool) (*co
 			}
 			return nil, nil, hopError(next.Alias, i < len(chain)-2, errf(code, "connect %s: %s", next.Addr, msg))
 		}
-		cfg, timing, err := s.clientConfig(next, human)
+		cfg, timing, err := s.clientConfig(next, human, dialSource(ctx))
 		if err != nil {
 			_ = raw.Close()
 			closeClients(clients)
@@ -143,7 +143,7 @@ func closeClients(clients []*ssh.Client) {
 // dialDirect opens one hop. It is not pooled: the caller either owns a
 // long-lived human resource or the pool owns the whole chain.
 func (s *Server) dialDirect(ctx context.Context, h *config.Host, human bool) (*ssh.Client, error) {
-	cfg, timing, err := s.clientConfig(h, human)
+	cfg, timing, err := s.clientConfig(h, human, dialSource(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -206,13 +206,13 @@ func (t *authTiming) endAsk() {
 	t.beginAuth()
 }
 
-func (s *Server) clientConfig(h *config.Host, human bool) (*ssh.ClientConfig, *authTiming, error) {
+func (s *Server) clientConfig(h *config.Host, human bool, source string) (*ssh.ClientConfig, *authTiming, error) {
 	timing := &authTiming{authTO: s.config().AuthTimeout(h)}
 	auth, err := s.authMethods(h, timing)
 	if err != nil {
 		return nil, nil, err
 	}
-	hostKey, err := s.hostKeyCallback(h, human)
+	hostKey, err := s.hostKeyCallbackForSource(h, human, source)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -428,11 +428,18 @@ func (e *UnknownHostKeyError) Error() string {
 // through OpenShell, OpenFiles, StartForward, RunHuman and TestHost); anything
 // that arrives over the socket cannot, and is an AI or a script.
 func (s *Server) hostKeyCallback(h *config.Host, human bool) (ssh.HostKeyCallback, error) {
+	return s.hostKeyCallbackForSource(h, human, "")
+}
+
+// hostKeyCallbackForSource is hostKeyCallback with the caller's source, so a
+// trust-on-first-use line says ai/cli/mcp instead of always claiming the GUI.
+func (s *Server) hostKeyCallbackForSource(h *config.Host, human bool, source string) (ssh.HostKeyCallback, error) {
 	mode := strings.TrimSpace(h.HostKey)
-	unknown := s.firstMeeting(h, human)
+	unknown := s.firstMeeting(h, human, source)
 	switch {
 	case mode == config.HostKeyInsecure:
-		s.log.Printf("WARNING: host %q has host_key=insecure, verification is disabled", h.Alias)
+		s.serverLogEvent(logWarn, "ssh", "", "host key verification is disabled",
+			"host", h.Alias, "host_key", config.HostKeyInsecure)
 		return ssh.InsecureIgnoreHostKey(), nil
 
 	case strings.HasPrefix(mode, "SHA256:"):
@@ -468,13 +475,13 @@ func (s *Server) hostKeyCallback(h *config.Host, human bool) (ssh.HostKeyCallbac
 // connection stops and the window offers the fingerprint for pinning; without
 // one the key is accepted on first use and recorded, otherwise an AI could never
 // work on a machine nobody is sitting at.
-func (s *Server) firstMeeting(h *config.Host, human bool) func(hostname string, key ssh.PublicKey) error {
+func (s *Server) firstMeeting(h *config.Host, human bool, source string) func(hostname string, key ssh.PublicKey) error {
 	return func(hostname string, key ssh.PublicKey) error {
 		fingerprint := ssh.FingerprintSHA256(key)
 		if human {
 			return &UnknownHostKeyError{Host: hostname, Fingerprint: fingerprint}
 		}
-		s.trustOnFirstUse(h, fingerprint)
+		s.trustOnFirstUse(h, fingerprint, source)
 		return nil
 	}
 }
@@ -483,12 +490,13 @@ func (s *Server) firstMeeting(h *config.Host, human bool) func(hostname string, 
 // gets a line, and a TOFU host keeps the pin in the catalogue so the next
 // connection is verified instead of trusted again. A known_hosts host is left
 // alone: that file belongs to OpenSSH, so the acceptance lasts one connection.
-func (s *Server) trustOnFirstUse(h *config.Host, fingerprint string) {
-	s.audit.write(auditEntry{
+func (s *Server) trustOnFirstUse(h *config.Host, fingerprint, source string) {
+	s.audit.write(auditForSource(source, auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "host_key_trust", Host: h.Alias, Detail: fingerprint, OK: true,
-	})
-	s.log.Printf("WARNING: host %q was trusted on first use (%s)", h.Alias, fingerprint)
+	}))
+	s.serverLogEvent(logWarn, "ssh", "", "host key trusted on first use",
+		"host", h.Alias, "fingerprint", fingerprint)
 	if mode := strings.TrimSpace(h.HostKey); mode != "" && mode != config.HostKeyTOFU {
 		return
 	}
@@ -496,7 +504,8 @@ func (s *Server) trustOnFirstUse(h *config.Host, fingerprint string) {
 		return
 	}
 	if err := s.pinHostKey(h.Alias, fingerprint); err != nil {
-		s.log.Printf("could not save the host key for %q (%v); the next connection trusts it again", h.Alias, err)
+		s.serverLogEvent(logWarn, "ssh", "", "could not save the trust-on-first-use pin",
+			"host", h.Alias, "err", err)
 	}
 }
 

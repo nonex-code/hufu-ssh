@@ -233,10 +233,10 @@ func (f *Files) Mkdir(p string) error {
 	if err := sc.MkdirAll(p); err != nil {
 		return err
 	}
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "mkdir", Host: f.host, Remote: p, OK: true,
-	})
+	}))
 	return nil
 }
 
@@ -250,10 +250,10 @@ func (f *Files) Rename(from, to string) error {
 	if err := sc.Rename(from, to); err != nil {
 		return err
 	}
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "rename", Host: f.host, Remote: from + " → " + to, OK: true,
-	})
+	}))
 	return nil
 }
 
@@ -301,10 +301,10 @@ func (f *Files) Remove(p string, recursive bool) error {
 		return err
 	}
 
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "remove", Host: f.host, Remote: p, OK: true,
-	})
+	}))
 	return nil
 }
 

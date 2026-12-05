@@ -22,6 +22,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/onagent"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/update"
 	"github.com/nonex-code/hufu-ssh/internal/version"
 	"github.com/nonex-code/hufu-ssh/internal/vtlib"
 )
@@ -30,6 +31,15 @@ func main() {
 	// An install upgraded from the pre-rename build keeps its vault: move
 	// ~/.ai-ssh to ~/.hufu-ssh once, before anything reads it.
 	_ = appdir.Migrate()
+	// A previous update keeps the old binary beside this one. If this build is
+	// too broken to print its version, restore the working copy before any
+	// window or daemon tries to use it.
+	if err := update.StartupCheck(nil); err != nil {
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
+		if errors.Is(err, update.ErrRolledBack) {
+			return
+		}
+	}
 	args := os.Args[1:]
 	if len(args) == 0 {
 		// Double-clicking the binary opens the window, with no console.
@@ -63,6 +73,12 @@ func run(args []string) int {
 		return cmdAgent(rest)
 	case "daemon":
 		return cmdDaemon(rest)
+	case "doctor", "diag":
+		return cmdDoctor(rest)
+	case "replay":
+		return cmdReplay(rest)
+	case "rollback":
+		return cmdRollback(rest)
 	case "mcp":
 		return cmdMCP(rest)
 	case "init":
@@ -149,6 +165,17 @@ func usage(w *os.File) {
   hufu-ssh daemon [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
         Run the agent in the foreground yourself, for servers and debugging.
         Normally the CLI/MCP start it on demand instead.
+
+  hufu-ssh doctor [--vault PATH] [--endpoint ADDR] [--json]
+        Print version, vault/config paths, endpoint, audit log, log target and
+        whether a daemon is answering. Alias: diag. Never unlocks the vault.
+
+  hufu-ssh replay <recording.cast>
+        Play a recorded shell session with asciinema (it must be installed).
+
+  hufu-ssh rollback
+        Restore the executable kept as .old when the last update failed to
+        start. No effect (and an error) when no backup exists.
 
   hufu-ssh agent --auto
         Internal: the on-demand agent started by the CLI/MCP. It asks for the

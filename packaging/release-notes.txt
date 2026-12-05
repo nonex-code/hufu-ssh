@@ -1,0 +1,29 @@
+hufu-ssh release notes
+======================
+
+Platforms
+---------
+Every release ships linux, macOS and Windows archives for both amd64 and
+arm64. The archive name is hufu-ssh-<version>-<goos>-<goarch>.zip (Windows)
+or .tar.gz (Linux/macOS); SHA256SUMS.txt covers all of them and the copy
+inside each archive covers that archive's executable.
+
+Upgrade notes
+-------------
+- The vault, the audit log and the window state stay in ~/.hufu-ssh (the
+  pre-rename ~/.ai-ssh directory is migrated once, before anything reads it).
+- An in-place update keeps the previous executable as hufu-ssh.old until the
+  new build starts successfully. If an install cannot replace the binary it
+  rolls back immediately; `hufu-ssh doctor` reports which version is running.
+- Audit log records are append-only JSONL. The active file rotates at 16 MiB
+  and rotated files are removed after 30 days. Both limits can be changed with
+  HUFU_AUDIT_MAX_BYTES and HUFU_AUDIT_RETENTION_DAYS.
+- Interactive shell recording is off by default. Set HUFU_SESSION_RECORD=1 to
+  write asciinema v2 casts under ~/.hufu-ssh/recordings; replay them with
+  `asciinema play <file>.cast`. HUFU_RECORD_RETENTION_DAYS,
+  HUFU_RECORD_DISK_BYTES and HUFU_RECORD_MAX_BYTES control retention.
+- Token-shape redaction (Bearer credentials, AWS access/secret keys) is off by
+  default. Set HUFU_REDACT_TOKENS=1 to mask them in command output, logs and
+  the audit trail.
+- `hufu-ssh doctor` prints the version, vault/config paths, endpoint, audit log,
+  log target and whether a daemon is answering, as text or with --json.

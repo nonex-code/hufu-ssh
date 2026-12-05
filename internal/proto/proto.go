@@ -69,6 +69,12 @@ type Request struct {
 	// Source says who asked: ai, cli, gui or mcp. Empty is treated as cli by
 	// client.Call, so older clients keep the human policy.
 	Source string `json:"source,omitempty"`
+	// Tool and SessionID are optional audit labels. An AI or MCP front end
+	// sets them to the tool name (ssh_exec, ...) and the conversation id so
+	// the append-only audit trail can link one model turn to the operations
+	// it caused. They never carry credentials.
+	Tool      string `json:"tool,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
 }
 
 // SourceOrDefault maps an empty source to cli.

@@ -42,7 +42,7 @@ endif
 # release archives expect. -race is not used through make.
 export CGO_ENABLED := 0
 
-.PHONY: all build build-dev run gui package checksums test vet fmt icon native embed clean help
+.PHONY: all build build-dev run gui package dist checksums test vet fmt icon native embed clean help
 
 all: build
 
@@ -82,6 +82,16 @@ package: embed
 		-goos $(TARGET_GOOS) -goarch $(TARGET_GOARCH) -version $(VERSION) \
 		-bin $(BUILD_DIR)/$(BIN)$(EXE) -stage $(STAGE_DIR) -out $(OUT)
 	@echo "archive: $(ARCHIVE)"
+
+# Build every release archive locally: linux, macOS and Windows on amd64 and
+# arm64. GitHub's release workflow uses the same list (buildtool platforms);
+# this target is for maintainers who want the whole matrix on one machine.
+dist:
+	@set -e; for p in $(shell go run ./scripts/buildtool platforms); do \
+		goos=$${p%/*}; goarch=$${p#*/}; \
+		echo "== $$goos/$$goarch"; \
+		$(MAKE) package VERSION=$(VERSION) GOOS=$$goos GOARCH=$$goarch; \
+	done
 
 # One SHA256SUMS.txt for all archives, used by the release job after it has
 # downloaded every matrix artifact.
@@ -127,6 +137,7 @@ help:
 	@echo "make build-dev          fast build without the embedded terminal library"
 	@echo "make run                build and run it (ARGS=...)"
 	@echo "make package VERSION=x.y.z one platform's release archive in build/"
+	@echo "make dist                package amd64+arm64 for linux, macOS and Windows"
 	@echo "make checksums          build/SHA256SUMS.txt over every archive"
 	@echo "make icon               regenerate ico/icns/png (and the Windows syso)"
 	@echo "make test | vet | fmt   checks"

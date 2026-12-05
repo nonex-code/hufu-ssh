@@ -36,7 +36,6 @@ func init() {
 		"耗时":              "Time",
 		"输出摘要":            "Output",
 		"成功":              "OK",
-		"失败":              "Failed",
 		"跳过":              "Skipped",
 		"已取消":             "Cancelled",
 		"命令不能为空。":         "The command is required.",

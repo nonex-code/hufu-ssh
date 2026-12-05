@@ -369,7 +369,7 @@ func (u *autoUI) attach(ctx context.Context) (net.Conn, *json.Decoder) {
 	if err != nil {
 		return nil, nil
 	}
-	if err := json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpAttach, Role: proto.RoleAgent}); err != nil {
+	if err := json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpAttach, Role: proto.RoleAgent, Source: proto.SourceGUI}); err != nil {
 		conn.Close()
 		return nil, nil
 	}

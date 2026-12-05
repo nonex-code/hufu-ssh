@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -14,6 +17,13 @@ import (
 	"golang.org/x/term"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/update"
+	"github.com/nonex-code/hufu-ssh/internal/version"
 )
 
 func cmdInit(args []string) int {
@@ -144,4 +154,158 @@ func terminalPrompter(what string) (string, error) {
 		return "", fmt.Errorf("empty password")
 	}
 	return string(b), nil
+}
+
+// --- doctor / replay ---------------------------------------------------------
+
+type diagReport struct {
+	Version  string `json:"version"`
+	Vault    string `json:"vault"`
+	Config   string `json:"config"`
+	Endpoint string `json:"endpoint"`
+	AuditLog string `json:"audit_log"`
+	LogPath  string `json:"log_path"`
+	Daemon   string `json:"daemon"`
+	Hosts    int    `json:"hosts,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// cmdDoctor prints the facts a support request needs: version, paths, endpoint,
+// log target and whether a daemon answers. It never unlocks the vault.
+func cmdDoctor(args []string) int {
+	spec := map[string]bool{"vault": true, "endpoint": true, "json": false}
+	f, err := parseFlags(args, spec)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	if len(f.pos) > 0 {
+		fatalf("unexpected argument %q", f.pos[0])
+	}
+	ep, err := endpointFor(f)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	vp, err := agent.DefaultVaultPath(f.str("vault", ""))
+	if err != nil {
+		fatalf("%v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	rep := collectDiagnostics(ctx, ep, vp, probeAgent)
+	if f.bool("json") {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			fatalf("%v", err)
+		}
+		return 0
+	}
+	fmt.Print(diagText(rep))
+	return 0
+}
+
+func collectDiagnostics(ctx context.Context, ep ipc.Endpoint, vaultPath string, probe func(context.Context, ipc.Endpoint) (string, int, error)) diagReport {
+	rep := diagReport{
+		Version: version.Value,
+		Vault:   vaultPath,
+		// The catalogue is sealed inside the vault, so the vault file is the
+		// config file; report the directory that holds it (window state, audit
+		// log, recordings) instead of printing the same path on two lines.
+		Config:   filepath.Dir(vaultPath),
+		Endpoint: ep.String(),
+		LogPath:  os.Getenv("HUFU_LOG_FILE"),
+	}
+	if rep.LogPath == "" {
+		rep.LogPath = "stderr"
+	}
+	if p, err := appdir.AuditLogPath(); err == nil {
+		rep.AuditLog = p
+	}
+	if probe != nil {
+		status, hosts, err := probe(ctx, ep)
+		rep.Daemon, rep.Hosts = status, hosts
+		if err != nil {
+			rep.Error = err.Error()
+		}
+	}
+	return rep
+}
+
+func diagText(r diagReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "hufu-ssh %s\n", r.Version)
+	fmt.Fprintf(&b, "vault: %s\n", r.Vault)
+	fmt.Fprintf(&b, "config dir: %s\n", r.Config)
+	fmt.Fprintf(&b, "endpoint: %s\n", r.Endpoint)
+	fmt.Fprintf(&b, "audit log: %s\n", r.AuditLog)
+	fmt.Fprintf(&b, "log: %s\n", r.LogPath)
+	if r.Hosts > 0 {
+		fmt.Fprintf(&b, "daemon: %s (%d hosts)\n", r.Daemon, r.Hosts)
+	} else {
+		fmt.Fprintf(&b, "daemon: %s\n", r.Daemon)
+	}
+	if r.Error != "" {
+		fmt.Fprintf(&b, "error: %s\n", r.Error)
+	}
+	return b.String()
+}
+
+// probeAgent is the doctor's connection check: one host list call, no unlock.
+func probeAgent(ctx context.Context, ep ipc.Endpoint) (string, int, error) {
+	resp := client.Call(ctx, ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceCLI})
+	if resp.Error != nil {
+		if resp.Error.Code == proto.ErrDaemonDown {
+			return "not running", 0, nil
+		}
+		return "error", 0, fmt.Errorf("%s: %s", resp.Error.Code, resp.Error.Message)
+	}
+	return "running", len(resp.Hosts), nil
+}
+
+// cmdReplay hands a cast to asciinema instead of reimplementing a player.
+func cmdReplay(args []string) int {
+	f, err := parseFlags(args, map[string]bool{})
+	if err != nil {
+		fatalf("%v", err)
+	}
+	if len(f.pos) != 1 {
+		fatalf("usage: hufu-ssh replay <recording.cast>")
+	}
+	exe, argv, err := daemon.ReplayCommand(f.pos[0])
+	if err != nil {
+		fatalf("%v", err)
+	}
+	cmd := exec.Command(exe, argv...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fatalf("replay: %v", err)
+	}
+	return 0
+}
+
+// cmdRollback restores the executable saved by the last update. It is the
+// manual escape hatch when the new build cannot start at all.
+func cmdRollback(args []string) int {
+	f, err := parseFlags(args, map[string]bool{})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
+		return 1
+	}
+	if len(f.pos) > 0 {
+		fmt.Fprintf(os.Stderr, "hufu-ssh: unexpected argument %q (usage: hufu-ssh rollback)\n", f.pos[0])
+		return 1
+	}
+	return cmdRollbackWith(update.Rollback)
+}
+
+// cmdRollbackWith takes the rollback function so the failure path is testable
+// without touching the running test binary.
+func cmdRollbackWith(rollback func() error) int {
+	if err := rollback(); err != nil {
+		fmt.Fprintf(os.Stderr, "hufu-ssh: rollback: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(os.Stderr, "hufu-ssh: previous executable restored; restart the app")
+	return 0
 }

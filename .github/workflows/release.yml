@@ -32,12 +32,18 @@ jobs:
           - runner: ubuntu-latest
             goos: linux
             goarch: arm64
+          - runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
           - runner: macos-15
             goos: darwin
             goarch: arm64
           - runner: windows-latest
             goos: windows
             goarch: amd64
+          - runner: windows-latest
+            goos: windows
+            goarch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -90,6 +96,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: hufu-ssh ${{ github.ref_name }}
+          body_path: packaging/release-notes.txt
           generate_release_notes: true
           files: |
             build/*.zip

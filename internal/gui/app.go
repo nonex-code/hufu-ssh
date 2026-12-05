@@ -542,7 +542,7 @@ func (a *App) takeOverEndpoint(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	_ = json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpLock})
+	_ = json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpLock, Source: proto.SourceGUI})
 	_ = conn.Close()
 	log.Printf("asked the running agent to step aside for the window")
 	deadline := time.Now().Add(3 * time.Second)
@@ -572,7 +572,7 @@ func (a *App) attach(ctx context.Context) net.Conn {
 	if err != nil {
 		return nil
 	}
-	if err := json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpAttach}); err != nil {
+	if err := json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpAttach, Source: proto.SourceGUI}); err != nil {
 		_ = conn.Close()
 		return nil
 	}

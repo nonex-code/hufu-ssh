@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"sync"
@@ -24,6 +25,7 @@ type approvalHub struct {
 	pending map[string]*pendingApproval
 	timeout time.Duration
 	log     *log.Logger
+	redact  func(string) string
 }
 
 type approvalClient struct {
@@ -61,9 +63,7 @@ func (h *approvalHub) serve(conn net.Conn, role string) {
 	h.clients[c] = struct{}{}
 	n := len(h.clients)
 	h.mu.Unlock()
-	if h.log != nil {
-		h.log.Printf("front end attached (%d connected)", n)
-	}
+	h.logEvent(logInfo, "approval", "front end attached", "connected", n)
 
 	defer func() {
 		h.mu.Lock()
@@ -76,9 +76,7 @@ func (h *approvalHub) serve(conn net.Conn, role string) {
 			// waiting for the timeout.
 			h.abortAll()
 		}
-		if h.log != nil {
-			h.log.Printf("front end detached (%d connected)", left)
-		}
+		h.logEvent(logInfo, "approval", "front end detached", "connected", left)
 	}()
 
 	enc := json.NewEncoder(conn)
@@ -158,9 +156,8 @@ func (h *approvalHub) ask(ctx context.Context, ap proto.Approval) (bool, string)
 		}
 		return false, proto.ErrApprovalDenied
 	case <-timer.C:
-		if h.log != nil {
-			h.log.Printf("approval %s for %s timed out after %s", ap.ID, ap.Host, h.timeout)
-		}
+		h.logEvent(logWarn, "approval", "approval timed out",
+			"id", ap.ID, "host", ap.Host, "timeout", h.timeout)
 		return false, proto.ErrApprovalTimeout
 	case <-ctx.Done():
 		return false, proto.ErrApprovalTimeout
@@ -223,6 +220,20 @@ func (h *approvalHub) sendTo(clients []*approvalClient, ev proto.Event) {
 }
 
 // closeAll drops every front end, which is what locking does.
+func (h *approvalHub) logEvent(level, module, msg string, kv ...any) {
+	if h == nil || h.log == nil {
+		return
+	}
+	clean := make([]any, len(kv))
+	copy(clean, kv)
+	if h.redact != nil {
+		for i := 1; i < len(clean); i += 2 {
+			clean[i] = h.redact(fmt.Sprint(clean[i]))
+		}
+	}
+	logEvent(h.log, level, module, "", msg, clean...)
+}
+
 func (h *approvalHub) closeAll() {
 	h.mu.Lock()
 	clients := make([]*approvalClient, 0, len(h.clients))
