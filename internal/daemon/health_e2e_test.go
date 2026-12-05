@@ -284,3 +284,24 @@ func TestSampleTimeout(t *testing.T) {
 		t.Fatalf("health payload = %+v", resp.Health)
 	}
 }
+
+func TestHealthSamplerStopsWhenTransportDrops(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Defaults.Health.Interval = config.Duration(20 * time.Millisecond)
+	sh, err := h.srv.OpenShell(context.Background(), "local", 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sh.Close()
+	if sh.HealthID() == "" {
+		t.Fatal("sampler did not start")
+	}
+	h.ssh.closeActive()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && sh.HealthID() != "" {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if sh.HealthID() != "" {
+		t.Fatal("sampler survived a dead transport")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -141,6 +142,21 @@ func (s *Server) healthSamplerFor(host, id string) *healthSampler {
 	return best
 }
 
+// transportClosed recognizes the errors a dead SSH transport produces. A
+// command timeout keeps the session; a lost connection releases the sampler.
+func transportClosed(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{"connection lost", "use of closed", "closed network connection", "eof", "broken pipe", "connection reset"} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 // loop samples immediately (so the panel has data at once) and then on the
 // configured interval or when a manual refresh asks.
 func (hs *healthSampler) loop() {
@@ -176,6 +192,9 @@ func (hs *healthSampler) capture() {
 		hs.reason = err.Error()
 		hs.fresh = hs.alerter.ConnectionLost(now, hs.source)
 		hs.alerts = hs.alerter.Active()
+		if transportClosed(err) {
+			go hs.sh.srv.stopHealthSampler(hs.sh)
+		}
 		return
 	}
 	hs.state = health.StateConnected
