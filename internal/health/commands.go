@@ -1,5 +1,7 @@
 package health
 
+import "strings"
+
 // Marker is a comment the collection script carries, so tests (and anyone
 // reading an audit trail) can tell a health sample from an ordinary command.
 // It is a shell comment: harmless on every remote.
@@ -49,3 +51,24 @@ esac
 printf '## hufu:users\n'; who 2>/dev/null | wc -l
 printf '## hufu:end\n'
 `
+
+// CollectCommandFor returns the Linux collection script with the user's
+// critical services instead of the hard-coded sshd/ssh pair. Service names are
+// single-quoted, so a name cannot inject a second command.
+func CollectCommandFor(services []string) string {
+	if len(services) == 0 {
+		return CollectCommand
+	}
+	quoted := make([]string, 0, len(services))
+	for _, svc := range services {
+		svc = strings.TrimSpace(svc)
+		if svc == "" {
+			continue
+		}
+		quoted = append(quoted, "'"+strings.ReplaceAll(svc, "'", `'\''`)+"'")
+	}
+	if len(quoted) == 0 {
+		return CollectCommand
+	}
+	return strings.Replace(CollectCommand, "for s in sshd ssh; do", "for s in "+strings.Join(quoted, " ")+"; do", 1)
+}
