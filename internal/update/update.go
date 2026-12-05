@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -34,6 +35,10 @@ const sumsAsset = "SHA256SUMS.txt"
 
 // ErrNoReleases means the repository has no published release yet.
 var ErrNoReleases = errors.New("no releases published yet")
+
+// ErrRolledBack means the freshly installed executable failed its start probe
+// and the previous one was restored. The next launch runs the old build.
+var ErrRolledBack = errors.New("update failed to start; previous version restored")
 
 // Release is the latest release, as far as this platform is concerned.
 type Release struct {
@@ -261,7 +266,8 @@ func findSum(r io.Reader, name string) string {
 }
 
 // Install replaces the running executable with the one in archive. The caller
-// must restart the app afterwards.
+// must restart the app afterwards. The previous binary is kept beside it as
+// .old until the next successful start, so a failed install can be rolled back.
 func Install(archive string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -276,6 +282,12 @@ func Install(archive string) error {
 // installTo is Install with the target named, so tests do not replace the
 // running test binary.
 func installTo(archive, exe string) error {
+	return installToWith(archive, exe, os.Rename)
+}
+
+// installToWith injects the rename operation so the rollback path can be
+// tested without racing the running executable.
+func installToWith(archive, exe string, rename func(string, string) error) error {
 	entry := entryName(exe)
 	data, sums, err := readArchive(archive, entry)
 	if err != nil {
@@ -312,35 +324,123 @@ func installTo(archive, exe string) error {
 		return err
 	}
 
-	if runtime.GOOS == "windows" {
-		old := exe + ".old"
-		_ = os.Remove(old)
-		if err := os.Rename(exe, old); err != nil {
-			return fmt.Errorf("rename running executable: %w", err)
-		}
-		if err := os.Rename(tmpName, exe); err != nil {
-			_ = os.Rename(old, exe) // put the old one back
-			return fmt.Errorf("install new executable: %w", err)
-		}
-		return nil
+	// Move the old binary aside first. If the new one cannot take its place,
+	// put the old one back before returning: an update must never leave the
+	// user without a runnable hufu-ssh.
+	old := exe + ".old"
+	_ = os.Remove(old)
+	if err := rename(exe, old); err != nil {
+		return fmt.Errorf("back up running executable: %w", err)
 	}
-	if err := os.Rename(tmpName, exe); err != nil {
-		return fmt.Errorf("install new executable: %w", err)
+	if err := rename(tmpName, exe); err != nil {
+		if rerr := rename(old, exe); rerr != nil {
+			return fmt.Errorf("install new executable: %v; rollback failed: %v", err, rerr)
+		}
+		return fmt.Errorf("install new executable: %w (rolled back)", err)
 	}
 	return nil
 }
 
-// CleanupOld removes the previous executable a Windows update renamed aside.
-// It is a no-op elsewhere.
-func CleanupOld() {
-	if runtime.GOOS != "windows" {
-		return
+// Rollback restores the previous executable kept as .old. It is the last
+// resort for a window that cannot start after an update; a normal install
+// already rolls back when the rename fails.
+func Rollback() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find executable: %w", err)
 	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return rollbackTo(exe, os.Rename)
+}
+
+func rollbackTo(exe string, rename func(string, string) error) error {
+	old := exe + ".old"
+	if _, err := os.Stat(old); err != nil {
+		return fmt.Errorf("no previous executable at %s: %w", old, err)
+	}
+	failed := exe + ".failed"
+	_ = os.Remove(failed)
+	if err := rename(exe, failed); err != nil {
+		return fmt.Errorf("move failed executable aside: %w", err)
+	}
+	if err := rename(old, exe); err != nil {
+		_ = rename(failed, exe) // keep the new one rather than nothing
+		return fmt.Errorf("restore previous executable: %w", err)
+	}
+	_ = os.Remove(failed)
+	return nil
+}
+
+// startupProbeEnv marks the child process spawned by probeExecutable. The probe
+// runs the new build itself; without this guard that child would run
+// StartupCheck again while exe.old is still on disk, spawning another probe and
+// recursively rolling back a perfectly healthy update.
+const startupProbeEnv = "HUFU_STARTUP_PROBE"
+
+// StartupCheck runs once at process start. When an update left a backup
+// (exe.old) and the current executable does not pass a quick self probe, the
+// backup is restored so a broken release cannot brick the installation.
+// probe is injectable for tests; nil uses "<exe> version".
+func StartupCheck(probe func(string) error) error {
+	if os.Getenv(startupProbeEnv) != "" {
+		return nil // this process is the probe child; the parent owns rollback
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find executable: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return startupCheckAt(exe, probe, os.Rename)
+}
+
+func startupCheckAt(exe string, probe func(string) error, rename func(string, string) error) error {
+	if _, err := os.Stat(exe + ".old"); err != nil {
+		return nil // no update is pending
+	}
+	if probe == nil {
+		probe = probeExecutable
+	}
+	if err := probe(exe); err == nil {
+		return nil // the new build started; CleanupOld drops the backup
+	}
+	if err := rollbackTo(exe, rename); err != nil {
+		return fmt.Errorf("startup probe failed and rollback failed: %w", err)
+	}
+	return ErrRolledBack
+}
+
+// probeExecutable asks the binary to print its version. A build that cannot
+// even do that (missing library, crash on init, corrupt download) is not fit
+// to replace the working one.
+func probeExecutable(exe string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "version")
+	// Keep the probe child from re-entering StartupCheck and recursing.
+	cmd.Env = append(os.Environ(), startupProbeEnv+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s version: %w (%s)", filepath.Base(exe), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// CleanupOld removes the previous executable after a successful update. The
+// next start calls this, which also means a crash-on-start can still be
+// recovered with Rollback while the old file exists.
+func CleanupOld() {
 	exe, err := os.Executable()
 	if err != nil {
 		return
 	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
 	_ = os.Remove(exe + ".old")
+	_ = os.Remove(exe + ".failed")
 }
 
 func entryName(exe string) string {

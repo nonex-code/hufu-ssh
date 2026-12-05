@@ -24,6 +24,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/prompt"
 	"github.com/nonex-code/hufu-ssh/internal/vault"
 )
 
@@ -43,6 +44,9 @@ type Options struct {
 	// IdleLock overrides the configured idle timeout. DisableIdleLock wins.
 	IdleLock        time.Duration
 	DisableIdleLock bool
+	// MFAPrompt asks the local human for keyboard-interactive answers. A GUI
+	// swaps in a modal; nil falls back to the local terminal.
+	MFAPrompt daemon.MFAPrompt
 }
 
 // Agent is a running (or ready to run) credential holder.
@@ -98,6 +102,10 @@ func Open(opts Options) (*Agent, error) {
 		ready:     make(chan struct{}),
 	}
 
+	mfa := opts.MFAPrompt
+	if mfa == nil {
+		mfa = prompt.MFA
+	}
 	srv, err := daemon.New(daemon.Options{
 		Config:        cfg,
 		Endpoint:      opts.Endpoint,
@@ -105,6 +113,7 @@ func Open(opts Options) (*Agent, error) {
 		Logger:        opts.Logger,
 		AuditPath:     opts.AuditPath,
 		MaxConcurrent: opts.MaxConcurrent,
+		MFAPrompt:     mfa,
 		// Interactive sessions get the ls alias; the daemon probes the
 		// remote shell and leaves its own configuration alone.
 		SessionInit: true,

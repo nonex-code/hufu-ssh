@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,9 +51,11 @@ type ToolCallEnd struct {
 
 // Session is one conversation between the user and the AI.
 type Session struct {
-	agent *gocel.Agent
-	conv  contract.Conversation
-	cfg   config.AIConfig
+	agent        *gocel.Agent
+	conv         contract.Conversation
+	cfg          config.AIConfig
+	systemPrompt string
+	ctxProvider  ContextProvider
 
 	mu       sync.Mutex
 	messages []SessionMessage
@@ -81,14 +84,35 @@ type SessionToolCall struct {
 	Running  bool
 }
 
-func newSession(agent *gocel.Agent, cfg config.AIConfig) *Session {
-	return &Session{
-		agent:  agent,
-		conv:   agent.NewConversation(),
-		cfg:    cfg,
-		deltas: make(chan FrameDelta, 128),
-		done:   make(chan struct{}),
+func newSession(agent *gocel.Agent, cfg config.AIConfig, systemPrompt string, providers ...ContextProvider) *Session {
+	var provider ContextProvider
+	if len(providers) > 0 {
+		provider = providers[0]
 	}
+	return &Session{
+		agent:        agent,
+		conv:         agent.NewConversation(),
+		cfg:          cfg,
+		systemPrompt: systemPrompt,
+		ctxProvider:  provider,
+		deltas:       make(chan FrameDelta, 128),
+		done:         make(chan struct{}),
+	}
+}
+
+// turnPrompt adds this turn's dynamic context to the static system prompt.
+// The context is per turn, so it never accumulates in the saved transcript.
+func (s *Session) turnPrompt() string {
+	base := s.systemPrompt
+	if s.ctxProvider == nil {
+		return base
+	}
+	ctx := strings.TrimSpace(s.ctxProvider())
+	if ctx == "" {
+		return base
+	}
+	ctx = TruncateContext(ctx, MaxContextBytes)
+	return JoinContext(base, "## 当前上下文\n"+ctx)
 }
 
 // Send submits a user message and runs one turn asynchronously.
@@ -113,8 +137,9 @@ func (s *Session) Send(ctx context.Context, userText string) error {
 	startSeq := s.agent.Channel().Seq()
 
 	input := protocol.AgentInput{
-		Messages:   []*protocol.Message{protocol.NewUserMessage(userText)},
-		StreamMode: true,
+		Messages:     []*protocol.Message{protocol.NewUserMessage(userText)},
+		StreamMode:   true,
+		SystemPrompt: s.turnPrompt(),
 	}
 
 	go func() {

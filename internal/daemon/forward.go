@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -31,7 +29,7 @@ type Forward struct {
 	listen string
 	target string
 
-	client *ssh.Client
+	client *conn
 	ln     net.Listener
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -97,11 +95,12 @@ func (s *Server) StartForward(ctx context.Context, alias, kind, listen, target s
 	f.wg.Add(1)
 	go f.acceptLoop(runCtx)
 
-	s.audit.write(auditEntry{
+	s.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "forward", Host: h.Alias, Remote: kind + " " + f.listen + " → " + target, OK: true,
-	})
-	s.log.Printf("op=forward host=%q kind=%s listen=%s target=%s", h.Alias, kind, f.listen, target)
+	}))
+	s.serverLogEvent(logInfo, "forward", "", "forward opened",
+		"host", h.Alias, "kind", kind, "listen", f.listen, "target", target)
 	return f, nil
 }
 
@@ -267,10 +266,10 @@ func (f *Forward) Close() error {
 	f.wg.Wait()
 
 	if f.srv != nil {
-		f.srv.audit.write(auditEntry{
+		f.srv.audit.write(humanAudit(auditEntry{
 			Time: time.Now().UTC().Format(time.RFC3339Nano),
 			Op:   "forward", Host: f.host, Remote: f.kind + " " + f.listen + " stopped", OK: true,
-		})
+		}))
 	}
 	return nil
 }

@@ -37,7 +37,7 @@ func str(desc string) map[string]any {
 }
 
 func toolDefs() []tool {
-	return []tool{
+	defs := []tool{
 		{
 			Name:        "ssh_list_hosts",
 			Description: "List the servers the user has made available to you. Returns aliases, login user and whether sudo is available. Addresses are hidden unless the user enabled them.",
@@ -59,8 +59,9 @@ func toolDefs() []tool {
 			}, "host", "command"),
 		},
 		{
-			Name:        "ssh_upload",
-			Description: "Upload one local file to a server over SFTP. If the user configured defaults.upload_roots, the local path must be inside one of them; the vault and ~/.ssh are always refused.",
+			Name: "ssh_upload",
+			Description: "Upload one local file to a server over SFTP. If the user configured defaults.upload_roots, the local path must be inside one of them; the vault and ~/.ssh are always refused. " +
+				"The daemon retries a failed transfer and continues a partial destination file only when its bytes are a verified sha256 prefix of the source; otherwise it restarts the copy, so a resumed file is never spliced from two contents.",
 			InputSchema: object(map[string]any{
 				"host":   str("Server alias."),
 				"local":  str("Local file path on the machine running the agent."),
@@ -71,8 +72,9 @@ func toolDefs() []tool {
 			}, "host", "local", "remote"),
 		},
 		{
-			Name:        "ssh_download",
-			Description: "Download one remote file over SFTP. Prefer this over dumping large output through ssh_exec.",
+			Name: "ssh_download",
+			Description: "Download one remote file over SFTP. Prefer this over dumping large output through ssh_exec. " +
+				"A failed transfer is retried and a partial local file is only continued when it is a verified sha256 prefix of the remote file.",
 			InputSchema: object(map[string]any{
 				"host":   str("Server alias."),
 				"remote": str("Absolute source path on the server."),
@@ -90,6 +92,7 @@ func toolDefs() []tool {
 			}, "host"),
 		},
 	}
+	return append(defs, healthToolDefs()...)
 }
 
 func decodeArgs(raw json.RawMessage, into any) *rpcError {
@@ -126,6 +129,10 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 		}
 	}
 
+	if content, rerr, handled := s.callHealthTool(ctx, p.Name, p.Arguments); handled {
+		return content, rerr
+	}
+
 	switch p.Name {
 	case "ssh_list_hosts":
 		return s.listHosts(ctx), nil
@@ -145,16 +152,18 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 // --- tools -------------------------------------------------------------------
 
 type hostView struct {
-	Alias   string `json:"alias"`
-	User    string `json:"user"`
-	Auth    string `json:"auth,omitempty"`
-	Addr    string `json:"addr,omitempty"`
-	Elevate string `json:"elevate,omitempty"`
-	Workdir string `json:"workdir,omitempty"`
+	Alias   string   `json:"alias"`
+	User    string   `json:"user"`
+	Auth    string   `json:"auth,omitempty"`
+	Addr    string   `json:"addr,omitempty"`
+	Elevate string   `json:"elevate,omitempty"`
+	Workdir string   `json:"workdir,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+	Notes   string   `json:"notes,omitempty"`
 }
 
 func (s *Server) listHosts(ctx context.Context) any {
-	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{Op: proto.OpHosts})
+	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{Op: proto.OpHosts, Source: proto.SourceMCP})
 
 	views := make([]hostView, 0, len(resp.Hosts))
 	for _, h := range resp.Hosts {
@@ -164,6 +173,8 @@ func (s *Server) listHosts(ctx context.Context) any {
 			Auth:    h.Auth,
 			Elevate: h.Elevate,
 			Workdir: h.Workdir,
+			Tags:    h.Tags,
+			Notes:   h.Notes,
 		}
 		if s.cfg.ExposeAddr {
 			v.Addr = h.Addr
@@ -199,6 +210,7 @@ func (s *Server) exec(ctx context.Context, raw json.RawMessage) (any, *rpcError)
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
 		Op:       proto.OpExec,
+		Source:   proto.SourceMCP,
 		Host:     a.Host,
 		Command:  []string{a.Command},
 		Timeout:  a.Timeout,
@@ -225,8 +237,12 @@ func (s *Server) upload(ctx context.Context, raw json.RawMessage) (any, *rpcErro
 	if a.Host == "" || a.Local == "" || a.Remote == "" {
 		return usageResult("host, local and remote are required"), nil
 	}
+	// Retry and resume are daemon behaviour, not arguments: proto.Request is a
+	// shared contract and the tool schema must not promise what the wire cannot
+	// carry.
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
 		Op:     proto.OpUpload,
+		Source: proto.SourceMCP,
 		Host:   a.Host,
 		Local:  a.Local,
 		Remote: a.Remote,
@@ -253,6 +269,7 @@ func (s *Server) download(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
 		Op:     proto.OpDownload,
+		Source: proto.SourceMCP,
 		Host:   a.Host,
 		Remote: a.Remote,
 		Local:  a.Local,
@@ -274,7 +291,7 @@ func (s *Server) ping(ctx context.Context, raw json.RawMessage) (any, *rpcError)
 		return usageResult("host is required"), nil
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-		Op: proto.OpPing, Host: a.Host, Timeout: a.Timeout,
+		Op: proto.OpPing, Source: proto.SourceMCP, Host: a.Host, Timeout: a.Timeout,
 	})
 	return s.render(resp), nil
 }

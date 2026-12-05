@@ -170,6 +170,7 @@ func TestToolsList(t *testing.T) {
 	want := map[string]bool{
 		"ssh_list_hosts": false, "ssh_exec": false, "ssh_upload": false,
 		"ssh_download": false, "ssh_ping": false,
+		"ssh_health": false, "ssh_sample": false,
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)
@@ -336,5 +337,72 @@ func TestMissingArgumentsAreUsageErrors(t *testing.T) {
 	lines := run(t, mcp.Config{}, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_exec","arguments":{"host":"h"}}}`+"\n")
 	if !isError(t, lines[0]) {
 		t.Fatal("expected isError for missing command")
+	}
+}
+
+func TestListHostsIncludesTagsAndNotes(t *testing.T) {
+	fa := startFakeAgent(t, func(req proto.Request) proto.Response {
+		return proto.Response{
+			OK: true,
+			Hosts: []proto.HostInfo{
+				{Alias: "prod", User: "deploy", Auth: "key",
+					Tags: []string{"env=prod", "role=web"}, Notes: "public gateway"},
+				{Alias: "box", User: "u", Auth: "key"},
+			},
+		}
+	})
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_list_hosts","arguments":{}}}`
+	text := textOf(t, run(t, mcp.Config{Endpoint: fa.ep}, call+"\n")[0])
+	if !strings.Contains(text, `"tags":["env=prod","role=web"]`) {
+		t.Fatalf("tags missing from hosts output: %s", text)
+	}
+	if !strings.Contains(text, `"notes":"public gateway"`) {
+		t.Fatalf("notes missing from hosts output: %s", text)
+	}
+}
+
+// Transfer tool schemas must describe exactly what the handler forwards. Retry
+// and resume are daemon behaviour (a verified-prefix resume and a bounded
+// retry); proto.Request is a shared contract with no such fields, so declaring
+// them as arguments would promise something the wire cannot carry.
+func TestTransferToolSchemasMatchTheWire(t *testing.T) {
+	lines := run(t, mcp.Config{}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
+	tools := lines[0]["result"].(map[string]any)["tools"].([]any)
+	want := map[string][]string{
+		"ssh_upload":   {"host", "local", "remote", "mkdir", "mode", "verify"},
+		"ssh_download": {"host", "remote", "local", "mode", "verify"},
+	}
+	seen := 0
+	for _, raw := range tools {
+		tool := raw.(map[string]any)
+		name := tool["name"].(string)
+		expected, ok := want[name]
+		if !ok {
+			continue
+		}
+		seen++
+		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		if len(props) != len(expected) {
+			t.Fatalf("%s declares %d properties, want %d: %v", name, len(props), len(expected), props)
+		}
+		for _, key := range expected {
+			if _, ok := props[key]; !ok {
+				t.Fatalf("%s is missing the %q argument: %v", name, key, props)
+			}
+		}
+		for _, key := range []string{"resume", "retry"} {
+			if _, ok := props[key]; ok {
+				t.Fatalf("%s declares %q, which proto.Request cannot carry", name, key)
+			}
+		}
+		desc := strings.ToLower(tool["description"].(string))
+		for _, phrase := range []string{"retr", "prefix"} {
+			if !strings.Contains(desc, phrase) {
+				t.Fatalf("%s description does not mention %q: %s", name, phrase, desc)
+			}
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("found %d transfer tools, want %d", seen, len(want))
 	}
 }

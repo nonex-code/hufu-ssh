@@ -30,6 +30,8 @@ func main() {
 		cmdPackage(os.Args[2:])
 	case "checksums":
 		cmdChecksums(os.Args[2:])
+	case "platforms":
+		cmdPlatforms(os.Args[2:])
 	case "embedvt":
 		cmdEmbedVT(os.Args[2:])
 	case "mkdir":
@@ -46,6 +48,7 @@ func usage() {
   build     -goos OS -goarch ARCH -version V -out PATH [-tags T] [-windowsgui]
   package   -goos OS -goarch ARCH -version V -bin PATH -stage DIR -out DIR
   checksums -dir DIR
+  platforms [-format make|lines]
   embedvt   -goos OS -goarch ARCH -native DIR -out DIR
   mkdir     DIR...
   clean

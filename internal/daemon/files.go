@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
-	"golang.org/x/crypto/ssh"
 
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -35,13 +34,35 @@ type FileEntry struct {
 // AI gets upload/download with the path policy; a human browses freely, because
 // they are the owner and the paths come from a file picker.
 type Files struct {
-	srv    *Server
-	host   string
-	client *ssh.Client
-	sc     *sftp.Client
+	srv  *Server
+	host string
+	// source says who drives this pane: gui for the window, cli for a
+	// scripted session. It is audited so the trail can tell them apart.
+	source string
 
-	mu     sync.Mutex
+	// mu guards the session triple below. Every operation that touches the
+	// SFTP client holds mu for reading for its whole duration; reconnect and
+	// Close take it for writing before swapping or closing a client. Without
+	// that, a retry replacing the client could close it under an in-flight
+	// List or transfer (the GUI shares one *Files between the file pane and
+	// the transfer queue).
+	mu     sync.RWMutex
+	client *conn
+	sc     *sftp.Client
 	closed bool
+}
+
+// session returns the live SFTP client with the read lock held. Call release
+// when the operation finishes; it must not be called while another lock-taking
+// helper is running on the same goroutine (sync.RWMutex does not allow nesting
+// once a writer is waiting).
+func (f *Files) session() (*sftp.Client, func(), error) {
+	f.mu.RLock()
+	if f.closed || f.sc == nil {
+		f.mu.RUnlock()
+		return nil, nil, errf(proto.ErrTransfer, "sftp session is closed")
+	}
+	return f.sc, f.mu.RUnlock, nil
 }
 
 // OpenFiles dials a dedicated SFTP session for one window tab.
@@ -54,12 +75,12 @@ func (s *Server) OpenFiles(ctx context.Context, alias string) (*Files, error) {
 	if err != nil {
 		return nil, err
 	}
-	sc, err := sftp.NewClient(client)
+	sc, err := sftp.NewClient(client.Client)
 	if err != nil {
 		_ = client.Close()
 		return nil, errf(proto.ErrTransfer, "start sftp: %v", err)
 	}
-	return &Files{srv: s, host: h.Alias, client: client, sc: sc}, nil
+	return &Files{srv: s, host: h.Alias, client: client, sc: sc, source: proto.SourceGUI}, nil
 }
 
 // Home is the directory the pane opens at: the host's workdir, else the login
@@ -68,30 +89,116 @@ func (f *Files) Home() string {
 	if h, err := f.srv.config().Host(f.host); err == nil && h.Workdir != "" {
 		return h.Workdir
 	}
-	if wd, err := f.sc.Getwd(); err == nil && wd != "" {
-		return wd
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if f.sc != nil {
+		if wd, err := f.sc.Getwd(); err == nil && wd != "" {
+			return wd
+		}
 	}
 	return "/"
 }
 
+// sourceName is the audited origin, defaulting to the window.
+func (f *Files) sourceName() string {
+	if f.source == "" {
+		return proto.SourceGUI
+	}
+	return f.source
+}
+
+// auditTransfer records one transfer, success or failure. A failed attempt is
+// as important as a successful one: the operator needs to see what did not
+// move, not only what did.
+func (f *Files) auditTransfer(op, remote, local string, n int64, started time.Time, detail string, err error) {
+	if f.srv == nil {
+		return
+	}
+	e := auditEntry{
+		Time: time.Now().UTC().Format(time.RFC3339Nano),
+		Op:   op, Host: f.host, Remote: remote, Local: local,
+		Actor: "human", Source: f.sourceName(), OK: err == nil, Bytes: n,
+		DurationMs: time.Since(started).Milliseconds(),
+		Detail:     detail,
+	}
+	if err != nil {
+		e.ErrorCode = proto.ErrTransfer
+		if detail != "" {
+			e.Detail = detail + ": " + err.Error()
+		} else {
+			e.Detail = err.Error()
+		}
+	}
+	f.srv.audit.write(e)
+}
+
+// reconnect replaces a dead SFTP session with a fresh one. Retrying on the same
+// broken channel cannot recover from the drop that caused the failure, so the
+// retry loop calls this before every attempt after the first.
+func (f *Files) reconnect(ctx context.Context) error {
+	if f.srv == nil {
+		return nil
+	}
+	h, err := f.srv.config().Host(f.host)
+	if err != nil {
+		return err
+	}
+
+	// The write lock spans the dial and the swap so no operation can use the
+	// old client after it is closed, Close cannot interleave with the swap and
+	// leave a resurrected session behind, and two concurrent retries cannot
+	// leak a freshly dialed session.
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	client, err := f.srv.dial(ctx, h, true)
+	if err != nil {
+		return err
+	}
+	sc, err := sftp.NewClient(client.Client)
+	if err != nil {
+		_ = client.Close()
+		return err
+	}
+	oldSc, oldClient := f.sc, f.client
+	f.sc, f.client, f.closed = sc, client, false
+	if oldSc != nil {
+		_ = oldSc.Close()
+	}
+	if oldClient != nil {
+		_ = oldClient.Close()
+	}
+	return nil
+}
+
 // Close ends the SFTP session. Safe to call twice.
 func (f *Files) Close() error {
+	// Closing under the write lock waits for in-flight calls, so no operation
+	// is left holding a client that is being torn down.
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.closed {
-		f.mu.Unlock()
 		return nil
 	}
 	f.closed = true
-	f.mu.Unlock()
-
-	_ = f.sc.Close()
-	return f.client.Close()
+	if f.sc != nil {
+		_ = f.sc.Close()
+	}
+	if f.client != nil {
+		return f.client.Close()
+	}
+	return nil
 }
 
 // List returns a directory's entries, directories first.
 func (f *Files) List(dir string) ([]FileEntry, error) {
 	dir = cleanRemotePath(dir)
-	infos, err := f.sc.ReadDir(dir)
+	sc, release, err := f.session()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	infos, err := sc.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -118,45 +225,60 @@ func (f *Files) List(dir string) ([]FileEntry, error) {
 
 func (f *Files) Mkdir(p string) error {
 	p = cleanRemotePath(p)
-	if err := f.sc.MkdirAll(p); err != nil {
+	sc, release, err := f.session()
+	if err != nil {
 		return err
 	}
-	f.srv.audit.write(auditEntry{
+	defer release()
+	if err := sc.MkdirAll(p); err != nil {
+		return err
+	}
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "mkdir", Host: f.host, Remote: p, OK: true,
-	})
+	}))
 	return nil
 }
 
 func (f *Files) Rename(from, to string) error {
 	from, to = cleanRemotePath(from), cleanRemotePath(to)
-	if err := f.sc.Rename(from, to); err != nil {
+	sc, release, err := f.session()
+	if err != nil {
 		return err
 	}
-	f.srv.audit.write(auditEntry{
+	defer release()
+	if err := sc.Rename(from, to); err != nil {
+		return err
+	}
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "rename", Host: f.host, Remote: from + " → " + to, OK: true,
-	})
+	}))
 	return nil
 }
 
 // Remove deletes a file, or a directory and everything under it.
 func (f *Files) Remove(p string, recursive bool) error {
 	p = cleanRemotePath(p)
-	fi, err := f.sc.Stat(p)
+	sc, release, err := f.session()
+	if err != nil {
+		return err
+	}
+	defer release()
+	fi, err := sc.Stat(p)
 	if err != nil {
 		return err
 	}
 	if fi.IsDir() {
 		if !recursive {
-			if err := f.sc.RemoveDirectory(p); err != nil {
+			if err := sc.RemoveDirectory(p); err != nil {
 				return err
 			}
 		} else {
 			// Walk collects paths first, then removes deepest-first, because
 			// Walk itself descends while removing.
 			var paths []string
-			w := f.sc.Walk(p)
+			w := sc.Walk(p)
 			for w.Step() {
 				if err := w.Err(); err != nil {
 					return err
@@ -165,24 +287,24 @@ func (f *Files) Remove(p string, recursive bool) error {
 			}
 			for i := len(paths) - 1; i >= 0; i-- {
 				if paths[i] == p {
-					if err := f.sc.RemoveDirectory(paths[i]); err != nil {
+					if err := sc.RemoveDirectory(paths[i]); err != nil {
 						return err
 					}
 					continue
 				}
-				if err := f.sc.Remove(paths[i]); err != nil {
+				if err := sc.Remove(paths[i]); err != nil {
 					return err
 				}
 			}
 		}
-	} else if err := f.sc.Remove(p); err != nil {
+	} else if err := sc.Remove(p); err != nil {
 		return err
 	}
 
-	f.srv.audit.write(auditEntry{
+	f.srv.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
 		Op:   "remove", Host: f.host, Remote: p, OK: true,
-	})
+	}))
 	return nil
 }
 
@@ -190,14 +312,45 @@ func (f *Files) Remove(p string, recursive bool) error {
 type Progress func(done, total int64)
 
 // Transfer tunes one upload or download. Resume continues a partial file
-// instead of starting over.
+// instead of starting over; Retries re-attempts a failed transfer and resumes
+// from the bytes already on disk, which is what makes a large file survivable
+// on a flaky link. Filter applies to directory transfers.
 type Transfer struct {
 	Progress Progress
 	Resume   bool
+	// Retries is the number of *extra* attempts (0 = no retry).
+	Retries int
+	// RetryDelay is the pause between attempts; 0 uses a small default.
+	RetryDelay time.Duration
+	// Filter includes or excludes files by suffix in UploadDir/DownloadDir.
+	Filter FileFilter
 }
 
-// Upload copies a local file to the remote path.
+// Upload copies a local file to the remote path. A failed attempt is retried
+// when Transfer.Retries says so, resuming from the remote size.
 func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer) (int64, error) {
+	start := time.Now()
+	n, err := f.upload(ctx, local, remote, opts)
+	f.auditTransfer("upload", remote, local, n, start, "", err)
+	return n, err
+}
+
+// upload is the audited-by-the-caller core. Directory transfers use it so one
+// tree produces one summary record instead of one record per file plus a
+// summary.
+func (f *Files) upload(ctx context.Context, local, remote string, opts Transfer) (int64, error) {
+	return f.transferWithRetry(ctx, opts, func(resume bool) (int64, error) {
+		return f.uploadOnce(ctx, local, remote, opts, resume)
+	})
+}
+
+func (f *Files) uploadOnce(ctx context.Context, local, remote string, opts Transfer, resume bool) (int64, error) {
+	sc, release, err := f.session()
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+
 	src, err := os.Open(local)
 	if err != nil {
 		return 0, err
@@ -214,7 +367,7 @@ func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer)
 
 	remote = cleanRemotePath(remote)
 	if dir := path.Dir(remote); dir != "." && dir != "/" {
-		if err := f.sc.MkdirAll(dir); err != nil {
+		if err := sc.MkdirAll(dir); err != nil {
 			return 0, err
 		}
 	}
@@ -223,10 +376,15 @@ func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer)
 	// opens without O_TRUNC and seeks the remote handle instead.
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	var offset int64
-	if opts.Resume {
-		if rfi, err := f.sc.Stat(remote); err == nil && rfi.Size() > 0 && rfi.Size() < fi.Size() {
-			offset = rfi.Size()
-			flags = os.O_WRONLY | os.O_CREATE
+	if resume {
+		if rfi, err := sc.Stat(remote); err == nil && rfi.Size() > 0 && rfi.Size() < fi.Size() {
+			// Continue only a destination that is a verified prefix of the
+			// source. Appending to anything else would silently splice two
+			// different files together.
+			if resumable(sc, remote, local, rfi.Size()) {
+				offset = rfi.Size()
+				flags = os.O_WRONLY | os.O_CREATE
+			}
 		}
 	}
 	if offset > 0 {
@@ -235,7 +393,7 @@ func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer)
 		}
 	}
 
-	dst, err := f.sc.OpenFile(remote, flags)
+	dst, err := sc.OpenFile(remote, flags)
 	if err != nil {
 		return 0, err
 	}
@@ -254,18 +412,37 @@ func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer)
 	if cerr != nil {
 		return n, cerr
 	}
-	_ = f.sc.Chmod(remote, fi.Mode().Perm())
-	f.srv.audit.write(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "upload", Host: f.host, Remote: remote, OK: true, Bytes: n,
-	})
+	if n != fi.Size() {
+		return n, fmt.Errorf("short upload of %s: wrote %d of %d bytes", remote, n, fi.Size())
+	}
+	_ = sc.Chmod(remote, fi.Mode().Perm())
 	return n, nil
 }
 
-// Download copies a remote file to the local path.
+// Download copies a remote file to the local path. Retries resume from the
+// local size, so a dropped connection does not restart a large file.
 func (f *Files) Download(ctx context.Context, remote, local string, opts Transfer) (int64, error) {
+	start := time.Now()
+	n, err := f.download(ctx, remote, local, opts)
+	f.auditTransfer("download", remote, local, n, start, "", err)
+	return n, err
+}
+
+// download is the audited-by-the-caller core; see upload.
+func (f *Files) download(ctx context.Context, remote, local string, opts Transfer) (int64, error) {
+	return f.transferWithRetry(ctx, opts, func(resume bool) (int64, error) {
+		return f.downloadOnce(ctx, remote, local, opts, resume)
+	})
+}
+
+func (f *Files) downloadOnce(ctx context.Context, remote, local string, opts Transfer, resume bool) (int64, error) {
 	remote = cleanRemotePath(remote)
-	src, err := f.sc.Open(remote)
+	sc, release, err := f.session()
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	src, err := sc.Open(remote)
 	if err != nil {
 		return 0, err
 	}
@@ -285,10 +462,12 @@ func (f *Files) Download(ctx context.Context, remote, local string, opts Transfe
 
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	var offset int64
-	if opts.Resume {
+	if resume {
 		if lfi, err := os.Stat(local); err == nil && lfi.Size() > 0 && lfi.Size() < fi.Size() {
-			offset = lfi.Size()
-			flags = os.O_WRONLY | os.O_APPEND
+			if resumable(sc, remote, local, lfi.Size()) {
+				offset = lfi.Size()
+				flags = os.O_WRONLY | os.O_APPEND
+			}
 		}
 	}
 	if offset > 0 {
@@ -309,10 +488,9 @@ func (f *Files) Download(ctx context.Context, remote, local string, opts Transfe
 	if cerr != nil {
 		return n, cerr
 	}
-	f.srv.audit.write(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "download", Host: f.host, Remote: remote, Local: local, OK: true, Bytes: n,
-	})
+	if n != fi.Size() {
+		return n, fmt.Errorf("short download of %s: wrote %d of %d bytes", remote, n, fi.Size())
+	}
 	return n, nil
 }
 
@@ -366,6 +544,11 @@ func cleanRemotePath(p string) string {
 
 // UploadDir copies a whole local directory tree into remoteDir, creating it.
 func (f *Files) UploadDir(ctx context.Context, localDir, remoteDir string, opts Transfer) (files int64, bytes int64, err error) {
+	start := time.Now()
+	defer func() {
+		f.auditTransfer("upload", remoteDir, localDir, bytes, start,
+			fmt.Sprintf("%d files", files), err)
+	}()
 	type item struct {
 		local, remote string
 		dir           bool
@@ -394,6 +577,9 @@ func (f *Files) UploadDir(ctx context.Context, localDir, remoteDir string, opts 
 		if !info.Mode().IsRegular() {
 			return nil // sockets, devices and links are not copied
 		}
+		if !opts.Filter.Allow(info.Name()) {
+			return nil
+		}
 		total += info.Size()
 		items = append(items, item{local: p, remote: target, size: info.Size()})
 		return nil
@@ -408,13 +594,22 @@ func (f *Files) UploadDir(ctx context.Context, localDir, remoteDir string, opts 
 			return files, done, err
 		}
 		if it.dir {
-			if err := f.sc.MkdirAll(it.remote); err != nil {
+			sc, release, serr := f.session()
+			if serr != nil {
+				return files, done, serr
+			}
+			err := sc.MkdirAll(it.remote)
+			release()
+			if err != nil {
 				return files, done, err
 			}
 			continue
 		}
 		base := done
-		n, uerr := f.Upload(ctx, it.local, it.remote, Transfer{
+		n, uerr := f.upload(ctx, it.local, it.remote, Transfer{
+			Resume:     opts.Resume,
+			Retries:    opts.Retries,
+			RetryDelay: opts.RetryDelay,
 			Progress: func(d, _ int64) {
 				if opts.Progress != nil {
 					opts.Progress(base+d, total)
@@ -430,15 +625,16 @@ func (f *Files) UploadDir(ctx context.Context, localDir, remoteDir string, opts 
 	if opts.Progress != nil {
 		opts.Progress(done, total) // already at 100%
 	}
-	f.srv.audit.write(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "upload", Host: f.host, Local: root, Remote: remoteDir, OK: true, Bytes: done,
-	})
 	return files, done, nil
 }
 
 // DownloadDir copies a remote directory tree into localDir, creating it.
 func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opts Transfer) (files int64, bytes int64, err error) {
+	start := time.Now()
+	defer func() {
+		f.auditTransfer("download", remoteDir, localDir, bytes, start,
+			fmt.Sprintf("%d files", files), err)
+	}()
 	type item struct {
 		local, remote string
 		dir           bool
@@ -448,9 +644,16 @@ func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opt
 
 	var items []item
 	var total int64
-	walker := f.sc.Walk(remoteDir)
+	// The walk holds the read lock for its duration, then releases it before
+	// the per-file transfers so those can take the lock themselves.
+	sc, release, err := f.session()
+	if err != nil {
+		return 0, 0, err
+	}
+	walker := sc.Walk(remoteDir)
 	for walker.Step() {
 		if err := walker.Err(); err != nil {
+			release()
 			return 0, 0, err
 		}
 		p := walker.Path()
@@ -460,6 +663,7 @@ func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opt
 		}
 		rel, rerr := filepath.Rel(filepath.FromSlash(remoteDir), filepath.FromSlash(p))
 		if rerr != nil {
+			release()
 			return 0, 0, rerr
 		}
 		target := filepath.Join(localDir, rel)
@@ -470,9 +674,13 @@ func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opt
 		if !info.Mode().IsRegular() {
 			continue
 		}
+		if !opts.Filter.Allow(info.Name()) {
+			continue
+		}
 		total += info.Size()
 		items = append(items, item{local: target, remote: p, size: info.Size()})
 	}
+	release()
 
 	var done int64
 	for _, it := range items {
@@ -486,7 +694,10 @@ func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opt
 			continue
 		}
 		base := done
-		n, derr := f.Download(ctx, it.remote, it.local, Transfer{
+		n, derr := f.download(ctx, it.remote, it.local, Transfer{
+			Resume:     opts.Resume,
+			Retries:    opts.Retries,
+			RetryDelay: opts.RetryDelay,
 			Progress: func(d, _ int64) {
 				if opts.Progress != nil {
 					opts.Progress(base+d, total)
@@ -502,9 +713,5 @@ func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opt
 	if opts.Progress != nil {
 		opts.Progress(done, total)
 	}
-	f.srv.audit.write(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "download", Host: f.host, Remote: remoteDir, Local: localDir, OK: true, Bytes: done,
-	})
 	return files, done, nil
 }

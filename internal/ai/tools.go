@@ -11,7 +11,6 @@ import (
 	"github.com/go-gocel/gocel/native/grep"
 	"github.com/go-gocel/gocel/native/read"
 	"github.com/go-gocel/gocel/protocol"
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -22,14 +21,14 @@ type sshExtension struct {
 }
 
 func newSSHExtension(ep ipc.Endpoint) contract.Extension {
-	cs := []contract.Callable{
+	base := []contract.Callable{
 		&sshExecCallable{ep: ep},
 		&sshUploadCallable{ep: ep},
 		&sshDownloadCallable{ep: ep},
 		&sshPingCallable{ep: ep},
 		&sshListHostsCallable{ep: ep},
 	}
-	return &sshExtension{callables: cs}
+	return &sshExtension{callables: MergeTools(base, ep)}
 }
 
 func (e *sshExtension) Name() string                               { return "ssh" }
@@ -101,8 +100,9 @@ func (c *sshExecCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return "", fmt.Errorf("ssh_exec: %w", err)
 	}
-	resp := client.Call(ctx, c.ep, proto.Request{
+	resp := callAI(ctx, c.ep, proto.Request{
 		Op:      proto.OpExec,
+		Source:  proto.SourceAI,
 		Host:    args.Host,
 		Command: args.Command,
 		Elevate: args.Elevate,
@@ -157,8 +157,9 @@ func (c *sshUploadCallable) Run(ctx context.Context, _ contract.RunContext, args
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return "", fmt.Errorf("ssh_upload: %w", err)
 	}
-	resp := client.Call(ctx, c.ep, proto.Request{
+	resp := callAI(ctx, c.ep, proto.Request{
 		Op:     proto.OpUpload,
+		Source: proto.SourceAI,
 		Host:   args.Host,
 		Local:  args.Local,
 		Remote: args.Remote,
@@ -206,8 +207,9 @@ func (c *sshDownloadCallable) Run(ctx context.Context, _ contract.RunContext, ar
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return "", fmt.Errorf("ssh_download: %w", err)
 	}
-	resp := client.Call(ctx, c.ep, proto.Request{
+	resp := callAI(ctx, c.ep, proto.Request{
 		Op:     proto.OpDownload,
+		Source: proto.SourceAI,
 		Host:   args.Host,
 		Remote: args.Remote,
 		Local:  args.Local,
@@ -250,8 +252,9 @@ func (c *sshPingCallable) Run(ctx context.Context, _ contract.RunContext, argsJS
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return "", fmt.Errorf("ssh_ping: %w", err)
 	}
-	resp := client.Call(ctx, c.ep, proto.Request{
+	resp := callAI(ctx, c.ep, proto.Request{
 		Op:      proto.OpPing,
+		Source:  proto.SourceAI,
 		Host:    args.Host,
 		Timeout: args.Timeout,
 	})
@@ -283,7 +286,7 @@ func (c *sshListHostsCallable) Schema() map[string]any {
 	}
 }
 func (c *sshListHostsCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
-	resp := client.Call(ctx, c.ep, proto.Request{Op: proto.OpHosts})
+	resp := callAI(ctx, c.ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceAI})
 	if resp.Error != nil {
 		return "", fmt.Errorf("ssh_list_hosts: %s", resp.Error.Message)
 	}

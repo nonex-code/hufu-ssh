@@ -35,12 +35,21 @@ type Options struct {
 	SessionInit bool
 	// MaxConcurrent caps simultaneous remote operations.
 	MaxConcurrent int
+	// MFAPrompt asks the local human for keyboard-interactive answers. It is
+	// set by the in-process agent (GUI modal or terminal); it is never
+	// reachable over the wire.
+	MFAPrompt MFAPrompt
 	// OnHostKeyPinned persists a key trusted on first use (host aliases the AI
 	// reaches without a window in the loop). nil keeps the pin in this process
 	// only.
 	OnHostKeyPinned func(alias, fingerprint string) error
 	// OnListen runs once the endpoint is accepting connections.
 	OnListen func()
+	// RedactTokens also masks well-known token shapes (Bearer creds, AWS
+	// access keys) in output, logs and the audit trail. It is opt-in: a
+	// false positive changes what the user sees. HUFU_REDACT_TOKENS=1 turns
+	// it on without changing the caller.
+	RedactTokens bool
 }
 
 // Server holds the only copy of the credentials in the whole system. The client
@@ -50,6 +59,7 @@ type Server struct {
 	cfg      *config.Config
 	ep       ipc.Endpoint
 	log      *log.Logger
+	logFile  *os.File
 	ln       net.Listener
 	idle     time.Duration
 	sem      chan struct{}
@@ -65,10 +75,29 @@ type Server struct {
 	initCache   map[string]string
 	onListen    func()
 	pinHostKey  func(alias, fingerprint string) error
+	mfaPrompt   MFAPrompt
+	pool        *connPool
 
-	protected []string
-	secrets   []string
+	hostDialMu   sync.Mutex
+	hostDialSems map[string]chan struct{}
+
+	protected    []string
+	secretsMu    sync.RWMutex
+	secrets      []string
+	redactTokens bool
+
+	// Health samplers, one per live shell, keyed by session id and by shell.
+	// A sampler starts with its session and is released when the session
+	// closes; nothing survives a disconnect.
+	healthMu   sync.Mutex
+	healthSeq  atomic.Int64
+	healthByID map[string]*healthSampler
+	healthBySh map[*Shell]*healthSampler
 }
+
+// MFAPrompt asks the local human for keyboard-interactive answers, usually an
+// OTP. The answers stay in this process.
+type MFAPrompt func(host, name, instruction string, questions []string, echos []bool) ([]string, error)
 
 // New builds a daemon server. It does not start listening.
 func New(opts Options) (*Server, error) {
@@ -78,21 +107,38 @@ func New(opts Options) (*Server, error) {
 	if opts.Logger == nil {
 		opts.Logger = log.New(os.Stderr, "hufu-ssh[d] ", log.LstdFlags)
 	}
+	// An operator-facing daemon can keep a log file as well as stderr. The
+	// doctor command reports this path, and structured records go to both
+	// destinations unchanged.
+	var logFile *os.File
+	if path := strings.TrimSpace(os.Getenv("HUFU_LOG_FILE")); path != "" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+			if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
+				logFile = f
+				opts.Logger.SetOutput(io.MultiWriter(os.Stderr, f))
+			}
+		}
+	}
 	max := opts.MaxConcurrent
+	if max <= 0 {
+		max = opts.Config.Defaults.MaxConcurrent
+	}
 	if max <= 0 {
 		max = 4
 	}
 
 	s := &Server{
-		cfg:        opts.Config,
-		onListen:   opts.OnListen,
-		pinHostKey: opts.OnHostKeyPinned,
-		ep:         opts.Endpoint,
-		log:        opts.Logger,
-		idle:       opts.Config.Defaults.IdleLock.Or(config.DefaultIdleLock),
-		sem:        make(chan struct{}, max),
-		closed:     make(chan struct{}),
-		secrets:    append([]string{}, opts.Config.Secrets()...),
+		cfg:          opts.Config,
+		onListen:     opts.OnListen,
+		pinHostKey:   opts.OnHostKeyPinned,
+		ep:           opts.Endpoint,
+		log:          opts.Logger,
+		logFile:      logFile,
+		idle:         opts.Config.Defaults.IdleLock.Or(config.DefaultIdleLock),
+		sem:          make(chan struct{}, max),
+		closed:       make(chan struct{}),
+		secrets:      append([]string{}, opts.Config.Secrets()...),
+		redactTokens: opts.RedactTokens || envBool("HUFU_REDACT_TOKENS", false),
 	}
 
 	auditPath := opts.AuditPath
@@ -108,14 +154,88 @@ func New(opts Options) (*Server, error) {
 	if home, err := os.UserHomeDir(); err == nil {
 		s.protected = append(s.protected, filepath.Join(home, ".ssh"))
 	}
+	// Session recordings can hold terminal output (and therefore anything the
+	// shell printed). The AI may read and upload local files, so keep casts out
+	// of reach of client-supplied paths just like the audit trail.
+	if rec := recordingConfig(); rec.dir != "" {
+		s.protected = append(s.protected, rec.dir)
+	}
 
 	s.sessionInit = opts.SessionInit
+	s.mfaPrompt = opts.MFAPrompt
 	s.initCache = map[string]string{}
+	s.healthByID = map[string]*healthSampler{}
+	s.healthBySh = map[*Shell]*healthSampler{}
 	s.audit = newAuditLog(auditPath, s.log)
+	s.audit.redact = s.redact
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
+	s.hub.redact = s.redact
+
+	s.hostDialSems = map[string]chan struct{}{}
+	s.pool = newConnPool(s.dialChain, func(h *config.Host) time.Duration {
+		return s.config().KeepAlive(h)
+	}, s.log)
 
 	s.lastUse.Store(time.Now().UnixNano())
 	return s, nil
+}
+
+// acquire returns a pooled connection plus the entry the caller must release
+// (or drop) when done.
+func (s *Server) acquire(ctx context.Context, h *config.Host, human bool) (*conn, []string, *poolEntry, error) {
+	if s.pool == nil {
+		c, path, err := s.dialChain(ctx, h, human)
+		return c, path, nil, err
+	}
+	return s.pool.acquire(ctx, h, human)
+}
+
+// acquireHostDial caps simultaneous handshakes to one host. It is a queue, not
+// a failure: a burst of AI calls waits its turn instead of opening a hundred
+// sockets to the same machine.
+func (s *Server) acquireHostDial(ctx context.Context, alias string) (func(), error) {
+	limit := s.config().Defaults.MaxConcurrentPerHost
+	if limit <= 0 {
+		return func() {}, nil
+	}
+	s.hostDialMu.Lock()
+	if s.hostDialSems == nil {
+		s.hostDialSems = map[string]chan struct{}{}
+	}
+	sem := s.hostDialSems[alias]
+	if sem == nil {
+		sem = make(chan struct{}, limit)
+		s.hostDialSems[alias] = sem
+	}
+	s.hostDialMu.Unlock()
+
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, errf(proto.ErrTimeout,
+				"timed out waiting for a free connection slot to %q (max_concurrent_per_host=%d): another handshake is still running",
+				alias, limit)
+		}
+		return nil, errf(proto.ErrConnect, "waiting for a connection slot to %q was cancelled: %v", alias, ctx.Err())
+	case <-s.closed:
+		return nil, errors.New("daemon: shutting down")
+	}
+}
+
+// release returns a pooled connection without closing it.
+func (s *Server) release(e *poolEntry) {
+	if s.pool != nil {
+		s.pool.release(e)
+	}
+}
+
+// drop closes a pooled connection that failed, so the next request redials.
+func (s *Server) drop(e *poolEntry) {
+	if s.pool != nil {
+		s.pool.drop(e)
+	}
 }
 
 // protectedPaths is the deny-list for client supplied local paths. It is
@@ -154,6 +274,18 @@ func (s *Server) SetConfig(cfg *config.Config) {
 	s.cfgMu.Lock()
 	s.cfg = cfg
 	s.cfgMu.Unlock()
+	// A password saved while the daemon runs must join the redaction set now,
+	// not after a restart, or it can leak into stdout, the audit trail and logs.
+	s.secretsMu.Lock()
+	s.secrets = append([]string{}, cfg.Secrets()...)
+	s.secretsMu.Unlock()
+	// A saved host may point at a new address, user or jump chain. Reusing a
+	// client dialled from the old catalogue would silently talk to the wrong
+	// machine, so every entry is retired. In-flight requests keep their client
+	// until they release it.
+	if s.pool != nil {
+		s.pool.closeAll()
+	}
 }
 
 // TestHost dials a host that is not (or not yet) in the catalogue, as the
@@ -187,13 +319,16 @@ func (s *Server) RunHuman(ctx context.Context, alias, command string, timeout ti
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	client, err := s.dial(ctx, h, true) // the monitor pane has a human behind it
+	client, _, entry, err := s.acquire(ctx, h, true) // the monitor pane has a human behind it
 	if err != nil {
 		return "", "", err
 	}
-	defer client.Close()
+	defer s.release(entry)
 
 	res := s.runCommand(ctx, client, command, "", false, 256<<10, false)
+	if res.broken {
+		s.drop(entry)
+	}
 	if res.timedOut {
 		return res.stdout, res.stderr, fmt.Errorf("timed out after %s", timeout)
 	}
@@ -255,6 +390,12 @@ func (s *Server) Shutdown() {
 		if s.hub != nil {
 			s.hub.closeAll()
 		}
+		if s.pool != nil {
+			s.pool.closeAll()
+		}
+		if s.logFile != nil {
+			_ = s.logFile.Close()
+		}
 	})
 }
 
@@ -271,7 +412,8 @@ func (s *Server) watchIdle() {
 		case <-t.C:
 			last := time.Unix(0, s.lastUse.Load())
 			if time.Since(last) >= s.idle {
-				s.log.Printf("idle for %s, locking and exiting", s.idle.Round(time.Second))
+				s.serverLogEvent(logInfo, "daemon", "", "idle, locking and exiting",
+					"idle", s.idle.Round(time.Second))
 				s.Shutdown()
 				return
 			}
@@ -288,7 +430,7 @@ func (s *Server) serveConn(conn net.Conn) {
 		// A bare connect-and-close is how clients check "is an agent
 		// running?"; it is not an error worth logging.
 		if !errors.Is(err, io.EOF) {
-			s.log.Printf("malformed request: %v", err)
+			s.serverLogEvent(logWarn, "daemon", "", "malformed request", "err", err)
 		}
 		return
 	}
@@ -302,20 +444,44 @@ func (s *Server) serveConn(conn net.Conn) {
 		return
 	}
 
-	s.sem <- struct{}{}
+	release, err := s.acquireSlot(context.Background())
+	if err != nil {
+		return
+	}
 	resp := s.handle(conn, req)
-	<-s.sem
+	release()
 
 	enc := json.NewEncoder(conn)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(resp); err != nil {
-		s.log.Printf("write response: %v", err)
+		s.serverLogEvent(logWarn, "daemon", "", "write response", "err", err)
+	}
+}
+
+// acquireSlot queues a request when the daemon is already at MaxConcurrent.
+// The wait is bounded by ctx and by shutdown, so a locked agent cannot leave
+// clients hanging forever.
+func (s *Server) acquireSlot(ctx context.Context) (func(), error) {
+	if s.sem == nil {
+		return func() {}, nil
+	}
+	select {
+	case s.sem <- struct{}{}:
+		return func() { <-s.sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.closed:
+		return nil, errors.New("daemon: shutting down")
 	}
 }
 
 func (s *Server) handle(conn net.Conn, req proto.Request) proto.Response {
 	start := time.Now()
-	ctx, cancel := context.WithCancel(context.Background())
+	reqID := newID()[:12]
+	// The dial path only sees a context, so the source rides along on it and
+	// the host-key callback can attribute a first-use trust to its real actor.
+	ctx, cancel := context.WithCancel(withDialSource(
+		withRequestID(context.Background(), reqID), req.SourceOrDefault()))
 	defer cancel()
 
 	// If the client goes away (Ctrl-C, crashed agent), stop the remote work.
@@ -343,7 +509,7 @@ func (s *Server) handle(conn net.Conn, req proto.Request) proto.Response {
 	}
 	resp.DurationMs = time.Since(start).Milliseconds()
 	s.redactResponse(&resp)
-	s.record(req, resp)
+	s.record(req, resp, reqID)
 	return resp
 }
 
@@ -369,6 +535,10 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleHosts()
 	case proto.OpPing:
 		return s.handlePing(ctx, req)
+	case proto.OpHealth:
+		return s.handleHealth(ctx, req)
+	case proto.OpSample:
+		return s.handleSample(ctx, req)
 	case proto.OpLock:
 		go func() {
 			time.Sleep(50 * time.Millisecond)
@@ -400,6 +570,9 @@ func (s *Server) handleHosts() proto.Response {
 			Elevate:  elevate,
 			Group:    h.Group,
 			Favorite: h.Favorite,
+			Tags:     append([]string(nil), h.Tags...),
+			Notes:    h.Notes,
+			Jump:     append([]string(nil), h.Jump...),
 		})
 	}
 	return proto.Response{OK: true, Hosts: out}
@@ -413,25 +586,32 @@ func (s *Server) handlePing(ctx context.Context, req proto.Request) proto.Respon
 	ctx, cancel := context.WithTimeout(ctx, s.config().Timeout(h))
 	defer cancel()
 
-	client, err := s.dial(ctx, h, false)
+	run := func(client *conn) runResult {
+		session, err := client.NewSession()
+		if err != nil {
+			return runResult{runErr: err, broken: isConnError(err)}
+		}
+		defer session.Close()
+		// Cheap round trip proving the channel works, no output required.
+		if _, err := session.Output("true"); err != nil {
+			return runResult{runErr: err, broken: isConnError(err)}
+		}
+		return runResult{}
+	}
+	jumpPath, res, err := s.runWithReconnect(ctx, h, run)
 	if err != nil {
 		code, msg := codeOf(err)
 		return fail(code, msg, req.Host)
 	}
-	defer client.Close()
-
-	session, err := client.NewSession()
-	if err != nil {
-		return fail(proto.ErrRemote, err.Error(), req.Host)
+	if res.timedOut {
+		return fail(proto.ErrTimeout, fmt.Sprintf("ping timed out after %s", s.config().Timeout(h)), req.Host)
 	}
-	defer session.Close()
-
-	// Cheap round trip proving the channel works, no output required.
-	if _, err := session.Output("true"); err != nil {
-		return fail(proto.ErrRemote, err.Error(), req.Host)
+	if res.runErr != nil {
+		return fail(proto.ErrRemote, res.runErr.Error(), req.Host)
 	}
 	resp := ok(proto.OpPing, req.Host)
 	resp.Remote = h.Addr
+	resp.JumpPath = jumpPath
 	return resp
 }
 
@@ -459,39 +639,35 @@ func (s *Server) redactResponse(r *proto.Response) {
 }
 
 func (s *Server) redact(in string) string {
-	for _, sec := range s.secrets {
+	s.secretsMu.RLock()
+	secrets := s.secrets
+	s.secretsMu.RUnlock()
+	for _, sec := range secrets {
 		if sec != "" {
 			in = strings.ReplaceAll(in, sec, "***")
 		}
 	}
+	if s.redactTokens {
+		in = redactTokenPatterns(in)
+	}
 	return in
 }
 
-func (s *Server) record(req proto.Request, resp proto.Response) {
-	code := 0
-	if resp.ExitCode != nil {
-		code = *resp.ExitCode
-	}
-	errCode := ""
-	if resp.Error != nil {
-		errCode = resp.Error.Code
-	}
-	s.log.Printf("op=%s host=%q elevated=%v ok=%v exit=%d err=%q dur=%dms bytes=%d",
-		req.Op, req.Host, resp.Elevated, resp.OK, code, errCode, resp.DurationMs, resp.Bytes)
-
-	s.audit.write(auditEntry{
-		Time:       time.Now().UTC().Format(time.RFC3339Nano),
-		Op:         req.Op,
-		Host:       req.Host,
-		Command:    s.redact(strings.Join(req.Command, " ")),
-		Local:      s.redact(req.Local),
-		Remote:     s.redact(req.Remote),
-		Elevated:   resp.Elevated,
-		Approval:   resp.Approval,
-		OK:         resp.OK,
-		ExitCode:   code,
-		ErrorCode:  errCode,
-		DurationMs: resp.DurationMs,
-		Bytes:      resp.Bytes,
-	})
+func (s *Server) record(req proto.Request, resp proto.Response, reqID string) {
+	entry := auditFromRequest(req, resp, s.redact)
+	s.audit.write(entry)
+	s.serverLogEvent(logInfo, "daemon", reqID, "request",
+		"op", req.Op,
+		"host", req.Host,
+		"source", entry.Source,
+		"actor", entry.Actor,
+		"tool", entry.Tool,
+		"elevated", resp.Elevated,
+		"ok", resp.OK,
+		"exit_code", entry.ExitCode,
+		"error_code", entry.ErrorCode,
+		"approval", resp.Approval,
+		"duration_ms", resp.DurationMs,
+		"bytes", resp.Bytes,
+	)
 }

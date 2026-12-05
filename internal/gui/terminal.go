@@ -13,6 +13,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // terminalTab is one interactive session. The human's shells live in this
@@ -53,7 +54,13 @@ type terminalTab struct {
 	filesPane   filePane
 	forwardPane forwardPane
 	monitorPane monitorPane
-	monitorAuto bool
+
+	// health is the session sampler's last snapshot, refreshed by the watcher
+	// in app_health.go; healthStop ends that watcher with the tab.
+	health     *proto.HealthSnapshot
+	healthAt   time.Time
+	healthStop context.CancelFunc
+	healthSeen map[string]bool
 }
 
 // openTerminal dials in the background and builds the terminal on the main
@@ -105,6 +112,7 @@ func (a *App) openTerminal(alias string) {
 				return
 			}
 			tb.shell = shell
+			a.startHealthWatch(tb)
 			a.startConfiguredForwards(tb)
 			a.invalidate()
 		})
@@ -205,6 +213,7 @@ func (a *App) closeTab(i int) {
 			_ = tb.filesPane.files.Close()
 			tb.filesPane.files = nil
 		}
+		a.stopHealthWatch(tb)
 		a.closeForwards(tb)
 		a.stopMonitor(tb)
 	}
@@ -309,6 +318,7 @@ func (a *App) activeTerminal() *terminalTab {
 func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	ui.Column(c).Grow(1).FillHeight().Children(func() {
 		a.terminalToolbar(c, t, tb)
+		a.healthBanner(c, t, tb)
 		switch {
 		case tb.monitorPane.open:
 			a.monitorView(c, t, tb)

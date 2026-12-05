@@ -637,6 +637,14 @@ func (a *App) aiHistoryTab(c *ui.Context, t *ui.Theme) {
 			if ui.Button(c.Key("ai:new-chat"), tr("新建会话")).Height(controlH).Clicked() {
 				a.newAISession()
 			}
+			if len(p.messages) > 0 || len(p.transcript) > 0 {
+				if ui.Button(c.Key("ai:export-md"), "MD").Height(controlH).Tooltip(tr("导出 Markdown")).Clicked() {
+					a.exportAISession("md")
+				}
+				if ui.Button(c.Key("ai:export-json"), "JSON").Height(controlH).Tooltip(tr("导出 JSON")).Clicked() {
+					a.exportAISession("json")
+				}
+			}
 		})
 		if p.selecting {
 			ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
@@ -781,6 +789,27 @@ func (a *App) aiContextTab(c *ui.Context, t *ui.Theme) {
 		section(c, t, tr("AI 配置"))
 		if a.aiEng != nil {
 			ui.Text(c, tr("已启用 · 模型由设置页配置")).FontSize(fontSmall).TextColor(t.TextMuted)
+			if a.ag != nil {
+				if cfg := a.ag.Config(); cfg.AI != nil && cfg.AI.Memory.Enabled {
+					ui.Text(c, tr("长期记忆：")+cfg.AI.Memory.Path).FontSize(fontMicro).TextColor(t.TextMuted)
+				}
+			}
+			section(c, t, tr("即将注入的上下文"))
+			ctx := a.aiContextText()
+			if strings.TrimSpace(ctx) == "" {
+				ui.Text(c, tr("当前没有可注入的上下文。")).FontSize(fontSmall).TextColor(t.TextMuted)
+			} else {
+				ui.Text(c, truncateRunes(ctx, 2400)).Selectable().FontSize(fontMicro).
+					TextColor(t.TextMuted).LineHeight(1.45)
+			}
+			ui.Row(c).Gap(gapSmall).Children(func() {
+				if ui.Button(c.Key("ai:ctx:export-md"), tr("导出 Markdown")).Height(controlH).Clicked() {
+					a.exportAISession("md")
+				}
+				if ui.Button(c.Key("ai:ctx:export-json"), tr("导出 JSON")).Height(controlH).Clicked() {
+					a.exportAISession("json")
+				}
+			})
 		} else if a.aiErr != "" {
 			ui.Text(c, "❌ "+a.aiErr).FontSize(fontSmall).TextColor(t.Danger)
 		} else {
@@ -831,4 +860,12 @@ func (a *App) popOutAIPanel() {
 		a.popout = nil
 		a.aiPanel.open = true
 	})
+}
+
+// truncateRunes bounds a preview without splitting a multi-byte character.
+func truncateRunes(s string, n int) string {
+	if n <= 0 || len([]rune(s)) <= n {
+		return s
+	}
+	return string([]rune(s)[:n]) + "…"
 }

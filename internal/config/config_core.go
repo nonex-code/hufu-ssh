@@ -1,5 +1,9 @@
 // Package config loads the host catalogue that lives inside the vault. Nothing
 // in here is ever serialised back to the client: the client sees aliases only.
+//
+// The package is split by domain: this file holds the core catalogue, while
+// config_ai.go, config_assets.go, config_health.go and config_mcp.go hold the
+// settings each feature owns.
 package config
 
 import (
@@ -14,8 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/nonex-code/hufu-ssh/internal/appdir"
 )
 
 // Approval modes.
@@ -83,6 +85,17 @@ const (
 	DefaultMaxOutput       = 256 * 1024
 	DefaultIdleLock        = 30 * time.Minute
 	DefaultApprovalTimeout = 120 * time.Second
+
+	// Connection reliability defaults. connect_timeout is kept as the legacy
+	// fallback for dial_timeout and handshake_timeout.
+	DefaultDialTimeout       = 10 * time.Second
+	DefaultHandshakeTimeout  = 10 * time.Second
+	DefaultAuthTimeout       = 10 * time.Second
+	DefaultKeepAlive         = 30 * time.Second
+	DefaultReconnectAttempts = 3
+	DefaultReconnectBackoff  = 500 * time.Millisecond
+	DefaultMaxConcurrent     = 4
+	DefaultMaxConcurrentHost = 2
 )
 
 func validateApproval(field, mode string) error {
@@ -222,81 +235,60 @@ func (e Elevate) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// AIConfig holds the settings for the embedded AI Copilot.
-type AIConfig struct {
-	Endpoint string   `json:"endpoint"`
-	APIKey   string   `json:"api_key"` // env:NAME | file:PATH | literal
-	Timeout  Duration `json:"timeout"`
+// JumpList is a ProxyJump chain. It accepts the OpenSSH-ish shorthand
+// "jump: bastion", a comma separated chain "jump: a,b", or an explicit array.
+type JumpList []string
 
-	Models      []AIModel `json:"models"`
-	ActiveModel string    `json:"active_model"`
-
-	Policy  AIPolicy  `json:"policy"`
-	Context AIContext `json:"context"`
-	Memory  AIMemory  `json:"memory"`
-
-	Enabled bool `json:"enabled"`
-	Audit   bool `json:"audit"`
-
-	rawAPIKey string
+// UnmarshalJSON accepts a string, a comma separated string or an array.
+func (j *JumpList) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		*j = nil
+		return nil
+	}
+	if b[0] == '"' {
+		var v string
+		if err := json.Unmarshal(b, &v); err != nil {
+			return err
+		}
+		*j = splitJumpList(v)
+		return nil
+	}
+	var arr []string
+	if err := json.Unmarshal(b, &arr); err != nil {
+		return fmt.Errorf("jump must be a string or an array of aliases: %w", err)
+	}
+	*j = normalizeJumpList(arr)
+	return nil
 }
 
-// AIModel is one configured LLM model with its own parameters.
-type AIModel struct {
-	ID          string  `json:"id"`
-	Temperature float64 `json:"temperature"`
-	MaxTokens   int     `json:"max_tokens"`
+// MarshalJSON writes a single alias as a string so the vault stays readable.
+func (j JumpList) MarshalJSON() ([]byte, error) {
+	switch len(j) {
+	case 0:
+		return []byte("null"), nil
+	case 1:
+		return json.Marshal(j[0])
+	default:
+		return json.Marshal([]string(j))
+	}
 }
 
-// ActiveModelConfig returns the config for the currently active model.
-func (c *AIConfig) ActiveModelConfig() AIModel {
-	for _, m := range c.Models {
-		if m.ID == c.ActiveModel {
-			return m
+// String is the comma separated form, mainly for logs and approvals.
+func (j JumpList) String() string { return strings.Join(j, ",") }
+
+func splitJumpList(v string) JumpList {
+	return normalizeJumpList(strings.Split(v, ","))
+}
+
+func normalizeJumpList(in []string) JumpList {
+	out := make(JumpList, 0, len(in))
+	for _, j := range in {
+		if j = strings.TrimSpace(j); j != "" {
+			out = append(out, j)
 		}
 	}
-	if len(c.Models) > 0 {
-		return c.Models[0]
-	}
-	return AIModel{Temperature: 0.3, MaxTokens: 4096}
-}
-
-// APIKeyRef returns the form the user wrote.
-func (c *AIConfig) APIKeyRef() string {
-	if c.rawAPIKey != "" {
-		return c.rawAPIKey
-	}
-	return c.APIKey
-}
-
-// MarshalJSON restores the indirection when the key was written that way.
-func (c *AIConfig) MarshalJSON() ([]byte, error) {
-	type plain AIConfig
-	out := plain(*c)
-	if c.rawAPIKey != "" {
-		out.APIKey = c.rawAPIKey
-	}
-	return json.Marshal(out)
-}
-
-// AIPolicy controls how the AI may execute commands.
-type AIPolicy struct {
-	Approval      string `json:"approval"` // auto | elevate | always
-	MaxConcurrent int    `json:"max_concurrent"`
-}
-
-// AIContext controls what information the AI can see.
-type AIContext struct {
-	IncludeRecentOutput bool `json:"include_recent_output"`
-	RecentLines         int  `json:"recent_lines"`
-	IncludeServerInfo   bool `json:"include_server_info"`
-	IncludeHealth       bool `json:"include_health"`
-}
-
-// AIMemory controls the long-term memory file.
-type AIMemory struct {
-	Enabled bool   `json:"enabled"`
-	Path    string `json:"path"`
+	return out
 }
 
 // Host is one configured remote server.
@@ -306,6 +298,12 @@ type Host struct {
 	Port  int    `json:"port"`
 	User  string `json:"user"`
 	Group string `json:"group,omitempty"`
+	// Tags are free-form labels for filtering; Notes is a short remark.
+	Tags  []string `json:"tags,omitempty"`
+	Notes string   `json:"notes,omitempty"`
+	// Jump is the ProxyJump chain ("bastion" or ["a", "b"]). The last hop
+	// connects to Addr.
+	Jump JumpList `json:"jump,omitempty"`
 	// Favorite keeps a host at the front of the bookmarks bar. The order
 	// inside the bar lives in defaults.bookmarks.
 	Favorite bool `json:"favorite,omitempty"`
@@ -318,6 +316,16 @@ type Host struct {
 	Elevate  *Elevate  `json:"elevate,omitempty"`
 	// Approval overrides defaults.approval for this host.
 	Approval string `json:"approval,omitempty"`
+
+	// Per-host connection overrides. Zero means "inherit the default".
+	DialTimeout      Duration `json:"dial_timeout,omitempty"`
+	HandshakeTimeout Duration `json:"handshake_timeout,omitempty"`
+	AuthTimeout      Duration `json:"auth_timeout,omitempty"`
+	KeepAlive        Duration `json:"keepalive,omitempty"`
+
+	// Health overrides defaults.health for this host (sampling interval,
+	// thresholds, retained samples).
+	Health *HealthSettings `json:"health,omitempty"`
 }
 
 // Defaults are the global settings.
@@ -345,8 +353,51 @@ type Defaults struct {
 	Approval        string   `json:"approval"`
 	ApprovalTimeout Duration `json:"approval_timeout"`
 
+	// Connection reliability knobs. Dial, handshake/auth and command execution
+	// have separate budgets; a zero value inherits the legacy connect timeout
+	// or the built-in default.
+	DialTimeout      Duration  `json:"dial_timeout"`
+	HandshakeTimeout Duration  `json:"handshake_timeout"`
+	AuthTimeout      Duration  `json:"auth_timeout"`
+	KeepAlive        Duration  `json:"keepalive"`
+	Reconnect        Reconnect `json:"reconnect,omitempty"`
+	// MaxConcurrent caps simultaneous socket operations (and queued requests).
+	MaxConcurrent int `json:"max_concurrent,omitempty"`
+	// MaxConcurrentPerHost caps handshakes per target host.
+	MaxConcurrentPerHost int `json:"max_concurrent_per_host,omitempty"`
+
 	// Policy is the global shell command policy applied to all hosts.
 	Policy *Policy `json:"policy,omitempty"`
+
+	// Health configures session sampling: interval, thresholds, retention.
+	Health HealthDefaults `json:"health"`
+}
+
+// Reconnect controls automatic redial after a dropped connection. Enabled is a
+// pointer so an explicit false can be told apart from "not set" (default true).
+type Reconnect struct {
+	Enabled  *bool    `json:"enabled,omitempty"`
+	Attempts int      `json:"attempts,omitempty"`
+	Backoff  Duration `json:"backoff,omitempty"`
+}
+
+// IsEnabled reports whether reconnect attempts are wanted.
+func (r Reconnect) IsEnabled() bool { return r.Enabled == nil || *r.Enabled }
+
+// AttemptCount is the number of retries after the first failed attempt.
+func (r Reconnect) AttemptCount() int {
+	if r.Attempts <= 0 {
+		return DefaultReconnectAttempts
+	}
+	return r.Attempts
+}
+
+// BackoffOr is the delay between reconnect attempts.
+func (r Reconnect) BackoffOr(def time.Duration) time.Duration {
+	if r.Backoff == 0 {
+		return def
+	}
+	return time.Duration(r.Backoff)
 }
 
 // Policy mirrors shellast.Policy in the config wire format.
@@ -406,6 +457,12 @@ func Parse(data []byte, dir string) (*Config, error) {
 	if err := c.prepareAI(); err != nil {
 		return nil, err
 	}
+	if err := c.prepareHealth(); err != nil {
+		return nil, err
+	}
+	if err := c.prepareMCP(); err != nil {
+		return nil, err
+	}
 	return &c, nil
 }
 
@@ -434,7 +491,18 @@ const EmptyPayloadJSON = `{
     "download_roots": [],
     "audit_log": "",
     "approval": "auto",
-    "approval_timeout": "120s"
+    "approval_timeout": "120s",
+    "dial_timeout": "10s",
+    "handshake_timeout": "10s",
+    "auth_timeout": "10s",
+    "keepalive": "30s",
+    "reconnect": {
+      "enabled": true,
+      "attempts": 3,
+      "backoff": "500ms"
+    },
+    "max_concurrent": 4,
+    "max_concurrent_per_host": 2
   },
   "hosts": {},
   "ai": {
@@ -466,16 +534,6 @@ const EmptyPayloadJSON = `{
 }
 `
 
-const (
-	memoryFileName = "ai-memory.md"
-	// legacyAppDirName is the pre-rename data directory. It is only used to
-	// move an existing vault's memory path to the new default.
-	legacyAppDirName = ".ai-ssh"
-)
-
-// memoryPathPlaceholder is replaced by EmptyPayload with the real memory file.
-const memoryPathPlaceholder = `"__HUFU_MEMORY_PATH__"`
-
 // EmptyPayload validates and returns EmptyPayloadJSON with the memory file
 // path filled in from appdir.
 func EmptyPayload() ([]byte, error) {
@@ -488,20 +546,6 @@ func EmptyPayload() ([]byte, error) {
 		return nil, fmt.Errorf("built-in empty config is invalid: %w", err)
 	}
 	return plain, nil
-}
-
-// defaultMemoryPath is the AI memory file in the app's data directory. The
-// folder comes from appdir, so its name is not repeated in config defaults.
-// Forward slashes keep the stored path portable between platforms.
-func defaultMemoryPath() string {
-	return "~/" + appdir.Name + "/" + memoryFileName
-}
-
-// legacyMemoryPath reports the pre-rename default, so an existing vault does
-// not keep writing the memory file into the old folder.
-func legacyMemoryPath(p string) bool {
-	p = strings.TrimSpace(p)
-	return filepath.Base(p) == memoryFileName && filepath.Base(filepath.Dir(p)) == legacyAppDirName
 }
 
 // HostCount reports how many hosts a vault payload declares, without resolving
@@ -572,6 +616,24 @@ func (c *Config) prepare() error {
 	if c.Defaults.ConnectTimeout == 0 {
 		c.Defaults.ConnectTimeout = Duration(DefaultConnectTimeout)
 	}
+	if c.Defaults.DialTimeout == 0 {
+		c.Defaults.DialTimeout = c.Defaults.ConnectTimeout
+	}
+	if c.Defaults.HandshakeTimeout == 0 {
+		c.Defaults.HandshakeTimeout = c.Defaults.ConnectTimeout
+	}
+	if c.Defaults.AuthTimeout == 0 {
+		c.Defaults.AuthTimeout = c.Defaults.ConnectTimeout
+	}
+	if c.Defaults.KeepAlive == 0 {
+		c.Defaults.KeepAlive = Duration(DefaultKeepAlive)
+	}
+	if c.Defaults.MaxConcurrent <= 0 {
+		c.Defaults.MaxConcurrent = DefaultMaxConcurrent
+	}
+	if c.Defaults.MaxConcurrentPerHost <= 0 {
+		c.Defaults.MaxConcurrentPerHost = DefaultMaxConcurrentHost
+	}
 	if c.Defaults.MaxOutput <= 0 {
 		c.Defaults.MaxOutput = DefaultMaxOutput
 	}
@@ -592,6 +654,9 @@ func (c *Config) prepare() error {
 			return err
 		}
 	}
+	if err := c.prepareHealth(); err != nil {
+		return err
+	}
 	if c.Defaults.KnownHosts == "" {
 		c.Defaults.KnownHosts = "~/.ssh/known_hosts"
 	}
@@ -610,6 +675,10 @@ func (c *Config) prepare() error {
 		}
 	}
 
+	if err := c.validateJumps(); err != nil {
+		return err
+	}
+
 	// Keep the group order explicit, and fold in groups that only exist on a
 	// host (an imported config) so the manager and the menu can show them.
 	c.Defaults.Groups = normalizeGroupNames(c.Defaults.Groups)
@@ -621,61 +690,6 @@ func (c *Config) prepare() error {
 	}
 	sort.Strings(derived)
 	c.Defaults.Groups = append(c.Defaults.Groups, normalizeGroupNames(derived)...)
-	return nil
-}
-
-// prepareAI fills in AI defaults and resolves references.
-func (c *Config) prepareAI() error {
-	ai := c.AI
-	if ai.Endpoint == "" {
-		ai.Endpoint = "https://api.openai.com/v1"
-	}
-	if ai.Timeout == 0 {
-		ai.Timeout = Duration(120 * time.Second)
-	}
-	if len(ai.Models) == 0 {
-		ai.Models = []AIModel{{ID: "gpt-4o", Temperature: 0.3, MaxTokens: 4096}}
-	}
-	if ai.ActiveModel == "" && len(ai.Models) > 0 {
-		ai.ActiveModel = ai.Models[0].ID
-	}
-	// Fill defaults for each model.
-	for i := range ai.Models {
-		if ai.Models[i].Temperature == 0 {
-			ai.Models[i].Temperature = 0.3
-		}
-		if ai.Models[i].MaxTokens <= 0 {
-			ai.Models[i].MaxTokens = 4096
-		}
-	}
-	if ai.Policy.Approval == "" {
-		ai.Policy.Approval = ApprovalAuto
-	}
-	if ai.Policy.MaxConcurrent <= 0 {
-		ai.Policy.MaxConcurrent = 5
-	}
-	if ai.Context.RecentLines <= 0 {
-		ai.Context.RecentLines = 50
-	}
-	if ai.Memory.Path == "" || legacyMemoryPath(ai.Memory.Path) {
-		ai.Memory.Path = defaultMemoryPath()
-	}
-	ai.Memory.Path = c.expand(ai.Memory.Path)
-
-	// Resolve API key reference.
-	if strings.HasPrefix(ai.APIKey, "env:") || strings.HasPrefix(ai.APIKey, "file:") {
-		ai.rawAPIKey = ai.APIKey
-		resolved, err := c.resolve(ai.APIKey)
-		if err != nil {
-			return fmt.Errorf("ai.api_key: %w", err)
-		}
-		ai.APIKey = resolved
-		c.addSecret(resolved)
-	}
-
-	if err := validateApproval("ai.policy.approval", ai.Policy.Approval); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -815,6 +829,9 @@ func (c *Config) prepareHost(h *Host) error {
 	// Workdir is a *remote* path: never resolve it against the local FS.
 	h.Workdir = strings.TrimSpace(h.Workdir)
 	h.Group = strings.TrimSpace(h.Group)
+	h.Tags = normalizeTags(h.Tags)
+	h.Notes = strings.TrimSpace(h.Notes)
+	h.Jump = normalizeJumpList(h.Jump)
 
 	// Keep the indirection (env:/file:) so saving the catalogue back to the
 	// vault does not bake the resolved secret into it. A literal secret needs no
@@ -829,13 +846,15 @@ func (c *Config) prepareHost(h *Host) error {
 		}
 		h.Auth.Key = c.expand(h.Auth.Key)
 		h.Auth.Cert = c.expand(h.Auth.Cert)
-	case "password":
+	case "password", "keyboard-interactive":
 		pw, err := c.resolve(h.Auth.Password)
 		if err != nil {
 			return fmt.Errorf("auth.password: %w", err)
 		}
 		h.Auth.Password = pw
-		c.addSecret(pw)
+		if pw != "" {
+			c.addSecret(pw)
+		}
 	case "":
 		return fmt.Errorf("auth.type is required (key or password)")
 	default:
@@ -917,6 +936,34 @@ func (c *Config) prepareElevate(h *Host) error {
 	return nil
 }
 
+// validateJumps rejects unknown aliases and cycles in the ProxyJump graph.
+func (c *Config) validateJumps() error {
+	var walk func(alias string, path map[string]bool) error
+	walk = func(alias string, path map[string]bool) error {
+		h, ok := c.Hosts[alias]
+		if !ok || h == nil {
+			return fmt.Errorf("jump host %q is not configured", alias)
+		}
+		for _, j := range h.Jump {
+			if path[j] {
+				return fmt.Errorf("host %q: jump cycle through %q", alias, j)
+			}
+			path[j] = true
+			if err := walk(j, path); err != nil {
+				return err
+			}
+			delete(path, j)
+		}
+		return nil
+	}
+	for alias := range c.Hosts {
+		if err := walk(alias, map[string]bool{alias: true}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // NeedsApproval reports whether a human must confirm this action, and why.
 func (c *Config) NeedsApproval(h *Host, elevated bool) (bool, string) {
 	mode := h.Approval
@@ -932,6 +979,72 @@ func (c *Config) NeedsApproval(h *Host, elevated bool) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+// NeedsAIApproval applies ai.policy.approval to a request that arrived from an
+// AI source. Humans keep using NeedsApproval, so the two policies never leak
+// into each other.
+func (c *Config) NeedsAIApproval(elevated bool) (bool, string) {
+	mode := ApprovalAuto
+	if c.AI != nil && c.AI.Policy.Approval != "" {
+		mode = c.AI.Policy.Approval
+	}
+	switch mode {
+	case ApprovalAlways:
+		return true, "AI approval policy: every action"
+	case ApprovalElevate:
+		if elevated {
+			return true, "AI approval policy: privileged commands"
+		}
+	}
+	return false, ""
+}
+
+// DialTimeout resolves the TCP connect budget.
+func (c *Config) DialTimeout(h *Host) time.Duration {
+	if h != nil && h.DialTimeout != 0 {
+		return h.DialTimeout.Or(DefaultDialTimeout)
+	}
+	return c.Defaults.DialTimeout.Or(DefaultDialTimeout)
+}
+
+// HandshakeTimeout resolves the SSH version exchange and key exchange budget.
+func (c *Config) HandshakeTimeout(h *Host) time.Duration {
+	if h != nil && h.HandshakeTimeout != 0 {
+		return h.HandshakeTimeout.Or(DefaultHandshakeTimeout)
+	}
+	return c.Defaults.HandshakeTimeout.Or(DefaultHandshakeTimeout)
+}
+
+// AuthTimeout bounds authentication; it may not outlive the handshake budget.
+func (c *Config) AuthTimeout(h *Host) time.Duration {
+	if h != nil && h.AuthTimeout != 0 {
+		return h.AuthTimeout.Or(DefaultAuthTimeout)
+	}
+	return c.Defaults.AuthTimeout.Or(DefaultAuthTimeout)
+}
+
+// KeepAlive resolves the keepalive interval. A negative value disables it.
+func (c *Config) KeepAlive(h *Host) time.Duration {
+	if h != nil && h.KeepAlive != 0 {
+		if h.KeepAlive < 0 {
+			return -1
+		}
+		return h.KeepAlive.Or(DefaultKeepAlive)
+	}
+	d := c.Defaults.KeepAlive
+	if d == 0 {
+		return DefaultKeepAlive
+	}
+	if d < 0 {
+		return -1
+	}
+	return time.Duration(d)
+}
+
+// ReconnectSettings returns the configured reconnect policy with defaults.
+func (c *Config) ReconnectSettings() Reconnect {
+	return c.Defaults.Reconnect
 }
 
 // ApprovalWait is how long the daemon waits for a human decision.

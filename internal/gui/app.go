@@ -6,7 +6,6 @@ package gui
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -25,7 +24,6 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -118,7 +116,12 @@ type App struct {
 	hostKeyReq  *hostKeyRequest
 	confirmWin  *mygo.Window
 	confirmReq  *confirmRequest
+	mfaWin      *mygo.Window
+	mfaReq      *mfaRequest
 	serverQuery string
+	// hostsUI carries the server manager's tag filter, multi-selection and the
+	// bulk exec/transfer dialog. Main thread only.
+	hostsUI hostAssets
 
 	// Changing the master password, inline in the settings window. Main thread
 	// only.
@@ -159,7 +162,10 @@ type App struct {
 	aiModelsLoading bool     // detection in progress
 	aiPanel         aiPanelState
 	aiStore         *aiSessionStore // saved conversations, nil in tests
-	popout          *mygo.Window    // AI panel pop-out, at most one
+	aiMemoryDraft   string
+	aiMemoryLoaded  bool
+	aiMemoryMsg     string
+	popout          *mygo.Window // AI panel pop-out, at most one
 	cancel          context.CancelFunc
 
 	// Transfers run one at a time, across tabs.
@@ -411,6 +417,7 @@ func (a *App) unlock() {
 				}
 				return pw, nil
 			},
+			MFAPrompt: a.promptMFA,
 		})
 		if err != nil {
 			a.onMain(func() {
@@ -459,6 +466,7 @@ func (a *App) unlock() {
 					log.Printf("hufu-ssh: AI copilot: %v", aiErr)
 					a.aiErr = aiErr.Error()
 				} else {
+					eng.SetContextProvider(a.aiContextText)
 					a.aiEng = eng
 					a.aiErr = ""
 				}
@@ -468,27 +476,6 @@ func (a *App) unlock() {
 			a.invalidate()
 		})
 	}()
-}
-
-// bootstrapInfo asks the freshly started agent for its host list and works out
-// where its audit log lives.
-func (a *App) bootstrapInfo(ctx context.Context, ag *agent.Agent) ([]proto.HostInfo, string) {
-	select {
-	case <-ag.Ready():
-	case <-time.After(5 * time.Second):
-		return nil, ""
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	resp := client.Call(pingCtx, a.opts.Endpoint, proto.Request{Op: proto.OpHosts})
-
-	audit := ag.Config().Defaults.AuditLog
-	if audit == "" {
-		if p, err := appdir.AuditLogPath(); err == nil {
-			audit = p
-		}
-	}
-	return resp.Hosts, audit
 }
 
 // lock drops the keys and the socket, and puts the window back to the unlock
@@ -539,7 +526,11 @@ func (a *App) lock() {
 	a.closeServers()
 	a.closeHostKey()
 	a.closeConfirm()
+	a.closeMFA()
 	a.closeGroupDialog()
+	// The host assets state is owned by app_hosts.go (tags, selection, the bulk
+	// dialog); A1's lock only calls the hook.
+	a.closeHostsUI()
 	a.closeSettings()
 	a.resetPasswd()
 	a.syncApprovalWindow()
@@ -555,7 +546,7 @@ func (a *App) takeOverEndpoint(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	_ = json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpLock})
+	_ = json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpLock, Source: proto.SourceGUI})
 	_ = conn.Close()
 	log.Printf("asked the running agent to step aside for the window")
 	deadline := time.Now().Add(3 * time.Second)
@@ -585,7 +576,7 @@ func (a *App) attach(ctx context.Context) net.Conn {
 	if err != nil {
 		return nil
 	}
-	if err := json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpAttach}); err != nil {
+	if err := json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpAttach, Source: proto.SourceGUI}); err != nil {
 		_ = conn.Close()
 		return nil
 	}
@@ -658,41 +649,6 @@ func (a *App) dropPending(id string) {
 	a.mu.Unlock()
 	a.syncApprovalWindow()
 	a.invalidate()
-}
-
-// --- host actions ------------------------------------------------------------
-
-func (a *App) copyMCPConfig() {
-	snippet := a.mcpSnippet()
-	a.copyText(snippet)
-	a.mu.Lock()
-	a.copied = true
-	a.mu.Unlock()
-	a.invalidate()
-	go func() {
-		time.Sleep(2 * time.Second)
-		a.onMain(func() {
-			a.mu.Lock()
-			a.copied = false
-			a.mu.Unlock()
-			a.invalidate()
-		})
-	}()
-}
-
-func (a *App) mcpSnippet() string {
-	exe, err := os.Executable()
-	if err != nil {
-		exe = "hufu-ssh"
-	}
-	return fmt.Sprintf(`{
-  "mcpServers": {
-    "ssh": {
-      "command": %q,
-      "args": ["mcp"]
-    }
-  }
-}`, exe)
 }
 
 // --- audit ---------------------------------------------------------------

@@ -122,28 +122,17 @@ func (a *App) runJob(ctx context.Context, job *transferJob) {
 
 	var err error
 	var files int64
+	opts := agent.Transfer{Progress: progress, Resume: job.resume, Retries: 2}
 	switch {
 	case job.dir && job.up:
-		files, _, err = job.files.UploadDir(ctx, job.local, job.remote, agent.Transfer{
-			Progress: progress,
-			Resume:   job.resume,
-		})
+		files, _, err = job.files.UploadDir(ctx, job.local, job.remote, opts)
 	case job.dir:
-		files, _, err = job.files.DownloadDir(ctx, job.remote, job.local, agent.Transfer{
-			Progress: progress,
-			Resume:   job.resume,
-		})
+		files, _, err = job.files.DownloadDir(ctx, job.remote, job.local, opts)
 	case job.up:
-		_, err = job.files.Upload(ctx, job.local, job.remote, agent.Transfer{
-			Progress: progress,
-			Resume:   job.resume,
-		})
+		_, err = job.files.Upload(ctx, job.local, job.remote, opts)
 		files = 1
 	default:
-		_, err = job.files.Download(ctx, job.remote, job.local, agent.Transfer{
-			Progress: progress,
-			Resume:   job.resume,
-		})
+		_, err = job.files.Download(ctx, job.remote, job.local, opts)
 		files = 1
 	}
 
