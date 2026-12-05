@@ -463,7 +463,7 @@ func (a *App) unlock() {
 			a.phase = phaseReady
 			cfg := ag.Config()
 			if cfg.AI != nil && cfg.AI.Enabled {
-				eng, aiErr := ai.NewEngineWithMCP(*cfg.AI, cfg.MCP, cfg.MCPPermission, a.opts.Endpoint)
+				eng, aiErr := ai.NewEngineWithMCP(*cfg.AI, cfg.MCP, cfg.MCPPermission, a.opts.Endpoint, a.approveMCPTool)
 				if aiErr != nil {
 					log.Printf("hufu-ssh: AI copilot: %v", aiErr)
 					a.aiErr = aiErr.Error()

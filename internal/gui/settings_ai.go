@@ -563,7 +563,7 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 	}
 	newCfg := a.ag.Config()
 	if newCfg.AI != nil && newCfg.AI.Enabled {
-		eng, err := ai.NewEngineWithMCP(*newCfg.AI, newCfg.MCP, newCfg.MCPPermission, a.opts.Endpoint)
+		eng, err := ai.NewEngineWithMCP(*newCfg.AI, newCfg.MCP, newCfg.MCPPermission, a.opts.Endpoint, a.approveMCPTool)
 		if err != nil {
 			log.Printf("hufu-ssh: AI copilot: %v", err)
 			a.aiErr = err.Error()

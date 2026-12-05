@@ -42,7 +42,7 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 
 // NewEngineWithMCP creates the AI engine and connects the configured MCP
 // servers. A broken server is logged, not fatal: the built-in tools remain.
-func NewEngineWithMCP(cfg config.AIConfig, mcp config.MCPConfig, perm func(string, string) string, ep ipc.Endpoint) (*Engine, error) {
+func NewEngineWithMCP(cfg config.AIConfig, mcp config.MCPConfig, perm func(string, string) string, ep ipc.Endpoint, approvers ...mcpclient.Approver) (*Engine, error) {
 	if !cfg.Enabled {
 		return nil, errors.New("ai: copilot is disabled")
 	}
@@ -78,7 +78,7 @@ func NewEngineWithMCP(cfg config.AIConfig, mcp config.MCPConfig, perm func(strin
 	}
 	var mcpExt *mcpclient.Extension
 	if len(mcp.Servers) > 0 {
-		mcpExt = mcpclient.NewExtension(mcp, perm, logger)
+		mcpExt = mcpclient.NewExtension(mcp, perm, logger, approvers...)
 		if len(mcpExt.Callables()) > 0 {
 			opts = append(opts, gocel.With(mcpExt))
 		}

@@ -98,7 +98,15 @@ func TestManagerPermissionAndAudit(t *testing.T) {
 	}
 	m.perm = func(_, _ string) string { return "approval" }
 	if _, err := m.Call(context.Background(), "srv", "echo", nil); err == nil {
-		t.Fatal("approval was ignored")
+		t.Fatal("approval without a UI was ignored")
+	}
+	m.approve = func(_, _ string, _ json.RawMessage) bool { return true }
+	if _, err := m.Call(context.Background(), "srv", "echo", nil); err != nil {
+		t.Fatalf("approved call failed: %v", err)
+	}
+	m.approve = func(_, _ string, _ json.RawMessage) bool { return false }
+	if _, err := m.Call(context.Background(), "srv", "echo", nil); err == nil {
+		t.Fatal("denied approval was ignored")
 	}
 }
 
