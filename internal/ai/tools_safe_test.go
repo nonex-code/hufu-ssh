@@ -96,3 +96,13 @@ func TestSafeCronAndServiceValidate(t *testing.T) {
 		t.Fatal("unknown service action was accepted")
 	}
 }
+
+func TestSafeLinuxGuardAndSymlinkGuard(t *testing.T) {
+	if !strings.Contains(safeLinuxGuard, "uname -s") || !strings.Contains(safeLinuxGuard, "nothing changed") {
+		t.Fatalf("guard = %q", safeLinuxGuard)
+	}
+	g := realPathGuard("/tmp/link")
+	if !strings.Contains(g, "readlink -f") || !strings.Contains(g, "/etc") {
+		t.Fatalf("path guard = %q", g)
+	}
+}

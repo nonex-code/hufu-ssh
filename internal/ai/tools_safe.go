@@ -83,7 +83,7 @@ func (c *safeToolCallable) Run(ctx context.Context, env contract.RunContext, arg
 	execute := spec.Confirm && !spec.DryRun
 	script := spec.Dry
 	if execute {
-		script = spec.Real
+		script = safeLinuxGuard + spec.Real
 	}
 	out, err := runSSHCommand(ctx, c.ep, c.name, spec.Host, script, runSessionID(env))
 	if err != nil {
@@ -181,6 +181,17 @@ func criticalPackage(name string) bool {
 	return false
 }
 
+const safeLinuxGuard = `if [ "$(uname -s 2>/dev/null)" != "Linux" ]; then echo "safe wrappers need Linux; nothing changed"; exit 1; fi; `
+
+// realPathGuard resolves a path on the remote and rejects a symlink that
+// points at a critical directory. Local rejectPath catches the easy case; this
+// is the authoritative check on the machine that will delete or overwrite.
+func realPathGuard(path string) string {
+	q := shellQuote(path)
+	return `P=$(readlink -f -- ` + q + ` 2>/dev/null || printf '%s' ` + q + `); ` +
+		`case "$P" in /|/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/var|/root|/home) echo "refusing critical path: $P"; exit 1;; esac; `
+}
+
 func planScript(lines ...string) string {
 	if len(lines) == 0 {
 		return "true"
@@ -230,6 +241,7 @@ func buildSafeRM(raw json.RawMessage) (safeSpec, error) {
 	var real strings.Builder
 	real.WriteString("set -e; TS=$(date +%Y%m%d-%H%M%S); TRASH=.hufu-trash/$TS; mkdir -p \"$TRASH\"; ")
 	for _, p := range s.Paths {
+		real.WriteString(realPathGuard(p))
 		real.WriteString("mv -- " + shellQuote(p) + " \"$TRASH\"/; ")
 	}
 	real.WriteString("echo \"$TRASH\"")
@@ -265,7 +277,7 @@ func buildSafeWrite(raw json.RawMessage) (safeSpec, error) {
 	ts := "<timestamp>"
 	bak := s.Path + ".hufu-bak." + ts
 	plan := []string{"写入 " + s.Path, "备份到 " + bak, "原子替换并保留权限"}
-	real := "set -e; TS=$(date +%Y%m%d-%H%M%S); BAK=" + shellQuote(s.Path+".hufu-bak.") + "$TS; " +
+	real := "set -e; " + realPathGuard(s.Path) + "TS=$(date +%Y%m%d-%H%M%S); BAK=" + shellQuote(s.Path+".hufu-bak.") + "$TS; " +
 		"cp -a -- " + shellQuote(s.Path) + " \"$BAK\"; " +
 		"TMP=$(mktemp " + shellQuote(s.Path+".hufu-tmp.XXXXXX") + "); " +
 		"printf '%s' " + shellQuote(s.Content) + " > \"$TMP\"; "
@@ -308,7 +320,7 @@ func buildSafeRsync(raw json.RawMessage) (safeSpec, error) {
 	}
 	ts := "<timestamp>"
 	plan := []string{"rsync -a" + extra + " " + s.Source + " " + s.Target, "被删文件备份到 .hufu-rsync-backup/" + ts}
-	real := "set -e; TS=$(date +%Y%m%d-%H%M%S); mkdir -p " + shellQuote(s.Target+"/.hufu-rsync-backup") + "; " +
+	real := "set -e; " + realPathGuard(s.Source) + realPathGuard(s.Target) + "TS=$(date +%Y%m%d-%H%M%S); mkdir -p " + shellQuote(s.Target+"/.hufu-rsync-backup") + "; " +
 		"rsync -a" + extra + " --backup --backup-dir=" + shellQuote(s.Target+"/.hufu-rsync-backup/$TS") + " -- " +
 		shellQuote(s.Source) + " " + shellQuote(s.Target)
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: s.Target + "/.hufu-rsync-backup/" + ts}
@@ -418,10 +430,10 @@ func buildSafeMount(raw json.RawMessage) (safeSpec, error) {
 	var real string
 	if s.Action == "umount" {
 		plan = []string{"umount " + s.Target, "拒绝根路径；失败时保留挂载"}
-		real = "set -e; umount -- " + shellQuote(s.Target) + " && findmnt " + shellQuote(s.Target)
+		real = "set -e; " + realPathGuard(s.Target) + "umount -- " + shellQuote(s.Target) + " && findmnt " + shellQuote(s.Target)
 	} else {
 		plan = []string{"mount " + s.Source + " " + s.Target, "检查挂载点后执行"}
-		real = "set -e; mkdir -p " + shellQuote(s.Target) + "; mount "
+		real = "set -e; " + realPathGuard(s.Target) + "mkdir -p " + shellQuote(s.Target) + "; mount "
 		if s.FSType != "" {
 			real += "-t " + shellQuote(s.FSType) + " "
 		}
@@ -461,7 +473,7 @@ func buildSafeChmod(raw json.RawMessage) (safeSpec, error) {
 		flag = "-R "
 	}
 	plan := []string{"chmod " + flag + s.Mode + " " + s.Path, "记录原权限并检查 sshd/.ssh"}
-	real := "set -e; stat -c '%a %U:%G %n' " + shellQuote(s.Path) + "; chmod " + flag + shellQuote(s.Mode) + " -- " + shellQuote(s.Path)
+	real := "set -e; " + realPathGuard(s.Path) + "stat -c '%a %U:%G %n' " + shellQuote(s.Path) + "; chmod " + flag + shellQuote(s.Mode) + " -- " + shellQuote(s.Path)
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
@@ -493,7 +505,7 @@ func buildSafeChown(raw json.RawMessage) (safeSpec, error) {
 		flag = "-R "
 	}
 	plan := []string{"chown " + flag + s.Owner + " " + s.Path, "记录原属主"}
-	real := "set -e; stat -c '%a %U:%G %n' " + shellQuote(s.Path) + "; chown " + flag + shellQuote(s.Owner) + " -- " + shellQuote(s.Path)
+	real := "set -e; " + realPathGuard(s.Path) + "stat -c '%a %U:%G %n' " + shellQuote(s.Path) + "; chown " + flag + shellQuote(s.Owner) + " -- " + shellQuote(s.Path)
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
