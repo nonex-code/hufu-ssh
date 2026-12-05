@@ -10,13 +10,52 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pkg/sftp"
 
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
+// transferRetryDelay is the pause between protocol transfer attempts.
+const transferRetryDelay = 200 * time.Millisecond
+
+// handleUpload retries a failed SFTP transfer and resumes from the bytes the
+// remote already holds. Only transfer failures are retried: a path denial or a
+// bad mode would fail identically every time.
 func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Response {
+	return s.retryTransfer(ctx, req, func(resume bool) proto.Response {
+		return s.handleUploadOnce(ctx, req, resume)
+	})
+}
+
+func (s *Server) retryTransfer(ctx context.Context, req proto.Request, once func(resume bool) proto.Response) proto.Response {
+	attempts := req.Retry + 1
+	if attempts < 1 {
+		attempts = 1
+	}
+	if attempts > 5 {
+		attempts = 5
+	}
+	var resp proto.Response
+	for i := 0; i < attempts; i++ {
+		resp = once(req.Resume || i > 0)
+		if resp.Error == nil || resp.Error.Code != proto.ErrTransfer {
+			return resp
+		}
+		if ctx.Err() != nil || i+1 >= attempts {
+			return resp
+		}
+		select {
+		case <-ctx.Done():
+			return resp
+		case <-time.After(transferRetryDelay):
+		}
+	}
+	return resp
+}
+
+func (s *Server) handleUploadOnce(ctx context.Context, req proto.Request, resume bool) proto.Response {
 	h, err := s.config().Host(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
@@ -81,13 +120,33 @@ func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Resp
 		return fail(proto.ErrUsage, err.Error(), req.Host)
 	}
 
-	dst, err := sc.OpenFile(remote, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	var offset int64
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if resume {
+		if rfi, statErr := sc.Stat(remote); statErr == nil && rfi.Size() > 0 && rfi.Size() < srcInfo.Size() {
+			offset = rfi.Size()
+			flags = os.O_WRONLY | os.O_CREATE
+		}
+	}
+	if offset > 0 {
+		if _, err := src.Seek(offset, io.SeekStart); err != nil {
+			return fail(proto.ErrTransfer, "seek local: "+err.Error(), req.Host)
+		}
+	}
+	dst, err := sc.OpenFile(remote, flags)
 	if err != nil {
 		return fail(proto.ErrTransfer, "open remote: "+err.Error(), req.Host)
+	}
+	if offset > 0 {
+		if _, err := dst.Seek(offset, io.SeekStart); err != nil {
+			_ = dst.Close()
+			return fail(proto.ErrTransfer, "seek remote: "+err.Error(), req.Host)
+		}
 	}
 
 	sum := sha256.New()
 	written, copyErr := io.Copy(io.MultiWriter(dst, sum), src)
+	written += offset
 	closeErr := dst.Close()
 	if copyErr != nil {
 		return fail(proto.ErrTransfer, "write remote: "+copyErr.Error(), req.Host)
@@ -100,6 +159,15 @@ func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Resp
 	}
 
 	want := hex.EncodeToString(sum.Sum(nil))
+	if offset > 0 {
+		// A resumed stream only hashed the remaining bytes; the response must
+		// describe the whole file, which is also what Verify compares.
+		full, herr := localSHA256(local)
+		if herr != nil {
+			return fail(proto.ErrTransfer, "hash local: "+herr.Error(), req.Host)
+		}
+		want = full
+	}
 	if req.Verify {
 		got, err := remoteSHA256(sc, remote)
 		if err != nil {
@@ -121,7 +189,15 @@ func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Resp
 	return resp
 }
 
+// handleDownload is the download half of handleUpload's retry and resume
+// behaviour.
 func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Response {
+	return s.retryTransfer(ctx, req, func(resume bool) proto.Response {
+		return s.handleDownloadOnce(ctx, req, resume)
+	})
+}
+
+func (s *Server) handleDownloadOnce(ctx context.Context, req proto.Request, resume bool) proto.Response {
 	h, err := s.config().Host(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
@@ -181,13 +257,27 @@ func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Re
 		return fail(proto.ErrUsage, err.Error(), req.Host)
 	}
 
-	dst, err := os.OpenFile(local, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	var offset int64
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if resume {
+		if lfi, statErr := os.Stat(local); statErr == nil && lfi.Size() > 0 && lfi.Size() < remoteInfo.Size() {
+			offset = lfi.Size()
+			flags = os.O_WRONLY | os.O_APPEND
+		}
+	}
+	if offset > 0 {
+		if _, err := src.Seek(offset, io.SeekStart); err != nil {
+			return fail(proto.ErrTransfer, "seek remote: "+err.Error(), req.Host)
+		}
+	}
+	dst, err := os.OpenFile(local, flags, mode)
 	if err != nil {
 		return fail(proto.ErrTransfer, "open local: "+err.Error(), req.Host)
 	}
 
 	sum := sha256.New()
 	written, copyErr := io.Copy(io.MultiWriter(dst, sum), src)
+	written += offset
 	closeErr := dst.Close()
 	if copyErr != nil {
 		return fail(proto.ErrTransfer, "write local: "+copyErr.Error(), req.Host)
@@ -197,6 +287,13 @@ func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Re
 	}
 
 	want := hex.EncodeToString(sum.Sum(nil))
+	if offset > 0 {
+		full, herr := localSHA256(local)
+		if herr != nil {
+			return fail(proto.ErrTransfer, "hash local: "+herr.Error(), req.Host)
+		}
+		want = full
+	}
 	if req.Verify {
 		got, err := localSHA256(local)
 		if err != nil {

@@ -82,6 +82,7 @@ func (a *App) serversView(c *ui.Context) {
 				ui.Text(c, s.serversErr).FontSize(fontSmall).TextColor(t.Danger)
 			})
 		}
+		a.hostFilterRow(c, t, s)
 		ui.Divider(c)
 
 		ui.Scroll(c).Grow(1).Padding(gapSmall, gapWide, gapSmall, gapWide).Gap(2).Children(func() {
@@ -108,6 +109,15 @@ func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup) {
 	header := ui.Row(c).FillWidth().Height(34).Padding(8, 0).Radius(radiusTab).
 		Gap(gapSmall).AlignItems(ui.Center)
 	header.Children(func() {
+		if len(g.hosts) > 0 {
+			state := a.groupCheckState(g.hosts)
+			cb := a.selectionCheckbox(c, t, "srv:grpsel:"+g.name,
+				tr("全选分组 ")+groupLabel(g.name), &state)
+			if cb.Changed() {
+				a.setGroupSelected(g.hosts, state == ui.CheckOn)
+				a.invalidateServers()
+			}
+		}
 		chev := ui.ButtonBase(c.Key("srv:fold:" + g.name)).
 			Label(tr("折叠或展开分组 ") + groupLabel(g.name)).
 			Tooltip(tr("折叠或展开分组 ") + groupLabel(g.name)).Width(22).Height(22).Radius(3)
@@ -164,18 +174,62 @@ func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup) {
 	}
 }
 
-// filterHosts is the manager's search: alias, user@addr or group.
+// hostFilterRow is the tag/group filter and the bulk actions. The keyword box
+// lives in the header; everything here narrows or acts on the selection.
+func (a *App) hostFilterRow(c *ui.Context, t *ui.Theme, s uiState) {
+	ui.Row(c).Padding(20, 0, 20, 8).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.TextInput(c.Key("srv:tagfilter"), &a.hostsUI.tagFilter).
+			Placeholder(tr("标签过滤 env=prod")).Width(170)
+		ui.TextInput(c.Key("srv:groupfilter"), &a.hostsUI.groupFilter).
+			Placeholder(tr("分组过滤")).Width(120)
+		if ui.Button(c.Key("srv:seltag"), tr("全选标签")).Clicked() {
+			if n := a.selectTagged(s.hosts); n > 0 {
+				a.invalidateServers()
+			}
+		}
+		if ui.Button(c.Key("srv:selgroup"), tr("全选分组")).Clicked() {
+			if n := a.selectGrouped(s.hosts); n > 0 {
+				a.invalidateServers()
+			}
+		}
+		if ui.Button(c.Key("srv:selall"), tr("全选筛选结果")).Clicked() {
+			a.selectMatching(s.hosts, config.HostFilter{
+				Keyword: a.serverQuery,
+				Tags:    config.ParseTags(a.hostsUI.tagFilter),
+				Group:   strings.TrimSpace(a.hostsUI.groupFilter),
+			})
+			a.invalidateServers()
+		}
+		if ui.Button(c.Key("srv:selclear"), tr("清空选择")).Clicked() {
+			a.clearSelection()
+			a.invalidateServers()
+		}
+		ui.Spacer(c)
+		ui.Textf(c, tr("已选 %d"), a.selectedCount()).FontSize(fontSmall).TextColor(t.TextMuted)
+		if ui.Button(c.Key("srv:batchexec"), tr("批量执行")).Clicked() {
+			a.openBatch("exec")
+		}
+		if ui.Button(c.Key("srv:batchtransfer"), tr("批量传输")).Clicked() {
+			a.openBatch("transfer")
+		}
+	})
+}
+
+// filterHosts is the manager's search: free text (alias, user@addr, group,
+// notes, tags), one or more tags, and an exact group name.
 func (a *App) filterHosts(hosts []proto.HostInfo, query string) []proto.HostInfo {
 	hosts = favoriteOrder(hosts, a.bookmarkOrder())
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	filter := config.HostFilter{
+		Keyword: query,
+		Tags:    config.ParseTags(a.hostsUI.tagFilter),
+		Group:   strings.TrimSpace(a.hostsUI.groupFilter),
+	}
+	if !filter.Active() {
 		return hosts
 	}
 	out := make([]proto.HostInfo, 0, len(hosts))
 	for _, h := range hosts {
-		if strings.Contains(strings.ToLower(h.Alias), q) ||
-			strings.Contains(strings.ToLower(h.User+"@"+h.Addr), q) ||
-			strings.Contains(strings.ToLower(h.Group), q) {
+		if filter.Match(protoHostMeta(h)) {
 			out = append(out, h)
 		}
 	}
@@ -188,6 +242,12 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo) {
 	row := ui.Row(c).FillWidth().Height(44).Padding(24, 0).Radius(radiusTab).
 		Gap(gapSmall).AlignItems(ui.Center)
 	row.Children(func() {
+		state := a.hostCheckState(h.Alias)
+		cb := a.selectionCheckbox(c, t, "srv:sel:"+h.Alias, tr("选择 ")+h.Alias, &state)
+		if cb.Changed() {
+			a.setHostSelected(h.Alias, state == ui.CheckOn)
+			a.invalidateServers()
+		}
 		ui.Text(c, h.Alias).FontSize(fontBody).Bold()
 		if h.Favorite {
 			ui.Text(c, "★").FontSize(fontSmall).TextColor(t.Warning)
@@ -196,6 +256,12 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo) {
 			ui.Text(c, h.Auth).FontSize(fontMicro).TextColor(t.TextMuted)
 		})
 		ui.Text(c, h.User+"@"+h.Addr).Font(mono).FontSize(fontSmall).TextColor(t.TextMuted)
+		if len(h.Tags) > 0 {
+			ui.Text(c, strings.Join(h.Tags, " ")).FontSize(fontMicro).TextColor(t.Accent)
+		}
+		if h.Notes != "" {
+			ui.Text(c, h.Notes).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		}
 		ui.Spacer(c)
 		a.groupButton(c, t, h)
 		a.stripButton(c, t, "srv:open:"+h.Alias, "terminal", tr("连接 ")+h.Alias, t.TextMuted, func() {

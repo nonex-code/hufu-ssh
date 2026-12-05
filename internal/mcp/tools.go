@@ -145,12 +145,14 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 // --- tools -------------------------------------------------------------------
 
 type hostView struct {
-	Alias   string `json:"alias"`
-	User    string `json:"user"`
-	Auth    string `json:"auth,omitempty"`
-	Addr    string `json:"addr,omitempty"`
-	Elevate string `json:"elevate,omitempty"`
-	Workdir string `json:"workdir,omitempty"`
+	Alias   string   `json:"alias"`
+	User    string   `json:"user"`
+	Auth    string   `json:"auth,omitempty"`
+	Addr    string   `json:"addr,omitempty"`
+	Elevate string   `json:"elevate,omitempty"`
+	Workdir string   `json:"workdir,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+	Notes   string   `json:"notes,omitempty"`
 }
 
 func (s *Server) listHosts(ctx context.Context) any {
@@ -164,6 +166,8 @@ func (s *Server) listHosts(ctx context.Context) any {
 			Auth:    h.Auth,
 			Elevate: h.Elevate,
 			Workdir: h.Workdir,
+			Tags:    h.Tags,
+			Notes:   h.Notes,
 		}
 		if s.cfg.ExposeAddr {
 			v.Addr = h.Addr

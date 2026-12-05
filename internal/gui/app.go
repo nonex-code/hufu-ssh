@@ -119,6 +119,9 @@ type App struct {
 	mfaWin      *mygo.Window
 	mfaReq      *mfaRequest
 	serverQuery string
+	// hostsUI carries the server manager's tag filter, multi-selection and the
+	// bulk exec/transfer dialog. Main thread only.
+	hostsUI hostAssets
 
 	// Changing the master password, inline in the settings window. Main thread
 	// only.
@@ -521,6 +524,7 @@ func (a *App) lock() {
 	a.closeConfirm()
 	a.closeMFA()
 	a.closeGroupDialog()
+	a.closeBatch()
 	a.closeSettings()
 	a.resetPasswd()
 	a.syncApprovalWindow()

@@ -26,6 +26,8 @@ type editorDraft struct {
 	addr    string
 	user    string
 	group   string
+	tags    string // comma separated, "env=prod, role=web"
+	notes   string
 	auth    string // key | password
 	key     string
 	pass    string // key passphrase reference
@@ -109,6 +111,8 @@ func draftOf(alias string, h *config.Host) editorDraft {
 		addr:    h.Addr,
 		user:    h.User,
 		group:   h.Group,
+		tags:    strings.Join(h.Tags, ", "),
+		notes:   h.Notes,
 		auth:    h.Auth.Type,
 		key:     h.Auth.Key,
 		pass:    h.Auth.PassphraseRef(),
@@ -238,6 +242,8 @@ func hostFromDraft(existing *config.Host, d editorDraft) (*config.Host, error) {
 	h.Addr = strings.TrimSpace(d.addr)
 	h.User = strings.TrimSpace(d.user)
 	h.Group = strings.TrimSpace(d.group)
+	h.Tags = config.ParseTags(d.tags)
+	h.Notes = strings.TrimSpace(d.notes)
 	h.Favorite = d.fav
 	h.Forwards = forwards
 	h.HostKey = strings.TrimSpace(d.hostKey)
@@ -553,9 +559,15 @@ func (a *App) editorView(c *ui.Context) {
 				return ui.TextInput(c.Key("f:addr"), &d.addr).Placeholder("10.0.0.5:22")
 			})
 
-			a.field(c, t, tr("分组"), func() ui.Element {
-				return ui.Autocomplete(c.Key("f:group"), &d.group, a.groupChoices()).
-					Placeholder(tr("可空；输入新分组名或选择已有分组"))
+			ui.Row(c).FillWidth().Gap(gapMid).Children(func() {
+				a.fieldGrow(c, t, tr("分组"), func() ui.Element {
+					return ui.Autocomplete(c.Key("f:group"), &d.group, a.groupChoices()).
+						Placeholder(tr("可空；输入新分组名或选择已有分组"))
+				})
+				a.fieldGrow(c, t, tr("标签"), func() ui.Element {
+					return ui.TextInput(c.Key("f:tags"), &d.tags).
+						Placeholder(tr("env=prod, role=web"))
+				})
 			})
 
 			a.field(c, t, tr("认证"), func() ui.Element {
@@ -586,6 +598,10 @@ func (a *App) editorView(c *ui.Context) {
 			}
 
 			ui.Collapsible(c, tr("高级"), &d.showAdvanced, func() {
+				a.field(c, t, tr("备注"), func() ui.Element {
+					return ui.TextInput(c.Key("f:notes"), &d.notes).
+						Placeholder(tr("短备注，例如：对外网关，值班同事 A"))
+				})
 				ui.Row(c).FillWidth().Gap(gapMid).Children(func() {
 					a.fieldGrow(c, t, "host key", func() ui.Element {
 						return ui.Select(c.Key("f:hostkey"), &d.hostKey,

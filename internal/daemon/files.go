@@ -189,14 +189,29 @@ func (f *Files) Remove(p string, recursive bool) error {
 type Progress func(done, total int64)
 
 // Transfer tunes one upload or download. Resume continues a partial file
-// instead of starting over.
+// instead of starting over; Retries re-attempts a failed transfer and resumes
+// from the bytes already on disk, which is what makes a large file survivable
+// on a flaky link. Filter applies to directory transfers.
 type Transfer struct {
 	Progress Progress
 	Resume   bool
+	// Retries is the number of *extra* attempts (0 = no retry).
+	Retries int
+	// RetryDelay is the pause between attempts; 0 uses a small default.
+	RetryDelay time.Duration
+	// Filter includes or excludes files by suffix in UploadDir/DownloadDir.
+	Filter FileFilter
 }
 
-// Upload copies a local file to the remote path.
+// Upload copies a local file to the remote path. A failed attempt is retried
+// when Transfer.Retries says so, resuming from the remote size.
 func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer) (int64, error) {
+	return f.transferWithRetry(ctx, opts, func(resume bool) (int64, error) {
+		return f.uploadOnce(ctx, local, remote, opts, resume)
+	})
+}
+
+func (f *Files) uploadOnce(ctx context.Context, local, remote string, opts Transfer, resume bool) (int64, error) {
 	src, err := os.Open(local)
 	if err != nil {
 		return 0, err
@@ -222,7 +237,7 @@ func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer)
 	// opens without O_TRUNC and seeks the remote handle instead.
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	var offset int64
-	if opts.Resume {
+	if resume {
 		if rfi, err := f.sc.Stat(remote); err == nil && rfi.Size() > 0 && rfi.Size() < fi.Size() {
 			offset = rfi.Size()
 			flags = os.O_WRONLY | os.O_CREATE
@@ -261,8 +276,15 @@ func (f *Files) Upload(ctx context.Context, local, remote string, opts Transfer)
 	return n, nil
 }
 
-// Download copies a remote file to the local path.
+// Download copies a remote file to the local path. Retries resume from the
+// local size, so a dropped connection does not restart a large file.
 func (f *Files) Download(ctx context.Context, remote, local string, opts Transfer) (int64, error) {
+	return f.transferWithRetry(ctx, opts, func(resume bool) (int64, error) {
+		return f.downloadOnce(ctx, remote, local, opts, resume)
+	})
+}
+
+func (f *Files) downloadOnce(ctx context.Context, remote, local string, opts Transfer, resume bool) (int64, error) {
 	remote = cleanRemotePath(remote)
 	src, err := f.sc.Open(remote)
 	if err != nil {
@@ -284,7 +306,7 @@ func (f *Files) Download(ctx context.Context, remote, local string, opts Transfe
 
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	var offset int64
-	if opts.Resume {
+	if resume {
 		if lfi, err := os.Stat(local); err == nil && lfi.Size() > 0 && lfi.Size() < fi.Size() {
 			offset = lfi.Size()
 			flags = os.O_WRONLY | os.O_APPEND
@@ -393,6 +415,9 @@ func (f *Files) UploadDir(ctx context.Context, localDir, remoteDir string, opts 
 		if !info.Mode().IsRegular() {
 			return nil // sockets, devices and links are not copied
 		}
+		if !opts.Filter.Allow(info.Name()) {
+			return nil
+		}
 		total += info.Size()
 		items = append(items, item{local: p, remote: target, size: info.Size()})
 		return nil
@@ -414,6 +439,9 @@ func (f *Files) UploadDir(ctx context.Context, localDir, remoteDir string, opts 
 		}
 		base := done
 		n, uerr := f.Upload(ctx, it.local, it.remote, Transfer{
+			Resume:     opts.Resume,
+			Retries:    opts.Retries,
+			RetryDelay: opts.RetryDelay,
 			Progress: func(d, _ int64) {
 				if opts.Progress != nil {
 					opts.Progress(base+d, total)
@@ -469,6 +497,9 @@ func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opt
 		if !info.Mode().IsRegular() {
 			continue
 		}
+		if !opts.Filter.Allow(info.Name()) {
+			continue
+		}
 		total += info.Size()
 		items = append(items, item{local: target, remote: p, size: info.Size()})
 	}
@@ -486,6 +517,9 @@ func (f *Files) DownloadDir(ctx context.Context, remoteDir, localDir string, opt
 		}
 		base := done
 		n, derr := f.Download(ctx, it.remote, it.local, Transfer{
+			Resume:     opts.Resume,
+			Retries:    opts.Retries,
+			RetryDelay: opts.RetryDelay,
 			Progress: func(d, _ int64) {
 				if opts.Progress != nil {
 					opts.Progress(base+d, total)

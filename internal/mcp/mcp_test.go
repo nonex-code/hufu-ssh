@@ -338,3 +338,24 @@ func TestMissingArgumentsAreUsageErrors(t *testing.T) {
 		t.Fatal("expected isError for missing command")
 	}
 }
+
+func TestListHostsIncludesTagsAndNotes(t *testing.T) {
+	fa := startFakeAgent(t, func(req proto.Request) proto.Response {
+		return proto.Response{
+			OK: true,
+			Hosts: []proto.HostInfo{
+				{Alias: "prod", User: "deploy", Auth: "key",
+					Tags: []string{"env=prod", "role=web"}, Notes: "public gateway"},
+				{Alias: "box", User: "u", Auth: "key"},
+			},
+		}
+	})
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_list_hosts","arguments":{}}}`
+	text := textOf(t, run(t, mcp.Config{Endpoint: fa.ep}, call+"\n")[0])
+	if !strings.Contains(text, `"tags":["env=prod","role=web"]`) {
+		t.Fatalf("tags missing from hosts output: %s", text)
+	}
+	if !strings.Contains(text, `"notes":"public gateway"`) {
+		t.Fatalf("notes missing from hosts output: %s", text)
+	}
+}

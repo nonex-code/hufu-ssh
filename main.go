@@ -5,15 +5,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/gui"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/onagent"
@@ -120,10 +124,18 @@ func usage(w *os.File) {
   hufu-ssh exec <host> [--workdir DIR] [--timeout SECONDS] [--max-bytes N]
                           [--tail] [--sudo] [--pty] [--endpoint ADDR]
                           -- <command...>
+  hufu-ssh exec --hosts a,b,c [--concurrency N] [--fail-fast] [--output FILE]
+                          [flags as above] -- <command...>
+  hufu-ssh exec --tag env=prod [--group NAME] [--keyword TEXT] ... -- <command...>
         Run a command. Output is JSON; nothing is ever written to a TTY.
         --sudo runs it through the host's configured sudo/su policy; the
         credential never leaves the agent. --pty forces a terminal (su, or
         sudo with requiretty) and merges stderr into stdout.
+        With --hosts/--tag/--group the command runs on every selected host
+        (default 5 at a time) and a per-host result matrix is printed; the
+        target list is announced on stderr before anything runs.
+        --fail-fast stops scheduling new hosts after the first failure;
+        --output also writes the matrix to a file.
 
   hufu-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify]
   hufu-ssh download <host> <remote> <local> [--mode 0644] [--verify]
@@ -334,10 +346,15 @@ func cmdExec(args []string) int {
 	spec := map[string]bool{
 		"endpoint": true, "timeout": true, "max-bytes": true,
 		"workdir": true, "tail": false, "sudo": false, "pty": false,
+		"hosts": true, "tag": true, "group": true, "keyword": true,
+		"concurrency": true, "fail-fast": false, "output": true,
 	}
 	f, err := parseFlags(args, spec)
 	if err != nil {
 		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+	}
+	if f.seen["hosts"] || f.seen["tag"] || f.seen["group"] || f.seen["keyword"] {
+		return cmdExecBatch(f)
 	}
 	if len(f.pos) < 2 {
 		return failResp(proto.OpExec, proto.ErrUsage,
@@ -359,6 +376,99 @@ func cmdExec(args []string) int {
 		PTY:      f.bool("pty"),
 	}
 	return emit(callAgent(context.Background(), ep, req))
+}
+
+// batchSpecFromFlags is the pure part of `exec --hosts/--tag`: the CLI parses
+// the selection the same way the window does, so tests can pin it down.
+func batchSpecFromFlags(f *flags) daemon.BatchTargetSpec {
+	return daemon.BatchTargetSpec{
+		Hosts:   splitList(f.str("hosts", "")),
+		Tags:    config.ParseTags(f.str("tag", "")),
+		Group:   f.str("group", ""),
+		Keyword: f.str("keyword", ""),
+	}
+}
+
+func batchOptionsFromFlags(f *flags) daemon.BatchOptions {
+	return daemon.BatchOptions{
+		Concurrency: f.int("concurrency", daemon.DefaultBatchConcurrency),
+		FailFast:    f.bool("fail-fast"),
+	}
+}
+
+func splitList(v string) []string {
+	var out []string
+	for _, s := range strings.Split(v, ",") {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// cmdExecBatch runs one command across the selected hosts. Everything a human
+// needs before the first byte moves — the target list — goes to stderr; stdout
+// stays a single JSON report so an agent can parse it.
+func cmdExecBatch(f *flags) int {
+	command := append([]string(nil), f.pos...)
+	if len(command) == 0 {
+		return failResp(proto.OpExec, proto.ErrUsage,
+			"usage: hufu-ssh exec --hosts a,b -- <command...>")
+	}
+	ep, err := endpointFor(f)
+	if err != nil {
+		return failResp(proto.OpExec, proto.ErrConfig, err.Error())
+	}
+	ctx := context.Background()
+
+	hostsResp := callAgent(ctx, ep, proto.Request{Op: proto.OpHosts})
+	if hostsResp.Error != nil {
+		hostsResp.Action = proto.OpExec
+		return emit(hostsResp)
+	}
+	spec := batchSpecFromFlags(f)
+	targets := daemon.SelectTargets(hostsResp.Hosts, spec)
+	if len(targets) == 0 {
+		return failResp(proto.OpExec, proto.ErrUsage,
+			"no target hosts match the selection (check --hosts, --tag or --group)")
+	}
+	fmt.Fprintf(os.Stderr, "hufu-ssh: batch targets (%d): %s\n", len(targets), strings.Join(targets, ", "))
+
+	call := func(ctx context.Context, host string) proto.Response {
+		return callAgent(ctx, ep, proto.Request{
+			Op:       proto.OpExec,
+			Host:     host,
+			Command:  command,
+			Workdir:  f.str("workdir", ""),
+			Timeout:  f.int("timeout", 0),
+			MaxBytes: f.int64("max-bytes", 0),
+			Tail:     f.bool("tail"),
+			Elevate:  f.bool("sudo"),
+			PTY:      f.bool("pty"),
+		})
+	}
+	report, runErr := daemon.RunExec(ctx, targets, batchOptionsFromFlags(f), call)
+	report.Command = strings.Join(command, " ")
+	if runErr != nil {
+		return failResp(proto.OpExec, proto.ErrUsage, runErr.Error())
+	}
+	if out := strings.TrimSpace(f.str("output", "")); out != "" {
+		if err := daemon.WriteBatchReport(out, report); err != nil {
+			fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "hufu-ssh: %s\n", report.SummaryLine())
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(report); err != nil {
+		fmt.Fprintf(os.Stderr, "hufu-ssh: write response: %v\n", err)
+		return proto.ExitUsage
+	}
+	if !report.OK {
+		return proto.ExitRemote
+	}
+	return proto.ExitOK
 }
 
 func cmdUpload(args []string) int {
