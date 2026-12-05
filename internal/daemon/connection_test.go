@@ -372,7 +372,7 @@ func startMFAServer(t *testing.T, authorized ssh.PublicKey, code string) *testSS
 			srv.mu.Lock()
 			srv.conns = append(srv.conns, nc)
 			srv.mu.Unlock()
-			go serveSSHConn(nc, cfg, nil)
+			go serveSSHConn(nc, cfg, nil, nil)
 		}
 	}()
 	return srv

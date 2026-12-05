@@ -39,10 +39,11 @@ type testSSH struct {
 	fp   string
 	pub  ssh.PublicKey
 
-	accepts atomic.Int64
-	mu      sync.Mutex
-	ln      net.Listener
-	conns   []net.Conn
+	accepts    atomic.Int64
+	keepalives atomic.Int64
+	mu         sync.Mutex
+	ln         net.Listener
+	conns      []net.Conn
 }
 
 func (s *testSSH) acceptCount() int64 { return s.accepts.Load() }
@@ -120,20 +121,31 @@ func startSSHServer(t *testing.T, authorized ssh.PublicKey, opts *fakeOpts) *tes
 			srv.mu.Lock()
 			srv.conns = append(srv.conns, nc)
 			srv.mu.Unlock()
-			go serveSSHConn(nc, cfg, opts)
+			go serveSSHConn(nc, cfg, opts, srv)
 		}
 	}()
 	return srv
 }
 
-func serveSSHConn(nc net.Conn, cfg *ssh.ServerConfig, opts *fakeOpts) {
+func serveSSHConn(nc net.Conn, cfg *ssh.ServerConfig, opts *fakeOpts, srv *testSSH) {
 	sc, chans, reqs, err := ssh.NewServerConn(nc, cfg)
 	if err != nil {
 		_ = nc.Close()
 		return
 	}
 	defer sc.Close()
-	go ssh.DiscardRequests(reqs)
+	go func() {
+		for req := range reqs {
+			if req.Type == "keepalive@openssh.com" {
+				if srv != nil {
+					srv.keepalives.Add(1)
+				}
+				_ = req.Reply(true, nil)
+				continue
+			}
+			_ = req.Reply(false, nil)
+		}
+	}()
 
 	for newCh := range chans {
 		if newCh.ChannelType() == "direct-tcpip" {
