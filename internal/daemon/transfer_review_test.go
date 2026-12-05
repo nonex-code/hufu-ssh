@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -135,5 +136,104 @@ func TestFilesTransferReconnectsBeforeRetry(t *testing.T) {
 	got, err := os.ReadFile(filepath.FromSlash(remote))
 	if err != nil || len(got) != len(body) {
 		t.Fatalf("remote file = %d bytes, %v", len(got), err)
+	}
+}
+
+// The GUI shares one *Files between the file pane and the transfer queue, so a
+// retry that reconnects must never swap or close the SFTP client under an
+// in-flight List. Run with -race: this is the regression guard for that race.
+func TestFilesListDoesNotRaceWithReconnect(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	f, err := h.srv.OpenFiles(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	src := filepath.Join(h.workDir, "race.txt")
+	body := []byte(strings.Repeat("concurrent ", 1000))
+	if err := os.WriteFile(src, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.ToSlash(filepath.Join(h.remote, "race.txt"))
+
+	// Break the session so the first attempt fails and the retry loop has to
+	// reconnect while the lister keeps reading the same *Files.
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := f.List("/"); err != nil {
+				continue
+			}
+		}
+	}()
+
+	n, err := f.Upload(ctx, src, remote, daemon.Transfer{Retries: 3, RetryDelay: time.Millisecond})
+	close(stop)
+	wg.Wait()
+	if err != nil {
+		t.Fatalf("upload never recovered: %v", err)
+	}
+	if n != int64(len(body)) {
+		t.Fatalf("uploaded %d bytes, want %d", n, len(body))
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// One directory transfer must produce one summary audit record with the same
+// fields as a single-file transfer, not a record per file plus a summary.
+func TestFilesDirectoryTransferAuditsOnce(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	f, err := h.srv.OpenFiles(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	src := filepath.Join(h.workDir, "tree")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"a.txt": "aaaa", "b.txt": "bb"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remote := filepath.ToSlash(filepath.Join(h.remote, "tree"))
+	n, moved, err := f.UploadDir(ctx, src, remote, daemon.Transfer{})
+	if err != nil {
+		t.Fatalf("upload dir: %v", err)
+	}
+	if n != 2 || moved != 6 {
+		t.Fatalf("uploaded %d files, %d bytes", n, moved)
+	}
+
+	b, err := os.ReadFile(h.cfg.Defaults.AuditLog)
+	if err != nil {
+		t.Fatalf("read audit log: %v", err)
+	}
+	log := string(b)
+	if got := strings.Count(log, `"op":"upload"`); got != 1 {
+		t.Fatalf("directory upload wrote %d audit records, want 1:\n%s", got, log)
+	}
+	for _, want := range []string{`"detail":"2 files"`, `"duration_ms":`, `"bytes":6`, `"source":"gui"`} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("audit log missing %s:\n%s", want, log)
+		}
 	}
 }

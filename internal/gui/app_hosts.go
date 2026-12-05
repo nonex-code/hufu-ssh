@@ -713,15 +713,30 @@ func (a *App) batchMatrix(c *ui.Context, t *ui.Theme, report daemon.BatchReport)
 }
 
 func (a *App) matrixRow(c *ui.Context, t *ui.Theme, host, status, code, dur, summary string, header bool) {
-	a.matrixRowColor(c, t, host, status, code, dur, summary, t.TextMuted)
+	// The header must read as a header: brighter than the data rows and bold,
+	// otherwise the matrix looks like an undifferentiated wall of text.
+	color := ui.Color(t.TextMuted)
+	if header {
+		color = ui.Color(t.Text)
+	}
+	a.matrixRowStyle(c, t, host, status, code, dur, summary, color, header)
 }
 
 func (a *App) matrixRowColor(c *ui.Context, t *ui.Theme, host, status, code, dur, summary string, color ui.Color) {
+	a.matrixRowStyle(c, t, host, status, code, dur, summary, color, false)
+}
+
+func (a *App) matrixRowStyle(c *ui.Context, t *ui.Theme, host, status, code, dur, summary string, color ui.Color, header bool) {
+	style := func(e ui.Element) {
+		if header {
+			e.Bold()
+		}
+	}
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, host).FontSize(fontSmall).Width(120).SingleLine()
-		ui.Text(c, status).FontSize(fontSmall).TextColor(color).Width(64)
-		ui.Text(c, code).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).Width(48)
-		ui.Text(c, dur).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).Width(64)
-		ui.Text(c, summary).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).Grow(1).SingleLine()
+		style(ui.Text(c, host).FontSize(fontSmall).TextColor(color).Width(120).SingleLine())
+		style(ui.Text(c, status).FontSize(fontSmall).TextColor(color).Width(64))
+		style(ui.Text(c, code).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).Width(48))
+		style(ui.Text(c, dur).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).Width(64))
+		style(ui.Text(c, summary).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).Grow(1).SingleLine())
 	})
 }

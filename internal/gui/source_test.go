@@ -89,3 +89,30 @@ func TestGUIBatchExecTagsSourceGUI(t *testing.T) {
 		}
 	}
 }
+
+// refreshHosts backs the catalogue used by the editor, groups, servers and
+// sessions panes; it is GUI traffic and must be audited as such, not as CLI.
+func TestRefreshHostsTagsSourceGUI(t *testing.T) {
+	ep, requests := batchSourceRecorder(t)
+	a := hostAssetsApp()
+	a.opts.Endpoint = ep
+	a.refreshHosts()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := requests()
+		if len(got) > 0 {
+			if got[0].Op != proto.OpHosts {
+				t.Fatalf("op = %q, want %q", got[0].Op, proto.OpHosts)
+			}
+			if got[0].Source != proto.SourceGUI {
+				t.Fatalf("refreshHosts sent source=%q, want %q", got[0].Source, proto.SourceGUI)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("refreshHosts sent no request")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

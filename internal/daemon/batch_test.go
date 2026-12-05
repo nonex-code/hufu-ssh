@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -327,5 +328,25 @@ func TestWriteBatchReport(t *testing.T) {
 	}
 	if info, err := os.Stat(path); err == nil && runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("report mode = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+// Remote output is not always ASCII; the summary must not slice a multi-byte
+// rune in half.
+func TestBatchSummaryTruncatesRunesNotBytes(t *testing.T) {
+	line := strings.Repeat("远程输出", 40) // 160 runes, 480 bytes
+	got := BatchResult{Stdout: line}.Summary()
+	if !utf8.ValidString(got) {
+		t.Fatalf("summary is not valid UTF-8: %q", got)
+	}
+	if n := utf8.RuneCountInString(got); n != 80 {
+		t.Fatalf("summary is %d runes, want 80 (79 + ellipsis)", n)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("summary is not marked as truncated: %q", got)
+	}
+	// A short line is untouched, and the byte length stays under the old cap.
+	if short := (BatchResult{Stdout: "正常"}).Summary(); short != "正常" {
+		t.Fatalf("short summary = %q", short)
 	}
 }

@@ -112,7 +112,7 @@ func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup) {
 		if len(g.hosts) > 0 {
 			state := a.groupCheckState(g.hosts)
 			cb := a.selectionCheckbox(c, t, "srv:grpsel:"+g.name,
-				tr("全选分组 ")+groupLabel(g.name), &state)
+				fmt.Sprintf(tr("全选分组 %s"), groupLabel(g.name)), &state)
 			if cb.Changed() {
 				a.setGroupSelected(g.hosts, state == ui.CheckOn)
 				a.invalidateServers()
@@ -243,7 +243,7 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo) {
 		Gap(gapSmall).AlignItems(ui.Center)
 	row.Children(func() {
 		state := a.hostCheckState(h.Alias)
-		cb := a.selectionCheckbox(c, t, "srv:sel:"+h.Alias, tr("选择 ")+h.Alias, &state)
+		cb := a.selectionCheckbox(c, t, "srv:sel:"+h.Alias, fmt.Sprintf(tr("选择 %s"), h.Alias), &state)
 		if cb.Changed() {
 			a.setHostSelected(h.Alias, state == ui.CheckOn)
 			a.invalidateServers()

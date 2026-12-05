@@ -283,3 +283,44 @@ func TestUploadAndDownloadForwardOnlySharedFields(t *testing.T) {
 		}
 	}
 }
+
+// A caller who asked for an export needs a non-zero exit when it cannot be
+// written; the matrix still goes to stdout so the result is not lost.
+func TestCmdExecBatchReportsExportFailure(t *testing.T) {
+	ep, _ := batchCLIRecorder(t)
+	reportPath := filepath.Join(t.TempDir(), "missing", "batch.json")
+	code, stdout, stderr := captureRun(t, func() int {
+		return cmdExec([]string{
+			"--endpoint", ep.Addr, "--hosts", "web1",
+			"--output", reportPath,
+			"--", "uptime",
+		})
+	})
+	if code == proto.ExitOK {
+		t.Fatalf("a failed export returned success (stderr %q)", stderr)
+	}
+	if !strings.Contains(stdout, `"web1"`) {
+		t.Fatalf("the matrix should still be printed: %s", stdout)
+	}
+	if !strings.Contains(stderr, "write batch report") {
+		t.Fatalf("stderr does not explain the export failure: %q", stderr)
+	}
+}
+
+// Batch-only flags on a single-host line used to be accepted and silently
+// ignored (e.g. --output never wrote a file). They must be a usage error.
+func TestSingleExecRejectsBatchOnlyFlags(t *testing.T) {
+	ep, requests := batchCLIRecorder(t)
+	code, stdout, _ := captureRun(t, func() int {
+		return cmdExec([]string{"web1", "--output", "x.json", "--endpoint", ep.Addr, "--", "uptime"})
+	})
+	if code != proto.ExitUsage {
+		t.Fatalf("exit = %d, want usage (stdout %q)", code, stdout)
+	}
+	if !strings.Contains(stdout, "only valid with a batch selection") {
+		t.Fatalf("stdout does not explain the usage error: %s", stdout)
+	}
+	if got := requests(); len(got) != 0 {
+		t.Fatalf("a rejected single exec sent %d requests: %+v", len(got), got)
+	}
+}

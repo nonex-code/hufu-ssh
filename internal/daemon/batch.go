@@ -148,8 +148,11 @@ func (r BatchResult) Summary() string {
 		return ""
 	}
 	line := strings.SplitN(text, "\n", 2)[0]
-	if len(line) > 80 {
-		line = line[:79] + "…"
+	// Truncate by rune, not byte: remote output is often UTF-8 (Chinese logs,
+	// box drawing), and cutting mid-rune would emit invalid text into the
+	// matrix, the JSON export and anything downstream of it.
+	if runes := []rune(line); len(runes) > 80 {
+		line = string(runes[:79]) + "…"
 	}
 	return line
 }

@@ -361,6 +361,12 @@ func cmdExec(args []string) int {
 	if err != nil {
 		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
 	}
+	// --hosts/--tag/... are batch-only. Accepting them on a single-host line
+	// and then ignoring the value would silently drop, say, --output.
+	if name := batchOnlyExecFlag(f); name != "" {
+		return failResp(proto.OpExec, proto.ErrUsage,
+			fmt.Sprintf("--%s is only valid with a batch selection (--hosts or --tag)", name))
+	}
 	if len(f.pos) < 2 {
 		return failResp(proto.OpExec, proto.ErrUsage,
 			"usage: hufu-ssh exec <host> [flags] -- <command...>")
@@ -381,6 +387,23 @@ func cmdExec(args []string) int {
 		PTY:      f.bool("pty"),
 	}
 	return emit(callAgent(context.Background(), ep, req))
+}
+
+// batchOnlyExecFlags are parsed by cmdExec so a batch line works, but mean
+// nothing for a single host.
+var batchOnlyExecFlags = []string{
+	"hosts", "tag", "group", "keyword", "concurrency", "fail-fast", "output",
+}
+
+// batchOnlyExecFlag names the first batch-only flag present on a single-host
+// command line, if any.
+func batchOnlyExecFlag(f *flags) string {
+	for _, name := range batchOnlyExecFlags {
+		if f.seen[name] {
+			return name
+		}
+	}
+	return ""
 }
 
 // batchSelected reports whether argv selects a batch. Only flags before the
@@ -514,9 +537,11 @@ func cmdExecBatch(f *flags, command []string) int {
 	if runErr != nil {
 		return failResp(proto.OpExec, proto.ErrUsage, runErr.Error())
 	}
+	exportFailed := false
 	if out := strings.TrimSpace(f.str("output", "")); out != "" {
 		if err := daemon.WriteBatchReport(out, report); err != nil {
 			fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
+			exportFailed = true
 		}
 	}
 	fmt.Fprintf(os.Stderr, "hufu-ssh: %s\n", report.SummaryLine())
@@ -524,6 +549,11 @@ func cmdExecBatch(f *flags, command []string) int {
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(report); err != nil {
 		fmt.Fprintf(os.Stderr, "hufu-ssh: write response: %v\n", err)
+		return proto.ExitUsage
+	}
+	// A requested export that did not happen is a failure the caller asked
+	// for; the matrix on stdout stays parseable but the exit code must say so.
+	if exportFailed {
 		return proto.ExitUsage
 	}
 	if !report.OK {
