@@ -122,7 +122,7 @@ func (a *App) activityFilterBar(c *ui.Context, t *ui.Theme, st *activityFilterSt
 		ui.TextInput(c.Key("act:host"), &st.filter.Host).
 			Placeholder(tr("主机")).Width(110)
 
-		labels := []string{tr("全部结果"), tr("成功"), tr("失败"), tr("拒绝")}
+		labels := []string{tr("全部结果"), tr("结果：成功"), tr("结果：失败"), tr("结果：拒绝")}
 		keys := []string{"all", "ok", "failed", "denied"}
 		chosen := labels[0]
 		for i, k := range keys {

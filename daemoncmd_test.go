@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -116,5 +117,16 @@ func TestDiagJSONShape(t *testing.T) {
 		if !strings.Contains(string(b), want) {
 			t.Fatalf("JSON missing %s: %s", want, b)
 		}
+	}
+}
+
+// F7.1.2: the manual rollback command reports a missing backup instead of
+// pretending it succeeded.
+func TestRollbackCLI(t *testing.T) {
+	if rc := cmdRollbackWith(func() error { return errors.New("no previous executable") }); rc == 0 {
+		t.Fatal("rollback without a backup exited 0")
+	}
+	if rc := cmdRollbackWith(func() error { return nil }); rc != 0 {
+		t.Fatalf("successful rollback exit = %d", rc)
 	}
 }

@@ -21,6 +21,9 @@ const transferTimeout = 30 * time.Minute
 const (
 	defaultAuditMaxBytes  = 16 << 20 // 16 MiB per active file
 	defaultAuditRetention = 30 * 24 * time.Hour
+	// defaultAuditRotate keeps one file per day even when it stays under the
+	// byte limit, so an operator can pick a day out of the archive by name.
+	defaultAuditRotate = 24 * time.Hour
 )
 
 // auditEntry is one append-only JSONL record. Actor and Source say who did it
@@ -59,6 +62,7 @@ type auditLog struct {
 	log       *log.Logger
 	warn      bool
 	maxBytes  int64
+	rotate    time.Duration
 	retention time.Duration
 	now       func() time.Time
 	redact    func(string) string
@@ -69,6 +73,7 @@ func newAuditLog(path string, lg *log.Logger) *auditLog {
 		path:      path,
 		log:       lg,
 		maxBytes:  envInt64("HUFU_AUDIT_MAX_BYTES", defaultAuditMaxBytes),
+		rotate:    envDuration("HUFU_AUDIT_ROTATE_HOURS", defaultAuditRotate, time.Hour),
 		retention: envDuration("HUFU_AUDIT_RETENTION_DAYS", defaultAuditRetention, 24*time.Hour),
 		now:       time.Now,
 	}
@@ -94,7 +99,10 @@ func (a *auditLog) write(e auditEntry) {
 		a.warnOnce(err)
 		return
 	}
-	a.rotateLocked(int64(len(line)))
+	a.rotateLocked(a.nowTime(), int64(len(line)))
+	// Retention is enforced on every append, not only when a byte limit is
+	// crossed: a quiet daemon would otherwise keep expired archives forever.
+	a.pruneLocked(a.nowTime())
 	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		a.warnOnce(err)
@@ -132,12 +140,17 @@ func (a *auditLog) warnOnce(err error) {
 	}
 }
 
-// rotateLocked renames the active file aside when appending incoming bytes
-// would exceed maxBytes, then prunes rotated files older than retention.
-func (a *auditLog) rotateLocked(incoming int64) {
-	if a.maxBytes <= 0 {
-		return
+// nowTime returns the injectable clock used by rotation and retention.
+func (a *auditLog) nowTime() time.Time {
+	if a.now != nil {
+		return a.now()
 	}
+	return time.Now()
+}
+
+// rotateLocked renames the active file aside when the next append would exceed
+// maxBytes or when the file is older than the daily rotation interval.
+func (a *auditLog) rotateLocked(now time.Time, incoming int64) {
 	fi, err := os.Stat(a.path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -146,19 +159,18 @@ func (a *auditLog) rotateLocked(incoming int64) {
 		a.warnOnce(err)
 		return
 	}
-	if fi.Size() == 0 || fi.Size()+incoming <= a.maxBytes {
+	if fi.Size() == 0 {
 		return
 	}
-	now := time.Now()
-	if a.now != nil {
-		now = a.now()
+	bySize := a.maxBytes > 0 && fi.Size()+incoming > a.maxBytes
+	byAge := a.rotate > 0 && now.Sub(fi.ModTime()) >= a.rotate
+	if !bySize && !byAge {
+		return
 	}
 	stamp := now.UTC().Format("20060102T150405.000000000")
 	if err := os.Rename(a.path, a.path+"."+stamp); err != nil {
 		a.warnOnce(err)
-		return
 	}
-	a.pruneLocked(now)
 }
 
 func (a *auditLog) pruneLocked(now time.Time) {

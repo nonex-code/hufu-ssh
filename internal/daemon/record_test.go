@@ -158,3 +158,45 @@ func TestReplayCommandUsesAsciinema(t *testing.T) {
 		t.Fatalf("missing player error = %v", err)
 	}
 }
+
+// F5.3.3: a secret split across two PTY reads must still be redacted. Chunks
+// are decided by the remote PTY, not by us.
+func TestCastRecorderRedactsAcrossChunks(t *testing.T) {
+	enableRecording(t)
+	rec, err := newCastRecorder(80, 24, func(s string) string {
+		return strings.ReplaceAll(s, "hunter2", "***")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec == nil {
+		t.Fatal("recording is disabled")
+	}
+	rec.output([]byte("hunt"))
+	rec.output([]byte("er2"))
+	rec.output([]byte(" ok\n"))
+	rec.close()
+
+	data, err := os.ReadFile(rec.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "hunter2") {
+		t.Fatalf("split secret reached the cast:\n%s", data)
+	}
+	if !strings.Contains(string(data), "***") {
+		t.Fatalf("redaction marker missing:\n%s", data)
+	}
+	// And the visible text stays readable: nothing dropped around the secret.
+	var visible strings.Builder
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n")[1:] {
+		var ev []any
+		if err := json.Unmarshal([]byte(line), &ev); err != nil || len(ev) != 3 {
+			t.Fatalf("event %q: %v", line, err)
+		}
+		visible.WriteString(ev[2].(string))
+	}
+	if got := visible.String(); got != "*** ok\n" {
+		t.Fatalf("visible output = %q", got)
+	}
+}

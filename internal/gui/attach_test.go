@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -133,4 +134,89 @@ func TestAuditLoopIgnoresMissingFile(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 	_ = os.Remove(a.auditPath)
+}
+
+// recordOneRequest serves exactly one IPC request and returns the endpoint and
+// a channel with what the window sent. It keeps the connection open when the
+// caller needs to answer on it afterwards.
+func recordOneRequest(t *testing.T, keepOpen bool) (ipc.Endpoint, <-chan proto.Request, <-chan net.Conn) {
+	t.Helper()
+	ep := testEndpoint(t)
+	ln, err := ep.Listen()
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	reqs := make(chan proto.Request, 1)
+	conns := make(chan net.Conn, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		var req proto.Request
+		if err := json.NewDecoder(conn).Decode(&req); err != nil {
+			_ = conn.Close()
+			return
+		}
+		reqs <- req
+		_ = json.NewEncoder(conn).Encode(proto.Response{OK: true, Action: req.Op})
+		if keepOpen {
+			conns <- conn
+			return
+		}
+		_ = conn.Close()
+	}()
+	return ep, reqs, conns
+}
+
+func waitRequest(t *testing.T, reqs <-chan proto.Request) proto.Request {
+	t.Helper()
+	select {
+	case req := <-reqs:
+		return req
+	case <-time.After(5 * time.Second):
+		t.Fatal("the window sent no request")
+		return proto.Request{}
+	}
+}
+
+// F4.4.2: approvals are the GUI's attach stream, and its lock and hosts
+// requests are also GUI traffic. None of them may fall back to source=cli.
+func TestGUISourceTagsAttachAndHosts(t *testing.T) {
+	ep, reqs, conns := recordOneRequest(t, true)
+	a := readyApp(demoHosts...)
+	a.opts.Endpoint = ep
+	conn := a.attach(context.Background())
+	if conn == nil {
+		t.Fatal("attach returned no connection")
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if req := waitRequest(t, reqs); req.Source != proto.SourceGUI {
+		t.Fatalf("attach source = %q, want %q", req.Source, proto.SourceGUI)
+	}
+	select {
+	case c := <-conns:
+		_ = c.Close()
+	default:
+	}
+
+	ep2, reqs2, _ := recordOneRequest(t, false)
+	a.opts.Endpoint = ep2
+	a.refreshHosts()
+	if req := waitRequest(t, reqs2); req.Op != proto.OpHosts || req.Source != proto.SourceGUI {
+		t.Fatalf("hosts request = %+v", req)
+	}
+}
+
+func TestGUISourceTagsLock(t *testing.T) {
+	ep, reqs, _ := recordOneRequest(t, false)
+	a := readyApp(demoHosts...)
+	a.opts.Endpoint = ep
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	a.takeOverEndpoint(ctx)
+	if req := waitRequest(t, reqs); req.Op != proto.OpLock || req.Source != proto.SourceGUI {
+		t.Fatalf("lock request = %+v", req)
+	}
 }

@@ -48,6 +48,12 @@ func recordingConfig() recordConfig {
 	return cfg
 }
 
+// castRedactHold is how much output is held back before it is written. A
+// secret can be split across two PTY reads, so a chunk is never redacted on
+// its own; the recorder keeps the tail in memory until a boundary that does
+// not cut a secret is found.
+const castRedactHold = 64
+
 // castRecorder appends one asciinema v2 recording. It writes output only: a
 // password typed into the shell is not part of the cast, and every output
 // chunk is scrubbed with the same secret list as the audit trail.
@@ -60,6 +66,8 @@ type castRecorder struct {
 	written int64
 	trunc   bool
 	redact  func(string) string
+	hold    int
+	pending string
 	closed  bool
 }
 
@@ -86,7 +94,7 @@ func newCastRecorder(cols, rows int, redact func(string) string) (*castRecorder,
 	if err != nil {
 		return nil, err
 	}
-	rec := &castRecorder{path: path, f: f, start: now, max: cfg.maxFile, redact: redact}
+	rec := &castRecorder{path: path, f: f, start: now, max: cfg.maxFile, redact: redact, hold: castRedactHold}
 	header := struct {
 		Version   int               `json:"version"`
 		Width     int               `json:"width"`
@@ -113,12 +121,59 @@ func (r *castRecorder) output(p []byte) {
 	if r == nil || len(p) == 0 {
 		return
 	}
-	text := string(p)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || r.trunc {
+		return
+	}
+	text := r.pending + string(p)
+	head, rest := splitRedacted(text, r.redact, r.hold)
+	r.pending = rest
+	if head != "" {
+		r.writeLocked(head)
+	}
+}
+
+// splitRedacted returns the largest prefix that is safe to write and the tail
+// to keep for the next chunk. A secret split across the boundary would make
+// redact(prefix)+redact(tail) differ from redact(whole); the loop walks back
+// until the boundary is outside every secret. The emitted prefix is already
+// redacted, so a masked secret is never written in the clear.
+func splitRedacted(text string, redact func(string) string, hold int) (string, string) {
+	if hold <= 0 {
+		hold = castRedactHold
+	}
+	if len(text) <= hold {
+		return "", text
+	}
+	if redact == nil {
+		cut := len(text) - hold
+		return text[:cut], text[cut:]
+	}
+	whole := redact(text)
+	for cut := len(text) - hold; cut > 0; cut-- {
+		prefix := redact(text[:cut])
+		if prefix+redact(text[cut:]) == whole {
+			return prefix, text[cut:]
+		}
+	}
+	return "", text
+}
+
+// flush writes whatever is left when the session ends.
+func (r *castRecorder) flushLocked() {
+	if r.pending == "" {
+		return
+	}
+	text := r.pending
+	r.pending = ""
 	if r.redact != nil {
 		text = r.redact(text)
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.writeLocked(text)
+}
+
+func (r *castRecorder) writeLocked(text string) {
 	if r.closed || r.trunc || text == "" {
 		return
 	}
@@ -162,6 +217,7 @@ func (r *castRecorder) close() {
 	if r.closed {
 		return
 	}
+	r.flushLocked()
 	r.closed = true
 	_ = r.f.Close()
 }

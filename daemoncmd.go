@@ -21,6 +21,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/update"
 	"github.com/nonex-code/hufu-ssh/internal/version"
 )
 
@@ -276,5 +277,31 @@ func cmdReplay(args []string) int {
 	if err := cmd.Run(); err != nil {
 		fatalf("replay: %v", err)
 	}
+	return 0
+}
+
+// cmdRollback restores the executable saved by the last update. It is the
+// manual escape hatch when the new build cannot start at all.
+func cmdRollback(args []string) int {
+	f, err := parseFlags(args, map[string]bool{})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
+		return 1
+	}
+	if len(f.pos) > 0 {
+		fmt.Fprintf(os.Stderr, "hufu-ssh: unexpected argument %q (usage: hufu-ssh rollback)\n", f.pos[0])
+		return 1
+	}
+	return cmdRollbackWith(update.Rollback)
+}
+
+// cmdRollbackWith takes the rollback function so the failure path is testable
+// without touching the running test binary.
+func cmdRollbackWith(rollback func() error) int {
+	if err := rollback(); err != nil {
+		fmt.Fprintf(os.Stderr, "hufu-ssh: rollback: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(os.Stderr, "hufu-ssh: previous executable restored; restart the app")
 	return 0
 }

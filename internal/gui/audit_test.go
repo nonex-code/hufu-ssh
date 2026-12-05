@@ -140,3 +140,18 @@ func TestReadAuditAll(t *testing.T) {
 		t.Fatalf("missing file = %+v", got)
 	}
 }
+
+// F5.2.2: exporting without a daemon audit log must say so instead of writing
+// an empty "successful" file. The dialog is never reached in this case.
+func TestExportActivityWithoutAuditLogExplainsWhy(t *testing.T) {
+	a := readyApp(demoHosts...)
+	a.auditPath = ""
+	a.exportActivity("csv")
+	st := a.activityFilter()
+	if !st.exportErr {
+		t.Fatalf("export error flag = false, message = %q", st.exportMsg)
+	}
+	if !strings.Contains(st.exportMsg, tr("没有审计日志可导出。")) {
+		t.Fatalf("export message = %q", st.exportMsg)
+	}
+}

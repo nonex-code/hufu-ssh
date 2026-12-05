@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -34,6 +35,10 @@ const sumsAsset = "SHA256SUMS.txt"
 
 // ErrNoReleases means the repository has no published release yet.
 var ErrNoReleases = errors.New("no releases published yet")
+
+// ErrRolledBack means the freshly installed executable failed its start probe
+// and the previous one was restored. The next launch runs the old build.
+var ErrRolledBack = errors.New("update failed to start; previous version restored")
 
 // Release is the latest release, as far as this platform is concerned.
 type Release struct {
@@ -365,6 +370,50 @@ func rollbackTo(exe string, rename func(string, string) error) error {
 		return fmt.Errorf("restore previous executable: %w", err)
 	}
 	_ = os.Remove(failed)
+	return nil
+}
+
+// StartupCheck runs once at process start. When an update left a backup
+// (exe.old) and the current executable does not pass a quick self probe, the
+// backup is restored so a broken release cannot brick the installation.
+// probe is injectable for tests; nil uses "<exe> version".
+func StartupCheck(probe func(string) error) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find executable: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return startupCheckAt(exe, probe, os.Rename)
+}
+
+func startupCheckAt(exe string, probe func(string) error, rename func(string, string) error) error {
+	if _, err := os.Stat(exe + ".old"); err != nil {
+		return nil // no update is pending
+	}
+	if probe == nil {
+		probe = probeExecutable
+	}
+	if err := probe(exe); err == nil {
+		return nil // the new build started; CleanupOld drops the backup
+	}
+	if err := rollbackTo(exe, rename); err != nil {
+		return fmt.Errorf("startup probe failed and rollback failed: %w", err)
+	}
+	return ErrRolledBack
+}
+
+// probeExecutable asks the binary to print its version. A build that cannot
+// even do that (missing library, crash on init, corrupt download) is not fit
+// to replace the working one.
+func probeExecutable(exe string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "version")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s version: %w (%s)", filepath.Base(exe), err, strings.TrimSpace(string(out)))
+	}
 	return nil
 }
 

@@ -495,7 +495,7 @@ func (a *App) deleteHost() {
 func (a *App) refreshHosts() {
 	ep := a.opts.Endpoint
 	go func() {
-		resp := client.Call(context.Background(), ep, proto.Request{Op: proto.OpHosts})
+		resp := client.Call(context.Background(), ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceGUI})
 		if resp.Error != nil {
 			return
 		}

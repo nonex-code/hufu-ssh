@@ -221,3 +221,91 @@ func TestAuditLoggerWarnsOnce(t *testing.T) {
 		t.Fatalf("warning count = %d: %s", got, buf.String())
 	}
 }
+
+// F5.2.3: retention must run on every append. A quiet daemon whose active file
+// stays below the size limit used to keep expired archives forever.
+func TestAuditRetentionRunsWithoutSizeRotation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+	old := filepath.Join(dir, "audit.log.20240101T000000.000000000")
+	if err := os.WriteFile(old, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	past := now.Add(-31 * 24 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	al := newAuditLog(path, nil)
+	al.maxBytes = 1 << 30 // the size limit is far away
+	al.rotate = 0
+	al.retention = 30 * 24 * time.Hour
+	al.now = func() time.Time { return now }
+
+	al.write(auditEntry{Op: "exec", OK: true})
+
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("expired rotated file survived a normal append: %v", err)
+	}
+	if got := readAuditEntries(t, path); len(got) != 1 {
+		t.Fatalf("active entries = %d, want 1", len(got))
+	}
+}
+
+// F5.2.3: the active file rotates on the calendar even when it is small.
+func TestAuditRotatesByAge(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+	al := newAuditLog(path, nil)
+	al.maxBytes = 1 << 30
+	al.rotate = 24 * time.Hour
+	al.retention = 0 // keep the rotated file so this test can see it
+	al.write(auditEntry{Op: "exec", OK: true})
+
+	al.now = func() time.Time { return time.Now().Add(31 * 24 * time.Hour) }
+	al.write(auditEntry{Op: "exec", OK: true})
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rotated int
+	for _, de := range entries {
+		if strings.HasPrefix(de.Name(), "audit.log.") {
+			rotated++
+		}
+	}
+	if rotated != 1 {
+		t.Fatalf("rotated files = %d, want 1 (%v)", rotated, entries)
+	}
+	if got := readAuditEntries(t, path); len(got) != 1 {
+		t.Fatalf("active entries = %d, want 1", len(got))
+	}
+}
+
+// A1's audit contract and A7's labels must coexist: jump_path is written by
+// the daemon dispatch and must not be lost when actor/source/tool/session_id
+// were added.
+func TestA1AuditContractIntact(t *testing.T) {
+	entry := auditFromRequest(proto.Request{
+		Op: proto.OpExec, Source: proto.SourceAI, Tool: "ssh_exec", SessionID: "chat-1",
+		Host: "prod", Command: []string{"uptime"},
+	}, proto.Response{OK: true, JumpPath: []string{"bastion", "prod"}}, nil)
+	if entry.JumpPath != "bastion,prod" {
+		t.Fatalf("jump_path = %q", entry.JumpPath)
+	}
+	if entry.Actor != "ai" || entry.Source != proto.SourceAI ||
+		entry.Tool != "ssh_exec" || entry.SessionID != "chat-1" {
+		t.Fatalf("audit labels = %+v", entry)
+	}
+
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"jump_path"`, `"actor"`, `"source"`, `"tool"`, `"session_id"`} {
+		if !strings.Contains(string(raw), key) {
+			t.Fatalf("audit JSON lost %s: %s", key, raw)
+		}
+	}
+}
