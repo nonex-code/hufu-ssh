@@ -28,6 +28,7 @@ func init() {
 		"失败即停（fail-fast）": "Stop after the first failure (fail-fast)",
 		"开始执行":            "Start",
 		"开始上传":            "Start upload",
+		"正在取消…":           "Cancelling…",
 		"结果矩阵":            "Result matrix",
 		"主机":              "Host",
 		"状态":              "Status",

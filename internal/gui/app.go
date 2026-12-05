@@ -524,12 +524,9 @@ func (a *App) lock() {
 	a.closeConfirm()
 	a.closeMFA()
 	a.closeGroupDialog()
-	a.closeBatch()
-	// A locked vault must not keep a host selection: after unlocking, the same
-	// aliases could mean different hosts and a batch would silently target
-	// machines the user did not tick this time.
-	a.clearSelection()
-	a.hostsUI.tagFilter, a.hostsUI.groupFilter = "", ""
+	// The host assets state is owned by app_hosts.go (tags, selection, the bulk
+	// dialog); A1's lock only calls the hook.
+	a.closeHostsUI()
 	a.closeSettings()
 	a.resetPasswd()
 	a.syncApprovalWindow()

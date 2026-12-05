@@ -32,9 +32,11 @@ func TestTransferRetryAsksForApprovalOnce(t *testing.T) {
 
 	done := make(chan proto.Response, 1)
 	go func() {
+		// No retry field: the daemon retries a transient transfer failure
+		// itself (defaultTransferRetries) and must still ask only once.
 		done <- h.call(t, proto.Request{
 			Op: proto.OpUpload, Host: "local", Local: src, Remote: remote,
-			Mkdir: true, Retry: 2,
+			Mkdir: true,
 		})
 	}()
 

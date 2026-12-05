@@ -62,7 +62,8 @@ func TestProtocolTransferLargeFileWithChecksum(t *testing.T) {
 
 // TestProtocolTransferResumesPartialFiles is the "breakpoint" case: a transfer
 // interrupted at 1 KB must continue, and the checksum must describe the whole
-// file rather than just the resumed tail.
+// file rather than just the resumed tail. Resume is automatic; it is only taken
+// when the destination is a verified prefix of the source.
 func TestProtocolTransferResumesPartialFiles(t *testing.T) {
 	h := newHarness(t)
 	body := bytes.Repeat([]byte("resume-me-"), 4000)
@@ -77,7 +78,7 @@ func TestProtocolTransferResumesPartialFiles(t *testing.T) {
 
 	up := h.call(t, proto.Request{
 		Op: proto.OpUpload, Host: "local", Local: src, Remote: remote,
-		Resume: true, Verify: true,
+		Verify: true,
 	})
 	if !up.OK || up.Error != nil {
 		t.Fatalf("resumed upload failed: %+v", up)
@@ -100,7 +101,7 @@ func TestProtocolTransferResumesPartialFiles(t *testing.T) {
 	}
 	down := h.call(t, proto.Request{
 		Op: proto.OpDownload, Host: "local", Remote: remote, Local: dst,
-		Resume: true, Verify: true,
+		Verify: true,
 	})
 	if !down.OK || down.Error != nil {
 		t.Fatalf("resumed download failed: %+v", down)
@@ -200,5 +201,184 @@ func TestTransferWritesAuditEntries(t *testing.T) {
 		if !strings.Contains(log, want) {
 			t.Fatalf("audit log missing %s:\n%s", want, log)
 		}
+	}
+}
+
+// A destination that is not a prefix of the source must never be continued. The
+// old size-only check spliced a stale/foreign partial file into the upload,
+// reported success and left the remote file corrupt. Resume is daemon behaviour
+// now, so this holds for a plain request with no verify flag.
+func TestProtocolUploadDoesNotSpliceAMismatchedPrefix(t *testing.T) {
+	h := newHarness(t)
+	body := bytes.Repeat([]byte("good"), 1000) // 4 KB
+	src := filepath.Join(h.workDir, "splice.bin")
+	if err := os.WriteFile(src, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.ToSlash(filepath.Join(t.TempDir(), "splice.bin"))
+	if err := os.WriteFile(filepath.FromSlash(remote), bytes.Repeat([]byte("X"), 1000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	up := h.call(t, proto.Request{Op: proto.OpUpload, Host: "local", Local: src, Remote: remote})
+	if !up.OK || up.Error != nil {
+		t.Fatalf("upload failed: %+v", up)
+	}
+	if up.Bytes != int64(len(body)) {
+		t.Fatalf("uploaded %d bytes, want %d", up.Bytes, len(body))
+	}
+	if up.Sha256 != shaOf(body) {
+		t.Fatalf("upload sha = %s, want %s", up.Sha256, shaOf(body))
+	}
+	got, err := os.ReadFile(filepath.FromSlash(remote))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Fatalf("remote file was spliced: %d bytes, prefix %q", len(got), got[:8])
+	}
+}
+
+// The download half: a local file that is not a prefix of the remote file must
+// be rewritten, not appended to.
+func TestProtocolDownloadDoesNotSpliceAMismatchedPrefix(t *testing.T) {
+	h := newHarness(t)
+	body := bytes.Repeat([]byte("good"), 1000)
+	src := filepath.Join(h.workDir, "splice-down.bin")
+	if err := os.WriteFile(src, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.ToSlash(filepath.Join(t.TempDir(), "splice-down.bin"))
+	if err := os.WriteFile(filepath.FromSlash(remote), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(h.workDir, "splice-down.back.bin")
+	if err := os.WriteFile(dst, bytes.Repeat([]byte("X"), 1500), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	down := h.call(t, proto.Request{Op: proto.OpDownload, Host: "local", Remote: remote, Local: dst})
+	if !down.OK || down.Error != nil {
+		t.Fatalf("download failed: %+v", down)
+	}
+	if down.Sha256 != shaOf(body) {
+		t.Fatalf("download sha = %s, want %s", down.Sha256, shaOf(body))
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Fatalf("local file was spliced: %d bytes, prefix %q", len(got), got[:8])
+	}
+}
+
+// The window's bulk transfer hardcodes Transfer{Resume: true}; that path has to
+// verify the prefix too.
+func TestFilesUploadDoesNotSpliceAMismatchedPrefix(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	f, err := h.srv.OpenFiles(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	body := bytes.Repeat([]byte("good"), 1000)
+	src := filepath.Join(h.workDir, "files-splice.bin")
+	if err := os.WriteFile(src, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.ToSlash(filepath.Join(t.TempDir(), "files-splice.bin"))
+	if err := os.WriteFile(filepath.FromSlash(remote), bytes.Repeat([]byte("X"), 1000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := f.Upload(ctx, src, remote, daemon.Transfer{Resume: true, Retries: 1})
+	if err != nil {
+		t.Fatalf("upload failed: %v", err)
+	}
+	if n != int64(len(body)) {
+		t.Fatalf("uploaded %d bytes, want %d", n, len(body))
+	}
+	got, err := os.ReadFile(filepath.FromSlash(remote))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Fatalf("remote file was spliced: %d bytes, prefix %q", len(got), got[:8])
+	}
+}
+
+func TestFilesDownloadDoesNotSpliceAMismatchedPrefix(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	f, err := h.srv.OpenFiles(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	body := bytes.Repeat([]byte("good"), 1000)
+	remote := filepath.ToSlash(filepath.Join(t.TempDir(), "files-splice-down.bin"))
+	if err := os.WriteFile(filepath.FromSlash(remote), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "files-splice-down.back.bin")
+	if err := os.WriteFile(dst, bytes.Repeat([]byte("X"), 1500), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.Download(ctx, remote, dst, daemon.Transfer{Resume: true, Retries: 1}); err != nil {
+		t.Fatalf("download failed: %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Fatalf("local file was spliced: %d bytes, prefix %q", len(got), got[:8])
+	}
+}
+
+// A verified prefix still resumes: the retry after a dropped channel must not
+// re-send the whole file, or resume would be pointless.
+func TestFilesResumeUsesAVerifiedPrefix(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	f, err := h.srv.OpenFiles(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	body := bytes.Repeat([]byte("resume-"), 1000)
+	src := filepath.Join(h.workDir, "files-resume.bin")
+	if err := os.WriteFile(src, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.ToSlash(filepath.Join(t.TempDir(), "files-resume.bin"))
+	if err := os.WriteFile(filepath.FromSlash(remote), body[:700], 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var first int64 = -1
+	n, err := f.Upload(ctx, src, remote, daemon.Transfer{
+		Resume:  true,
+		Retries: 1,
+		Progress: func(done, _ int64) {
+			if first < 0 {
+				first = done
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("upload failed: %v", err)
+	}
+	if first != 700 {
+		t.Fatalf("the verified prefix was not resumed: first progress = %d, want 700", first)
+	}
+	if n != int64(len(body)) {
+		t.Fatalf("uploaded %d bytes, want %d", n, len(body))
 	}
 }

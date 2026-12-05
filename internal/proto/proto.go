@@ -53,11 +53,6 @@ type Request struct {
 	Mkdir    bool     `json:"mkdir,omitempty"`
 	Mode     string   `json:"mode,omitempty"`
 	Verify   bool     `json:"verify,omitempty"`
-	// Resume continues a partial transfer when the remote (upload) or local
-	// (download) file is shorter than the source. Retry is the number of
-	// extra attempts after a transfer failure.
-	Resume bool `json:"resume,omitempty"`
-	Retry  int  `json:"retry,omitempty"`
 
 	// Elevate asks the daemon to run the command through the host's
 	// configured sudo/su policy. The credential stays inside the daemon.

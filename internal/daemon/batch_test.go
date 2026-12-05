@@ -258,7 +258,9 @@ func TestRunTasksCancel(t *testing.T) {
 	if len(report.Results) != 3 {
 		t.Fatalf("results = %+v", report.Results)
 	}
-	if report.Results[0].Status != BatchFailed {
+	// The host that was running when the batch was cancelled is cancelled, not
+	// failed: a cancel must not look like an outage in the matrix.
+	if report.Results[0].Status != BatchCancelled {
 		t.Fatalf("first = %+v", report.Results[0])
 	}
 	if report.Results[1].Status != BatchCancelled || report.Results[2].Status != BatchCancelled {
@@ -266,6 +268,37 @@ func TestRunTasksCancel(t *testing.T) {
 	}
 	if report.OK {
 		t.Fatal("a cancelled batch is not OK")
+	}
+}
+
+// A row that already failed before the cancel keeps its failure: only rows that
+// observed the cancellation are marked cancelled.
+func TestRunTasksKeepsFailuresFromBeforeTheCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	second := make(chan struct{})
+	done := make(chan BatchReport, 1)
+	go func() {
+		report, _ := RunTasks(ctx, []string{"a", "b", "c"}, BatchOptions{Concurrency: 1},
+			func(ctx context.Context, host string) BatchResult {
+				if host == "a" {
+					return BatchResult{Status: BatchFailed, Error: "boom"}
+				}
+				if host == "b" {
+					close(second)
+				}
+				<-ctx.Done()
+				return BatchResult{Status: BatchFailed, Error: "cancelled"}
+			})
+		done <- report
+	}()
+	<-second
+	cancel()
+	report := <-done
+	if report.Results[0].Status != BatchFailed {
+		t.Fatalf("a real failure was relabelled: %+v", report.Results[0])
+	}
+	if report.Results[1].Status != BatchCancelled {
+		t.Fatalf("in-flight row = %+v", report.Results[1])
 	}
 }
 

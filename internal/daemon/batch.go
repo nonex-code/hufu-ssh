@@ -249,6 +249,12 @@ func RunTasks(ctx context.Context, targets []string, opts BatchOptions, task Bat
 				if row.Status == "" {
 					row.Status = BatchOK
 				}
+				if ctx.Err() != nil && row.Status != BatchOK {
+					// The batch was cancelled while this host ran: the row is
+					// cancelled, not failed, so a cancelled matrix never looks
+					// like a real outage.
+					row.Status = BatchCancelled
+				}
 				row.DurationMs = time.Since(begin).Milliseconds()
 				results[i] = row
 				if opts.FailFast && row.Status != BatchOK {

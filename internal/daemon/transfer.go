@@ -21,9 +21,13 @@ import (
 // transferRetryDelay is the pause between protocol transfer attempts.
 const transferRetryDelay = 200 * time.Millisecond
 
-// handleUpload retries a failed SFTP transfer and resumes from the bytes the
-// remote already holds. Only transfer failures are retried: a path denial or a
-// bad mode would fail identically every time.
+// defaultTransferRetries is the number of *extra* attempts for a protocol
+// transfer (0 would mean no retry). Retry and resume are daemon behaviour, not
+// request fields: proto.Request is a shared contract and a client can neither
+// promise nor forbid what the daemon does with a dropped SFTP channel. Resuming
+// is only ever done from a verified prefix, so it cannot corrupt a file.
+const defaultTransferRetries = 2
+
 func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Response {
 	h, err := s.config().Host(req.Host)
 	if err != nil {
@@ -49,22 +53,21 @@ func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Resp
 		return *denied
 	}
 
-	return s.retryTransfer(ctx, req, func(resume bool) proto.Response {
+	return s.retryTransfer(ctx, func(resume bool) proto.Response {
 		return s.handleUploadOnce(ctx, req, h, local, remote, resume, approval)
 	})
 }
 
-func (s *Server) retryTransfer(ctx context.Context, req proto.Request, once func(resume bool) proto.Response) proto.Response {
-	attempts := req.Retry + 1
-	if attempts < 1 {
-		attempts = 1
-	}
-	if attempts > 5 {
-		attempts = 5
-	}
+// retryTransfer re-runs one transfer attempt after a transient failure. A
+// denied path or a bad mode is not retried: it would fail identically every
+// time. Every attempt is allowed to resume, and the resume itself verifies that
+// the existing destination bytes are a prefix of the source, which is what makes
+// a large file survivable on a flaky link without ever splicing a corrupt one.
+func (s *Server) retryTransfer(ctx context.Context, once func(resume bool) proto.Response) proto.Response {
+	attempts := defaultTransferRetries + 1
 	var resp proto.Response
 	for i := 0; i < attempts; i++ {
-		resp = once(req.Resume || i > 0)
+		resp = once(true)
 		if resp.Error == nil || resp.Error.Code != proto.ErrTransfer {
 			return resp
 		}
@@ -128,8 +131,13 @@ func (s *Server) handleUploadOnce(ctx context.Context, req proto.Request, h *con
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	if resume {
 		if rfi, statErr := sc.Stat(remote); statErr == nil && rfi.Size() > 0 && rfi.Size() < srcInfo.Size() {
-			offset = rfi.Size()
-			flags = os.O_WRONLY | os.O_CREATE
+			// Only continue a destination whose bytes provably match the
+			// source prefix; anything else would splice two files together
+			// and still report success.
+			if resumable(sc, remote, local, rfi.Size()) {
+				offset = rfi.Size()
+				flags = os.O_WRONLY | os.O_CREATE
+			}
 		}
 	}
 	if offset > 0 {
@@ -157,6 +165,10 @@ func (s *Server) handleUploadOnce(ctx context.Context, req proto.Request, h *con
 	}
 	if closeErr != nil {
 		return fail(proto.ErrTransfer, "close remote: "+closeErr.Error(), req.Host)
+	}
+	if written != srcInfo.Size() {
+		return fail(proto.ErrTransfer,
+			fmt.Sprintf("short upload: wrote %d of %d bytes", written, srcInfo.Size()), req.Host)
 	}
 	if err := sc.Chmod(remote, mode); err != nil {
 		return fail(proto.ErrTransfer, "chmod remote: "+err.Error(), req.Host)
@@ -220,7 +232,7 @@ func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Re
 		return *denied
 	}
 
-	return s.retryTransfer(ctx, req, func(resume bool) proto.Response {
+	return s.retryTransfer(ctx, func(resume bool) proto.Response {
 		return s.handleDownloadOnce(ctx, req, h, local, remote, resume, approval)
 	})
 }
@@ -265,8 +277,10 @@ func (s *Server) handleDownloadOnce(ctx context.Context, req proto.Request, h *c
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	if resume {
 		if lfi, statErr := os.Stat(local); statErr == nil && lfi.Size() > 0 && lfi.Size() < remoteInfo.Size() {
-			offset = lfi.Size()
-			flags = os.O_WRONLY | os.O_APPEND
+			if resumable(sc, remote, local, lfi.Size()) {
+				offset = lfi.Size()
+				flags = os.O_WRONLY | os.O_APPEND
+			}
 		}
 	}
 	if offset > 0 {
@@ -288,6 +302,10 @@ func (s *Server) handleDownloadOnce(ctx context.Context, req proto.Request, h *c
 	}
 	if closeErr != nil {
 		return fail(proto.ErrTransfer, "close local: "+closeErr.Error(), req.Host)
+	}
+	if written != remoteInfo.Size() {
+		return fail(proto.ErrTransfer,
+			fmt.Sprintf("short download: wrote %d of %d bytes", written, remoteInfo.Size()), req.Host)
 	}
 
 	want := hex.EncodeToString(sum.Sum(nil))
@@ -361,6 +379,51 @@ func parentDir(p string) string {
 		return "."
 	}
 	return p[:i]
+}
+
+// resumable reports whether the first size bytes of remote and local are
+// identical, i.e. whether appending the rest of one to the other reproduces the
+// file exactly. Both ends are hashed before a transfer continues, so a stale or
+// foreign partial file restarts from zero instead of producing a corrupt
+// result. Any error means "not resumable": a full re-send is always correct.
+func resumable(sc *sftp.Client, remote, local string, size int64) bool {
+	localSum, err := prefixSHA256File(local, size)
+	if err != nil {
+		return false
+	}
+	remoteSum, err := prefixSHA256Remote(sc, remote, size)
+	if err != nil {
+		return false
+	}
+	return localSum == remoteSum
+}
+
+// prefixSHA256File hashes the first size bytes of a local file.
+func prefixSHA256File(p string, size int64) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.CopyN(h, f, size); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// prefixSHA256Remote hashes the first size bytes of a remote file.
+func prefixSHA256Remote(sc *sftp.Client, p string, size int64) (string, error) {
+	f, err := sc.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.CopyN(h, f, size); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func remoteSHA256(sc *sftp.Client, p string) (string, error) {

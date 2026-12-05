@@ -473,6 +473,17 @@ func TestReopenedBatchIgnoresStaleWorker(t *testing.T) {
 	}
 }
 
+// hasExactText is HasText without substring matches: "已取消" must not count as
+// the "取消" button.
+func hasExactText(texts []string, want string) bool {
+	for _, text := range texts {
+		if text == want {
+			return true
+		}
+	}
+	return false
+}
+
 func batchDoneChan(a *App) chan struct{} {
 	ch := make(chan struct{}, 1)
 	a.hostsUI.batchDone = func() { ch <- struct{}{} }
@@ -485,5 +496,62 @@ func waitBatchDone(t *testing.T, ch chan struct{}) {
 	case <-ch:
 	case <-time.After(5 * time.Second):
 		t.Fatal("batch did not finish")
+	}
+}
+
+// A long bulk run must be stoppable from its own dialog: the modal window covers
+// the server manager, so "close" is unreachable while it runs and Esc used to be
+// ignored. Cancelling has to end the worker, mark the in-flight rows cancelled
+// and hand the buttons back.
+func TestBatchDialogCanCancelARunningRun(t *testing.T) {
+	a := hostAssetsApp()
+	a.toggleHostSelected("web1")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	a.hostsUI.execFn = func(ctx context.Context, host, command string) proto.Response {
+		close(started)
+		// Hold the worker inside the task after the cancel so the test can
+		// render a frame without racing the worker's onMain write (onMain is
+		// inline when there is no window).
+		<-ctx.Done()
+		<-release
+		return proto.Response{OK: false, Host: host,
+			Error: &proto.Error{Code: proto.ErrTimeout, Message: "aborted"}}
+	}
+	a.hostsUI.batch = batchState{mode: "exec", command: "sleep 600", concurrency: 2}
+	done := batchDoneChan(a)
+	a.startBatch()
+	<-started
+
+	tt := ui.NewTester(a.batchView, 760, 640)
+	if !hasExactText(tt.Texts(), "取消") {
+		t.Fatalf("a running batch has no cancel control: %v", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("cancel click: %v", err)
+	}
+	if !a.hostsUI.batch.cancelling {
+		t.Fatalf("the click did not request a cancel: %+v", a.hostsUI.batch)
+	}
+	close(release)
+
+	waitBatchDone(t, done)
+	if a.hostsUI.batch.running || a.hostsUI.batch.cancelling {
+		t.Fatalf("the batch is still marked running: %+v", a.hostsUI.batch)
+	}
+	report := a.hostsUI.batch.report
+	if len(report.Results) != 1 || report.Results[0].Status != daemon.BatchCancelled {
+		t.Fatalf("cancelled report = %+v", report.Results)
+	}
+
+	// The dialog must be usable again instead of staying locked on "running".
+	tt = ui.NewTester(a.batchView, 760, 640)
+	for _, want := range []string{"开始执行", "关闭"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q after cancel: %v", want, tt.Texts())
+		}
+	}
+	if hasExactText(tt.Texts(), "取消") {
+		t.Fatalf("cancel is still offered after the run ended: %v", tt.Texts())
 	}
 }

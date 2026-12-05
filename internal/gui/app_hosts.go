@@ -76,6 +76,7 @@ type batchState struct {
 	concurrency int
 	failFast    bool
 	running     bool
+	cancelling  bool // a cancel was requested, the worker is winding down
 	err         string
 	saved       string
 	cancel      context.CancelFunc
@@ -293,10 +294,36 @@ func (a *App) closeBatch() {
 	}
 	a.hostsUI.batchGen++
 	a.hostsUI.batch.running = false
+	a.hostsUI.batch.cancelling = false
 	if a.hostsUI.batchWin != nil {
 		a.hostsUI.batchWin.Close()
 		a.hostsUI.batchWin = nil
 	}
+}
+
+// closeHostsUI drops the server manager's transient state on lock. A locked
+// vault must not keep a selection: after unlocking, the same aliases can mean
+// different hosts and a batch would silently target machines the user did not
+// tick this time.
+func (a *App) closeHostsUI() {
+	a.closeBatch()
+	a.clearSelection()
+	a.hostsUI.tagFilter, a.hostsUI.groupFilter = "", ""
+}
+
+// cancelBatch stops a running bulk run. The dialog stays open so the partial
+// matrix is readable; the worker reports back through onMain exactly like a
+// completed run.
+func (a *App) cancelBatch() {
+	st := &a.hostsUI.batch
+	if !st.running || st.cancelling {
+		return
+	}
+	st.cancelling = true
+	if st.cancel != nil {
+		st.cancel()
+	}
+	a.invalidateBatch()
 }
 
 func (a *App) invalidateBatch() {
@@ -384,6 +411,7 @@ func (a *App) startBatch() {
 	st.saved = ""
 	st.report = daemon.BatchReport{}
 	st.running = true
+	st.cancelling = false
 	opts := daemon.BatchOptions{Concurrency: st.concurrency, FailFast: st.failFast}
 	ctx, cancel := context.WithCancel(context.Background())
 	st.cancel = cancel
@@ -405,6 +433,7 @@ func (a *App) startBatch() {
 				return // the dialog was closed or reopened; this run is stale
 			}
 			st.running = false
+			st.cancelling = false
 			st.cancel = nil
 			if err != nil {
 				st.err = err.Error()
@@ -515,9 +544,13 @@ func (a *App) batchView(c *ui.Context) {
 	t := a.applyTheme(c)
 	st := &a.hostsUI.batch
 	c.OnWindowShortcut(0, ui.KeyEscape, func() {
-		if !st.running {
-			a.closeBatch()
+		// Esc cancels a running bulk run (the modal hides the manager, so there
+		// is no other way out of a long one) and closes the dialog otherwise.
+		if st.running {
+			a.cancelBatch()
+			return
 		}
+		a.closeBatch()
 	})
 
 	transfer := st.mode == "transfer"
@@ -536,6 +569,9 @@ func (a *App) batchView(c *ui.Context) {
 			ui.Spacer(c)
 			if st.running {
 				ui.Text(c, tr("执行中…")).FontSize(fontSmall).TextColor(t.TextMuted)
+				if st.cancelling {
+					ui.Text(c, tr("正在取消…")).FontSize(fontSmall).TextColor(t.Danger)
+				}
 			}
 		})
 		ui.Divider(c)
@@ -609,11 +645,19 @@ func (a *App) batchView(c *ui.Context) {
 
 		ui.Divider(c)
 		ui.Row(c).Padding(20, 12).Gap(gapMid).AlignItems(ui.Center).Children(func() {
-			if ui.PrimaryButton(c.Key("batch:start"), primary).Disabled(st.running).Clicked() {
-				a.startBatch()
-			}
-			if ui.Button(c.Key("batch:close"), tr("关闭")).Disabled(st.running).Clicked() {
-				a.closeBatch()
+			if st.running {
+				// A long batch must be stoppable from the dialog: the modal window
+				// hides the manager, so closing it is not an option while running.
+				if ui.Button(c.Key("batch:cancel"), tr("取消")).Disabled(st.cancelling).Clicked() {
+					a.cancelBatch()
+				}
+			} else {
+				if ui.PrimaryButton(c.Key("batch:start"), primary).Clicked() {
+					a.startBatch()
+				}
+				if ui.Button(c.Key("batch:close"), tr("关闭")).Clicked() {
+					a.closeBatch()
+				}
 			}
 			ui.Spacer(c)
 			if st.saved != "" {

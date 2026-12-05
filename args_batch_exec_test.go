@@ -182,15 +182,82 @@ func TestCmdExecBatchEmptyTargetFails(t *testing.T) {
 	}
 }
 
-func TestUploadAndDownloadCarryResumeRetry(t *testing.T) {
+// A host positional plus a batch selection used to be folded into the command
+// and run on every filtered host. It must be a usage error before any request
+// leaves the process.
+func TestBatchExecRejectsHostPositional(t *testing.T) {
+	ep, requests := batchCLIRecorder(t)
+	code, stdout, stderr := captureRun(t, func() int {
+		return cmdExec([]string{"--endpoint", ep.Addr, "web1", "--tag", "env=prod", "--", "uptime"})
+	})
+	if code != proto.ExitUsage {
+		t.Fatalf("exit = %d, want %d (stdout %q, stderr %q)", code, proto.ExitUsage, stdout, stderr)
+	}
+	if got := requests(); len(got) != 0 {
+		t.Fatalf("a rejected batch line sent %d requests: %+v", len(got), got)
+	}
+	if !strings.Contains(stdout, "host positional") {
+		t.Fatalf("stdout does not explain the usage error: %s", stdout)
+	}
+}
+
+// Batch mode needs the "--" separator: without it there is no way to tell a
+// command from a stray positional, so it is rejected instead of guessed.
+func TestBatchExecRequiresCommandAfterSeparator(t *testing.T) {
+	ep, requests := batchCLIRecorder(t)
+	code, stdout, stderr := captureRun(t, func() int {
+		return cmdExec([]string{"--endpoint", ep.Addr, "--tag", "env=prod", "uptime"})
+	})
+	if code != proto.ExitUsage {
+		t.Fatalf("exit = %d, want usage (stdout %q, stderr %q)", code, stdout, stderr)
+	}
+	if got := requests(); len(got) != 0 {
+		t.Fatalf("a malformed batch line sent %d requests: %+v", len(got), got)
+	}
+}
+
+// Transfer retry and resume belong to the daemon, not the request: proto.Request
+// is a shared contract and the CLI must not send keys it does not define. The
+// old --resume/--retry flags therefore have to be rejected loudly instead of
+// being accepted and silently dropped.
+func TestUploadAndDownloadRejectUndeclaredTransferFlags(t *testing.T) {
+	ep, requests := batchCLIRecorder(t)
+	cases := []struct {
+		name string
+		run  func() int
+	}{
+		{"upload --resume", func() int {
+			return cmdUpload([]string{"web1", "/tmp/a", "/tmp/b", "--resume", "--endpoint", ep.Addr})
+		}},
+		{"upload --retry", func() int {
+			return cmdUpload([]string{"web1", "/tmp/a", "/tmp/b", "--retry", "3", "--endpoint", ep.Addr})
+		}},
+		{"download --resume", func() int {
+			return cmdDownload([]string{"web1", "/tmp/b", "/tmp/c", "--resume", "--endpoint", ep.Addr})
+		}},
+	}
+	for _, c := range cases {
+		code, _, _ := captureRun(t, c.run)
+		if code != proto.ExitUsage {
+			t.Fatalf("%s: exit = %d, want usage", c.name, code)
+		}
+	}
+	if got := requests(); len(got) != 0 {
+		t.Fatalf("rejected flags still sent %d requests: %+v", len(got), got)
+	}
+}
+
+// The transfer request body must stay inside the shared schema: mode and verify
+// travel, resume/retry do not exist on the wire.
+func TestUploadAndDownloadForwardOnlySharedFields(t *testing.T) {
 	ep, requests := batchCLIRecorder(t)
 	if code, _, stderr := captureRun(t, func() int {
-		return cmdUpload([]string{"web1", "/tmp/a", "/tmp/b", "--resume", "--retry", "3", "--endpoint", ep.Addr})
+		return cmdUpload([]string{"web1", "/tmp/a", "/tmp/b", "--mkdir", "--mode", "0600", "--verify", "--endpoint", ep.Addr})
 	}); code != proto.ExitOK {
 		t.Fatalf("upload exit = %d, stderr = %q", code, stderr)
 	}
 	if code, _, stderr := captureRun(t, func() int {
-		return cmdDownload([]string{"web1", "/tmp/b", "/tmp/c", "--resume", "--retry", "4", "--endpoint", ep.Addr})
+		return cmdDownload([]string{"web1", "/tmp/b", "/tmp/c", "--verify", "--endpoint", ep.Addr})
 	}); code != proto.ExitOK {
 		t.Fatalf("download exit = %d, stderr = %q", code, stderr)
 	}
@@ -198,10 +265,21 @@ func TestUploadAndDownloadCarryResumeRetry(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("sent %d requests, want 2", len(got))
 	}
-	if !got[0].Resume || got[0].Retry != 3 {
+	if !got[0].Mkdir || !got[0].Verify || got[0].Mode != "0600" {
 		t.Fatalf("upload request = %+v", got[0])
 	}
-	if !got[1].Resume || got[1].Retry != 4 {
+	if !got[1].Verify {
 		t.Fatalf("download request = %+v", got[1])
+	}
+	for _, req := range got {
+		body, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"resume", "retry"} {
+			if strings.Contains(string(body), forbidden) {
+				t.Fatalf("%s request carries undeclared %q key: %s", req.Op, forbidden, body)
+			}
+		}
 	}
 }

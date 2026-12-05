@@ -304,8 +304,13 @@ func (f *Files) uploadOnce(ctx context.Context, local, remote string, opts Trans
 	var offset int64
 	if resume {
 		if rfi, err := f.sc.Stat(remote); err == nil && rfi.Size() > 0 && rfi.Size() < fi.Size() {
-			offset = rfi.Size()
-			flags = os.O_WRONLY | os.O_CREATE
+			// Continue only a destination that is a verified prefix of the
+			// source. Appending to anything else would silently splice two
+			// different files together.
+			if resumable(f.sc, remote, local, rfi.Size()) {
+				offset = rfi.Size()
+				flags = os.O_WRONLY | os.O_CREATE
+			}
 		}
 	}
 	if offset > 0 {
@@ -332,6 +337,9 @@ func (f *Files) uploadOnce(ctx context.Context, local, remote string, opts Trans
 	}
 	if cerr != nil {
 		return n, cerr
+	}
+	if n != fi.Size() {
+		return n, fmt.Errorf("short upload of %s: wrote %d of %d bytes", remote, n, fi.Size())
 	}
 	_ = f.sc.Chmod(remote, fi.Mode().Perm())
 	return n, nil
@@ -371,8 +379,10 @@ func (f *Files) downloadOnce(ctx context.Context, remote, local string, opts Tra
 	var offset int64
 	if resume {
 		if lfi, err := os.Stat(local); err == nil && lfi.Size() > 0 && lfi.Size() < fi.Size() {
-			offset = lfi.Size()
-			flags = os.O_WRONLY | os.O_APPEND
+			if resumable(f.sc, remote, local, lfi.Size()) {
+				offset = lfi.Size()
+				flags = os.O_WRONLY | os.O_APPEND
+			}
 		}
 	}
 	if offset > 0 {
@@ -392,6 +402,9 @@ func (f *Files) downloadOnce(ctx context.Context, remote, local string, opts Tra
 	}
 	if cerr != nil {
 		return n, cerr
+	}
+	if n != fi.Size() {
+		return n, fmt.Errorf("short download of %s: wrote %d of %d bytes", remote, n, fi.Size())
 	}
 	return n, nil
 }

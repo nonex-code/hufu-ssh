@@ -133,17 +133,18 @@ func usage(w *os.File) {
         sudo with requiretty) and merges stderr into stdout.
         With --hosts/--tag/--group the command runs on every selected host
         (default 5 at a time) and a per-host result matrix is printed; the
-        target list is announced on stderr before anything runs.
+        target list is announced on stderr before anything runs. In batch mode
+        the targets come from the flags only, so the command must follow
+        "--": a host positional there is a usage error.
         --fail-fast stops scheduling new hosts after the first failure;
         --output also writes the matrix to a file.
 
   hufu-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify]
-                          [--resume] [--retry N]
   hufu-ssh download <host> <remote> <local> [--mode 0644] [--verify]
-                          [--resume] [--retry N]
-        Transfer a single file over SFTP. --resume continues a partial file
-        and --retry re-attempts a failed transfer (default 2 extra attempts),
-        each retry resuming from the bytes already transferred.
+        Transfer a single file over SFTP. A failed transfer is retried
+        automatically and continues from the destination bytes only when they
+        are a verified sha256 prefix of the source; anything else restarts the
+        copy, so a resumed file is never spliced together from two contents.
 
   hufu-ssh daemon [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
         Run the agent in the foreground yourself, for servers and debugging.
@@ -353,12 +354,12 @@ func cmdExec(args []string) int {
 		"hosts": true, "tag": true, "group": true, "keyword": true,
 		"concurrency": true, "fail-fast": false, "output": true,
 	}
+	if batchSelected(args) {
+		return cmdExecBatchArgs(args, spec)
+	}
 	f, err := parseFlags(args, spec)
 	if err != nil {
 		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
-	}
-	if f.seen["hosts"] || f.seen["tag"] || f.seen["group"] || f.seen["keyword"] {
-		return cmdExecBatch(f)
 	}
 	if len(f.pos) < 2 {
 		return failResp(proto.OpExec, proto.ErrUsage,
@@ -380,6 +381,63 @@ func cmdExec(args []string) int {
 		PTY:      f.bool("pty"),
 	}
 	return emit(callAgent(context.Background(), ep, req))
+}
+
+// batchSelected reports whether argv selects a batch. Only flags before the
+// "--" separator count: everything after it is the command, even when it
+// happens to look like a flag.
+func batchSelected(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if !isFlag(a) {
+			continue
+		}
+		name := strings.TrimLeft(a, "-")
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			name = name[:eq]
+		}
+		switch name {
+		case "hosts", "tag", "group", "keyword":
+			return true
+		}
+	}
+	return false
+}
+
+// splitFlagsAndCommand cuts argv at the first "--".
+func splitFlagsAndCommand(args []string) (head, command []string, ok bool) {
+	for i, a := range args {
+		if a == "--" {
+			return args[:i], args[i+1:], true
+		}
+	}
+	return args, nil, false
+}
+
+// cmdExecBatchArgs parses a batch command line strictly. The target set comes
+// from the flags only and the command must follow "--": parsing
+// `exec web1 --tag env=prod -- uptime` as a batch would quietly rewrite the
+// command to "web1 uptime" and run it on hosts the caller only meant to filter,
+// which is how a destructive command ends up somewhere nobody aimed it.
+func cmdExecBatchArgs(args []string, spec map[string]bool) int {
+	head, command, hasSep := splitFlagsAndCommand(args)
+	f, err := parseFlags(head, spec)
+	if err != nil {
+		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+	}
+	if len(f.pos) > 0 {
+		return failResp(proto.OpExec, proto.ErrUsage,
+			"usage: hufu-ssh exec [--hosts a,b] [--tag env=prod] [--group NAME] -- <command...>: "+
+				"a host positional cannot be combined with a batch selection ("+
+				strings.Join(f.pos, " ")+" would run as part of the command)")
+	}
+	if !hasSep || len(command) == 0 {
+		return failResp(proto.OpExec, proto.ErrUsage,
+			"usage: hufu-ssh exec [--hosts a,b] [--tag env=prod] [--group NAME] -- <command...>")
+	}
+	return cmdExecBatch(f, command)
 }
 
 // batchSpecFromFlags is the pure part of `exec --hosts/--tag`: the CLI parses
@@ -414,8 +472,7 @@ func splitList(v string) []string {
 // cmdExecBatch runs one command across the selected hosts. Everything a human
 // needs before the first byte moves — the target list — goes to stderr; stdout
 // stays a single JSON report so an agent can parse it.
-func cmdExecBatch(f *flags) int {
-	command := append([]string(nil), f.pos...)
+func cmdExecBatch(f *flags, command []string) int {
 	if len(command) == 0 {
 		return failResp(proto.OpExec, proto.ErrUsage,
 			"usage: hufu-ssh exec --hosts a,b -- <command...>")
@@ -478,7 +535,6 @@ func cmdExecBatch(f *flags) int {
 func cmdUpload(args []string) int {
 	spec := map[string]bool{
 		"endpoint": true, "mkdir": false, "mode": true, "verify": false,
-		"resume": false, "retry": true,
 	}
 	f, err := parseFlags(args, spec)
 	if err != nil {
@@ -486,7 +542,7 @@ func cmdUpload(args []string) int {
 	}
 	if len(f.pos) != 3 {
 		return failResp(proto.OpUpload, proto.ErrUsage,
-			"usage: hufu-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify] [--resume] [--retry N]")
+			"usage: hufu-ssh upload <host> <local> <remote> [--mkdir] [--mode 0644] [--verify]")
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
@@ -500,8 +556,6 @@ func cmdUpload(args []string) int {
 		Mkdir:  f.bool("mkdir"),
 		Mode:   f.str("mode", ""),
 		Verify: f.bool("verify"),
-		Resume: f.bool("resume"),
-		Retry:  f.int("retry", 2),
 	}
 	return emit(callAgent(context.Background(), ep, req))
 }
@@ -509,7 +563,6 @@ func cmdUpload(args []string) int {
 func cmdDownload(args []string) int {
 	spec := map[string]bool{
 		"endpoint": true, "mode": true, "verify": false,
-		"resume": false, "retry": true,
 	}
 	f, err := parseFlags(args, spec)
 	if err != nil {
@@ -517,7 +570,7 @@ func cmdDownload(args []string) int {
 	}
 	if len(f.pos) != 3 {
 		return failResp(proto.OpDownload, proto.ErrUsage,
-			"usage: hufu-ssh download <host> <remote> <local> [--mode 0644] [--verify] [--resume] [--retry N]")
+			"usage: hufu-ssh download <host> <remote> <local> [--mode 0644] [--verify]")
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
@@ -530,8 +583,6 @@ func cmdDownload(args []string) int {
 		Remote: f.pos[1],
 		Mode:   f.str("mode", ""),
 		Verify: f.bool("verify"),
-		Resume: f.bool("resume"),
-		Retry:  f.int("retry", 2),
 	}
 	return emit(callAgent(context.Background(), ep, req))
 }

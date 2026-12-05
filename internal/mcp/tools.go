@@ -59,8 +59,9 @@ func toolDefs() []tool {
 			}, "host", "command"),
 		},
 		{
-			Name:        "ssh_upload",
-			Description: "Upload one local file to a server over SFTP. If the user configured defaults.upload_roots, the local path must be inside one of them; the vault and ~/.ssh are always refused.",
+			Name: "ssh_upload",
+			Description: "Upload one local file to a server over SFTP. If the user configured defaults.upload_roots, the local path must be inside one of them; the vault and ~/.ssh are always refused. " +
+				"The daemon retries a failed transfer and continues a partial destination file only when its bytes are a verified sha256 prefix of the source; otherwise it restarts the copy, so a resumed file is never spliced from two contents.",
 			InputSchema: object(map[string]any{
 				"host":   str("Server alias."),
 				"local":  str("Local file path on the machine running the agent."),
@@ -71,8 +72,9 @@ func toolDefs() []tool {
 			}, "host", "local", "remote"),
 		},
 		{
-			Name:        "ssh_download",
-			Description: "Download one remote file over SFTP. Prefer this over dumping large output through ssh_exec.",
+			Name: "ssh_download",
+			Description: "Download one remote file over SFTP. Prefer this over dumping large output through ssh_exec. " +
+				"A failed transfer is retried and a partial local file is only continued when it is a verified sha256 prefix of the remote file.",
 			InputSchema: object(map[string]any{
 				"host":   str("Server alias."),
 				"remote": str("Absolute source path on the server."),
@@ -223,8 +225,6 @@ func (s *Server) upload(ctx context.Context, raw json.RawMessage) (any, *rpcErro
 		Mkdir  bool   `json:"mkdir"`
 		Mode   string `json:"mode"`
 		Verify bool   `json:"verify"`
-		Resume bool   `json:"resume"`
-		Retry  int    `json:"retry"`
 	}
 	if rerr := decodeArgs(raw, &a); rerr != nil {
 		return nil, rerr
@@ -232,6 +232,9 @@ func (s *Server) upload(ctx context.Context, raw json.RawMessage) (any, *rpcErro
 	if a.Host == "" || a.Local == "" || a.Remote == "" {
 		return usageResult("host, local and remote are required"), nil
 	}
+	// Retry and resume are daemon behaviour, not arguments: proto.Request is a
+	// shared contract and the tool schema must not promise what the wire cannot
+	// carry.
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
 		Op:     proto.OpUpload,
 		Source: proto.SourceMCP,
@@ -241,8 +244,6 @@ func (s *Server) upload(ctx context.Context, raw json.RawMessage) (any, *rpcErro
 		Mkdir:  a.Mkdir,
 		Mode:   a.Mode,
 		Verify: a.Verify,
-		Resume: a.Resume,
-		Retry:  a.Retry,
 	})
 	return s.render(resp), nil
 }
@@ -254,8 +255,6 @@ func (s *Server) download(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 		Local  string `json:"local"`
 		Mode   string `json:"mode"`
 		Verify bool   `json:"verify"`
-		Resume bool   `json:"resume"`
-		Retry  int    `json:"retry"`
 	}
 	if rerr := decodeArgs(raw, &a); rerr != nil {
 		return nil, rerr
@@ -271,8 +270,6 @@ func (s *Server) download(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 		Local:  a.Local,
 		Mode:   a.Mode,
 		Verify: a.Verify,
-		Resume: a.Resume,
-		Retry:  a.Retry,
 	})
 	return s.render(resp), nil
 }
