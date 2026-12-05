@@ -37,7 +37,7 @@ func (a *App) openActivity() {
 		return // headless: tests render activityView directly
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("AI 活动"),
+		Title:         tr("活动日志"),
 		Width:         760,
 		Height:        520,
 		MinWidth:      560,
@@ -71,7 +71,7 @@ func (a *App) activityView(c *ui.Context) {
 
 	ui.Column(c).Fill().Background(t.Background).Children(func() {
 		ui.Row(c).Padding(20, 18).Gap(gapMid).AlignItems(ui.Center).Children(func() {
-			ui.Textf(c, tr("AI 活动 · %d"), len(entries)).FontSize(fontPage).Bold()
+			ui.Textf(c, tr("活动日志 · %d"), len(entries)).FontSize(fontPage).Bold()
 			ui.Spacer(c)
 			ui.Text(c, s.auditPath).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
 		})
@@ -91,7 +91,7 @@ func (a *App) activityView(c *ui.Context) {
 
 		ui.Scroll(c).Grow(1).Padding(20).Gap(gapTight).Children(func() {
 			if len(entries) == 0 {
-				msg := tr("还没有记录。AI 通过 MCP 或 CLI 操作时会出现在这里。")
+				msg := tr("还没有记录。人或 AI 通过 GUI、MCP 或 CLI 操作时会出现在这里。")
 				if len(s.activity) > 0 {
 					msg = tr("没有符合筛选条件的记录。")
 				}

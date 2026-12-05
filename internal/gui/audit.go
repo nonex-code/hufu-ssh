@@ -36,6 +36,11 @@ type auditEntry struct {
 	ErrorCode  string `json:"error_code"`
 	DurationMs int64  `json:"duration_ms"`
 	Bytes      int64  `json:"bytes"`
+
+	// raw is the original JSONL line this entry was read from. Keeping it lets
+	// the JSONL export reproduce the daemon's record byte for byte, including
+	// fields this version does not know about and the exact omitempty choices.
+	raw []byte `json:"-"`
 }
 
 // auditFilter is the activity page's filter bar. Empty fields mean "any";
@@ -143,6 +148,7 @@ func readAudit(path string, n int) []auditEntry {
 		if json.Unmarshal(line, &e) != nil {
 			continue
 		}
+		e.raw = append([]byte(nil), line...)
 		out = append(out, e)
 	}
 	if len(out) > n {
@@ -173,6 +179,7 @@ func readAuditAll(path string) []auditEntry {
 		}
 		var e auditEntry
 		if json.Unmarshal(line, &e) == nil {
+			e.raw = append([]byte(nil), line...)
 			out = append(out, e)
 		}
 	}
@@ -185,6 +192,17 @@ func exportAuditJSONL(w io.Writer, entries []auditEntry) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	for _, e := range entries {
+		// Records read from the daemon's file are already canonical JSONL:
+		// write them back verbatim so an export stays lossless.
+		if len(e.raw) > 0 && json.Valid(e.raw) {
+			if _, err := w.Write(e.raw); err != nil {
+				return err
+			}
+			if _, err := w.Write([]byte{'\n'}); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := enc.Encode(e); err != nil {
 			return err
 		}

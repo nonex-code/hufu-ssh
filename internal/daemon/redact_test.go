@@ -70,6 +70,8 @@ func TestRedactResponseCoversStreamsAndErrors(t *testing.T) {
 // logs and the audit trail immediately after SetConfig.
 func TestRedactTracksSecretsSavedAtRuntime(t *testing.T) {
 	dir := t.TempDir()
+	logPath := filepath.Join(dir, "daemon.log")
+	t.Setenv("HUFU_LOG_FILE", logPath)
 	parse := func(pass string) *config.Config {
 		cfg, err := config.Parse([]byte(`{"hosts": {"a": {"addr": "127.0.0.1:22", "user": "u", "auth": {"type": "password", "password": "`+pass+`"}}}}`), dir)
 		if err != nil {
@@ -85,6 +87,7 @@ func TestRedactTracksSecretsSavedAtRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Shutdown) // close HUFU_LOG_FILE so TempDir cleanup can remove it
 	if got := s.redact("startup-secret"); strings.Contains(got, "startup-secret") {
 		t.Fatalf("startup secret not redacted: %q", got)
 	}
@@ -104,6 +107,18 @@ func TestRedactTracksSecretsSavedAtRuntime(t *testing.T) {
 	}
 	if strings.Contains(string(data), "rotated-secret") {
 		t.Fatalf("runtime secret reached the audit trail: %s", data)
+	}
+
+	s.serverLogEvent(logInfo, "daemon", "req-1", "request", "command", "echo rotated-secret")
+	logged, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(logged), "rotated-secret") {
+		t.Fatalf("runtime secret reached the daemon log: %s", logged)
+	}
+	if !strings.Contains(string(logged), "***") {
+		t.Fatalf("daemon log did not carry the redaction marker: %s", logged)
 	}
 }
 

@@ -70,6 +70,32 @@ func TestActivityViewAppliesFilters(t *testing.T) {
 	}
 }
 
+// F5.2.1: the page lists every actor, so its title and empty state must not
+// claim it only shows AI traffic.
+func TestActivityViewShowsEveryActor(t *testing.T) {
+	a := readyApp()
+	a.activity = []auditEntry{{
+		Time: "2026-01-02T03:04:06.000Z", Op: "exec", Host: "staging",
+		Actor: "human", Source: proto.SourceCLI, Command: "df -h", OK: true,
+	}}
+	t.Cleanup(func() { activityState.Delete(a) })
+
+	tt := ui.NewTester(a.activityView, 760, 520)
+	if !tt.HasText("活动日志 · 1") {
+		t.Fatalf("activity title missing: %v", tt.Texts())
+	}
+	if !tt.HasText("df -h") {
+		t.Fatalf("human action missing: %v", tt.Texts())
+	}
+
+	empty := readyApp()
+	t.Cleanup(func() { activityState.Delete(empty) })
+	tt = ui.NewTester(empty.activityView, 760, 520)
+	if !tt.HasText("还没有记录。人或 AI 通过 GUI、MCP 或 CLI 操作时会出现在这里。") {
+		t.Fatalf("empty state does not mention both actors: %v", tt.Texts())
+	}
+}
+
 // F5.2.2: JSONL round-trips and CSV carries the audit labels.
 func TestAuditExports(t *testing.T) {
 	entries := []auditEntry{{
@@ -129,7 +155,7 @@ func writeFile(path, body string) error {
 func TestAuditExportKeepsJumpPath(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "audit.log")
-	body := `{"ts":"2026-01-02T03:04:05Z","op":"exec","actor":"human","source":"cli","host":"prod","jump_path":"bastion,prod","command":"uptime","ok":true}` + "\n"
+	body := `{"ts":"2026-01-02T03:04:05Z","op":"exec","actor":"human","source":"cli","host":"prod","jump_path":"bastion,prod","command":"uptime","ok":true,"future_field":42}` + "\n"
 	if err := writeFile(path, body); err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +170,11 @@ func TestAuditExportKeepsJumpPath(t *testing.T) {
 	}
 	if !strings.Contains(jsonl.String(), `"jump_path":"bastion,prod"`) {
 		t.Fatalf("JSONL lost jump_path: %s", jsonl.String())
+	}
+	// The export must stay byte-for-byte lossless: a field this build does not
+	// know about still belongs to the record the daemon wrote.
+	if !strings.Contains(jsonl.String(), `"future_field":42`) {
+		t.Fatalf("JSONL lost an unknown field: %s", jsonl.String())
 	}
 
 	var csvBuf bytes.Buffer

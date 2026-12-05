@@ -23,6 +23,9 @@ func init() {
 		"导出失败：":        "Export failed: ",
 		"已导出：":         "Exported: ",
 		"没有符合筛选条件的记录。": "No entries match these filters.",
+		// The page shows human GUI/CLI actions too, not only AI traffic.
+		"活动日志 · %d": "Activity log · %d",
+		"还没有记录。人或 AI 通过 GUI、MCP 或 CLI 操作时会出现在这里。": "No records yet. Human and AI actions through the GUI, MCP or the CLI appear here.",
 	} {
 		enCatalog[zh] = en
 	}

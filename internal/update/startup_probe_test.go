@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -17,6 +18,15 @@ import (
 // hook the integration test could not exercise the real probeExecutable path.
 func TestMain(m *testing.M) {
 	if os.Getenv("HUFU_TEST_AS_MAIN") != "" {
+		// Count the processes that actually entered main(). The probe child is
+		// marked with HUFU_STARTUP_PROBE; a recursive self check would spawn
+		// more unmarked children and leave more than one line here.
+		if path := os.Getenv("HUFU_TEST_PROBE_LOG"); path != "" && os.Getenv(startupProbeEnv) == "" {
+			if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+				fmt.Fprintln(f, os.Getpid())
+				f.Close()
+			}
+		}
 		// Mimic main(): the startup self check runs before version dispatch.
 		if err := StartupCheck(nil); err != nil {
 			fmt.Fprintf(os.Stderr, "probe main: %v\n", err)
@@ -54,10 +64,11 @@ func TestStartupCheckRealProbeIsNotRecursive(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	probeLog := filepath.Join(dir, "main-starts.log")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "version")
-	cmd.Env = append(os.Environ(), "HUFU_TEST_AS_MAIN=1")
+	cmd.Env = append(os.Environ(), "HUFU_TEST_AS_MAIN=1", "HUFU_TEST_PROBE_LOG="+probeLog)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Fatalf("probe process timed out (recursive StartupCheck?):\n%s", out)
@@ -70,6 +81,13 @@ func TestStartupCheckRealProbeIsNotRecursive(t *testing.T) {
 	}
 	if _, err := os.Stat(exe + ".failed"); !os.IsNotExist(err) {
 		t.Fatalf("failed build was left behind: %v", err)
+	}
+	data, err := os.ReadFile(probeLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if starts := strings.Count(string(data), "\n"); starts != 1 {
+		t.Fatalf("main() ran %d times, want only the probed build (%q)", starts, data)
 	}
 }
 
