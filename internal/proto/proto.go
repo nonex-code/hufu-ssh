@@ -3,8 +3,6 @@
 // describe an *action*, never a credential.
 package proto
 
-import "time"
-
 // Operations understood by the daemon. There is intentionally no "get
 // credential" operation, and adding one would defeat the point of hufu-ssh.
 const (
@@ -75,6 +73,11 @@ type Request struct {
 	// it caused. They never carry credentials.
 	Tool      string `json:"tool,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
+	// Samples is how many points OpSample collects (default 3).
+	Samples int `json:"samples,omitempty"`
+	// Interval is the spacing between OpSample points, in seconds (default
+	// 10).
+	Interval int `json:"interval,omitempty"`
 }
 
 // SourceOrDefault maps an empty source to cli.
@@ -213,27 +216,6 @@ type Response struct {
 
 	DurationMs int64  `json:"duration_ms"`
 	Error      *Error `json:"error,omitempty"`
-}
-
-// HealthSnapshot is the uniform shape of connection health data. It is shared
-// by the GUI's monitor, the AI tool and the MCP tool so all three see the same
-// numbers and a missing session looks the same everywhere.
-type HealthSnapshot struct {
-	Host            string             `json:"host"`
-	SessionID       string             `json:"session_id,omitempty"`
-	TS              time.Time          `json:"ts"`
-	Current         map[string]float64 `json:"current,omitempty"`
-	Samples         []HealthSample     `json:"samples,omitempty"`
-	Deltas          map[string]float64 `json:"deltas,omitempty"`
-	Thresholds      map[string]float64 `json:"thresholds,omitempty"`
-	ConnectionState string             `json:"connection_state,omitempty"`
-}
-
-// HealthSample is one point in a time series. Values keeps the metric set open
-// (cpu, memory, disk, load, ...) without another schema change per metric.
-type HealthSample struct {
-	TS     time.Time          `json:"ts"`
-	Values map[string]float64 `json:"values,omitempty"`
 }
 
 // Process exit codes. Stable contract for agents.

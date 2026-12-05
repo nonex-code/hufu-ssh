@@ -111,6 +111,10 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 	logRecordingFailure(s.log, recErr)
 	sh.rec = rec
 
+	// The health sampler belongs to this connection: it starts now and stops
+	// when the shell closes.
+	s.startHealthSampler(sh)
+
 	// A session is the human's, so it is not gated by the approval policy, but
 	// it is recorded: opening a raw shell is a privileged act.
 	s.audit.write(humanAudit(auditEntry{
@@ -250,6 +254,7 @@ func (sh *Shell) Close() error {
 	_ = sh.stdin.Close()
 	_ = sh.session.Close()
 	err := sh.client.Close()
+	sh.srv.stopHealthSampler(sh)
 
 	if sh.rec != nil {
 		sh.rec.close()

@@ -85,6 +85,14 @@ type Server struct {
 	secretsMu    sync.RWMutex
 	secrets      []string
 	redactTokens bool
+
+	// Health samplers, one per live shell, keyed by session id and by shell.
+	// A sampler starts with its session and is released when the session
+	// closes; nothing survives a disconnect.
+	healthMu   sync.Mutex
+	healthSeq  atomic.Int64
+	healthByID map[string]*healthSampler
+	healthBySh map[*Shell]*healthSampler
 }
 
 // MFAPrompt asks the local human for keyboard-interactive answers, usually an
@@ -156,6 +164,8 @@ func New(opts Options) (*Server, error) {
 	s.sessionInit = opts.SessionInit
 	s.mfaPrompt = opts.MFAPrompt
 	s.initCache = map[string]string{}
+	s.healthByID = map[string]*healthSampler{}
+	s.healthBySh = map[*Shell]*healthSampler{}
 	s.audit = newAuditLog(auditPath, s.log)
 	s.audit.redact = s.redact
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
@@ -527,6 +537,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handlePing(ctx, req)
 	case proto.OpHealth:
 		return s.handleHealth(ctx, req)
+	case proto.OpSample:
+		return s.handleSample(ctx, req)
 	case proto.OpLock:
 		go func() {
 			time.Sleep(50 * time.Millisecond)

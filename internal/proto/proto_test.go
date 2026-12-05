@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nonex-code/hufu-ssh/internal/health"
 )
 
 func TestExitCodeContract(t *testing.T) {
@@ -60,10 +62,10 @@ func TestHealthSnapshotJSONShape(t *testing.T) {
 		Host:            "web",
 		SessionID:       "s1",
 		TS:              ts,
-		Current:         map[string]float64{"cpu": 12.5},
-		Samples:         []HealthSample{{TS: ts, Values: map[string]float64{"cpu": 12.5}}},
-		Deltas:          map[string]float64{"cpu": 1.5},
-		Thresholds:      map[string]float64{"cpu": 90},
+		Current:         &health.Sample{Time: ts, CPUPct: 12.5},
+		Samples:         []health.Sample{{Time: ts, CPUPct: 12.5}},
+		Deltas:          []health.Delta{{Field: "cpu", Current: 12.5, Prev: 11}},
+		Thresholds:      health.Thresholds{Warn: 80, Crit: 90},
 		ConnectionState: "connected",
 	}
 	b, err := json.Marshal(snap)
@@ -80,7 +82,7 @@ func TestHealthSnapshotJSONShape(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back.Host != "web" || back.Current["cpu"] != 12.5 || back.ConnectionState != "connected" {
+	if back.Host != "web" || back.Current == nil || back.Current.CPUPct != 12.5 || back.ConnectionState != "connected" {
 		t.Fatalf("round trip lost data: %+v", back)
 	}
 	if !back.TS.Equal(ts) {

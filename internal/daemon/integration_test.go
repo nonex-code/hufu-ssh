@@ -248,6 +248,18 @@ func runFakeCommand(ch ssh.Channel, cmd string, hasPTY bool, opts *fakeOpts) {
 		nl = "\r\n"
 	}
 
+	// The health sampler runs its own collection command on every live
+	// session. The fixture (health_e2e_test.go) answers it so the daemon
+	// tests see a normal parsed sample.
+	if strings.Contains(cmd, "__hufu_health__") {
+		if delay := time.Duration(fakeHealthDelay.Load()); delay > 0 {
+			time.Sleep(delay)
+		}
+		_, _ = io.WriteString(ch, fakeHealthOut)
+		finishChannel(ch, 0)
+		return
+	}
+
 	if strings.Contains(cmd, "sudo ") {
 		if opts.requireTTY && !hasPTY {
 			_, _ = io.WriteString(ch.Stderr(), "sudo: sorry, you must have a tty to run sudo"+nl)

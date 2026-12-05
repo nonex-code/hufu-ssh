@@ -583,8 +583,14 @@ func TestJumpPathIsAudited(t *testing.T) {
 func TestHealthOpIsRegistered(t *testing.T) {
 	h := newHarness(t)
 	resp := h.call(t, proto.Request{Op: proto.OpHealth, Host: "local"})
-	if resp.Error == nil || resp.Error.Code != proto.ErrUnsupported {
-		t.Fatalf("expected unsupported, got %+v", resp)
+	if resp.Error != nil {
+		t.Fatalf("health returned an error: %+v", resp.Error)
+	}
+	if resp.Health == nil {
+		t.Fatal("health returned no snapshot")
+	}
+	if resp.Health.Host != "local" {
+		t.Fatalf("health host = %q", resp.Health.Host)
 	}
 }
 
