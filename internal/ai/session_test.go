@@ -78,7 +78,7 @@ func TestSessionDoesNotReplayPreviousTurns(t *testing.T) {
 		t.Fatalf("gocel.New: %v", err)
 	}
 
-	first := newSession(agent, config.AIConfig{})
+	first := newSession(agent, config.AIConfig{}, "")
 	if err := first.Send(context.Background(), "第一问"); err != nil {
 		t.Fatalf("first Send: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestSessionDoesNotReplayPreviousTurns(t *testing.T) {
 	}
 	first.Close()
 
-	second := newSession(agent, config.AIConfig{})
+	second := newSession(agent, config.AIConfig{}, "")
 	if err := second.Send(context.Background(), "第二问"); err != nil {
 		t.Fatalf("second Send: %v", err)
 	}

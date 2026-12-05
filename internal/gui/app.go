@@ -162,7 +162,10 @@ type App struct {
 	aiModelsLoading bool     // detection in progress
 	aiPanel         aiPanelState
 	aiStore         *aiSessionStore // saved conversations, nil in tests
-	popout          *mygo.Window    // AI panel pop-out, at most one
+	aiMemoryDraft   string
+	aiMemoryLoaded  bool
+	aiMemoryMsg     string
+	popout          *mygo.Window // AI panel pop-out, at most one
 	cancel          context.CancelFunc
 
 	// Transfers run one at a time, across tabs.
@@ -463,6 +466,7 @@ func (a *App) unlock() {
 					log.Printf("hufu-ssh: AI copilot: %v", aiErr)
 					a.aiErr = aiErr.Error()
 				} else {
+					eng.SetContextProvider(a.aiContextText)
 					a.aiEng = eng
 					a.aiErr = ""
 				}

@@ -8,7 +8,6 @@ import (
 	"github.com/go-gocel/gocel/contract"
 	"github.com/go-gocel/gocel/protocol"
 
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -73,7 +72,7 @@ func (c *sshHealthCallable) Run(ctx context.Context, _ contract.RunContext, args
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return "", fmt.Errorf("ssh_health: %w", err)
 	}
-	resp := client.Call(ctx, c.ep, proto.Request{
+	resp := callAI(ctx, c.ep, proto.Request{
 		Op:        proto.OpHealth,
 		Source:    proto.SourceAI,
 		Tool:      "ssh_health",
@@ -124,7 +123,7 @@ func (c *sshSampleCallable) Run(ctx context.Context, _ contract.RunContext, args
 	if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
 		return "", fmt.Errorf("ssh_sample: %w", err)
 	}
-	resp := client.Call(ctx, c.ep, proto.Request{
+	resp := callAI(ctx, c.ep, proto.Request{
 		Op:       proto.OpSample,
 		Source:   proto.SourceAI,
 		Tool:     "ssh_sample",

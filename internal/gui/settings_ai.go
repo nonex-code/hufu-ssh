@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -259,6 +261,17 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 		})
 	}
 
+	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "工具并发上限").FontSize(fontSmall).TextColor(t.TextMuted)
+		conc := float64(aiCfg.Policy.MaxConcurrent)
+		if ui.NumberInput(c.Key("ai:max-concurrent"), &conc, 1, 32, 1).Changed() {
+			n := int(conc)
+			a.updateAIConfig(func(cfg *AIConfigUpdate) {
+				cfg.MaxConcurrent = &n
+			})
+		}
+	})
+
 	ui.Spacer(c).Height(gapMid)
 	ui.Divider(c)
 	ui.Spacer(c).Height(gapMid)
@@ -287,6 +300,24 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 		})
 	}
 
+	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "最近输出行数").FontSize(fontSmall).TextColor(t.TextMuted)
+		lines := strconv.Itoa(aiCfg.Context.RecentLines)
+		in := ui.TextInput(c.Key("ai:ctx:lines"), &lines).Width(80).Height(controlH).Placeholder("50")
+		if in.Changed() {
+			v, err := strconv.Atoi(lines)
+			if err != nil || v <= 0 {
+				v = 50
+			}
+			if v > 500 {
+				v = 500
+			}
+			a.updateAIConfig(func(cfg *AIConfigUpdate) {
+				cfg.RecentLines = &v
+			})
+		}
+	})
+
 	ui.Spacer(c).Height(gapMid)
 	ui.Divider(c)
 	ui.Spacer(c).Height(gapMid)
@@ -302,12 +333,73 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 			cfg.MemoryEnabled = &memEn
 		})
 	}
-	auditEn := aiCfg.Audit
-	if ui.Checkbox(c.Key("ai:audit"), &auditEn, "AI 操作审计").Changed() {
+
+	ui.Text(c, "记忆文件").FontSize(fontSmall).TextColor(t.TextMuted)
+	memPath := aiCfg.Memory.Path
+	if ui.TextInput(c.Key("ai:mem:path"), &memPath).Placeholder("~/" + ".hufu-ssh" + "/ai-memory.md").Changed() {
+		a.aiMemoryLoaded = false
 		a.updateAIConfig(func(cfg *AIConfigUpdate) {
-			cfg.Audit = &auditEn
+			cfg.MemoryPath = memPath
 		})
 	}
+	if !a.aiMemoryLoaded {
+		a.loadAIMemoryDraft(aiCfg.Memory.Path)
+	}
+	if a.aiMemoryMsg != "" {
+		ui.Text(c, a.aiMemoryMsg).FontSize(fontMicro).TextColor(t.TextMuted)
+	}
+	ui.Row(c).Gap(gapSmall).Children(func() {
+		if ui.Button(c.Key("ai:mem:reload"), "重新加载").Height(controlH).Clicked() {
+			a.loadAIMemoryDraft(aiCfg.Memory.Path)
+		}
+		if ui.Button(c.Key("ai:mem:save"), "保存记忆").Height(controlH).Clicked() {
+			a.saveAIMemory(aiCfg.Memory.Path)
+		}
+	})
+	ui.TextArea(c, &a.aiMemoryDraft).Height(140).Placeholder("写入长期记忆，例如常用主机、约定和排障偏好。")
+
+	ui.Text(c, "AI 操作始终写入审计日志。").FontSize(fontMicro).TextColor(t.TextMuted)
+}
+
+// loadAIMemoryDraft reads the memory file into the settings editor. A missing
+// file is an empty draft; the user can create it by saving.
+func (a *App) loadAIMemoryDraft(path string) {
+	a.aiMemoryLoaded = true
+	a.aiMemoryDraft = ""
+	if path == "" {
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			a.aiMemoryMsg = "读取失败：" + err.Error()
+		} else {
+			a.aiMemoryMsg = "文件尚不存在，保存后创建。"
+		}
+		return
+	}
+	a.aiMemoryDraft = string(b)
+	a.aiMemoryMsg = fmt.Sprintf("已加载 %d 字节", len(b))
+}
+
+// saveAIMemory writes the editor back with owner-only permissions and restarts
+// the engine so the next turn sees the new text.
+func (a *App) saveAIMemory(path string) {
+	if path == "" {
+		a.aiMemoryMsg = "记忆路径为空"
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		a.aiMemoryMsg = "创建目录失败：" + err.Error()
+		return
+	}
+	if err := os.WriteFile(path, []byte(a.aiMemoryDraft), 0o600); err != nil {
+		a.aiMemoryMsg = "保存失败：" + err.Error()
+		return
+	}
+	a.aiMemoryMsg = fmt.Sprintf("已保存 %d 字节", len(a.aiMemoryDraft))
+	a.aiMemoryLoaded = true
+	a.updateAIConfig(func(cfg *AIConfigUpdate) {})
 }
 
 // detectAndSaveModels probes the API and automatically saves all returned
@@ -394,7 +486,10 @@ type AIConfigUpdate struct {
 	Endpoint, APIKey, Model                               string
 	Approval                                              string
 	IncludeRecentOutput, IncludeServerInfo, IncludeHealth *bool
+	RecentLines                                           *int
 	MemoryEnabled                                         *bool
+	MemoryPath                                            string
+	MaxConcurrent                                         *int
 	Audit                                                 *bool
 	// Model management.
 	Models      []config.AIModel // full replacement of the model list
@@ -442,8 +537,17 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 		if upd.IncludeHealth != nil {
 			aiCfg.Context.IncludeHealth = *upd.IncludeHealth
 		}
+		if upd.RecentLines != nil {
+			aiCfg.Context.RecentLines = *upd.RecentLines
+		}
 		if upd.MemoryEnabled != nil {
 			aiCfg.Memory.Enabled = *upd.MemoryEnabled
+		}
+		if upd.MemoryPath != "" {
+			aiCfg.Memory.Path = upd.MemoryPath
+		}
+		if upd.MaxConcurrent != nil {
+			aiCfg.Policy.MaxConcurrent = *upd.MaxConcurrent
 		}
 		if upd.Audit != nil {
 			aiCfg.Audit = *upd.Audit
@@ -464,6 +568,7 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 			log.Printf("hufu-ssh: AI copilot: %v", err)
 			a.aiErr = err.Error()
 		} else {
+			eng.SetContextProvider(a.aiContextText)
 			a.aiEng = eng
 		}
 	}

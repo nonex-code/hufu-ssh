@@ -21,11 +21,13 @@ import (
 // Engine is the embedded AI Copilot: a gocel Agent wired to hufu-ssh's SSH
 // agent over IPC, with an OpenAI-compatible LLM provider.
 type Engine struct {
-	agent  *gocel.Agent
-	model  *chatModel
-	cfg    config.AIConfig
-	ep     ipc.Endpoint
-	logger *log.Logger
+	agent        *gocel.Agent
+	model        *chatModel
+	cfg          config.AIConfig
+	ep           ipc.Endpoint
+	logger       *log.Logger
+	systemPrompt string
+	ctxProvider  ContextProvider
 
 	mu  sync.Mutex
 	cur *Session // current conversation, nil when idle
@@ -41,6 +43,7 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 	}
 
 	logger := log.New(os.Stderr, "hufu-ssh ai: ", log.LstdFlags)
+	SetMaxConcurrent(cfg.Policy.MaxConcurrent)
 
 	modelCfg := cfg.ActiveModelConfig()
 	model, err := newChatModel(cfg, modelCfg)
@@ -52,6 +55,11 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 	localExt := newLocalExtension()
 
 	systemPrompt := buildSystemPrompt(cfg)
+	if memory, merr := LoadMemory(cfg); merr == nil {
+		systemPrompt = JoinContext(systemPrompt, MemoryPrompt(memory))
+	} else {
+		logger.Printf("memory: %v", merr)
+	}
 
 	agent, err := gocel.New(
 		gocel.WithName("hufu-ssh-copilot"),
@@ -65,11 +73,12 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 	}
 
 	e := &Engine{
-		agent:  agent,
-		model:  model,
-		cfg:    cfg,
-		ep:     ep,
-		logger: logger,
+		agent:        agent,
+		model:        model,
+		cfg:          cfg,
+		ep:           ep,
+		logger:       logger,
+		systemPrompt: systemPrompt,
 	}
 	return e, nil
 }
@@ -86,7 +95,7 @@ func (e *Engine) NewSession() *Session {
 func (e *Engine) RestoreSession(msgs []*protocol.Message) *Session {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s := newSession(e.agent, e.cfg)
+	s := newSession(e.agent, e.cfg, e.systemPrompt, e.ctxProvider)
 	if len(msgs) > 0 {
 		s.conv.Append(protocol.CloneMessages(msgs)...)
 	}
@@ -99,6 +108,29 @@ func (e *Engine) Session() *Session {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.cur
+}
+
+// SetContextProvider installs the dynamic context builder for this engine and
+// its live session. The window calls it once after NewEngine and after every
+// engine restart.
+func (e *Engine) SetContextProvider(p ContextProvider) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.ctxProvider = p
+	if e.cur != nil {
+		e.cur.ctxProvider = p
+	}
+}
+
+// LastExecSummary returns the last ssh_exec outcome, or "".
+func (e *Engine) LastExecSummary() string {
+	e.mu.Lock()
+	s := e.cur
+	e.mu.Unlock()
+	if s == nil {
+		return ""
+	}
+	return s.LastExecSummary()
 }
 
 // ListModels probes the provider's /v1/models endpoint and returns model IDs.
