@@ -5,6 +5,7 @@ import (
 	"io"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-gocel/gocel"
 	"github.com/go-gocel/gocel/protocol"
@@ -94,5 +95,37 @@ func TestSessionDoesNotReplayPreviousTurns(t *testing.T) {
 	second.Close()
 	if got != "第二轮回答" {
 		t.Fatalf("second turn text = %q, want only %q (the previous turn replayed)", got, "第二轮回答")
+	}
+}
+
+// TestSessionSplitsFrameStyles pins that reasoning and tool output do not leak
+// into the answer's prose, and that meaningful markers become event rows.
+func TestSessionSplitsFrameStyles(t *testing.T) {
+	s := &Session{deltas: make(chan FrameDelta, 8)}
+	starts := map[string]time.Time{}
+
+	s.processFrame(protocol.TokenFrame("answer"), starts)
+	if d := <-s.deltas; d.AppendText != "answer" || d.Reasoning != "" || d.ToolOutput != "" {
+		t.Fatalf("text delta = %+v", d)
+	}
+
+	s.processFrame(protocol.ReasoningFrame("think"), starts)
+	if d := <-s.deltas; d.Reasoning != "think" || d.AppendText != "" {
+		t.Fatalf("reasoning delta = %+v", d)
+	}
+
+	s.processFrame(protocol.StyledOutputFrame("stdout", protocol.StyleToolOutput), starts)
+	if d := <-s.deltas; d.ToolOutput != "stdout" || d.AppendText != "" {
+		t.Fatalf("tool output delta = %+v", d)
+	}
+
+	s.processFrame(protocol.NoticeFrame(&protocol.Notice{Label: "backup", Status: "complete"}), starts)
+	if d := <-s.deltas; d.Event == nil || d.Event.Kind != "notice" || d.Event.Text != "backup · complete" {
+		t.Fatalf("notice delta = %+v", d)
+	}
+
+	s.processFrame(protocol.DecisionFrame(&protocol.DecisionInfo{Tool: "ssh_exec", Decision: "approved"}), starts)
+	if d := <-s.deltas; d.Event == nil || d.Event.Kind != "decision" || d.Event.Text != "ssh_exec · approved" {
+		t.Fatalf("decision delta = %+v", d)
 	}
 }

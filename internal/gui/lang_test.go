@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -144,5 +145,41 @@ func TestLanguageControlSwitchesImmediately(t *testing.T) {
 	}
 	if !tt.HasText("Interface language") {
 		t.Fatalf("settings did not switch: %v", tt.Texts())
+	}
+}
+
+func TestEnglishAIPanelHasNoChinese(t *testing.T) {
+	dir := t.TempDir()
+	st := newAISessionStore(dir)
+	if err := st.Save(&aiSessionFile{
+		ID: "s1", Title: "Saved chat",
+		Messages: []aiStoredMessage{{Role: "user", Text: "hello"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	a := readyApp()
+	setLanguage("en")
+	t.Cleanup(func() { setLanguage("zh") })
+	a.aiEng = &ai.Engine{}
+	a.aiStore = st
+	a.aiPanel.open = true
+	a.aiPanel.messages = []aiPanelMsg{
+		{role: "user", text: "hello", done: true},
+		{role: "ai", done: true, parts: []aiPanelPart{
+			{kind: "reasoning", text: "thinking"},
+			{kind: "text", text: "answer"},
+			{kind: "tools", tools: []aiToolCard{{name: "ssh_exec", args: `{"host":"dev"}`, status: "done", duration: "12ms"}}},
+			{kind: "events", events: []aiPanelEvent{{Kind: "notice", Text: "backup · complete"}}},
+		}},
+	}
+	for _, tab := range []string{"chat", "history", "commands", "context"} {
+		a.aiPanel.tab = tab
+		tt := ui.NewTester(a.view, 1200, 700)
+		for _, text := range tt.Texts() {
+			if containsHan(text) {
+				t.Fatalf("AI panel tab %s leaked Chinese: %q", tab, text)
+			}
+		}
 	}
 }

@@ -14,10 +14,22 @@ import (
 // FrameDelta is one atomic change the UI should apply to the message list.
 type FrameDelta struct {
 	AppendText    string
+	Reasoning     string
+	ToolOutput    string
+	Event         *SessionEvent
 	ToolCallStart *ToolCallStart
 	ToolCallEnd   *ToolCallEnd
 	Done          bool
 	Err           error
+}
+
+// SessionEvent is a non-token marker worth showing in the assistant's folded
+// event list: an asynchronous notice, a policy decision, or a request for a
+// human. Lifecycle markers (agent/step start and end) are intentionally
+// dropped: they describe the framework loop, not the conversation.
+type SessionEvent struct {
+	Kind string // "notice" | "decision" | "interrupt"
+	Text string
 }
 
 // ToolCallStart is emitted when the model invokes a tool.
@@ -163,11 +175,21 @@ func (s *Session) consumeFrames(ctx context.Context, input protocol.AgentInput, 
 func (s *Session) processFrame(frame *protocol.Frame, toolStarts map[string]time.Time) {
 	switch frame.Kind {
 	case protocol.FrameOutput:
-		if frame.Content != "" {
-			select {
-			case s.deltas <- FrameDelta{AppendText: frame.Content}:
-			default:
-			}
+		if frame.Content == "" {
+			return
+		}
+		delta := FrameDelta{}
+		switch frame.Style {
+		case protocol.StyleReasoning:
+			delta.Reasoning = frame.Content
+		case protocol.StyleToolOutput:
+			delta.ToolOutput = frame.Content
+		default:
+			delta.AppendText = frame.Content
+		}
+		select {
+		case s.deltas <- delta:
+		default:
 		}
 
 	case protocol.FrameMark:
@@ -197,7 +219,10 @@ func (s *Session) processFrame(frame *protocol.Frame, toolStarts map[string]time
 			}
 
 		case protocol.MarkToolResult:
-			dur := time.Since(toolStarts[frame.ToolCallID])
+			dur := time.Duration(0)
+			if start, ok := toolStarts[frame.ToolCallID]; ok {
+				dur = time.Since(start)
+			}
 			isErr := frame.Error != nil
 			result := frame.Content
 			if isErr {
@@ -229,8 +254,63 @@ func (s *Session) processFrame(frame *protocol.Frame, toolStarts map[string]time
 			}:
 			default:
 			}
+		default:
+			if ev := sessionEvent(frame); ev != nil {
+				select {
+				case s.deltas <- FrameDelta{Event: ev}:
+				default:
+				}
+			}
 		}
 	}
+}
+
+// sessionEvent turns the marker kinds a reader should see into display data.
+func sessionEvent(frame *protocol.Frame) *SessionEvent {
+	switch frame.Mark {
+	case protocol.MarkNotice:
+		if n := frame.Notice; n != nil {
+			text := n.Label
+			if text == "" {
+				text = n.ID
+			}
+			if n.Status != "" {
+				text += " · " + n.Status
+			}
+			if n.Err != "" {
+				text += " · " + n.Err
+			}
+			return &SessionEvent{Kind: "notice", Text: text}
+		}
+	case protocol.MarkDecision:
+		if d := frame.Decision; d != nil {
+			text := d.Tool
+			if d.Decision != "" {
+				text += " · " + d.Decision
+			}
+			if d.Reason != "" {
+				text += " · " + d.Reason
+			}
+			return &SessionEvent{Kind: "decision", Text: text}
+		}
+	case protocol.MarkInterrupt:
+		text := frame.Content
+		if text == "" {
+			text = frame.ToolName
+		}
+		return &SessionEvent{Kind: "interrupt", Text: text}
+	}
+	return nil
+}
+
+// Snapshot returns the conversation's full transcript for saving. The
+// window conversation owns it; fall back to its bounded context for other
+// implementations.
+func (s *Session) Snapshot() []*protocol.Message {
+	if t, ok := s.conv.(interface{ Transcript() []*protocol.Message }); ok {
+		return protocol.CloneMessages(t.Transcript())
+	}
+	return protocol.CloneMessages(s.conv.Context(context.Background()))
 }
 
 // Deltas returns the channel the UI reads for frame deltas.

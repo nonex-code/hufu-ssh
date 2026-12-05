@@ -25,7 +25,16 @@ var iconSet = map[string]*ui.SVG{
 		`<circle cx="9.3" cy="12.4" r="1.1" fill="currentColor" stroke="none"/>` +
 		`<circle cx="14.7" cy="12.4" r="1.1" fill="currentColor" stroke="none"/>` +
 		`<path d="M9.8 15.6h4.4"/>`),
-	"audit": svg(`<path d="M6 6h12M6 12h10M6 18h8"/><circle cx="4" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.2" fill="currentColor" stroke="none"/>`),
+
+	// The assistant panel's tabs: a chat bubble, a clock, and stacked
+	// layers for the context the assistant can see.
+	"chat":    svg(`<path d="M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H9l-4.5 3v-4.1A7.5 7.5 0 0 1 9 4h4a7.5 7.5 0 0 1 7.5 7.5Z"/>`),
+	"history": svg(`<path d="M3.5 12a8.5 8.5 0 1 0 2.4-5.9"/><path d="M3 4.5v4h4"/><path d="M12 7.5V12l3 1.8"/>`),
+	"context": svg(`<path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/>`),
+
+	// Pop the assistant out into its own window: an arrow leaving a frame.
+	"popout": svg(`<path d="M14 4h6v6"/><path d="M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>`),
+	"audit":  svg(`<path d="M6 6h12M6 12h10M6 18h8"/><circle cx="4" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.2" fill="currentColor" stroke="none"/>`),
 
 	// The MCP config: a clipboard holding code, as in "copy this snippet".
 	"mcp": svg(`<rect x="4.5" y="4.5" width="15" height="17" rx="2.5"/><path d="M9 4.5h6v2.6H9z"/>` +
@@ -59,6 +68,7 @@ var iconSet = map[string]*ui.SVG{
 	"refresh":       svg(`<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>`),
 
 	"arrow-right": svg(`<path d="M4 12h16"/><path d="M14 6l6 6-6 6"/>`),
+	"trash":       svg(`<path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>`),
 	"plus":        svg(`<path d="M12 5v14M5 12h14"/>`),
 	"x":           svg(`<path d="M6 6l12 12M18 6L6 18"/>`),
 }

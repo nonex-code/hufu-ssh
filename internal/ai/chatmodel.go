@@ -1,42 +1,64 @@
 package ai
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/go-gocel/gocel/builtin/model/openai"
 	"github.com/go-gocel/gocel/protocol"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
-// chatModel implements protocol.ChatModel against an OpenAI-compatible API.
+// chatModel is the engine's ChatModel: gocel's OpenAI adapter plus the
+// per-model defaults from hufu-ssh's config and the provider's /models
+// listing, which the adapter does not need for a conversation.
+//
+// The adapter owns the wire format, including tools and tool_calls. This
+// wrapper must only add options, never build a request by hand: a hand-rolled
+// adapter that forgot tools made the model reply with raw tool-call markup.
 type chatModel struct {
-	endpoint    string
-	apiKey      string
-	model       string
-	temperature float64
-	maxTokens   int
-	client      *http.Client
+	provider *openai.Provider
+	defaults []protocol.GenOption
+
+	endpoint string
+	apiKey   string
+	timeout  time.Duration
+	client   *http.Client
 }
 
 func newChatModel(cfg config.AIConfig, model config.AIModel) (*chatModel, error) {
 	endpoint := strings.TrimRight(cfg.Endpoint, "/")
 	timeout := config.Duration(cfg.Timeout).Or(120 * time.Second)
-	return &chatModel{
-		endpoint:    endpoint,
-		apiKey:      cfg.APIKey,
-		model:       model.ID,
-		temperature: model.Temperature,
-		maxTokens:   model.MaxTokens,
-		client:      &http.Client{Timeout: timeout},
-	}, nil
+
+	provider, err := openai.New(openai.Config{
+		BaseURL: endpoint,
+		Model:   model.ID,
+		APIKey:  cfg.APIKey,
+		Timeout: timeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	m := &chatModel{
+		provider: provider,
+		endpoint: endpoint,
+		apiKey:   cfg.APIKey,
+		timeout:  timeout,
+		client:   &http.Client{Timeout: timeout},
+	}
+	if model.Temperature != 0 {
+		m.defaults = append(m.defaults, protocol.WithTemperature(float32(model.Temperature)))
+	}
+	if model.MaxTokens > 0 {
+		m.defaults = append(m.defaults, protocol.WithMaxTokens(model.MaxTokens))
+	}
+	return m, nil
 }
 
 // ── protocol.Model ────────────────────────────────────────────────────────
@@ -57,71 +79,55 @@ func (m *chatModel) CountTokens(ctx context.Context, msgs []*protocol.Message, o
 // ── protocol.ChatModel ─────────────────────────────────────────────────────
 
 func (m *chatModel) Generate(ctx context.Context, messages []*protocol.Message, opts ...protocol.GenOption) (*protocol.Message, *protocol.TokenUsage, error) {
-	body := m.requestBody(messages, false)
-	resp, err := m.do(ctx, body)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer resp.Body.Close()
-
-	// Read entire body so apiError can inspect it on failure.
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, nil, err
-	}
-	if resp.StatusCode != 200 {
-		return nil, nil, m.apiErrorFromBytes(resp.StatusCode, respBody)
-	}
-
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Role    string `json:"role"`
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-			TotalTokens      int `json:"total_tokens"`
-		} `json:"usage"`
-	}
-	if err := json.Unmarshal(respBody, &out); err != nil {
-		return nil, nil, fmt.Errorf("ai: decode response: %w", err)
-	}
-	if len(out.Choices) == 0 {
-		return nil, nil, errors.New("ai: empty response from model")
-	}
-
-	msg := &protocol.Message{
-		Role:    protocol.RoleAssistant,
-		Content: out.Choices[0].Message.Content,
-	}
-	usage := &protocol.TokenUsage{
-		PromptTokens:     out.Usage.PromptTokens,
-		CompletionTokens: out.Usage.CompletionTokens,
-		TotalTokens:      out.Usage.TotalTokens,
-	}
-	return msg, usage, nil
+	return m.provider.Generate(ctx, messages, m.options(opts)...)
 }
 
 func (m *chatModel) Stream(ctx context.Context, messages []*protocol.Message, opts ...protocol.GenOption) (protocol.StreamReader, error) {
-	body := m.requestBody(messages, true)
-	resp, err := m.do(ctx, body)
+	// The adapter leaves a stream bounded by its context, and a session's
+	// context has no deadline: a provider that stops sending would leave the
+	// turn hanging forever. Keep the configured timeout on one model call,
+	// as the previous adapter did, without cutting the tool execution that
+	// follows it.
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	reader, err := m.provider.Stream(ctx, messages, m.options(opts)...)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
-	if resp.StatusCode != 200 {
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		resp.Body.Close()
-		return nil, fmt.Errorf("ai: API error %d: %s", resp.StatusCode, string(respBody))
+	return &timeoutReader{StreamReader: reader, cancel: cancel}, nil
+}
+
+// timeoutReader releases the stream's timeout when the adapter closes it,
+// including at EOF through gocel's eofCloseReader.
+type timeoutReader struct {
+	protocol.StreamReader
+	cancel context.CancelFunc
+}
+
+func (r *timeoutReader) Close() error {
+	err := r.StreamReader.Close()
+	r.cancel()
+	return err
+}
+
+// options puts the configured per-model defaults in front of the caller's
+// options. GenConfig applies in order, so an explicit option from the agent
+// still wins over the config.
+func (m *chatModel) options(opts []protocol.GenOption) []protocol.GenOption {
+	if len(m.defaults) == 0 {
+		return opts
 	}
-	return &sseReader{rc: resp.Body, scanner: bufio.NewScanner(resp.Body)}, nil
+	out := make([]protocol.GenOption, 0, len(m.defaults)+len(opts))
+	out = append(out, m.defaults...)
+	out = append(out, opts...)
+	return out
 }
 
 // ── ListModels ─────────────────────────────────────────────────────────────
 
-// ListModels calls GET /v1/models and returns the model IDs.
+// ListModels calls GET /models and returns the model IDs. The OpenAI adapter
+// uses a model to converse, not to list the provider's catalogue, so this
+// small request stays here.
 func (m *chatModel) ListModels(ctx context.Context) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.endpoint+"/models", nil)
 	if err != nil {
@@ -141,7 +147,7 @@ func (m *chatModel) ListModels(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	if resp.StatusCode != 200 {
-		return nil, m.apiErrorFromBytes(resp.StatusCode, respBody)
+		return nil, fmt.Errorf("ai: API error %d: %s", resp.StatusCode, string(respBody))
 	}
 
 	var out struct {
@@ -158,116 +164,4 @@ func (m *chatModel) ListModels(ctx context.Context) ([]string, error) {
 		ids[i] = d.ID
 	}
 	return ids, nil
-}
-
-// ── helpers ─────────────────────────────────────────────────────────────────
-
-func (m *chatModel) requestBody(messages []*protocol.Message, stream bool) []byte {
-	msgs := make([]map[string]any, 0, len(messages))
-	for _, msg := range messages {
-		m := map[string]any{"role": string(msg.Role), "content": msg.Content}
-		msgs = append(msgs, m)
-	}
-	body := map[string]any{
-		"model":       m.model,
-		"messages":    msgs,
-		"temperature": m.temperature,
-	}
-	if m.maxTokens > 0 {
-		body["max_tokens"] = m.maxTokens
-	}
-	if stream {
-		body["stream"] = true
-		body["stream_options"] = map[string]any{"include_usage": true}
-	}
-	b, err := json.Marshal(body)
-	if err != nil {
-		panic("ai: marshal request body: " + err.Error())
-	}
-	return b
-}
-
-func (m *chatModel) do(ctx context.Context, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.endpoint+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+m.apiKey)
-	req.Header.Set("Content-Type", "application/json")
-	return m.client.Do(req)
-}
-
-func (m *chatModel) apiErrorFromBytes(statusCode int, body []byte) error {
-	return fmt.Errorf("ai: API error %d: %s", statusCode, string(body))
-}
-
-// ── SSE stream reader ──────────────────────────────────────────────────────
-
-type sseReader struct {
-	rc      io.ReadCloser
-	scanner *bufio.Scanner
-	done    chan struct{}
-}
-
-func (r *sseReader) Recv() (*protocol.Message, error) {
-	for r.scanner.Scan() {
-		line := r.scanner.Text()
-		if line == "" || strings.HasPrefix(line, ":") {
-			continue
-		}
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-		data := strings.TrimPrefix(line, "data: ")
-		if data == "[DONE]" {
-			return nil, io.EOF
-		}
-		return r.parseChunk(data)
-	}
-	if err := r.scanner.Err(); err != nil {
-		return nil, err
-	}
-	return nil, io.EOF
-}
-
-func (r *sseReader) parseChunk(data string) (*protocol.Message, error) {
-	var chunk struct {
-		Choices []struct {
-			Delta struct {
-				Role    string `json:"role"`
-				Content string `json:"content"`
-			} `json:"delta"`
-		} `json:"choices"`
-		Usage *protocol.TokenUsage `json:"usage"`
-	}
-	if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-		return nil, fmt.Errorf("ai: parse sse: %w", err)
-	}
-	msg := &protocol.Message{}
-	if len(chunk.Choices) > 0 {
-		msg.Role = protocol.RoleAssistant
-		msg.Content = chunk.Choices[0].Delta.Content
-	}
-	if chunk.Usage != nil {
-		msg.Meta = map[string]any{protocol.MetaUsage: chunk.Usage}
-	}
-	return msg, nil
-}
-
-func (r *sseReader) Close() error {
-	if r.done != nil {
-		select {
-		case <-r.done:
-		default:
-			close(r.done)
-		}
-	}
-	return r.rc.Close()
-}
-
-func (r *sseReader) Done() <-chan struct{} {
-	if r.done == nil {
-		r.done = make(chan struct{})
-	}
-	return r.done
 }

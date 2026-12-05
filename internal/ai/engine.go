@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-gocel/gocel"
 	"github.com/go-gocel/gocel/contract"
+	"github.com/go-gocel/gocel/protocol"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
@@ -48,13 +49,14 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 	}
 
 	sshExt := newSSHExtension(ep)
+	localExt := newLocalExtension()
 
 	systemPrompt := buildSystemPrompt(cfg)
 
 	agent, err := gocel.New(
 		gocel.WithName("hufu-ssh-copilot"),
 		gocel.WithModel(model),
-		gocel.With(sshExt),
+		gocel.With(sshExt, localExt),
 		gocel.WithSystemPrompt(systemPrompt),
 		gocel.WithMaxSteps(20),
 	)
@@ -75,10 +77,21 @@ func NewEngine(cfg config.AIConfig, ep ipc.Endpoint) (*Engine, error) {
 // NewSession starts a fresh conversation. The previous session, if any, is
 // discarded.
 func (e *Engine) NewSession() *Session {
+	return e.RestoreSession(nil)
+}
+
+// RestoreSession starts a conversation seeded with a saved transcript. The
+// next turn sees the old messages as context, so a restored chat continues
+// where it left off instead of starting from scratch.
+func (e *Engine) RestoreSession(msgs []*protocol.Message) *Session {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.cur = newSession(e.agent, e.cfg)
-	return e.cur
+	s := newSession(e.agent, e.cfg)
+	if len(msgs) > 0 {
+		s.conv.Append(protocol.CloneMessages(msgs)...)
+	}
+	e.cur = s
+	return s
 }
 
 // Session returns the current conversation, or nil.
@@ -110,6 +123,7 @@ func buildSystemPrompt(_ config.AIConfig) string {
 - 通过 ssh_upload / ssh_download 传输文件
 - 通过 ssh_ping 验证连接
 - 通过 ssh_list_hosts 列出所有配置的主机
+- 通过 find / read / grep 在本机查找、读取和搜索文件（只读，路径可为绝对路径）
 
 ## 规则
 1. 先解释你将执行什么操作，再调用工具。
@@ -120,6 +134,9 @@ func buildSystemPrompt(_ config.AIConfig) string {
 6. 用中文回复，代码块和命令保持英文。
 7. 一次回复中如果需要调用多个工具，可以并行调用（不同 host 之间）。
 8. 当前会话没有活跃主机时，提醒用户先在标签页中选择或连接一台主机。
+9. 使用工具时直接发起工具调用；不要在正文里输出 DSML、XML 或 JSON 形式的调用标记。
+10. 本机文件工具只能读取；不要尝试写入、修改或删除本机文件。
+11. 上传本机文件前，可以先用 find 找到路径、用 read 确认内容，再用 ssh_upload 上传。
 
 ## 输出格式
 - 代码和命令用 Markdown 代码块包裹，标注语言

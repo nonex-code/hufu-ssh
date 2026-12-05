@@ -2,12 +2,14 @@ package gui
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/go-gocel/gocel/protocol"
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -34,23 +36,148 @@ type aiPanelState struct {
 	activeSession *ai.Session // non-nil while streaming
 	scroll        ui.ScrollState
 
+	// Conversation history. Main thread only.
+	sessionID      string
+	sessionTitle   string
+	transcript     []*protocol.Message
+	sessions       []aiSessionSummary
+	sessionsLoaded bool
+	sessionsErr    string
+	selecting      bool
+	selected       map[string]bool
+
 	// Markdown options for streaming.
 	mdOpts markdown.Options
 }
 
 type aiPanelMsg struct {
-	role      string // "user" | "ai"
-	text      string
-	done      bool // false while AI streaming
-	toolCalls []aiToolCard
+	role  string // "user" | "ai"
+	text  string // user messages
+	done  bool   // false while AI streaming
+	parts []aiPanelPart
+}
+
+// aiPanelPart is one block in the order the model produced it. Keeping the
+// order here is what lets thinking, prose and tool calls render as they
+// happened rather than in buckets at the end.
+type aiPanelPart struct {
+	kind   string // "text" | "reasoning" | "tools" | "events"
+	text   string
+	open   *bool // reasoning, tools and events fold
+	tools  []aiToolCard
+	events []aiPanelEvent
+}
+
+// openState keeps the disclosure's state on the heap: the parts slice can
+// reallocate as the reply grows, so a pointer into the slice would go stale
+// under the widget that holds it across frames.
+func (p *aiPanelPart) openState() *bool {
+	if p.open == nil {
+		p.open = new(bool)
+	}
+	return p.open
+}
+
+type aiPanelEvent struct {
+	Kind string `json:"kind"` // "notice" | "decision" | "interrupt"
+	Text string `json:"text"`
 }
 
 type aiToolCard struct {
+	id       string
 	name     string
 	args     string
 	status   string // "running" | "done" | "error"
 	result   string
+	output   string
 	duration string
+	open     bool
+}
+
+func (m *aiPanelMsg) lastPart() *aiPanelPart {
+	if len(m.parts) == 0 {
+		return nil
+	}
+	return &m.parts[len(m.parts)-1]
+}
+
+func (m *aiPanelMsg) appendText(s string) {
+	if s == "" {
+		return
+	}
+	if p := m.lastPart(); p != nil && p.kind == "text" {
+		p.text += s
+		return
+	}
+	m.parts = append(m.parts, aiPanelPart{kind: "text", text: s})
+}
+
+func (m *aiPanelMsg) appendReasoning(s string) {
+	if s == "" {
+		return
+	}
+	if p := m.lastPart(); p != nil && p.kind == "reasoning" {
+		p.text += s
+		return
+	}
+	m.parts = append(m.parts, aiPanelPart{kind: "reasoning", text: s})
+}
+
+func (m *aiPanelMsg) appendTool(tc aiToolCard) {
+	if p := m.lastPart(); p != nil && p.kind == "tools" {
+		p.tools = append(p.tools, tc)
+		return
+	}
+	m.parts = append(m.parts, aiPanelPart{kind: "tools", tools: []aiToolCard{tc}})
+}
+
+func (m *aiPanelMsg) appendToolOutput(s string) {
+	if s == "" {
+		return
+	}
+	for pi := len(m.parts) - 1; pi >= 0; pi-- {
+		p := &m.parts[pi]
+		for ti := len(p.tools) - 1; ti >= 0; ti-- {
+			if p.tools[ti].status == "running" {
+				p.tools[ti].output += s
+				return
+			}
+		}
+	}
+}
+
+func (m *aiPanelMsg) finishTool(end *ai.ToolCallEnd) {
+	for pi := len(m.parts) - 1; pi >= 0; pi-- {
+		p := &m.parts[pi]
+		for ti := range p.tools {
+			tc := &p.tools[ti]
+			if tc.status != "running" {
+				continue
+			}
+			if end.ID != "" && tc.id != "" {
+				if tc.id != end.ID {
+					continue
+				}
+			} else if tc.name != end.Name {
+				continue
+			}
+			tc.status = "done"
+			if end.IsError {
+				tc.status = "error"
+			}
+			tc.result = end.Result
+			tc.duration = end.Duration.String()
+			return
+		}
+	}
+}
+
+func (m *aiPanelMsg) appendEvent(ev aiPanelEvent) {
+	if p := m.lastPart(); p != nil && p.kind == "events" {
+		p.events = append(p.events, ev)
+		return
+	}
+	m.parts = append(m.parts, aiPanelPart{kind: "events", events: []aiPanelEvent{ev}})
 }
 
 // ── Panel view ─────────────────────────────────────────────────────────────
@@ -60,20 +187,56 @@ func (a *App) aiPanelView(c *ui.Context, t *ui.Theme) {
 	if p.tab == "" {
 		p.tab = "chat"
 	}
-	p.mdOpts.Reveal = &markdown.Reveal{Unit: markdown.ByWord}
+	if !p.sessionsLoaded {
+		a.refreshAISessions()
+	}
+	if p.mdOpts.Theme == nil {
+		// A slightly roomier type scale than the default keeps long replies
+		// readable; the colors stay zero, so they follow the window theme.
+		p.mdOpts.Theme = &markdown.Theme{
+			FontSize:     fontBody,
+			LineHeight:   1.55,
+			CodeFont:     monoFont,
+			CodeSize:     0.9,
+			BlockSpacing: 0.8,
+			ItemSpacing:  0.3,
+		}
+		p.mdOpts.WrapCode = true
+		// Pace words in, but do not fade them: the fade made streaming
+		// text look blurry until it settled.
+		p.mdOpts.Reveal = &markdown.Reveal{Unit: markdown.ByWord, Fade: -1}
+	}
 
 	ui.Column(c).Fill().Children(func() {
-		// Header row.
-		ui.Row(c).Height(36).Padding(0, 12).Gap(gapSmall).AlignItems(ui.Center).
-			Background(t.Surface).Children(func() {
-			ui.Text(c, "🤖 Copilot").FontSize(fontBody).Bold()
+		// Header row: the three tabs and the window controls share one
+		// line, so the panel spends no extra height on chrome.
+		ui.Row(c).Height(44).Padding(0, 6).Gap(3).AlignItems(ui.Center).
+			Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+			a.modeButton(c, t, "chat", tr("对话"), "aipanel:tab:chat", p.tab == "chat", func() {
+				p.tab = "chat"
+			})
+			a.modeButton(c, t, "history", tr("历史"), "aipanel:tab:history", p.tab == "history", func() {
+				p.tab = "history"
+			})
+			a.modeButton(c, t, "terminal", tr("命令"), "aipanel:tab:commands", p.tab == "commands", func() {
+				p.tab = "commands"
+			})
+			a.modeButton(c, t, "context", tr("上下文"), "aipanel:tab:context", p.tab == "context", func() {
+				p.tab = "context"
+			})
 			ui.Spacer(c)
+			a.stripButton(c, t, "ai-new", "plus", tr("新建会话"), t.TextMuted, func() {
+				a.newAISession()
+			})
 			// Pop-out button.
 			popBtn := ui.ButtonBase(c.Key("aipanel:popout")).Tooltip(tr("弹出独立窗口")).
 				Width(controlH).Height(controlH).Radius(radiusTab)
 			popBtn.Children(func() {
-				ui.Text(c, "📌").FontSize(fontBody - 2).TextColor(t.TextMuted)
+				ui.Icon(c, icon("popout")).Size(iconSize, iconSize).TextColor(t.TextMuted)
 			})
+			if popBtn.Hovered() {
+				popBtn.Background(t.SurfaceHover)
+			}
 			if popBtn.Clicked() {
 				a.popOutAIPanel()
 			}
@@ -81,25 +244,22 @@ func (a *App) aiPanelView(c *ui.Context, t *ui.Theme) {
 			clsBtn := ui.ButtonBase(c.Key("aipanel:close")).Tooltip(tr("折叠面板")).
 				Width(controlH).Height(controlH).Radius(radiusTab)
 			clsBtn.Children(func() {
-				ui.Text(c, "✕").FontSize(fontBody - 2).TextColor(t.TextMuted)
+				ui.Icon(c, icon("x")).Size(iconSize, iconSize).TextColor(t.TextMuted)
 			})
+			if clsBtn.Hovered() {
+				clsBtn.Background(t.SurfaceHover)
+			}
 			if clsBtn.Clicked() {
 				p.open = false
 			}
-		})
-
-		// Tab bar.
-		ui.Row(c).Height(32).Padding(0, 8).Gap(2).Background(t.SurfaceHover).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			aiPanelTab(c, t, p, "chat", "💬 "+tr("对话"))
-			aiPanelTab(c, t, p, "history", "📋 "+tr("历史"))
-			aiPanelTab(c, t, p, "context", "📊 "+tr("上下文"))
 		})
 
 		// Content area — rendered directly without extra wrapper.
 		switch p.tab {
 		case "history":
 			a.aiHistoryTab(c, t)
+		case "commands":
+			a.aiCommandsTab(c, t)
 		case "context":
 			a.aiContextTab(c, t)
 		default:
@@ -108,34 +268,13 @@ func (a *App) aiPanelView(c *ui.Context, t *ui.Theme) {
 	})
 }
 
-func aiPanelTab(c *ui.Context, t *ui.Theme, p *aiPanelState, key, label string) {
-	active := p.tab == key
-	el := ui.ButtonBase(c.Key("aipanel:tab:"+key)).Label(label).
-		Height(26).Padding(10, 0).Radius(radiusTab)
-	el.Children(func() {
-		clr := t.TextMuted
-		if active {
-			clr = t.Text
-		}
-		ui.Text(c, label).FontSize(fontSmall).TextColor(clr)
-	})
-	if active {
-		el.Background(t.Surface)
-	} else if el.Hovered() {
-		el.Background(t.SurfaceHover)
-	}
-	if el.Clicked() && !active {
-		p.tab = key
-	}
-}
-
 // ── Chat tab ───────────────────────────────────────────────────────────────
 
 func (a *App) aiChatTab(c *ui.Context, t *ui.Theme) {
 	p := &a.aiPanel
 
 	// Message area: Scroll.Grow(1) is the proven pattern for constrained scrolling.
-	scroll := ui.Scroll(c).Grow(1).Padding(8, 12).Gap(12).TrackScroll(&p.scroll)
+	scroll := ui.Scroll(c).Grow(1).Padding(12, 14).Gap(14).TrackScroll(&p.scroll)
 	scroll.Children(func() {
 		if len(p.messages) == 0 {
 			a.aiEmptyState(c, t)
@@ -156,8 +295,8 @@ func (a *App) aiChatTab(c *ui.Context, t *ui.Theme) {
 
 func (a *App) aiEmptyState(c *ui.Context, t *ui.Theme) {
 	ui.Column(c).Margin(ui.Auto).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "🤖").FontSize(32)
-		ui.Text(c, "AI Copilot").FontSize(fontCard).Bold()
+		ui.Icon(c, icon("log")).Size(36, 36).TextColor(t.TextMuted)
+		ui.Text(c, "AI Copilot").FontSize(fontCard).Bold().TextColor(t.Text)
 		ui.Text(c, "用自然语言操作 SSH 服务器").FontSize(fontBody).TextColor(t.TextMuted)
 		ui.Text(c, "试试：「查看 prod 的磁盘使用情况」").FontSize(fontSmall).TextColor(t.TextMuted)
 	})
@@ -165,62 +304,154 @@ func (a *App) aiEmptyState(c *ui.Context, t *ui.Theme) {
 
 func (a *App) aiMessageRow(c *ui.Context, t *ui.Theme, i int) {
 	p := &a.aiPanel
-	msg := p.messages[i]
+	msg := &p.messages[i]
 
 	switch msg.role {
 	case "user":
-		// User message: right-aligned blue bubble.
+		// User message: right-aligned bubble in the theme's ink, with the
+		// contrasting text color so it stays readable in both appearances.
 		ui.Row(c).Children(func() {
-			ui.Spacer(c)
-			ui.Text(c, msg.text).Selectable().
-				Padding(8, 12).Radius(14).Background(t.Accent).
-				TextColor(ui.RGBA(255, 255, 255, 255)).MaxWidth(400)
+			ui.Text(c, msg.text).Selectable().MarginStart(ui.Auto).
+				Padding(9, 12).Radius(14).Background(t.Accent).
+				TextColor(t.AccentText).FontSize(fontBody).LineHeight(1.45).
+				MaxWidth(360)
 		})
 	default:
-		// AI message with Markdown.
-		ui.Column(c).MaxWidth(760).Children(func() {
-			if msg.done {
-				markdown.View(c, msg.text, &p.mdOpts)
-			} else {
-				markdown.Stream(c, msg.text, &p.mdOpts)
+		ui.Column(c).MaxWidth(760).Gap(gapSmall).Children(func() {
+			for pi := range msg.parts {
+				part := &msg.parts[pi]
+				switch part.kind {
+				case "text":
+					// A text part before another part is finished even while
+					// the turn streams; only the last one is still arriving.
+					if msg.done || pi != len(msg.parts)-1 {
+						markdown.View(c, part.text, &p.mdOpts)
+					} else {
+						markdown.Stream(c, part.text, &p.mdOpts)
+					}
+				case "reasoning":
+					a.aiReasoningView(c, t, part, msg.done || pi != len(msg.parts)-1)
+				case "tools":
+					label := fmt.Sprintf("%s · %d", tr("工具调用"), len(part.tools))
+					ui.Collapsible(c, label, part.openState(), func() {
+						ui.Column(c).Gap(gapSmall).Children(func() {
+							for ti := range part.tools {
+								a.aiToolCardView(c, t, &part.tools[ti],
+									fmt.Sprintf("aipanel:tool:%d:%d:%d", i, pi, ti))
+							}
+						})
+					})
+				case "events":
+					label := fmt.Sprintf("%s · %d", tr("其他事件"), len(part.events))
+					ui.Collapsible(c, label, part.openState(), func() {
+						ui.Column(c).Gap(gapTight).Children(func() {
+							for _, ev := range part.events {
+								ui.Text(c, aiEventLine(ev)).FontSize(fontMicro).
+									TextColor(t.TextMuted).LineHeight(1.45)
+							}
+						})
+					})
+				}
 			}
-			// Tool call cards.
-			for _, tc := range msg.toolCalls {
-				a.aiToolCardView(c, t, tc)
+			// A fresh reply with no frames yet still needs the streaming view,
+			// so the first token has a place to land.
+			if len(msg.parts) == 0 && !msg.done {
+				markdown.Stream(c, "", &p.mdOpts)
 			}
 		})
 	}
 }
 
+// aiReasoningView folds the model's thinking: the answer stays the loud part
+// of the message, while the thought is one line until the reader asks for it.
+func (a *App) aiReasoningView(c *ui.Context, t *ui.Theme, part *aiPanelPart, done bool) {
+	label := tr("思考过程")
+	if !done {
+		label = tr("思考中…")
+	}
+	ui.Collapsible(c, label, part.openState(), func() {
+		ui.Text(c, part.text).Selectable().FontSize(fontSmall).
+			TextColor(t.TextMuted).LineHeight(1.5)
+	})
+}
+
+func aiEventLine(ev aiPanelEvent) string {
+	label := tr("事件")
+	switch ev.Kind {
+	case "notice":
+		label = tr("通知")
+	case "decision":
+		label = tr("策略")
+	case "interrupt":
+		label = tr("人工确认")
+	}
+	if ev.Text == "" {
+		return label
+	}
+	return label + " · " + ev.Text
+}
+
 // ── Tool card ──────────────────────────────────────────────────────────────
 
-func (a *App) aiToolCardView(c *ui.Context, t *ui.Theme, tc aiToolCard) {
-	bg := ui.RGBA(255, 253, 246, 255) // light yellow
-	border := ui.RGBA(253, 230, 138, 255)
-	prefix := "⏳"
-
+func (a *App) aiToolCardView(c *ui.Context, t *ui.Theme, tc *aiToolCard, key string) {
+	statusIcon, statusColor := "refresh", t.TextMuted
 	switch tc.status {
 	case "done":
-		bg = ui.RGBA(240, 253, 244, 255)
-		border = ui.RGBA(187, 247, 208, 255)
-		prefix = "✅"
+		statusIcon, statusColor = "check", t.Success
 	case "error":
-		bg = ui.RGBA(254, 242, 242, 255)
-		border = ui.RGBA(254, 202, 202, 255)
-		prefix = "❌"
+		statusIcon, statusColor = "x", t.Danger
+	}
+	chevron := "chevron-right"
+	if tc.open {
+		chevron = "chevron-down"
 	}
 
-	ui.Row(c).Padding(8, 10).Gap(gapSmall).Background(bg).Border(1, border).Radius(8).Children(func() {
-		ui.Text(c, prefix).FontSize(fontSmall)
-		ui.Column(c).Gap(2).Children(func() {
-			ui.Text(c, tc.name).FontSize(fontSmall).Bold()
-			if tc.result != "" {
-				ui.Text(c, tc.result).FontSize(fontMicro).TextColor(t.TextMuted).MaxWidth(380)
-			}
-			if tc.duration != "" {
-				ui.Text(c, tc.duration).FontSize(fontMicro).TextColor(t.TextMuted)
-			}
+	ui.Column(c).Background(t.SurfaceHover).Border(1, t.Border).
+		Radius(radiusTab).Children(func() {
+		head := ui.ButtonBase(c.Key(key)).Label(tc.name).Tooltip(tc.name).Padding(9, 10)
+		head.Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+				ui.Icon(c, icon(chevron)).Size(12, 12).TextColor(t.TextMuted)
+				ui.Icon(c, icon(statusIcon)).Size(iconSize, iconSize).TextColor(statusColor)
+				ui.Text(c, tc.name).Font(mono).FontSize(fontSmall).Bold().TextColor(t.Text)
+				ui.Spacer(c)
+				if tc.duration != "" {
+					ui.Text(c, tc.duration).FontSize(fontMicro).TextColor(t.TextMuted)
+				}
+			})
 		})
+		if head.Hovered() {
+			head.Background(t.SurfacePressed)
+		}
+		if head.Clicked() {
+			tc.open = !tc.open
+		}
+		if tc.open {
+			ui.Column(c).Padding(9, 10).Gap(6).BorderWidth(1, 0, 0, 0).
+				BorderColor(t.Border).Children(func() {
+				if tc.args != "" {
+					aiToolField(c, t, tr("参数"), tc.args)
+				}
+				result := tc.result
+				if result == "" {
+					result = tc.output
+				}
+				if result != "" {
+					aiToolField(c, t, tr("结果"), result)
+				}
+				if tc.args == "" && result == "" {
+					ui.Text(c, tr("暂无详情")).FontSize(fontMicro).TextColor(t.TextMuted)
+				}
+			})
+		}
+	})
+}
+
+func aiToolField(c *ui.Context, t *ui.Theme, label, value string) {
+	ui.Column(c).Gap(2).Children(func() {
+		ui.Text(c, label).FontSize(fontMicro).Bold().TextColor(t.TextMuted)
+		ui.Text(c, value).Selectable().Font(mono).FontSize(fontMicro).
+			TextColor(t.Text).LineHeight(1.4)
 	})
 }
 
@@ -241,27 +472,37 @@ func (a *App) aiInputRow(c *ui.Context, t *ui.Theme) {
 		}
 	}
 
-	ui.Column(c).Gap(4).Padding(8, 12).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
-		// Model selector row.
+	ui.Column(c).Gap(gapSmall).Padding(10, 12).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		// Model selector: a small caption keeps the control from looking
+		// like a stray full-width box above the composer.
 		if len(modelIDs) > 0 {
-			chosen := activeModel
-			if ui.Select(c.Key("aipanel:model"), &chosen, modelIDs).Changed() {
-				a.switchAIModel(chosen)
-				p.messages = nil
-			}
+			ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+				ui.Text(c, tr("模型")).FontSize(fontMicro).TextColor(t.TextMuted)
+				chosen := activeModel
+				sel := ui.Select(c.Key("aipanel:model"), &chosen, modelIDs).
+					Height(controlH).Grow(1)
+				if sel.Changed() {
+					a.switchAIModel(chosen)
+					a.newAISession()
+				}
+			})
 		}
 
-		// Input row.
-		ui.Row(c).Gap(gapSmall).Children(func() {
-			in := ui.TextInput(c, &p.input).Placeholder(tr("输入消息…")).Grow(1).AutoFocus()
+		// Composer: a taller input and a send button of the same height.
+		ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			in := ui.TextInput(c, &p.input).
+				Placeholder(tr("输入消息…")).Grow(1).Height(38).FontSize(fontBody).
+				Radius(radiusTab).AutoFocus()
 			canSend := strings.TrimSpace(p.input) != "" && !p.streaming
-			if (ui.PrimaryButton(c, tr("发送")).Disabled(!canSend).Clicked() || in.Submitted()) && canSend {
-				a.aiSend()
-			}
 			if p.streaming {
-				if ui.Button(c, tr("停止")).Clicked() {
+				if ui.Button(c, tr("停止")).Height(38).Width(64).Radius(radiusTab).Clicked() {
 					a.aiStop()
 				}
+				return
+			}
+			if (ui.PrimaryButton(c, tr("发送")).Height(38).Width(64).
+				Radius(radiusTab).Disabled(!canSend).Clicked() || in.Submitted()) && canSend {
+				a.aiSend()
 			}
 		})
 	})
@@ -280,6 +521,11 @@ func (a *App) aiSend() {
 	}
 	p.input = ""
 
+	if p.sessionID == "" {
+		p.sessionID = newAISessionID()
+		p.sessionTitle = aiSessionTitle(text)
+	}
+
 	// Add user message.
 	p.messages = append(p.messages, aiPanelMsg{role: "user", text: text, done: true})
 
@@ -288,7 +534,7 @@ func (a *App) aiSend() {
 	aiIdx := len(p.messages) - 1
 	p.streaming = true
 
-	session := a.aiEng.NewSession()
+	session := a.aiEng.RestoreSession(p.transcript)
 	_ = session.Send(context.Background(), text)
 	p.activeSession = session
 
@@ -305,7 +551,7 @@ func (a *App) aiSend() {
 						p.activeSession = nil
 					}
 					if delta.Err != nil && aiIdx < len(p.messages) {
-						p.messages[aiIdx].text += "\n\n❌ " + delta.Err.Error()
+						p.messages[aiIdx].appendText("\n\n❌ " + delta.Err.Error())
 					}
 				})
 				return
@@ -317,32 +563,25 @@ func (a *App) aiSend() {
 				}
 				msg := &p.messages[aiIdx]
 
-				if delta.AppendText != "" {
-					msg.text += delta.AppendText
+				msg.appendText(delta.AppendText)
+				msg.appendReasoning(delta.Reasoning)
+				msg.appendToolOutput(delta.ToolOutput)
+				if delta.Event != nil {
+					msg.appendEvent(aiPanelEvent{
+						Kind: delta.Event.Kind,
+						Text: delta.Event.Text,
+					})
 				}
-
 				if delta.ToolCallStart != nil {
-					tc := aiToolCard{
+					msg.appendTool(aiToolCard{
+						id:     delta.ToolCallStart.ID,
 						name:   delta.ToolCallStart.Name,
 						args:   delta.ToolCallStart.Args,
 						status: "running",
-					}
-					msg.toolCalls = append(msg.toolCalls, tc)
+					})
 				}
-
 				if delta.ToolCallEnd != nil {
-					for i := range msg.toolCalls {
-						if msg.toolCalls[i].name == delta.ToolCallEnd.Name &&
-							msg.toolCalls[i].status == "running" {
-							msg.toolCalls[i].status = "done"
-							if delta.ToolCallEnd.IsError {
-								msg.toolCalls[i].status = "error"
-							}
-							msg.toolCalls[i].result = delta.ToolCallEnd.Result
-							msg.toolCalls[i].duration = delta.ToolCallEnd.Duration.String()
-							break
-						}
-					}
+					msg.finishTool(delta.ToolCallEnd)
 				}
 			})
 		}
@@ -379,23 +618,136 @@ func (a *App) switchAIModel(modelID string) {
 // ── History tab ────────────────────────────────────────────────────────────
 
 func (a *App) aiHistoryTab(c *ui.Context, t *ui.Theme) {
-	ui.Column(c).Fill().Padding(16).Gap(gapSmall).Children(func() {
-		ui.Text(c, tr("当前会话的命令历史")).FontSize(fontBody).Bold()
-		// Scan messages for tool calls.
-		hasHistory := false
-		for _, msg := range a.aiPanel.messages {
-			for _, tc := range msg.toolCalls {
-				hasHistory = true
-				ui.Row(c).Padding(8, 0).Gap(gapMid).Children(func() {
-					ui.Text(c, tc.name).FontSize(fontSmall).Font(mono).TextColor(t.Accent)
-					ui.Text(c, tc.args).FontSize(fontMicro).TextColor(t.TextMuted).MaxWidth(300)
-					ui.Spacer(c)
-					ui.Text(c, tc.duration).FontSize(fontMicro).TextColor(t.TextMuted)
+	p := &a.aiPanel
+	selected := len(a.selectedAISessions())
+	ui.Scroll(c).Grow(1).FillWidth().Padding(16).Gap(gapMid).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+			ui.Text(c, tr("会话历史")).FontSize(fontBody).Bold()
+			ui.Spacer(c)
+			if len(p.sessions) > 0 {
+				label := tr("选择")
+				if p.selecting {
+					label = tr("取消")
+				}
+				if ui.Button(c.Key("ai:select-mode"), label).Height(controlH).Clicked() {
+					p.selecting = !p.selecting
+					p.selected = map[string]bool{}
+				}
+			}
+			if ui.Button(c.Key("ai:new-chat"), tr("新建会话")).Height(controlH).Clicked() {
+				a.newAISession()
+			}
+		})
+		if p.selecting {
+			ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+				ui.Text(c, fmt.Sprintf(tr("已选择 %d 个"), selected)).
+					FontSize(fontSmall).TextColor(t.TextMuted)
+				ui.Spacer(c)
+				if selected > 0 && ui.Button(c.Key("ai:delete-selected"), tr("删除所选")).
+					Height(controlH).TextColor(t.Danger).Clicked() {
+					a.confirmDeleteSelectedAISessions()
+				}
+			})
+		}
+		if p.sessionsErr != "" {
+			ui.Text(c, p.sessionsErr).FontSize(fontMicro).TextColor(t.Danger)
+		}
+		if len(p.sessions) == 0 {
+			ui.Text(c, tr("暂无会话历史")).FontSize(fontSmall).TextColor(t.TextMuted)
+		}
+		for _, s := range p.sessions {
+			active := s.ID == p.sessionID
+			picked := p.selected[s.ID]
+			ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+				row := ui.ButtonBase(c.Key("ai:session:"+s.ID)).Label(s.Title).Tooltip(s.Title).
+					Grow(1).Justify(ui.Start).Padding(9, 10).Radius(radiusTab)
+				row.Children(func() {
+					ui.Row(c).FillWidth().Justify(ui.Start).AlignItems(ui.Center).
+						Gap(gapSmall).Children(func() {
+						if p.selecting {
+							box := ui.Box(c).Size(16, 16).Radius(4).Border(1, t.Border).Shrink(0)
+							if picked {
+								box.Background(t.Accent)
+							}
+							box.Children(func() {
+								if picked {
+									ui.Icon(c, icon("check")).Size(12, 12).TextColor(t.AccentText)
+								}
+							})
+						}
+						ui.Column(c).Grow(1).Gap(3).Children(func() {
+							ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+								ui.Text(c, s.Title).FontSize(fontSmall).Bold().TextColor(t.Text)
+								if active {
+									ui.Text(c, tr("当前")).FontSize(fontMicro).TextColor(t.Accent)
+								}
+								ui.Spacer(c)
+								ui.Text(c, s.Updated.Local().Format("2006-01-02 15:04")).
+									FontSize(fontMicro).TextColor(t.TextMuted)
+							})
+							ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+								ui.Text(c, fmt.Sprintf(tr("共 %d 条消息"), s.Messages)).
+									FontSize(fontMicro).TextColor(t.TextMuted)
+								if !active && !p.selecting {
+									ui.Spacer(c)
+									ui.Text(c, tr("恢复")).FontSize(fontMicro).TextColor(t.Accent)
+								}
+							})
+						})
+					})
 				})
+				if picked || active {
+					row.Background(t.SurfaceHover)
+				} else if row.Hovered() {
+					row.Background(t.SurfaceHover)
+				}
+				if row.Clicked() {
+					if p.selecting {
+						a.toggleAISelection(s.ID)
+					} else if !active {
+						a.restoreAISession(s.ID)
+					}
+				}
+				if !p.selecting {
+					del := ui.ButtonBase(c.Key("ai:del:" + s.ID)).Label(tr("删除会话")).
+						Tooltip(tr("删除会话")).Width(controlH).Height(controlH).Radius(radiusTab)
+					del.Children(func() {
+						ui.Icon(c, icon("trash")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+					})
+					if del.Hovered() {
+						del.Background(t.SurfaceHover)
+					}
+					if del.Clicked() {
+						a.confirmDeleteAISession(s.ID, s.Title)
+					}
+				}
+			})
+		}
+	})
+}
+
+// aiCommandsTab is the command log: what the model actually ran over SSH (or
+// asked the local tools to do), kept apart from the conversation list.
+func (a *App) aiCommandsTab(c *ui.Context, t *ui.Theme) {
+	p := &a.aiPanel
+	ui.Scroll(c).Grow(1).FillWidth().Padding(16).Gap(gapMid).Children(func() {
+		ui.Text(c, tr("当前会话的命令")).FontSize(fontBody).Bold()
+		hasHistory := false
+		for _, msg := range p.messages {
+			for _, part := range msg.parts {
+				for _, tc := range part.tools {
+					hasHistory = true
+					ui.Row(c).Padding(8, 0).Gap(gapMid).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tc.name).FontSize(fontSmall).Font(mono).TextColor(t.Accent)
+						ui.Text(c, tc.args).FontSize(fontMicro).TextColor(t.TextMuted).
+							Grow(1).MaxLines(1).Ellipsis("…")
+						ui.Text(c, tc.duration).FontSize(fontMicro).TextColor(t.TextMuted)
+					})
+				}
 			}
 		}
 		if !hasHistory {
-			ui.Text(c, tr("暂无命令历史")).FontSize(fontSmall).TextColor(t.TextMuted).Margin(ui.Auto)
+			ui.Text(c, tr("暂无命令历史")).FontSize(fontSmall).TextColor(t.TextMuted)
 		}
 	})
 }

@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -157,7 +158,8 @@ type App struct {
 	aiModelsErr     string   // detection error
 	aiModelsLoading bool     // detection in progress
 	aiPanel         aiPanelState
-	popout          *mygo.Window // AI panel pop-out, at most one
+	aiStore         *aiSessionStore // saved conversations, nil in tests
+	popout          *mygo.Window    // AI panel pop-out, at most one
 	cancel          context.CancelFunc
 
 	// Transfers run one at a time, across tabs.
@@ -196,6 +198,9 @@ func Run(opts Options) error {
 
 	state := loadWindowState(statePath(opts.VaultPath))
 	a.prefs = state.themePrefs()
+	if dir, err := appdir.Dir(); err == nil {
+		a.aiStore = newAISessionStore(filepath.Join(dir, "ai-sessions"))
+	}
 	setLanguage(a.prefs.Language)
 	a.recent = state.Recent
 	a.autoCheckUpdate = state.autoCheckUpdates()

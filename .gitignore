@@ -24,3 +24,5 @@ Thumbs.db
 # local-only end-to-end helpers: not part of the repository
 /scripts/smoke.ps1
 /scripts/e2e-approval.ps1
+.tmp
+tmp

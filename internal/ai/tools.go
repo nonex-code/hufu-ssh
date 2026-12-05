@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"github.com/go-gocel/gocel/contract"
+	"github.com/go-gocel/gocel/native/find"
+	"github.com/go-gocel/gocel/native/grep"
+	"github.com/go-gocel/gocel/native/read"
 	"github.com/go-gocel/gocel/protocol"
 	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
@@ -33,6 +36,22 @@ func (e *sshExtension) Name() string                               { return "ssh
 func (e *sshExtension) Callables() []contract.Callable             { return e.callables }
 func (e *sshExtension) RegisterHooks(rt contract.Registrar) func() { return nil }
 func (e *sshExtension) Release() error                             { return nil }
+
+// newLocalExtension exposes the read-only part of gocel's general tool set:
+// finding files, reading them and searching their contents. write, edit and
+// terminal stay out: an SSH client has no reason to let the model change or
+// execute anything on the local machine.
+//
+// No workspace is bound, by request: absolute local paths are allowed. The
+// callables still declare Read only, so they never carry write or exec effects.
+func newLocalExtension() contract.Extension {
+	var cs []contract.Callable
+	cs = append(cs, find.AllCallables()...)
+	cs = append(cs, read.AllCallables()...)
+	cs = append(cs, grep.AllCallables()...)
+	return contract.NewExtension("local", cs, nil)
+}
+
 func (e *sshExtension) Info() contract.ExtensionInfo {
 	return contract.ExtensionInfo{
 		Name:      "ssh",

@@ -1,0 +1,69 @@
+package ai
+
+import (
+	"context"
+	"sort"
+	"testing"
+
+	"github.com/go-gocel/gocel/protocol"
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
+)
+
+// TestEngineOffersSSHAndReadOnlyLocalTools pins the enabled tool set: the SSH
+// tools plus gocel's read-only local find/read/grep, and none of its write,
+// edit or terminal tools.
+func TestEngineOffersSSHAndReadOnlyLocalTools(t *testing.T) {
+	eng, err := NewEngine(config.AIConfig{
+		Enabled:     true,
+		Endpoint:    "http://127.0.0.1:1/v1",
+		APIKey:      "test-key",
+		Models:      []config.AIModel{{ID: "test-model"}},
+		ActiveModel: "test-model",
+	}, ipc.Endpoint{})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+
+	var got []string
+	for _, c := range eng.agent.Registry().List(context.Background()) {
+		got = append(got, c.Name())
+	}
+	sort.Strings(got)
+	want := []string{"find", "grep", "read", "ssh_download", "ssh_exec", "ssh_list_hosts", "ssh_ping", "ssh_upload"}
+	if len(got) != len(want) {
+		t.Fatalf("tools = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("tools = %v, want %v", got, want)
+		}
+	}
+}
+
+// TestRestoreSessionKeepsTranscript pins that a saved conversation becomes the
+// next turn's context, and that Snapshot returns the same history.
+func TestRestoreSessionKeepsTranscript(t *testing.T) {
+	eng, err := NewEngine(config.AIConfig{
+		Enabled:     true,
+		Endpoint:    "http://127.0.0.1:1/v1",
+		APIKey:      "test-key",
+		Models:      []config.AIModel{{ID: "test-model"}},
+		ActiveModel: "test-model",
+	}, ipc.Endpoint{})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	saved := []*protocol.Message{
+		protocol.NewUserMessage("first"),
+		{Role: protocol.RoleAssistant, Content: "answer"},
+	}
+	s := eng.RestoreSession(saved)
+	got := s.Snapshot()
+	if len(got) != len(saved) {
+		t.Fatalf("snapshot = %d messages, want %d", len(got), len(saved))
+	}
+	if got[0].Content != "first" || got[1].Content != "answer" {
+		t.Fatalf("snapshot = %+v", got)
+	}
+}
