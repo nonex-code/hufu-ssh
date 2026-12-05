@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -133,10 +135,7 @@ func readAudit(path string, n int) []auditEntry {
 		return nil
 	}
 
-	lines := bytes.Split(data, []byte("\n"))
-	if midFile && len(lines) > 0 {
-		lines = lines[1:] // the first one is the tail of a record
-	}
+	lines := auditTailLines(data, midFile)
 
 	out := make([]auditEntry, 0, n)
 	for _, line := range lines {
@@ -157,30 +156,63 @@ func readAudit(path string, n int) []auditEntry {
 	return out
 }
 
-// readAuditAll loads the complete active file for an export. It is deliberately
-// bounded so a runaway log cannot exhaust the GUI's memory; rotated files are
-// left alone and can be exported with the same buttons after moving one back.
+// auditTailLines decides where the usable records start when only the tail of
+// the file was read. Seeking into the middle usually lands inside a record, but
+// it can also land exactly on a record boundary; dropping that first line
+// unconditionally would lose a complete audit record.
+func auditTailLines(data []byte, midFile bool) [][]byte {
+	lines := bytes.Split(data, []byte("\n"))
+	if !midFile || len(lines) == 0 {
+		return lines
+	}
+	// Empty (the seam was a newline) or invalid JSON means the first line is
+	// the tail of a record that started before the window.
+	if first := bytes.TrimSpace(lines[0]); len(first) == 0 || !json.Valid(first) {
+		lines = lines[1:]
+	}
+	return lines
+}
+
+// auditFiles lists the active trail and its rotated siblings, oldest first. The
+// rotation suffix is a zero-padded timestamp, so a name sort is chronological;
+// the active file always comes last.
+func auditFiles(path string) []string {
+	rotated, _ := filepath.Glob(path + ".*")
+	sort.Strings(rotated)
+	return append(rotated, path)
+}
+
+// readAuditAll loads the complete trail, active file and rotated archives, for
+// an export. The total is deliberately bounded so a runaway log cannot exhaust
+// the GUI's memory.
 func readAuditAll(path string) []auditEntry {
 	const maxExport = 128 << 20
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxExport))
-	if err != nil {
-		return nil
-	}
+	budget := int64(maxExport)
 	var out []auditEntry
-	for _, line := range bytes.Split(data, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
+	for _, p := range auditFiles(path) {
+		if budget <= 0 {
+			break
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			continue // a pruned rotation or a missing trail is not an error
+		}
+		data, err := io.ReadAll(io.LimitReader(f, budget))
+		_ = f.Close()
+		if err != nil {
 			continue
 		}
-		var e auditEntry
-		if json.Unmarshal(line, &e) == nil {
-			e.raw = append([]byte(nil), line...)
-			out = append(out, e)
+		budget -= int64(len(data))
+		for _, line := range bytes.Split(data, []byte("\n")) {
+			line = bytes.TrimSpace(line)
+			if len(line) == 0 {
+				continue
+			}
+			var e auditEntry
+			if json.Unmarshal(line, &e) == nil {
+				e.raw = append([]byte(nil), line...)
+				out = append(out, e)
+			}
 		}
 	}
 	return out

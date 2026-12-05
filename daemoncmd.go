@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -206,9 +207,12 @@ func cmdDoctor(args []string) int {
 
 func collectDiagnostics(ctx context.Context, ep ipc.Endpoint, vaultPath string, probe func(context.Context, ipc.Endpoint) (string, int, error)) diagReport {
 	rep := diagReport{
-		Version:  version.Value,
-		Vault:    vaultPath,
-		Config:   vaultPath, // the catalogue is inside the vault, not a side file
+		Version: version.Value,
+		Vault:   vaultPath,
+		// The catalogue is sealed inside the vault, so the vault file is the
+		// config file; report the directory that holds it (window state, audit
+		// log, recordings) instead of printing the same path on two lines.
+		Config:   filepath.Dir(vaultPath),
 		Endpoint: ep.String(),
 		LogPath:  os.Getenv("HUFU_LOG_FILE"),
 	}
@@ -232,7 +236,7 @@ func diagText(r diagReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "hufu-ssh %s\n", r.Version)
 	fmt.Fprintf(&b, "vault: %s\n", r.Vault)
-	fmt.Fprintf(&b, "config: %s\n", r.Config)
+	fmt.Fprintf(&b, "config dir: %s\n", r.Config)
 	fmt.Fprintf(&b, "endpoint: %s\n", r.Endpoint)
 	fmt.Fprintf(&b, "audit log: %s\n", r.AuditLog)
 	fmt.Fprintf(&b, "log: %s\n", r.LogPath)

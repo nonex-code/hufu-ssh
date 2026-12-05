@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"os"
@@ -177,7 +178,13 @@ func (a *auditLog) rotateLocked(now time.Time, incoming int64) {
 		a.openedAt = fi.ModTime()
 	}
 	bySize := a.maxBytes > 0 && fi.Size()+incoming > a.maxBytes
-	byAge := a.rotate > 0 && !a.openedAt.IsZero() && now.Sub(a.openedAt) >= a.rotate
+	// Compare calendar periods instead of elapsed time. An on-demand agent
+	// exits when idle, so the next process only has the file's mtime as a
+	// lower bound. Elapsed 24h would let a restart just before midnight push
+	// the next rotation a whole day out; truncating both times to the rotation
+	// period rotates at the day boundary regardless.
+	byAge := a.rotate > 0 && !a.openedAt.IsZero() &&
+		!now.UTC().Truncate(a.rotate).Equal(a.openedAt.UTC().Truncate(a.rotate))
 	if !bySize && !byAge {
 		return
 	}
@@ -216,13 +223,44 @@ func (a *auditLog) pruneLocked(now time.Time) {
 
 // humanAudit labels an entry written by the window's own in-process panes.
 func humanAudit(e auditEntry) auditEntry {
+	return auditForSource(proto.SourceGUI, e)
+}
+
+// auditForSource labels an entry with the entry point that caused it. An empty
+// source means the request came from a client that predates the source field;
+// proto treats that as CLI, so the audit trail does too.
+func auditForSource(source string, e auditEntry) auditEntry {
+	if source == "" {
+		source = proto.SourceCLI
+	}
 	if e.Actor == "" {
-		e.Actor = "human"
+		e.Actor = actorForSource(source)
 	}
 	if e.Source == "" {
-		e.Source = proto.SourceGUI
+		e.Source = source
 	}
 	return e
+}
+
+// dialSourceKey carries the request source down to the host-key callback. The
+// callback is built inside ssh.ClientConfig and never sees the request, so a
+// context value is the smallest way to tell TOFU attribution who is dialling.
+// Without it an AI or CLI first contact was audited as a GUI action.
+type dialSourceKey struct{}
+
+func withDialSource(ctx context.Context, source string) context.Context {
+	if source == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, dialSourceKey{}, source)
+}
+
+func dialSource(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	s, _ := ctx.Value(dialSourceKey{}).(string)
+	return s
 }
 
 // auditFromRequest builds the record for one protocol call, including refusals

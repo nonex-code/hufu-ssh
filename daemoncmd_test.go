@@ -78,8 +78,11 @@ func TestCollectDiagnostics(t *testing.T) {
 	rep := collectDiagnostics(context.Background(), ep, "/tmp/vault", func(context.Context, ipc.Endpoint) (string, int, error) {
 		return "running", 3, nil
 	})
-	if rep.Version == "" || rep.Vault != "/tmp/vault" || rep.Config != "/tmp/vault" {
+	if rep.Version == "" || rep.Vault != "/tmp/vault" || rep.Config != filepath.Dir("/tmp/vault") {
 		t.Fatalf("paths = %+v", rep)
+	}
+	if rep.Config == rep.Vault {
+		t.Fatalf("the config path must be its own line, not a copy of the vault: %+v", rep)
 	}
 	if rep.Daemon != "running" || rep.Hosts != 3 {
 		t.Fatalf("daemon = %+v", rep)
@@ -94,11 +97,11 @@ func TestCollectDiagnostics(t *testing.T) {
 
 func TestDiagText(t *testing.T) {
 	got := diagText(diagReport{
-		Version: "1.2.3", Vault: "/v", Config: "/v", Endpoint: "ipc://x",
+		Version: "1.2.3", Vault: "/v/vault", Config: "/v", Endpoint: "ipc://x",
 		AuditLog: "/a", LogPath: "stderr", Daemon: "running", Hosts: 2,
 	})
 	for _, want := range []string{
-		"hufu-ssh 1.2.3", "vault: /v", "config: /v", "endpoint: ipc://x",
+		"hufu-ssh 1.2.3", "vault: /v/vault", "config dir: /v", "endpoint: ipc://x",
 		"audit log: /a", "log: stderr", "daemon: running (2 hosts)",
 	} {
 		if !strings.Contains(got, want) {

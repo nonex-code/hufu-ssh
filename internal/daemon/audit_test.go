@@ -342,3 +342,55 @@ func TestA1AuditContractIntact(t *testing.T) {
 		}
 	}
 }
+
+// F5.2.3 regression: the daemon is restarted between appends (the on-demand
+// agent exits when idle). Daily rotation must follow the calendar, not the
+// last write's mtime, or a restart just before midnight pushes the next
+// rotation a full day out and the trail spans two days.
+func TestAuditRotatesDailyAcrossRestarts(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+
+	write := func(at time.Time) {
+		t.Helper()
+		al := newAuditLog(path, nil)
+		al.maxBytes = 1 << 30
+		al.rotate = 24 * time.Hour
+		al.retention = 0
+		al.now = func() time.Time { return at }
+		al.write(auditEntry{Op: "exec", OK: true})
+		// The OS stamps the file with the wall clock, not the injected one.
+		// Pin the mtime so a restart sees the simulated last write.
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// First process: the last write is late on Mar 1.
+	late := time.Date(2024, 3, 1, 23, 0, 0, 0, time.UTC)
+	write(late)
+
+	// Second process starts after midnight; only 90 minutes passed, but it is
+	// a new calendar day and the old file must be rotated aside.
+	write(late.Add(90 * time.Minute))
+
+	// Third process, same day and well under 24h later: no rotation.
+	write(late.Add(150 * time.Minute))
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rotated int
+	for _, de := range entries {
+		if strings.HasPrefix(de.Name(), "audit.log.") {
+			rotated++
+		}
+	}
+	if rotated != 1 {
+		t.Fatalf("rotated files = %d, want 1 across restarts (%v)", rotated, entries)
+	}
+	if got := readAuditEntries(t, path); len(got) != 2 {
+		t.Fatalf("active entries = %d, want 2 (second and third writes)", len(got))
+	}
+}

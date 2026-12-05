@@ -2,12 +2,15 @@ package gui
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,24 +18,51 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
+// testEndpointSeq keeps names unique within one process; the random suffix
+// keeps them unique across runs, because a named pipe from a previous test
+// binary can linger on Windows and make its name unavailable briefly.
+var testEndpointSeq atomic.Uint64
+
 func testEndpoint(t *testing.T) ipc.Endpoint {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		return ipc.FromAddr(fmt.Sprintf(`\\.\pipe\hufu-ssh-guitest-%d`, time.Now().UnixNano()))
+		var b [6]byte
+		_, _ = rand.Read(b[:])
+		name := fmt.Sprintf("hufu-ssh-guitest-%d-%d-%s",
+			os.Getpid(), testEndpointSeq.Add(1), hex.EncodeToString(b[:]))
+		return ipc.FromAddr(`\\.\pipe\` + name)
 	}
 	return ipc.FromAddr(filepath.Join(t.TempDir(), "agent.sock"))
+}
+
+// listenTestEndpoint creates a fresh endpoint and listens. Named pipe creation
+// can fail transiently on Windows when a previous name is still being torn
+// down, so a bounded retry with a new name keeps the suite stable.
+func listenTestEndpoint(t *testing.T) (ipc.Endpoint, net.Listener) {
+	t.Helper()
+	var lastErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		ep := testEndpoint(t)
+		ln, err := ep.Listen()
+		if err == nil {
+			t.Cleanup(func() { _ = ln.Close() })
+			return ep, ln
+		}
+		lastErr = err
+		if runtime.GOOS != "windows" {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+	}
+	t.Fatalf("listen: %v", lastErr)
+	return ipc.Endpoint{}, nil
 }
 
 // fakeFrontEndServer accepts one attach, pushes an approval and records the
 // decision the app sends back.
 func fakeFrontEndServer(t *testing.T, decisions chan<- proto.Decision) ipc.Endpoint {
 	t.Helper()
-	ep := testEndpoint(t)
-	ln, err := ep.Listen()
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
+	ep, ln := listenTestEndpoint(t)
 
 	go func() {
 		conn, err := ln.Accept()
@@ -141,12 +171,7 @@ func TestAuditLoopIgnoresMissingFile(t *testing.T) {
 // caller needs to answer on it afterwards.
 func recordOneRequest(t *testing.T, keepOpen bool) (ipc.Endpoint, <-chan proto.Request, <-chan net.Conn) {
 	t.Helper()
-	ep := testEndpoint(t)
-	ln, err := ep.Listen()
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	t.Cleanup(func() { _ = ln.Close() })
+	ep, ln := listenTestEndpoint(t)
 	reqs := make(chan proto.Request, 1)
 	conns := make(chan net.Conn, 1)
 	go func() {

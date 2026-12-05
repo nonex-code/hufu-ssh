@@ -146,6 +146,12 @@ func New(opts Options) (*Server, error) {
 	if home, err := os.UserHomeDir(); err == nil {
 		s.protected = append(s.protected, filepath.Join(home, ".ssh"))
 	}
+	// Session recordings can hold terminal output (and therefore anything the
+	// shell printed). The AI may read and upload local files, so keep casts out
+	// of reach of client-supplied paths just like the audit trail.
+	if rec := recordingConfig(); rec.dir != "" {
+		s.protected = append(s.protected, rec.dir)
+	}
 
 	s.sessionInit = opts.SessionInit
 	s.mfaPrompt = opts.MFAPrompt
@@ -462,7 +468,10 @@ func (s *Server) acquireSlot(ctx context.Context) (func(), error) {
 func (s *Server) handle(conn net.Conn, req proto.Request) proto.Response {
 	start := time.Now()
 	reqID := newID()[:12]
-	ctx, cancel := context.WithCancel(withRequestID(context.Background(), reqID))
+	// The dial path only sees a context, so the source rides along on it and
+	// the host-key callback can attribute a first-use trust to its real actor.
+	ctx, cancel := context.WithCancel(withDialSource(
+		withRequestID(context.Background(), reqID), req.SourceOrDefault()))
 	defer cancel()
 
 	// If the client goes away (Ctrl-C, crashed agent), stop the remote work.
