@@ -316,6 +316,7 @@ func (a *App) exportBatchReport() {
 	report := st.report
 	save := a.hostsUI.saveBatchFn
 	win := a.hostsUI.batchWin
+	gen := a.hostsUI.batchGen
 	go func() {
 		var (
 			path string
@@ -336,6 +337,9 @@ func (a *App) exportBatchReport() {
 		}
 		err = daemon.WriteBatchReport(path, report)
 		a.onMain(func() {
+			if a.hostsUI.batchGen != gen {
+				return
+			}
 			if err != nil {
 				st.err = tr("导出失败：") + err.Error()
 			} else {
