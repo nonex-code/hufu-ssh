@@ -318,6 +318,9 @@ type Host struct {
 	Elevate  *Elevate  `json:"elevate,omitempty"`
 	// Approval overrides defaults.approval for this host.
 	Approval string `json:"approval,omitempty"`
+	// Health overrides defaults.health for this host (sampling interval,
+	// thresholds, retained samples).
+	Health *HealthSettings `json:"health,omitempty"`
 }
 
 // Defaults are the global settings.
@@ -347,6 +350,9 @@ type Defaults struct {
 
 	// Policy is the global shell command policy applied to all hosts.
 	Policy *Policy `json:"policy,omitempty"`
+
+	// Health configures session sampling: interval, thresholds, retention.
+	Health HealthDefaults `json:"health"`
 }
 
 // Policy mirrors shellast.Policy in the config wire format.
@@ -591,6 +597,9 @@ func (c *Config) prepare() error {
 		if err := c.Defaults.Policy.validate(); err != nil {
 			return err
 		}
+	}
+	if err := c.prepareHealth(); err != nil {
+		return err
 	}
 	if c.Defaults.KnownHosts == "" {
 		c.Defaults.KnownHosts = "~/.ssh/known_hosts"

@@ -51,6 +51,15 @@ type Request struct {
 	// desktop window is running. Empty is treated as "gui", so older
 	// attachments keep working.
 	Role string `json:"role,omitempty"`
+
+	// Health parameters (OpHealth / OpSample). SessionID picks one live
+	// session; empty means the most recently active session of the host.
+	SessionID string `json:"session_id,omitempty"`
+	// Samples is how many points OpSample collects (default 3).
+	Samples int `json:"samples,omitempty"`
+	// Interval is the spacing between OpSample points, in seconds (default
+	// 10).
+	Interval int `json:"interval,omitempty"`
 }
 
 // Attachment roles.
@@ -167,6 +176,10 @@ type Response struct {
 	Approval string `json:"approval,omitempty"`
 
 	Hosts []HostInfo `json:"hosts,omitempty"`
+
+	// Health is the OpHealth/OpSample payload. It is a first class field so
+	// the AI and MCP tools read the same structure the window does.
+	Health *HealthSnapshot `json:"health,omitempty"`
 
 	DurationMs int64  `json:"duration_ms"`
 	Error      *Error `json:"error,omitempty"`

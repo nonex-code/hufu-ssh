@@ -68,6 +68,14 @@ type Server struct {
 
 	protected []string
 	secrets   []string
+
+	// Health samplers, one per live shell, keyed by session id and by shell.
+	// A sampler starts with its session and is released when the session
+	// closes; nothing survives a disconnect.
+	healthMu   sync.Mutex
+	healthSeq  atomic.Int64
+	healthByID map[string]*healthSampler
+	healthBySh map[*Shell]*healthSampler
 }
 
 // New builds a daemon server. It does not start listening.
@@ -111,6 +119,8 @@ func New(opts Options) (*Server, error) {
 
 	s.sessionInit = opts.SessionInit
 	s.initCache = map[string]string{}
+	s.healthByID = map[string]*healthSampler{}
+	s.healthBySh = map[*Shell]*healthSampler{}
 	s.audit = newAuditLog(auditPath, s.log)
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
 
@@ -369,6 +379,10 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleHosts()
 	case proto.OpPing:
 		return s.handlePing(ctx, req)
+	case proto.OpHealth:
+		return s.handleHealth(ctx, req)
+	case proto.OpSample:
+		return s.handleSample(ctx, req)
 	case proto.OpLock:
 		go func() {
 			time.Sleep(50 * time.Millisecond)

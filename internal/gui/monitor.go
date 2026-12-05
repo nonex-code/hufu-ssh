@@ -8,26 +8,21 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/hufu-ssh/internal/health"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// monitorCommand is what the详情 pane samples. One shell snippet, printed raw:
-// no parsing means no surprises across distributions.
-const monitorCommand = `echo "## uptime"; uptime 2>/dev/null
-echo "## load"; cat /proc/loadavg 2>/dev/null
-echo "## cores"; nproc 2>/dev/null
-echo "## memory"; free -m 2>/dev/null
-echo "## disk"; df -hP -x tmpfs -x devtmpfs 2>/dev/null | head -8
-echo "## topcpu"; ps -eo pid,comm,%cpu,%mem --sort=-%cpu 2>/dev/null | head -8
-echo "## who"; who 2>/dev/null | head -5`
-
-// monitorPane samples a host while it is visible.
+// monitorPane is the详情 pane. Sampling itself lives in the daemon, behind the
+// session: the pane renders the snapshot the session's sampler keeps, so it
+// keeps showing data while the connection is alive and stops when it closes.
 type monitorPane struct {
-	open   bool
-	text   string
-	err    string
-	busy   bool
-	at     time.Time
-	cancel context.CancelFunc
+	open bool
+	text string
+	err  string
+	busy bool
+	at   time.Time
+	snap *proto.HealthSnapshot
 }
 
 func (a *App) showMonitor(tb *terminalTab) {
@@ -35,77 +30,18 @@ func (a *App) showMonitor(tb *terminalTab) {
 	tb.filesPane.open = false
 	tb.forwardPane.open = false
 	mp.open = true
+	a.refreshHealth(tb)
 	a.invalidate()
-
-	if mp.cancel != nil {
-		return // already sampling
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	mp.cancel = cancel
-	go a.monitorLoop(ctx, tb)
 }
 
 func (a *App) stopMonitor(tb *terminalTab) {
-	if tb.monitorPane.cancel != nil {
-		tb.monitorPane.cancel()
-		tb.monitorPane.cancel = nil
-	}
 	tb.monitorPane.open = false
 }
 
-// monitorLoop samples every few seconds until the pane closes or the tab does.
-func (a *App) monitorLoop(ctx context.Context, tb *terminalTab) {
-	a.onMain(func() {
-		if tb.monitorPane.open {
-			a.refreshMonitor(ctx, tb)
-		}
-	})
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			a.onMain(func() {
-				if tb.monitorPane.open && tb.monitorAuto {
-					a.refreshMonitor(ctx, tb)
-				}
-			})
-		}
-	}
-}
-
-func (a *App) refreshMonitor(ctx context.Context, tb *terminalTab) {
-	ag := a.agentRef()
-	if ag == nil {
-		return
-	}
-	mp := &tb.monitorPane
-	// Called on the main thread (from showMonitor or the ticker's hop):
-	// setting the flag here keeps the click that opened the pane from
-	// waiting on another turn of the loop.
-	mp.busy = true
-	a.invalidate()
-
-	go func() {
-		out, stderr, err := ag.ExecHuman(ctx, tb.host, monitorCommand, 12*time.Second)
-		a.onMain(func() {
-			mp.busy = false
-			mp.at = time.Now()
-			if err != nil {
-				mp.err = err.Error()
-				if out == "" {
-					out = stderr
-				}
-				mp.text = out
-			} else {
-				mp.err = ""
-				mp.text = out
-			}
-			a.invalidate()
-		})
-	}()
+// refreshMonitor is the F5 shortcut's entry point: samples now, then lets the
+// watcher pick the snapshot up.
+func (a *App) refreshMonitor(_ context.Context, tb *terminalTab) {
+	a.requestHealthSample(tb)
 }
 
 // monitorData is a parsed sample. raw keeps the output for a machine whose
@@ -210,63 +146,213 @@ func usageColor(pct int, t *ui.Theme) ui.Color {
 }
 
 func (a *App) monitorView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	mp := &tb.monitorPane
-	d := parseMonitor(mp.text)
-
 	ui.Column(c).Grow(1).FillWidth().Padding(gapWide).Gap(gapMid).Children(func() {
-		ui.Row(c).Gap(gapMid).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("主机概览 · ")+tb.host).FontSize(fontCard).Bold()
-			if mp.busy {
-				ui.Text(c, tr("采样中…")).FontSize(fontMicro).TextColor(t.TextMuted)
-			} else if !mp.at.IsZero() {
-				ui.Textf(c, tr("更新于 %s"), mp.at.Format("15:04:05")).FontSize(fontMicro).TextColor(t.TextMuted)
-			}
-			ui.Spacer(c)
-			ui.Checkbox(c.Key("mon:auto"), &tb.monitorAuto, tr("每 5 秒刷新"))
-			a.stripButton(c, t, "mon:refresh", "refresh", tr("立即刷新"), t.TextMuted, func() {
-				a.refreshMonitor(context.Background(), tb)
-			})
-		})
-		if mp.err != "" {
-			ui.Text(c, mp.err).FontSize(fontSmall).TextColor(t.Danger)
-		}
-		if mp.text == "" {
-			ui.Text(c, tr("还没有数据。")).FontSize(fontSmall).TextColor(t.TextMuted)
+		a.monitorHeader(c, t, tb)
+		a.healthBanner(c, t, tb)
+		snap := tb.health
+		if snap == nil || snap.Current == nil {
+			a.monitorLegacy(c, t, tb)
 			return
 		}
-
 		ui.Scroll(c).Grow(1).Gap(gapMid).Children(func() {
-			if d.empty() {
-				// A machine whose tools print something else: show its
-				// output as it came, colouring what can be recognised.
-				for _, line := range strings.Split(strings.TrimRight(mp.text, "\n"), "\n") {
-					ui.Text(c, line).Font(mono).FontSize(fontSmall).TextColor(monitorColor(line, t))
-				}
-				return
-			}
-			a.metricCards(c, t, d)
-			if d.uptime != "" || len(d.users) > 0 {
-				ui.Textf(c, tr("%s · %d 个登录用户"), strings.TrimSpace(d.uptime), len(d.users)).
-					FontSize(fontSmall).TextColor(t.TextMuted)
-			}
-			if len(d.disks) > 1 {
-				section(c, t, tr("文件系统"))
-				for _, dk := range d.disks {
-					a.diskRow(c, t, dk)
-				}
-			}
-			if len(d.procs) > 0 {
-				section(c, t, tr("进程（按 CPU）"))
-				a.procTable(c, t, d.procs)
-			}
-			if len(d.users) > 0 {
-				section(c, t, tr("登录用户"))
-				for _, u := range d.users {
-					ui.Text(c, u).Font(mono).FontSize(fontSmall).TextColor(t.TextMuted)
-				}
-			}
+			a.healthTopChanges(c, t, *snap)
+			a.healthCards(c, t, *snap)
+			a.healthDisks(c, t, *snap)
+			a.healthFooter(c, t, *snap)
 		})
 	})
+}
+
+// monitorHeader is the one line above the panel: state, freshness, sampling
+// cadence and the actions.
+func (a *App) monitorHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	mp := &tb.monitorPane
+	ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tr("主机概览 · ")+tb.host).FontSize(fontCard).Bold()
+		if snap := tb.health; snap != nil {
+			ui.Text(c, healthStateText(snap.ConnectionState)).FontSize(fontMicro).
+				TextColor(healthStateColor(snap.ConnectionState, t))
+			ui.Text(c, healthStatusText(snap.Status)).FontSize(fontMicro).TextColor(t.TextMuted)
+			if !snap.TS.IsZero() {
+				ui.Textf(c, tr("更新于 %s"), snap.TS.Format("15:04:05")).FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+			if snap.IntervalS > 0 {
+				ui.Textf(c, tr("每 %d 秒采样"), snap.IntervalS).FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+		} else if !tb.healthAt.IsZero() {
+			ui.Textf(c, tr("更新于 %s"), tb.healthAt.Format("15:04:05")).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+		if mp.busy || (tb.health != nil && tb.health.ConnectionState == health.StateSampling) {
+			ui.Text(c, tr("采样中…")).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+		ui.Spacer(c)
+		a.exportButtons(c, t, tb)
+		a.stripButton(c, t, "mon:refresh", "refresh", tr("立即刷新"), t.TextMuted, func() {
+			mp.busy = false
+			a.requestHealthSample(tb)
+		})
+	})
+	if mp.err != "" {
+		ui.Text(c, mp.err).FontSize(fontSmall).TextColor(t.Danger)
+	}
+}
+
+// monitorLegacy renders a raw sample: a machine whose collection is not
+// supported, or a pane filled by a test with plain text.
+func (a *App) monitorLegacy(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	mp := &tb.monitorPane
+	if mp.text == "" {
+		ui.Text(c, tr("还没有数据。")).FontSize(fontSmall).TextColor(t.TextMuted)
+		return
+	}
+	d := parseMonitor(mp.text)
+	ui.Scroll(c).Grow(1).Gap(gapMid).Children(func() {
+		if d.empty() {
+			// A machine whose tools print something else: show its output as
+			// it came, colouring what can be recognised.
+			for _, line := range strings.Split(strings.TrimRight(mp.text, "\n"), "\n") {
+				ui.Text(c, line).Font(mono).FontSize(fontSmall).TextColor(monitorColor(line, t))
+			}
+			return
+		}
+		a.metricCards(c, t, d)
+		if d.uptime != "" || len(d.users) > 0 {
+			ui.Textf(c, tr("%s · %d 个登录用户"), strings.TrimSpace(d.uptime), len(d.users)).
+				FontSize(fontSmall).TextColor(t.TextMuted)
+		}
+		if len(d.disks) > 1 {
+			section(c, t, tr("文件系统"))
+			for _, dk := range d.disks {
+				a.diskRow(c, t, dk)
+			}
+		}
+		if len(d.procs) > 0 {
+			section(c, t, tr("进程（按 CPU）"))
+			a.procTable(c, t, d.procs)
+		}
+		if len(d.users) > 0 {
+			section(c, t, tr("登录用户"))
+			for _, u := range d.users {
+				ui.Text(c, u).Font(mono).FontSize(fontSmall).TextColor(t.TextMuted)
+			}
+		}
+	})
+}
+
+// healthCards is the structured metric grid: CPU, load, memory and swap in
+// one row, the busiest disk and inode usage in the next.
+func (a *App) healthCards(c *ui.Context, t *ui.Theme, snap proto.HealthSnapshot) {
+	cur := *snap.Current
+	loadPct := 0.0
+	if cur.Cores > 0 {
+		loadPct = cur.Load1 / float64(cur.Cores) * 100
+	}
+	ui.Row(c).FillWidth().Gap(gapMid).Children(func() {
+		a.healthCard(c, t, snap, "cpu", "CPU", fmt.Sprintf("%.1f%%", cur.CPUPct),
+			fmt.Sprintf(tr("%d 核"), cur.Cores), cur.CPUPct)
+		a.healthCard(c, t, snap, "load1", tr("负载"), fmt.Sprintf("%.2f", cur.Load1),
+			fmt.Sprintf(tr("%d 核 · 5m %.2f · 15m %.2f"), cur.Cores, cur.Load5, cur.Load15), loadPct)
+		a.healthCard(c, t, snap, "mem", tr("内存"),
+			fmt.Sprintf("%.1f / %.1f GiB", float64(cur.MemUsedKB)/1024/1024, float64(cur.MemTotalKB)/1024/1024),
+			fmt.Sprintf(tr("可用 %.1f GiB"), float64(cur.MemAvailKB)/1024/1024), cur.MemPct)
+	})
+	ui.Row(c).FillWidth().Gap(gapMid).Children(func() {
+		a.healthCard(c, t, snap, "swap", "Swap",
+			fmt.Sprintf("%.1f / %.1f GiB", float64(cur.SwapUsedKB)/1024/1024, float64(cur.SwapTotalKB)/1024/1024),
+			tr("交换分区"), cur.SwapPct)
+		mount := "—"
+		if d, ok := cur.Busiest(); ok {
+			mount = d.Mount
+		}
+		a.healthCard(c, t, snap, "disk", tr("磁盘"), fmt.Sprintf("%.0f%%", cur.DiskPct), mount, cur.DiskPct)
+		inodeMount := "—"
+		if d, ok := cur.BusiestInode(); ok {
+			inodeMount = d.Mount
+		}
+		a.healthCard(c, t, snap, "inode", "Inode", fmt.Sprintf("%.0f%%", cur.InodePct), inodeMount, cur.InodePct)
+	})
+}
+
+// healthCard is one metric: current value, threshold colour, the two deltas and
+// a sparkline of the recent samples.
+func (a *App) healthCard(c *ui.Context, t *ui.Theme, snap proto.HealthSnapshot, field, title, value, sub string, pct float64) {
+	color := levelColor(pct, snap.Thresholds, t)
+	ui.Column(c).Grow(1).Padding(14).Radius(radiusCard).Gap(6).
+		Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Text(c, title).FontSize(fontSmall).TextColor(t.TextMuted)
+		ui.Text(c, value).FontSize(fontPage).Bold().TextColor(color)
+		a.meter(c, t, int(pct), color)
+		if delta := deltaSub(snap, field); delta != "" {
+			ui.Text(c, delta).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+		ui.Text(c, sub).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
+		a.sparkline(c, t, seriesFor(snap.Samples, field), color)
+	})
+}
+
+// healthDisks lists every filesystem with usage and inode pressure.
+func (a *App) healthDisks(c *ui.Context, t *ui.Theme, snap proto.HealthSnapshot) {
+	cur := *snap.Current
+	if len(cur.Disks) == 0 {
+		return
+	}
+	section(c, t, tr("文件系统"))
+	for _, dk := range cur.Disks {
+		ui.Column(c).Gap(4).Children(func() {
+			ui.Row(c).Gap(gapSmall).Children(func() {
+				ui.Text(c, dk.Mount).Font(mono).FontSize(fontSmall)
+				ui.Spacer(c)
+				ui.Textf(c, "%s / %s", gib(dk.UsedKB), gib(dk.TotalKB)).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
+				if dk.Inodes > 0 {
+					ui.Textf(c, tr("Inode %.0f%%"), dk.InodePct).Font(mono).FontSize(fontMicro).
+						TextColor(levelColor(dk.InodePct, snap.Thresholds, t))
+				}
+				ui.Textf(c, "%.0f%%", dk.Pct).Font(mono).FontSize(fontSmall).
+					TextColor(levelColor(dk.Pct, snap.Thresholds, t))
+			})
+			a.meter(c, t, int(dk.Pct), levelColor(dk.Pct, snap.Thresholds, t))
+		})
+	}
+}
+
+func gib(kb int64) string {
+	return fmt.Sprintf("%.1f GiB", float64(kb)/1024/1024)
+}
+
+// healthFooter is the one-line summary: uptime, users, services and the reason
+// a partial collection gave.
+func (a *App) healthFooter(c *ui.Context, t *ui.Theme, snap proto.HealthSnapshot) {
+	cur := *snap.Current
+	ui.Column(c).Gap(2).Children(func() {
+		if cur.UptimeS > 0 || cur.Users > 0 {
+			ui.Textf(c, tr("%s · %d 个登录用户"), formatDuration(time.Duration(cur.UptimeS)*time.Second), cur.Users).
+				FontSize(fontSmall).TextColor(t.TextMuted)
+		}
+		if len(cur.Services) > 0 {
+			var parts []string
+			for _, sv := range cur.Services {
+				parts = append(parts, sv.Name+" "+serviceStateText(sv.State))
+			}
+			ui.Text(c, strings.Join(parts, " · ")).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+		if snap.Reason != "" {
+			ui.Text(c, snap.Reason).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+		ui.Textf(c, tr("数据来源：%s"), healthSourceText(snap.Source)).FontSize(fontMicro).TextColor(t.TextMuted)
+	})
+}
+
+func serviceStateText(state string) string {
+	switch state {
+	case "active":
+		return tr("运行中")
+	case "inactive":
+		return tr("未运行")
+	case "failed":
+		return tr("失败")
+	default:
+		return tr("未知")
+	}
 }
 
 // metricCards is the top row: load, memory, the busiest disk.
