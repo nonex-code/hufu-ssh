@@ -21,8 +21,8 @@ type Extension struct {
 // NewExtension connects the configured servers and builds their callables.
 // A connection failure is logged; the extension is still returned so the
 // model can use the built-in tools.
-func NewExtension(cfg config.MCPConfig, perm func(string, string) string, logger *log.Logger) *Extension {
-	m := NewManager(cfg, perm, logger)
+func NewExtension(cfg config.MCPConfig, perm func(string, string) string, logger *log.Logger, approvers ...Approver) *Extension {
+	m := NewManager(cfg, perm, logger, approvers...)
 	m.Start(context.Background())
 	e := &Extension{m: m}
 	for _, ti := range m.Tools() {

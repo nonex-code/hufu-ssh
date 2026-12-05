@@ -15,11 +15,16 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
+// Approver decides an "approval" permission. It runs on the AI tool goroutine;
+// the GUI implementation shows a modal question there.
+type Approver func(server, tool string, args json.RawMessage) bool
+
 // Manager owns the live external MCP servers and their namespaced tools.
 type Manager struct {
-	cfg  config.MCPConfig
-	perm func(server, tool string) string
-	log  *log.Logger
+	cfg     config.MCPConfig
+	perm    func(server, tool string) string
+	approve Approver
+	log     *log.Logger
 
 	mu      sync.Mutex
 	clients map[string]Client
@@ -31,14 +36,18 @@ type Manager struct {
 }
 
 // NewManager builds a manager. perm may be nil, which means allow.
-func NewManager(cfg config.MCPConfig, perm func(string, string) string, logger *log.Logger) *Manager {
+func NewManager(cfg config.MCPConfig, perm func(string, string) string, logger *log.Logger, approvers ...Approver) *Manager {
 	if logger == nil {
 		logger = log.New(os.Stderr, "hufu-ssh mcp: ", log.LstdFlags)
+	}
+	var approve Approver
+	if len(approvers) > 0 {
+		approve = approvers[0]
 	}
 	if cfg.MaxConcurrent <= 0 {
 		cfg.MaxConcurrent = 2
 	}
-	return &Manager{cfg: cfg, perm: perm, log: logger, clients: map[string]Client{}, tools: map[string][]Tool{}, sem: make(chan struct{}, cfg.MaxConcurrent)}
+	return &Manager{cfg: cfg, perm: perm, approve: approve, log: logger, clients: map[string]Client{}, tools: map[string][]Tool{}, sem: make(chan struct{}, cfg.MaxConcurrent)}
 }
 
 // Start connects every enabled server. A broken server is logged and skipped;
@@ -138,7 +147,12 @@ func (m *Manager) Call(ctx context.Context, server, tool string, args json.RawMe
 		return "", fmt.Errorf("mcp permission denied for %s.%s", server, tool)
 	}
 	if perm == "approval" {
-		return "", fmt.Errorf("mcp tool %s.%s requires approval; set mcp.permissions to allow after reviewing it", server, tool)
+		if m.approve == nil {
+			return "", fmt.Errorf("mcp tool %s.%s requires approval; no approval UI is available", server, tool)
+		}
+		if !m.approve(server, tool, args) {
+			return "", fmt.Errorf("mcp tool %s.%s was denied by the user", server, tool)
+		}
 	}
 
 	timeout := 30 * time.Second
