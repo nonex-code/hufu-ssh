@@ -170,6 +170,7 @@ func TestToolsList(t *testing.T) {
 	want := map[string]bool{
 		"ssh_list_hosts": false, "ssh_exec": false, "ssh_upload": false,
 		"ssh_download": false, "ssh_ping": false,
+		"ssh_health": false, "ssh_sample": false,
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)

@@ -22,14 +22,14 @@ type sshExtension struct {
 }
 
 func newSSHExtension(ep ipc.Endpoint) contract.Extension {
-	cs := []contract.Callable{
+	base := []contract.Callable{
 		&sshExecCallable{ep: ep},
 		&sshUploadCallable{ep: ep},
 		&sshDownloadCallable{ep: ep},
 		&sshPingCallable{ep: ep},
 		&sshListHostsCallable{ep: ep},
 	}
-	return &sshExtension{callables: cs}
+	return &sshExtension{callables: MergeTools(base, ep)}
 }
 
 func (e *sshExtension) Name() string                               { return "ssh" }

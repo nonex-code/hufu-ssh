@@ -30,7 +30,7 @@ func TestEngineOffersSSHAndReadOnlyLocalTools(t *testing.T) {
 		got = append(got, c.Name())
 	}
 	sort.Strings(got)
-	want := []string{"find", "grep", "read", "ssh_download", "ssh_exec", "ssh_list_hosts", "ssh_ping", "ssh_upload"}
+	want := []string{"find", "grep", "read", "ssh_download", "ssh_exec", "ssh_health", "ssh_list_hosts", "ssh_ping", "ssh_sample", "ssh_upload"}
 	if len(got) != len(want) {
 		t.Fatalf("tools = %v, want %v", got, want)
 	}

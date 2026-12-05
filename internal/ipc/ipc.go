@@ -80,8 +80,19 @@ func RoundTrip(ctx context.Context, ep Endpoint, req proto.Request) (proto.Respo
 		_ = conn.SetDeadline(d)
 	}
 
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return proto.Response{}, fmt.Errorf("send request: %w", err)
+	body, err := json.Marshal(req)
+	if err != nil {
+		return proto.Response{}, fmt.Errorf("encode request: %w", err)
+	}
+	for len(body) > 0 {
+		n, werr := conn.Write(body)
+		if werr != nil {
+			return proto.Response{}, fmt.Errorf("send request: %w", werr)
+		}
+		if n <= 0 {
+			return proto.Response{}, fmt.Errorf("send request: short write")
+		}
+		body = body[n:]
 	}
 	var resp proto.Response
 	if err := json.NewDecoder(conn).Decode(&resp); err != nil {

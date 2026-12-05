@@ -75,6 +75,8 @@ func (c *sshHealthCallable) Run(ctx context.Context, _ contract.RunContext, args
 	}
 	resp := client.Call(ctx, c.ep, proto.Request{
 		Op:        proto.OpHealth,
+		Source:    proto.SourceAI,
+		Tool:      "ssh_health",
 		Host:      args.Host,
 		SessionID: args.SessionID,
 	})
@@ -124,6 +126,8 @@ func (c *sshSampleCallable) Run(ctx context.Context, _ contract.RunContext, args
 	}
 	resp := client.Call(ctx, c.ep, proto.Request{
 		Op:       proto.OpSample,
+		Source:   proto.SourceAI,
+		Tool:     "ssh_sample",
 		Host:     args.Host,
 		Samples:  args.Samples,
 		Interval: args.Interval,

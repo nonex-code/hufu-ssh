@@ -37,7 +37,7 @@ func str(desc string) map[string]any {
 }
 
 func toolDefs() []tool {
-	return []tool{
+	defs := []tool{
 		{
 			Name:        "ssh_list_hosts",
 			Description: "List the servers the user has made available to you. Returns aliases, login user and whether sudo is available. Addresses are hidden unless the user enabled them.",
@@ -92,6 +92,7 @@ func toolDefs() []tool {
 			}, "host"),
 		},
 	}
+	return append(defs, healthToolDefs()...)
 }
 
 func decodeArgs(raw json.RawMessage, into any) *rpcError {
@@ -126,6 +127,10 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 				}), true), nil
 			}
 		}
+	}
+
+	if content, rerr, handled := s.callHealthTool(ctx, p.Name, p.Arguments); handled {
+		return content, rerr
 	}
 
 	switch p.Name {

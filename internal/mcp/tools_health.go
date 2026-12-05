@@ -85,6 +85,8 @@ func (s *Server) health(ctx context.Context, raw json.RawMessage) any {
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
 		Op:        proto.OpHealth,
+		Source:    proto.SourceMCP,
+		Tool:      "ssh_health",
 		Host:      a.Host,
 		SessionID: a.SessionID,
 	})
@@ -109,6 +111,8 @@ func (s *Server) sample(ctx context.Context, raw json.RawMessage) any {
 	}
 	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
 		Op:       proto.OpSample,
+		Source:   proto.SourceMCP,
+		Tool:     "ssh_sample",
 		Host:     a.Host,
 		Samples:  a.Samples,
 		Interval: a.Interval,
