@@ -633,7 +633,10 @@ func buildSafeFirewall(raw json.RawMessage) (safeSpec, error) {
 		"firewalld) firewall-cmd --list-all > \"$BACKUP\"; RESTORE=\"firewall-cmd --reload\";; " +
 		"*) echo 'unsupported firewall backend'; exit 1;; esac; " +
 		"rm -f /tmp/hufu-fw-ok; if [ -n \"$RESTORE\" ]; then ( sleep 60; [ -f /tmp/hufu-fw-ok ] || eval \"$RESTORE\" ) & fi; " +
-		s.Command + "; echo 'rules applied; verify SSH then: touch /tmp/hufu-fw-ok'; true"
+		s.Command + "; " +
+		"PORT=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}'); " +
+		"if [ -n \"$PORT\" ] && ! (iptables -S INPUT 2>/dev/null | grep -q -- \"--dport $PORT .*ACCEPT\"); then echo \"warning: no explicit INPUT ACCEPT for SSH port $PORT\"; fi; " +
+		"echo 'rules applied; verify SSH then: touch /tmp/hufu-fw-ok'; true"
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: "/var/backups/hufu-ssh/"}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
