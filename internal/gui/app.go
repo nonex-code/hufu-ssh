@@ -165,6 +165,8 @@ type App struct {
 	aiMemoryDraft   string
 	aiMemoryLoaded  bool
 	aiMemoryMsg     string
+	mcpMsg          string
+	mcpTesting      bool
 	popout          *mygo.Window // AI panel pop-out, at most one
 	cancel          context.CancelFunc
 
@@ -461,7 +463,7 @@ func (a *App) unlock() {
 			a.phase = phaseReady
 			cfg := ag.Config()
 			if cfg.AI != nil && cfg.AI.Enabled {
-				eng, aiErr := ai.NewEngine(*cfg.AI, a.opts.Endpoint)
+				eng, aiErr := ai.NewEngineWithMCP(*cfg.AI, cfg.MCP, cfg.MCPPermission, a.opts.Endpoint)
 				if aiErr != nil {
 					log.Printf("hufu-ssh: AI copilot: %v", aiErr)
 					a.aiErr = aiErr.Error()

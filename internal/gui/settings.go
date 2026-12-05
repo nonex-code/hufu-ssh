@@ -20,6 +20,7 @@ var settingsItems = []settingsItem{
 	{"policy", "策略", "AI 命令安全策略"},
 	{"security", "安全", "主密码"},
 	{"ai", "AI Copilot", "LLM 连接与策略"},
+	{"mcp", "MCP", "外部工具服务器"},
 	{"about", "关于", "版本、更新与开源项目"},
 }
 
@@ -104,6 +105,8 @@ func (a *App) settingsView(c *ui.Context) {
 					a.passwordPane(c, t)
 				case "ai":
 					a.aiSettings(c, t)
+				case "mcp":
+					a.mcpSettings(c, t)
 				case "about":
 					a.aboutSettings(c, t)
 				default:

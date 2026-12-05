@@ -1,13 +1,324 @@
 package gui
 
-// MCP settings are added by A6. The page is registered from settings.go; the
-// snippet helpers below are the part the copy button already uses.
+// MCP settings are the external tool-server list. The page edits config.MCP,
+// tests a server by starting it, and imports/exports the common mcpServers
+// JSON shape used by other MCP hosts.
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/mcpclient"
 )
+
+func (a *App) mcpSettings(c *ui.Context, t *ui.Theme) {
+	if a.ag == nil {
+		ui.Text(c, tr("请先解锁 vault")).FontSize(fontSmall).TextColor(t.TextMuted)
+		return
+	}
+	cfg := a.ag.Config()
+	servers := append([]config.MCPServer(nil), cfg.MCP.Servers...)
+
+	section(c, t, "外部 MCP 服务器")
+	ui.Text(c, "连接外部 stdio / HTTP MCP server，把它们的工具以 server.tool 暴露给 AI。").FontSize(fontMicro).TextColor(t.TextMuted)
+	ui.Row(c).Gap(gapSmall).Children(func() {
+		if ui.Button(c.Key("mcp:import"), "导入 JSON").Height(controlH).Clicked() {
+			go a.importMCPConfig()
+		}
+		if ui.Button(c.Key("mcp:export"), "导出 JSON").Height(controlH).Clicked() {
+			go a.exportMCPConfig()
+		}
+		if ui.Button(c.Key("mcp:add"), "＋ 添加服务器").Height(controlH).Clicked() {
+			servers = append(servers, config.MCPServer{Name: "server", Enabled: true, Transport: "stdio", Timeout: config.Duration(30 * time.Second)})
+			a.saveMCPServers(servers)
+		}
+	})
+	if a.mcpMsg != "" {
+		ui.Text(c, a.mcpMsg).FontSize(fontSmall).TextColor(t.TextMuted)
+	}
+
+	toDelete := -1
+	for i := range servers {
+		srv := &servers[i]
+		ui.Column(c).FillWidth().Padding(12).Gap(6).Border(1, t.Border).Radius(8).Children(func() {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				en := srv.Enabled
+				if ui.Checkbox(c.Key(fmt.Sprintf("mcp:en:%d", i)), &en, "").Changed() {
+					srv.Enabled = en
+					a.saveMCPServers(servers)
+				}
+				name := srv.Name
+				if ui.TextInput(c.Key(fmt.Sprintf("mcp:name:%d", i)), &name).Grow(1).Height(controlH).Placeholder("server").Changed() {
+					srv.Name = name
+					a.saveMCPServers(servers)
+				}
+				del := ui.ButtonBase(c.Key(fmt.Sprintf("mcp:del:%d", i))).Width(controlH).Height(controlH).Radius(radiusTab)
+				del.Children(func() { ui.Text(c, "✕").FontSize(fontSmall).TextColor(t.TextMuted) })
+				if del.Hovered() {
+					del.Background(t.SurfaceHover)
+				}
+				if del.Clicked() {
+					toDelete = i
+				}
+			})
+
+			transport := srv.Transport
+			if transport == "" {
+				transport = "stdio"
+			}
+			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				sel := 0
+				if transport == "http" {
+					sel = 1
+				}
+				if ui.Segmented(c.Key(fmt.Sprintf("mcp:transport:%d", i)), &sel, "stdio", "http").Changed() {
+					if sel == 0 {
+						srv.Transport = "stdio"
+					} else {
+						srv.Transport = "http"
+					}
+					a.saveMCPServers(servers)
+				}
+				to := int(time.Duration(srv.Timeout) / time.Second)
+				if to <= 0 {
+					to = 30
+				}
+				ui.Text(c, "超时(s)").FontSize(fontMicro).TextColor(t.TextMuted)
+				toF := float64(to)
+				if ui.NumberInput(c.Key(fmt.Sprintf("mcp:timeout:%d", i)), &toF, 1, 600, 1).Changed() {
+					srv.Timeout = config.Duration(time.Duration(int(toF)) * time.Second)
+					a.saveMCPServers(servers)
+				}
+				if ui.Button(c.Key(fmt.Sprintf("mcp:test:%d", i)), "测试连接").Height(controlH).Clicked() {
+					go a.testMCPServer(*srv)
+				}
+			})
+
+			if transport == "http" {
+				url := srv.URL
+				if ui.TextInput(c.Key(fmt.Sprintf("mcp:url:%d", i)), &url).Height(controlH).Placeholder("https://example.com/mcp").Changed() {
+					srv.URL = url
+					a.saveMCPServers(servers)
+				}
+			} else {
+				cmd := srv.Command
+				if ui.TextInput(c.Key(fmt.Sprintf("mcp:cmd:%d", i)), &cmd).Height(controlH).Placeholder("npx").Changed() {
+					srv.Command = cmd
+					a.saveMCPServers(servers)
+				}
+				args := strings.Join(srv.Args, " ")
+				if ui.TextInput(c.Key(fmt.Sprintf("mcp:args:%d", i)), &args).Height(controlH).Placeholder("-y @modelcontextprotocol/server-filesystem /tmp").Changed() {
+					srv.Args = strings.Fields(args)
+					a.saveMCPServers(servers)
+				}
+			}
+
+			headers := headerLines(srv.Headers)
+			if ui.TextArea(c, &headers).Height(56).Placeholder("Header: env:NAME").Changed() {
+				srv.Headers = parseHeaderLines(headers)
+				a.saveMCPServers(servers)
+			}
+		})
+	}
+	if toDelete >= 0 {
+		servers = append(servers[:toDelete], servers[toDelete+1:]...)
+		a.saveMCPServers(servers)
+	}
+
+	section(c, t, "工具权限")
+	perm := permissionLines(cfg.MCP.Permissions)
+	if ui.TextArea(c, &perm).Height(90).Placeholder("server.tool=allow\nserver=deny\n*=approval").Changed() {
+		a.saveMCPPermissions(parsePermissionLines(perm))
+	}
+	ui.Text(c, "allow 直接调用，approval 需要在配置中改为 allow 后才可调用，deny 拒绝。").FontSize(fontMicro).TextColor(t.TextMuted)
+}
+
+// saveMCPServers writes a copy of the server list and restarts the AI engine so
+// the new tool set is discovered.
+func (a *App) saveMCPServers(servers []config.MCPServer) {
+	if a.ag == nil {
+		return
+	}
+	_ = a.ag.UpdateConfig(func(cfg *config.Config) error {
+		cfg.MCP.Servers = append([]config.MCPServer(nil), servers...)
+		return nil
+	})
+	a.updateAIConfig(func(*AIConfigUpdate) {})
+}
+
+func (a *App) saveMCPPermissions(perms map[string]string) {
+	if a.ag == nil {
+		return
+	}
+	_ = a.ag.UpdateConfig(func(cfg *config.Config) error {
+		cfg.MCP.Permissions = perms
+		return nil
+	})
+	a.updateAIConfig(func(*AIConfigUpdate) {})
+}
+
+func (a *App) testMCPServer(srv config.MCPServer) {
+	srv.Enabled = true
+	m := mcpclient.NewManager(config.MCPConfig{Servers: []config.MCPServer{srv}}, nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	m.Start(ctx)
+	tools := m.Tools()
+	_ = m.Close()
+	a.onMain(func() {
+		if len(tools) == 0 {
+			a.mcpMsg = fmt.Sprintf("%s：连接失败或没有工具（看终端日志）", srv.Name)
+		} else {
+			a.mcpMsg = fmt.Sprintf("%s：%d 个工具", srv.Name, len(tools))
+		}
+		a.invalidate()
+	})
+}
+
+func headerLines(h map[string]string) string {
+	if len(h) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for k, v := range h {
+		b.WriteString(k + ": " + v + "\n")
+	}
+	return b.String()
+}
+
+func parseHeaderLines(s string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(s, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(k) == "" {
+			continue
+		}
+		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+	}
+	return out
+}
+
+func permissionLines(p map[string]string) string {
+	if len(p) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for k, v := range p {
+		b.WriteString(k + "=" + v + "\n")
+	}
+	return b.String()
+}
+
+func parsePermissionLines(s string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(s, "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if k != "" && (v == "allow" || v == "approval" || v == "deny") {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// importMCPConfig reads the common {"mcpServers":{...}} JSON.
+func (a *App) importMCPConfig() {
+	path, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title:   tr("导入 MCP 配置"),
+		Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+	})
+	if err != nil || len(path) == 0 {
+		return
+	}
+	b, err := os.ReadFile(path[0])
+	if err != nil {
+		a.setMCPMsg("读取失败：" + err.Error())
+		return
+	}
+	var doc struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     []string          `json:"env"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		a.setMCPMsg("解析失败：" + err.Error())
+		return
+	}
+	if a.ag == nil {
+		return
+	}
+	cfg := a.ag.Config()
+	servers := append([]config.MCPServer(nil), cfg.MCP.Servers...)
+	seen := map[string]bool{}
+	for _, s := range servers {
+		seen[s.Name] = true
+	}
+	for name, s := range doc.MCPServers {
+		if seen[name] {
+			continue
+		}
+		srv := config.MCPServer{Name: name, Enabled: true, Command: s.Command, Args: s.Args, Env: s.Env, URL: s.URL, Headers: s.Headers, Timeout: config.Duration(30 * time.Second)}
+		if srv.URL != "" {
+			srv.Transport = "http"
+		} else {
+			srv.Transport = "stdio"
+		}
+		servers = append(servers, srv)
+	}
+	a.saveMCPServers(servers)
+	a.setMCPMsg(fmt.Sprintf("已导入 %d 个服务器", len(doc.MCPServers)))
+}
+
+func (a *App) exportMCPConfig() {
+	if a.ag == nil {
+		return
+	}
+	cfg := a.ag.Config()
+	doc := map[string]any{"mcpServers": map[string]any{}}
+	servers := doc["mcpServers"].(map[string]any)
+	for _, s := range cfg.MCP.Servers {
+		servers[s.Name] = map[string]any{
+			"command": s.Command, "args": s.Args, "env": s.Env,
+			"url": s.URL, "headers": s.Headers,
+		}
+	}
+	b, _ := json.MarshalIndent(doc, "", "  ")
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Title:       tr("导出 MCP 配置"),
+		DefaultPath: "mcp.json",
+		Filters:     []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+	})
+	if err != nil || path == "" {
+		return
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		a.setMCPMsg("导出失败：" + err.Error())
+		return
+	}
+	a.setMCPMsg("已导出：" + path)
+}
+
+func (a *App) setMCPMsg(s string) {
+	a.onMain(func() {
+		a.mcpMsg = s
+		a.invalidate()
+	})
+}
 
 // --- host actions ------------------------------------------------------------
 
