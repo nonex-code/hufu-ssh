@@ -28,7 +28,7 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}
-	raw := strings.TrimSpace(strings.Join(req.Command, " "))
+	raw := joinCommand(req.Command)
 	if raw == "" {
 		return fail(proto.ErrUsage, "empty command", req.Host)
 	}
@@ -378,8 +378,23 @@ func (s *Server) runCommand(ctx context.Context, client *conn, command, stdinTex
 		// The *conn is shared through the pool: closing it would kill every
 		// other session on the same host+user. Closing just this session tears
 		// down the one remote command.
+		//
+		// session.Close() only closes the channel; the remote process keeps
+		// running and Wait() only returns when it exits, which for `sleep 30`
+		// means the timeout budget is silently 10x. First ask the remote sshd
+		// to SIGKILL the process (works where signal requests are honored,
+		// e.g. openEuler/Rocky); Debian/Ubuntu sshd refuse signals on PTY-less
+		// sessions, so also close the underlying channel from the client side,
+		// which unblocks Wait immediately.
+		_ = session.Signal(ssh.SIGKILL)
 		_ = session.Close()
-		<-done
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			// Channel teardown did not take either (rare); return without
+			// waiting. The deferred session.Close and the pool handle the rest.
+			return runResult{timedOut: true, exitCode: 124, started: true}
+		}
 		r := runResult{timedOut: true, exitCode: 124, started: true}
 		var kept int64
 		r.stdout, kept, r.stdoutBytes = out.snapshot()
@@ -576,6 +591,45 @@ func withOutput(resp proto.Response, res runResult, base proto.Response) proto.R
 // shellQuote produces a POSIX-safe single-quoted word.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// joinCommand turns the wire argv into the one shell string the remote side
+// runs. The contract has two shapes:
+//
+//   - a single element IS a full shell line (the CLI's shellJoin pre-quotes
+//     after `--`, and the context/safe AI tools build whole pipelines); it
+//     passes through verbatim;
+//   - multiple elements are a raw argv, which a plain space-join mangles
+//     (`sh -c "echo A; echo B"` became `sh -c echo A; echo B`); each element
+//     is re-quoted POSIX-safely first.
+func joinCommand(argv []string) string {
+	if len(argv) == 1 {
+		return strings.TrimSpace(argv[0])
+	}
+	parts := make([]string, len(argv))
+	for i, a := range argv {
+		parts[i] = quoteIfNeeded(a)
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
+}
+
+// quoteIfNeeded quotes only when the shell would otherwise reinterpret the
+// word. The safe set mirrors the CLI's shellQuoteArg.
+func quoteIfNeeded(s string) string {
+	if s == "" {
+		return "''"
+	}
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			continue
+		}
+		switch r {
+		case '.', '/', '_', '-', ':', '@', '^', '+', ',':
+			continue
+		}
+		return shellQuote(s)
+	}
+	return s
 }
 
 // capWriter keeps at most max bytes of a stream. In head mode it keeps the

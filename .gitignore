@@ -26,3 +26,7 @@ Thumbs.db
 /scripts/e2e-approval.ps1
 .tmp
 tmp
+
+# e2e tool tests (local only: contain WSL docker network info)
+internal/ai/e2etools/
+e2e-local/

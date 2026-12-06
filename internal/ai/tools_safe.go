@@ -117,6 +117,12 @@ func (c *safeToolCallable) Run(ctx context.Context, env contract.RunContext, arg
 	script := spec.Dry
 	if execute {
 		script = safeLinuxGuard + spec.Real
+	} else if spec.Guard != "" {
+		// Dry-run executes the read-only guard so the caller sees the guards'
+		// actual verdicts (symlink resolution, device checks, availability)
+		// instead of a bare plan echo. The builders put every destructive
+		// step in Real, never in Guard, so this cannot change the host.
+		script = safeLinuxGuard + spec.Guard
 	}
 	run, err := runSSHCommandMeta(ctx, c.ep, c.name, spec.Host, script, execute, runSessionID(env))
 	if err != nil {
@@ -208,7 +214,7 @@ func criticalPackage(name string) bool {
 
 const safeLinuxGuard = `if [ "$(uname -s 2>/dev/null)" != "Linux" ]; then echo "safe wrappers need Linux; nothing changed"; exit 1; fi; `
 
-const systemdGuard = `if ! command -v systemctl >/dev/null 2>&1; then echo "this host does not use systemd: unsupported"; exit 1; fi; `
+const systemdGuard = `if ! command -v systemctl >/dev/null 2>&1; then echo "this host does not use systemd: unsupported"; exit 1; fi; if [ "$(ps -p 1 -o comm= 2>/dev/null)" != "systemd" ]; then echo "systemd is not PID 1 on this host: unsupported"; exit 1; fi; `
 
 // realPathGuard resolves a path on the remote and rejects a symlink that points
 // at a critical directory or a home-directory root. Local rejectPath catches
@@ -979,10 +985,9 @@ func buildSafeAccount(raw json.RawMessage) (safeSpec, error) {
 	// A 0700 timestamped directory: the copies include shadow, which must not be
 	// world readable, and a per-run folder keeps one change from clobbering
 	// another's backup.
-	guard := systemdGuard +
-		"echo \"sudo users before change: $(getent group sudo wheel 2>/dev/null | cut -d: -f4 | tr ',' ' ' | wc -w)\"; " +
+	guard := "echo \"sudo users before change: $(getent group sudo wheel 2>/dev/null | cut -d: -f4 | tr ',' ' ' | wc -w)\"; " +
 		"echo \"target user exists: $(id -u " + shellQuote(s.User) + " 2>/dev/null || echo no)\"; "
-	real := "set -e; " + systemdGuard +
+	real := "set -e; " +
 		"TS=$(date +%Y%m%d-%H%M%S); BK=/var/backups/hufu-ssh/$TS; mkdir -m 700 -p \"$BK\"; " +
 		"cp -a /etc/passwd /etc/shadow /etc/group /etc/sudoers /etc/ssh/sshd_config \"$BK\"/ 2>/dev/null || true; " +
 		"SUDO_BEFORE=$(getent group sudo wheel 2>/dev/null | cut -d: -f4 | tr ',' ' ' | wc -w); " +

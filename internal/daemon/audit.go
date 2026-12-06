@@ -275,7 +275,7 @@ func auditFromRequest(req proto.Request, resp proto.Response, redact func(string
 	if resp.Error != nil {
 		errCode = resp.Error.Code
 	}
-	command := strings.Join(req.Command, " ")
+	command := joinCommand(req.Command)
 	local, remote := req.Local, req.Remote
 	if redact != nil {
 		command, local, remote = redact(command), redact(local), redact(remote)
