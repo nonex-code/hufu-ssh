@@ -897,15 +897,15 @@ func buildSafeAccount(raw json.RawMessage) (safeSpec, error) {
 		"[ \"$SUDO_BEFORE\" -ge 1 ] || { echo 'no sudo user before change'; exit 1; }; "
 	switch s.Action {
 	case "useradd":
-		real += "useradd " + shellQuote(s.User) + " " + s.Args
+		real += "useradd " + shellQuote(s.User) + " " + s.Args + "; "
 	case "usermod":
-		real += "usermod " + s.Args + " " + shellQuote(s.User)
+		real += "usermod " + s.Args + " " + shellQuote(s.User) + "; "
 	case "userdel":
-		real += "userdel " + shellQuote(s.User)
+		real += "userdel " + shellQuote(s.User) + "; "
 	case "passwd":
-		real += "passwd -l " + shellQuote(s.User)
+		real += "passwd -l " + shellQuote(s.User) + "; "
 	case "sshd":
-		real += "sshd -t && systemctl reload sshd"
+		real += "sshd -t && systemctl reload sshd; "
 	default:
 		return safeSpec{}, fmt.Errorf("unknown action %q", s.Action)
 	}
