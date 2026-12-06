@@ -11,9 +11,6 @@ import (
 // ToolProvider contributes callables to the AI engine. Each domain package
 // registers one from its init(), with the endpoint its callables need; the
 // engine merges them with the built-in SSH and local extensions.
-//
-// This file is the A3 working copy of the shared hook (contract item 9.2,
-// owned by A4). When A4's registry lands, its definition wins.
 type ToolProvider func(ep ipc.Endpoint) []contract.Callable
 
 var (

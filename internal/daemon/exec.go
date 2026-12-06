@@ -297,7 +297,8 @@ func (s *Server) elevation(h *config.Host, raw, workdir string, forcePTY bool) (
 	case "always":
 		out.pty = true
 	case "never":
-		out.pty = out.pty && true // su still needs one; never overrides sudo only
+		// su still needs a PTY to write the password; "never" only cancels the
+		// sudo PTY, so there is nothing to clear here.
 	default:
 		if e.Mode == "su" {
 			out.pty = true

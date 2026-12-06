@@ -21,7 +21,7 @@ func MFA(host, name, instruction string, questions []string, echos []bool) ([]st
 			return nil, fmt.Errorf("%s: %w", q, err)
 		}
 		answers = append(answers, a)
-		_ = i
+		_ = echos[i] // read without echo regardless: the common case is an OTP
 	}
 	return answers, nil
 }
