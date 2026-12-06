@@ -80,6 +80,31 @@ func TestSafeKillAndCriticalRefusals(t *testing.T) {
 	if _, err := buildSafePackage(json.RawMessage(`{"host":"prod","action":"remove","package":"openssh-server"}`)); err == nil {
 		t.Fatal("critical package was accepted")
 	}
+	// D02: the critical-name check is a remote shell guard, so verify the guard
+	// text instead of a build error.
+	kill, err := buildSafeKill(json.RawMessage(`{"host":"prod","pid":42,"name":"whatever"}`))
+	if err != nil || !strings.Contains(kill.Real, "sshd|ssh|systemd") || !strings.Contains(kill.Real, "kernel thread") {
+		t.Fatalf("kill guards missing: %+v err=%v", kill, err)
+	}
+}
+
+// D18: the mode check must refuse open modes on SSH paths but accept 0600/0700,
+// which are the modes private keys and the .ssh directory are supposed to have.
+func TestSafeChmodModeCheck(t *testing.T) {
+	for _, mode := range []string{"0600", "0700", "600", "700"} {
+		if err := rejectLooseMode("/home/u/.ssh/id_rsa", mode); err != nil {
+			t.Fatalf("%s on a key was refused: %v", mode, err)
+		}
+	}
+	for _, mode := range []string{"0644", "0755", "0666", "777"} {
+		if err := rejectLooseMode("/home/u/.ssh/id_rsa", mode); err == nil {
+			t.Fatalf("%s on a key was accepted", mode)
+		}
+	}
+	// The same mode outside SSH paths is fine.
+	if err := rejectLooseMode("/tmp/app.conf", "0644"); err != nil {
+		t.Fatalf("0644 outside .ssh was refused: %v", err)
+	}
 }
 
 func TestSafeDDBoundsDevice(t *testing.T) {

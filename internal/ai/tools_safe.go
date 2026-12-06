@@ -547,21 +547,49 @@ func buildSafeChmod(raw json.RawMessage) (safeSpec, error) {
 	if err := rejectPath(s.Path); err != nil {
 		return safeSpec{}, err
 	}
+	if err := rejectLooseMode(s.Path, s.Mode); err != nil {
+		return safeSpec{}, err
+	}
 	flag := ""
 	if s.Recursive {
 		flag = "-R "
 	}
 	plan := []string{"chmod " + flag + s.Mode + " " + s.Path, "记录原权限；拒绝破坏 sshd/.ssh 权限"}
-	// SSH refuses a login when ~/.ssh or the private keys are group/world
-	// writable, and /etc/ssh is host-critical: a mode that opens either one is
-	// rejected before the chmod runs.
-	sshGuard := `case "$P" in /etc/ssh|/etc/ssh/*|$HOME/.ssh|$HOME/.ssh/*) ` +
-		`case "` + s.Mode + `" in *[234567]??|*[234567]?|*[234567]) echo "refusing: this mode would open $P (ssh requires 0700 on .ssh)"; exit 1;; esac;; esac; `
-	real := "set -e; " + realPathGuard(s.Path) + sshGuard +
+	real := "set -e; " + realPathGuard(s.Path) +
 		"stat -c '%a %U:%G %n' \"$P\"; chmod " + flag + shellQuote(s.Mode) + " -- \"$P\""
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
+}
+
+// rejectLooseMode refuses a mode that would make an SSH path group- or world-
+// accessible: sshd strictModes refuses the login when ~/.ssh or the private
+// keys are too open, and /etc/ssh is host-critical. The check parses the octal
+// digits in Go: a shell glob like *6?? would also match 600, which is exactly
+// the mode private keys are supposed to have.
+func rejectLooseMode(p, mode string) error {
+	clean := path.Clean(strings.ReplaceAll(p, "\\", "/"))
+	inSSH := clean == "/etc/ssh" || strings.HasPrefix(clean, "/etc/ssh/") ||
+		strings.HasSuffix(clean, "/.ssh") || strings.Contains(clean, "/.ssh/")
+	if !inSSH {
+		return nil
+	}
+	digits := strings.TrimLeft(strings.TrimSpace(mode), "0")
+	if digits == "" {
+		digits = "0"
+	}
+	for len(digits) < 3 {
+		digits = "0" + digits
+	}
+	group := digits[len(digits)-2]
+	world := digits[len(digits)-1]
+	// Write bits for group/world (2,3,6,7) and world-read (4,5,6,7) all make
+	// sshd refuse the login.
+	loose := strings.ContainsRune("2367", rune(group)) || strings.ContainsRune("234567", rune(world))
+	if loose {
+		return fmt.Errorf("refusing: mode %s would make %s accessible to other users (ssh requires 0700/0600)", mode, p)
+	}
+	return nil
 }
 
 func safeChownSchema() map[string]any {
