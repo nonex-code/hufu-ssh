@@ -45,7 +45,7 @@ func TestSafeRMPlanAndRefusal(t *testing.T) {
 	if spec.Host != "prod" || !spec.DryRun || spec.Confirm {
 		t.Fatalf("common = %+v", spec)
 	}
-	if !strings.Contains(strings.Join(spec.Plan, "\n"), "回收站") || !strings.Contains(spec.Real, "mv -- '/tmp/a'") {
+	if !strings.Contains(strings.Join(spec.Plan, "\n"), "回收站") || !strings.Contains(spec.Real, `mv -- "$P`) {
 		t.Fatalf("plan = %+v", spec)
 	}
 	if _, err := buildSafeRM(json.RawMessage(`{"host":"prod","paths":["/etc"]}`)); err == nil {
@@ -83,15 +83,29 @@ func TestSafeKillAndCriticalRefusals(t *testing.T) {
 }
 
 func TestSafeDDBoundsDevice(t *testing.T) {
-	if _, err := buildSafeDD(json.RawMessage(`{"host":"prod","input":"/tmp/in","output":"/dev/sda"}`)); err == nil {
-		t.Fatal("block device was accepted")
-	}
-	spec, err := buildSafeDD(json.RawMessage(`{"host":"prod","input":"/tmp/in","output":"/tmp/out","bs":"1M","count":2}`))
+	// The block-device refusal moved to the remote script ([ -b ]-style via the
+	// /dev/* case), so a device path now passes the local build and is caught
+	// before dd runs on the host.
+	spec, err := buildSafeDD(json.RawMessage(`{"host":"prod","input":"/tmp/in","output":"/dev/sda"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(spec.Real, "dd if='/tmp/in' of='/tmp/out' bs='1M' count=2") {
+	if !strings.Contains(spec.Real, `case "$OUT" in /dev/*)`) {
+		t.Fatalf("device guard missing: %s", spec.Real)
+	}
+	if strings.Contains(spec.Real, "[ -f \"$OUT\" ]") {
+		t.Fatalf("device output must not get a regular-file check: %s", spec.Real)
+	}
+	spec, err = buildSafeDD(json.RawMessage(`{"host":"prod","input":"/tmp/in","output":"/tmp/out","bs":"1M","count":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(spec.Real, "dd if=\"$IN\" of=\"$OUT\" bs='1M' count=2") {
 		t.Fatalf("real = %s", spec.Real)
+	}
+	// The space estimate uses the input size, not a bare >0 check.
+	if !strings.Contains(spec.Real, "INSZ") || !strings.Contains(spec.Real, "not enough space") {
+		t.Fatalf("space check = %s", spec.Real)
 	}
 }
 
@@ -124,7 +138,8 @@ func TestSafeDeepGuards(t *testing.T) {
 		t.Fatalf("firewall = %+v err=%v", fw, err)
 	}
 	acct, err := buildSafeAccount(json.RawMessage(`{"host":"h","action":"useradd","user":"deploy"}`))
-	if err != nil || !strings.Contains(acct.Real, "SUDO_BEFORE") || !strings.Contains(acct.Real, "rolled back") {
+	if err != nil || !strings.Contains(acct.Real, "SUDO_BEFORE") || !strings.Contains(acct.Real, "restored from backup") ||
+		!strings.Contains(acct.Real, "mkdir -m 700") {
 		t.Fatalf("account = %+v err=%v", acct, err)
 	}
 	pkg, err := buildSafePackage(json.RawMessage(`{"host":"h","action":"remove","package":"nginx"}`))
@@ -132,7 +147,7 @@ func TestSafeDeepGuards(t *testing.T) {
 		t.Fatalf("package = %+v err=%v", pkg, err)
 	}
 	sys, err := buildSafeSystem(json.RawMessage(`{"host":"h","action":"reboot"}`))
-	if err != nil || !strings.Contains(sys.Real, "who | wc -l") {
+	if err != nil || !strings.Contains(sys.Real, "OTHERS") {
 		t.Fatalf("system = %+v err=%v", sys, err)
 	}
 	mkfs, err := buildSafeMkfs(json.RawMessage(`{"host":"h","device":"/dev/sdb1","fstype":"ext4"}`))

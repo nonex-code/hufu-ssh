@@ -85,17 +85,21 @@ func (c *safeToolCallable) Run(ctx context.Context, env contract.RunContext, arg
 	if execute {
 		script = safeLinuxGuard + spec.Real
 	}
-	out, err := runSSHCommand(ctx, c.ep, c.name, spec.Host, script, runSessionID(env))
+	run, err := runSSHCommandMeta(ctx, c.ep, c.name, spec.Host, script, execute, runSessionID(env))
 	if err != nil {
 		return "", err
 	}
 	res := map[string]any{
-		"tool":     c.name,
-		"dry_run":  !execute,
-		"plan":     spec.Plan,
-		"output":   out,
-		"backup":   spec.Backup,
-		"rollback": spec.Rollback,
+		"tool":              c.name,
+		"dry_run":           !execute,
+		"plan":              spec.Plan,
+		"output":            run.Out,
+		"backup":            spec.Backup,
+		"rollback":          spec.Rollback,
+		"exit_code":         run.ExitCode,
+		"truncated":         run.Truncated,
+		"duration_ms":       run.DurationMs,
+		"approval_required": execute,
 	}
 	b, _ := json.MarshalIndent(res, "", "  ")
 	return string(b), nil
@@ -150,18 +154,6 @@ func rejectPath(p string) error {
 	return nil
 }
 
-func rejectBlockDevice(p string, allow bool) error {
-	if allow {
-		return nil
-	}
-	for _, prefix := range []string{"/dev/sd", "/dev/nvme", "/dev/vd", "/dev/hd", "/dev/mapper/", "/dev/disk/"} {
-		if strings.HasPrefix(p, prefix) {
-			return fmt.Errorf("refusing block device %s without allow_device=true", p)
-		}
-	}
-	return nil
-}
-
 func criticalService(name string) bool {
 	n := strings.ToLower(strings.TrimSpace(name))
 	switch n {
@@ -183,13 +175,18 @@ func criticalPackage(name string) bool {
 
 const safeLinuxGuard = `if [ "$(uname -s 2>/dev/null)" != "Linux" ]; then echo "safe wrappers need Linux; nothing changed"; exit 1; fi; `
 
-// realPathGuard resolves a path on the remote and rejects a symlink that
-// points at a critical directory. Local rejectPath catches the easy case; this
-// is the authoritative check on the machine that will delete or overwrite.
+const systemdGuard = `if ! command -v systemctl >/dev/null 2>&1; then echo "this host does not use systemd: unsupported"; exit 1; fi; `
+
+// realPathGuard resolves a path on the remote and rejects a symlink that points
+// at a critical directory or a home-directory root. Local rejectPath catches
+// the easy case; this is the authoritative check on the machine that will
+// delete or overwrite, and it leaves the resolved value in $P.
 func realPathGuard(path string) string {
 	q := shellQuote(path)
 	return `P=$(readlink -f -- ` + q + ` 2>/dev/null || printf '%s' ` + q + `); ` +
-		`case "$P" in /|/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/var|/root|/home) echo "refusing critical path: $P"; exit 1;; esac; `
+		`case "$P" in /|/etc|/usr|/bin|/sbin|/lib|/lib64|/boot|/var|/root|/home) echo "refusing critical path: $P"; exit 1;; esac; ` +
+		`[ "$P" != "$HOME" ] || { echo "refusing the login user home directory: $P"; exit 1; }; ` +
+		`case "$P" in /home/*/*) ;; /home/*) echo "refusing a home directory root: $P"; exit 1;; esac; `
 }
 
 func planScript(lines ...string) string {
@@ -205,10 +202,6 @@ func planScript(lines ...string) string {
 		b.WriteString(shellQuote(line))
 	}
 	return b.String()
-}
-
-func backupLine(ts, src, dst string) string {
-	return "cp -a -- " + shellQuote(src) + " " + shellQuote(dst)
 }
 
 // ── tools ──────────────────────────────────────────────────────────────────
@@ -235,18 +228,30 @@ func buildSafeRM(raw json.RawMessage) (safeSpec, error) {
 			return safeSpec{}, err
 		}
 	}
-	ts := "<timestamp>"
-	trash := ".hufu-trash/" + ts
-	plan := []string{"将删除 " + strconv.Itoa(len(s.Paths)) + " 个路径", "移动到回收站 " + trash}
+	plan := []string{"将删除 " + strconv.Itoa(len(s.Paths)) + " 个路径", "移动到回收站 .hufu-trash/<timestamp>"}
+	// Recursion targets: a directory delete must show what goes with it (F4.3.10).
+	listCmd := "printf '%s\\n' '--- 将被移动的内容 ---'; "
+	for _, p := range s.Paths {
+		listCmd += "find " + shellQuote(p) + " -maxdepth 3 2>/dev/null | head -n 50; "
+	}
 	var real strings.Builder
-	real.WriteString("set -e; TS=$(date +%Y%m%d-%H%M%S); TRASH=.hufu-trash/$TS; mkdir -p \"$TRASH\"; ")
+	real.WriteString("set -e; TS=$(date +%Y%m%d-%H%M%S); TRASH=$(pwd)/.hufu-trash/$TS; mkdir -p \"$TRASH\"; ")
 	for _, p := range s.Paths {
 		real.WriteString(realPathGuard(p))
-		real.WriteString("DIR=$(dirname -- " + shellQuote(p) + "); [ \"$(stat -c %d -- \"$DIR\")\" = \"$(stat -c %d -- .)\" ] || { echo 'cross-filesystem move refused: " + strings.ReplaceAll(p, "'", "") + "'; exit 1; }; ")
-		real.WriteString("mv -- " + shellQuote(p) + " \"$TRASH\"/; ")
+		real.WriteString("DIR=$(dirname -- \"$P\"); [ \"$(stat -c %d -- \"$DIR\")\" = \"$(stat -c %d -- .)\" ] || { echo 'cross-filesystem move refused: " + strings.ReplaceAll(p, "'", "") + "'; exit 1; }; ")
+		real.WriteString("mv -- \"$P\" \"$TRASH\"/; ")
+		// Post-check: the source must be gone, or the move silently failed.
+		real.WriteString("[ ! -e \"$P\" ] || { echo 'move failed: " + strings.ReplaceAll(p, "'", "") + " still exists'; exit 1; }; ")
 	}
-	real.WriteString("echo \"$TRASH\"")
-	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real.String(), Backup: trash, Rollback: "mv " + trash + "/* <原目录>/"}
+	// Report the real absolute trash path so the rollback command is usable.
+	real.WriteString("echo \"trash: $(cd \"$TRASH\" && pwd)\"")
+	spec := safeSpec{
+		Plan:     plan,
+		Dry:      listCmd + planScript(plan...),
+		Real:     real.String(),
+		Backup:   ".hufu-trash/<timestamp>",
+		Rollback: "mv <trash>/<原目录>/ 内容 回原位置",
+	}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
 }
@@ -291,7 +296,16 @@ func buildSafeWrite(raw json.RawMessage) (safeSpec, error) {
 	} else {
 		real += "if [ -e " + shellQuote(s.Path) + " ]; then chmod --reference=" + shellQuote(s.Path) + " \"$TMP\"; chown --reference=" + shellQuote(s.Path) + " \"$TMP\"; fi; "
 	}
-	real += "mv -f -- \"$TMP\" " + shellQuote(s.Path) + "; echo \"$BAK\""
+	real += "mv -f -- \"$TMP\" " + shellQuote(s.Path) + "; "
+	// A write that breaks sshd or sudoers locks the operator out on the next
+	// connection, so these files get a syntax check with rollback on failure.
+	switch {
+	case strings.HasSuffix(s.Path, "/etc/ssh/sshd_config") || strings.HasSuffix(s.Path, "/etc/ssh/sshd_config.d/"):
+		real += `if command -v sshd >/dev/null 2>&1 && ! sshd -t; then cp -a -- "$BAK" ` + shellQuote(s.Path) + `; echo 'sshd -t failed; restored the backup'; exit 1; fi; `
+	case strings.HasPrefix(path.Clean(s.Path), "/etc/sudoers"):
+		real += `if command -v visudo >/dev/null 2>&1 && ! visudo -c >/dev/null 2>&1; then cp -a -- "$BAK" ` + shellQuote(s.Path) + `; echo 'visudo -c failed; restored the backup'; exit 1; fi; `
+	}
+	real += "echo \"$BAK\""
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: bak, Rollback: "cp -a " + bak + " " + s.Path}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
@@ -322,15 +336,20 @@ func buildSafeRsync(raw json.RawMessage) (safeSpec, error) {
 		return safeSpec{}, err
 	}
 	extra := ""
+	plan := []string{"rsync -a" + extra + " " + s.Source + " " + s.Target}
+	dry := planScript(plan...)
 	if s.Delete {
+		// The dry run has to show what --delete would remove (F4.3.12): a bare
+		// plan line hides the destructive part of the operation.
 		extra = " --delete"
+		plan = append(plan, "rsync --delete 将删除以下内容（dry-run 预览）")
+		dry = "rsync -ain --delete --out-format='deleting %n' -- " + shellQuote(s.Source) + " " + shellQuote(s.Target) + " 2>&1 | head -n 200"
 	}
-	ts := "<timestamp>"
-	plan := []string{"rsync -a" + extra + " " + s.Source + " " + s.Target, "被删文件备份到 .hufu-rsync-backup/" + ts}
+	plan = append(plan, "被删文件备份到 .hufu-rsync-backup/<timestamp>")
 	real := "set -e; " + realPathGuard(s.Source) + realPathGuard(s.Target) + "TS=$(date +%Y%m%d-%H%M%S); mkdir -p " + shellQuote(s.Target+"/.hufu-rsync-backup") + "; " +
 		"rsync -a" + extra + " --backup --backup-dir=" + shellQuote(s.Target+"/.hufu-rsync-backup/$TS") + " -- " +
 		shellQuote(s.Source) + " " + shellQuote(s.Target)
-	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: s.Target + "/.hufu-rsync-backup/" + ts}
+	spec := safeSpec{Plan: plan, Dry: dry, Real: real, Backup: s.Target + "/.hufu-rsync-backup/<timestamp>"}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
 }
@@ -360,27 +379,74 @@ func buildSafeDD(raw json.RawMessage) (safeSpec, error) {
 	if err := rejectPath(s.Input); err != nil {
 		return safeSpec{}, err
 	}
-	if err := rejectBlockDevice(s.Output, s.AllowDevice); err != nil {
+	if err := rejectPath(s.Output); err != nil {
 		return safeSpec{}, err
 	}
 	bs := s.BS
 	if bs == "" {
 		bs = "4M"
 	}
-	plan := []string{"dd if=" + s.Input + " of=" + s.Output + " bs=" + bs + " count=" + strconv.Itoa(s.Count)}
-	real := "set -e; "
+	// The authoritative block-device check runs on the host itself (F4.3.13):
+	// a local prefix list cannot know about /dev/dm-*, /dev/loop*, /dev/md*.
+	var real strings.Builder
+	real.WriteString("set -e; ")
+	real.WriteString(realPathGuard(s.Input))
+	real.WriteString("IN=\"$P\"; ")
+	real.WriteString("[ -f \"$IN\" ] || { echo 'input must be a regular file'; exit 1; }; ")
+	if !s.AllowDevice {
+		// Nothing under /dev may be written unless allow_device=true.
+		real.WriteString("OUT=" + shellQuote(s.Output) + "; ")
+		real.WriteString(`case "$OUT" in /dev/*) echo "refusing a device node without allow_device=true: $OUT"; exit 1;; esac; `)
+	} else {
+		real.WriteString("OUT=" + shellQuote(s.Output) + "; ")
+	}
 	if !strings.HasPrefix(s.Output, "/dev/") {
-		real += "AVAIL=$(df -Pk -- " + shellQuote(path.Dir(s.Output)) + " | awk 'NR==2{print $4}'); " +
-			"[ \"$AVAIL\" -gt 0 ] || { echo 'not enough free space'; exit 1; }; "
+		// Space check with the real numbers: input size (capped by count) versus
+		// the free bytes on the output filesystem.
+		real.WriteString("[ -f \"$OUT\" ] || [ ! -e \"$OUT\" ] || { echo 'output must be a regular file or not exist'; exit 1; }; ")
+		real.WriteString("OUTDIR=$(dirname -- \"$OUT\"); AVAILKB=$(df -Pk -- \"$OUTDIR\" | awk 'NR==2{print $4}'); ")
+		real.WriteString("INSZ=$(stat -c %s -- \"$IN\" 2>/dev/null || echo 0); ")
+		if s.Count > 0 {
+			// Estimate needed bytes as count*bs; parse the bs suffix best effort.
+			real.WriteString("NEED=" + strconv.Itoa(s.Count) + "*" + strconv.Itoa(bsBytes(bs)) + "; ")
+		} else {
+			real.WriteString("NEED=$INSZ; ")
+		}
+		real.WriteString(`NEEDKB=$(( (NEED + 1023) / 1024 )); [ "$AVAILKB" -ge "$NEEDKB" ] || { echo "not enough space: need ${NEEDKB}KB, have ${AVAILKB}KB"; exit 1; }; `)
 	}
-	real += "dd if=" + shellQuote(s.Input) + " of=" + shellQuote(s.Output) + " bs=" + shellQuote(bs)
+	real.WriteString("dd if=\"$IN\" of=\"$OUT\" bs=" + shellQuote(bs))
 	if s.Count > 0 {
-		real += " count=" + strconv.Itoa(s.Count)
+		real.WriteString(" count=" + strconv.Itoa(s.Count))
 	}
-	real += " conv=fsync status=progress"
-	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
+	real.WriteString(" conv=fsync status=progress")
+	plan := []string{"dd if=" + s.Input + " of=" + s.Output + " bs=" + bs + " count=" + strconv.Itoa(s.Count), "远端校验文件类型与空间"}
+	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real.String()}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
+}
+
+// bsBytes parses a dd-style block size (4M, 512, 1G) into bytes for the space
+// estimate. An unparsable value returns 0 and the check degrades to the input
+// size rather than inventing a number.
+func bsBytes(bs string) int {
+	bs = strings.TrimSpace(strings.ToUpper(bs))
+	if bs == "" {
+		return 0
+	}
+	mult := 1
+	switch bs[len(bs)-1] {
+	case 'K':
+		mult, bs = 1024, bs[:len(bs)-1]
+	case 'M':
+		mult, bs = 1024*1024, bs[:len(bs)-1]
+	case 'G':
+		mult, bs = 1024*1024*1024, bs[:len(bs)-1]
+	}
+	n, err := strconv.Atoi(bs)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n * mult
 }
 
 func safeMkfsSchema() map[string]any {
@@ -485,8 +551,14 @@ func buildSafeChmod(raw json.RawMessage) (safeSpec, error) {
 	if s.Recursive {
 		flag = "-R "
 	}
-	plan := []string{"chmod " + flag + s.Mode + " " + s.Path, "记录原权限并检查 sshd/.ssh"}
-	real := "set -e; " + realPathGuard(s.Path) + "stat -c '%a %U:%G %n' " + shellQuote(s.Path) + "; chmod " + flag + shellQuote(s.Mode) + " -- " + shellQuote(s.Path)
+	plan := []string{"chmod " + flag + s.Mode + " " + s.Path, "记录原权限；拒绝破坏 sshd/.ssh 权限"}
+	// SSH refuses a login when ~/.ssh or the private keys are group/world
+	// writable, and /etc/ssh is host-critical: a mode that opens either one is
+	// rejected before the chmod runs.
+	sshGuard := `case "$P" in /etc/ssh|/etc/ssh/*|$HOME/.ssh|$HOME/.ssh/*) ` +
+		`case "` + s.Mode + `" in *[234567]??|*[234567]?|*[234567]) echo "refusing: this mode would open $P (ssh requires 0700 on .ssh)"; exit 1;; esac;; esac; `
+	real := "set -e; " + realPathGuard(s.Path) + sshGuard +
+		"stat -c '%a %U:%G %n' \"$P\"; chmod " + flag + shellQuote(s.Mode) + " -- \"$P\""
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
@@ -517,8 +589,13 @@ func buildSafeChown(raw json.RawMessage) (safeSpec, error) {
 	if s.Recursive {
 		flag = "-R "
 	}
-	plan := []string{"chown " + flag + s.Owner + " " + s.Path, "记录原属主"}
-	real := "set -e; " + realPathGuard(s.Path) + "stat -c '%a %U:%G %n' " + shellQuote(s.Path) + "; chown " + flag + shellQuote(s.Owner) + " -- " + shellQuote(s.Path)
+	plan := []string{"chown " + flag + s.Owner + " " + s.Path, "记录原属主；拒绝改变 sshd/.ssh 属主"}
+	// .ssh and /etc/ssh must stay owned by the logging-in user (or root): a
+	// chown to anyone else breaks pubkey auth and the strictModes check.
+	sshGuard := `case "$P" in /etc/ssh|/etc/ssh/*|$HOME/.ssh|$HOME/.ssh/*) ` +
+		`echo "refusing: $P must stay owned by the login user or root"; exit 1;; esac; `
+	real := "set -e; " + realPathGuard(s.Path) + sshGuard +
+		"stat -c '%a %U:%G %n' \"$P\"; chown " + flag + shellQuote(s.Owner) + " -- \"$P\""
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
@@ -557,8 +634,15 @@ func buildSafeKill(raw json.RawMessage) (safeSpec, error) {
 	if sig == "KILL" && !s.Force {
 		return safeSpec{}, fmt.Errorf("signal KILL requires force=true")
 	}
-	plan := []string{"kill -" + sig + " " + strconv.Itoa(s.PID) + " (" + s.Name + ")", "先校验 PID 与进程名"}
-	real := "set -e; ps -p " + strconv.Itoa(s.PID) + " -o comm= | grep -qx " + shellQuote(s.Name) + "; " +
+	plan := []string{"kill -" + sig + " " + strconv.Itoa(s.PID) + " (" + s.Name + ")", "先校验 PID 与进程名、拒关键进程"}
+	// The PID must exist, its comm must match, it must not be a kernel thread
+	// (ppid 2 or a bracketed comm) and its name must not be one of the services
+	// that keep this very connection or the init system alive.
+	real := "set -e; COMM=$(ps -p " + strconv.Itoa(s.PID) + " -o comm= 2>/dev/null); [ -n \"$COMM\" ] || { echo 'no such process'; exit 1; }; " +
+		"[ \"$COMM\" = " + shellQuote(s.Name) + " ] || { echo \"process name mismatch: $COMM != " + s.Name + "\"; exit 1; }; " +
+		"case \"$COMM\" in \\[*\\]) echo 'refusing kernel thread'; exit 1;; esac; " +
+		"PPID2=$(ps -p " + strconv.Itoa(s.PID) + " -o ppid= 2>/dev/null | tr -d ' '); [ \"$PPID2\" != \"2\" ] || { echo 'refusing a kernel thread'; exit 1; }; " +
+		"case $(echo \"$COMM\" | tr 'A-Z' 'a-z') in sshd|ssh|systemd|systemd-logind|dbus-daemon|dbus|init) echo \"refusing critical process: $COMM\"; exit 1;; esac; " +
 		"kill -" + shellQuote(sig) + " " + strconv.Itoa(s.PID)
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
 	applyCommon(s.safeCommon, &spec)
@@ -597,7 +681,8 @@ func buildSafeService(raw json.RawMessage) (safeSpec, error) {
 	if criticalService(s.Name) {
 		plan = append(plan, "关键服务：需要审批")
 	}
-	real := "set -e; systemctl list-dependencies --reverse " + shellQuote(s.Name) + " | head -n 30; " +
+	real := "set -e; " + systemdGuard +
+		"systemctl list-dependencies --reverse " + shellQuote(s.Name) + " | head -n 30; " +
 		"systemctl " + shellQuote(action) + " " + shellQuote(s.Name) + "; " +
 		"systemctl is-active " + shellQuote(s.Name) + " || true"
 	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
@@ -624,20 +709,59 @@ func buildSafeFirewall(raw json.RawMessage) (safeSpec, error) {
 	if strings.TrimSpace(s.Command) == "" {
 		return safeSpec{}, fmt.Errorf("command is required")
 	}
-	plan := []string{"备份 " + s.Backend + " 规则", "执行：" + s.Command, "60 秒内未确认则自动回滚", "确认 SSH 端口仍放行"}
-	real := "set -e; TS=$(date +%Y%m%d-%H%M%S); mkdir -p /var/backups/hufu-ssh; " +
-		"BACKUP=/var/backups/hufu-ssh/" + s.Backend + ".$TS; RESTORE=; " +
-		"case " + shellQuote(s.Backend) + " in iptables) iptables-save > \"$BACKUP\"; RESTORE=\"iptables-restore < $BACKUP\";; " +
-		"nft) nft list ruleset > \"$BACKUP\"; RESTORE=\"nft -f $BACKUP\";; " +
-		"ufw) ufw status verbose > \"$BACKUP\"; RESTORE=\"ufw --force reset\";; " +
-		"firewalld) firewall-cmd --list-all > \"$BACKUP\"; RESTORE=\"firewall-cmd --reload\";; " +
-		"*) echo 'unsupported firewall backend'; exit 1;; esac; " +
-		"rm -f /tmp/hufu-fw-ok; if [ -n \"$RESTORE\" ]; then ( sleep 60; [ -f /tmp/hufu-fw-ok ] || eval \"$RESTORE\" ) & fi; " +
+	// Each backend gets: a availability check, its own save command, its own
+	// restore command and its own check that the SSH port is still allowed.
+	var check, save, restore, portCheck string
+	switch s.Backend {
+	case "iptables":
+		check = "command -v iptables >/dev/null 2>&1 || { echo 'iptables not available: unsupported'; exit 1; }; "
+		save = "iptables-save > \"$BACKUP\""
+		restore = "iptables-restore < \"$BACKUP\""
+		portCheck = `if [ -n "$PORT" ] && ! iptables -S INPUT 2>/dev/null | grep -q -- "--dport $PORT .*ACCEPT"; then echo "warning: no explicit INPUT ACCEPT for SSH port $PORT"; fi`
+	case "nft":
+		check = "command -v nft >/dev/null 2>&1 || { echo 'nft not available: unsupported'; exit 1; }; "
+		save = "nft list ruleset > \"$BACKUP\""
+		restore = "nft -f \"$BACKUP\""
+		portCheck = `if [ -n "$PORT" ] && ! nft list ruleset 2>/dev/null | grep -q "dport $PORT"; then echo "warning: no nft rule mentions SSH port $PORT"; fi`
+	case "ufw":
+		check = "command -v ufw >/dev/null 2>&1 || { echo 'ufw not available: unsupported'; exit 1; }; "
+		save = "ufw status verbose > \"$BACKUP\""
+		restore = "ufw --force reset"
+		portCheck = `if [ -n "$PORT" ] && ! ufw status 2>/dev/null | grep -qE "^$PORT|/$PORT"; then echo "warning: SSH port $PORT is not allowed in ufw"; fi`
+	case "firewalld":
+		check = "command -v firewall-cmd >/dev/null 2>&1 || { echo 'firewall-cmd not available: unsupported'; exit 1; }; "
+		save = "firewall-cmd --list-all > \"$BACKUP\""
+		restore = "firewall-cmd --reload"
+		portCheck = `if [ -n "$PORT" ] && ! firewall-cmd --list-ports 2>/dev/null | grep -q "$PORT"; then echo "warning: SSH port $PORT is not open in firewalld"; fi`
+	default:
+		return safeSpec{}, fmt.Errorf("unsupported firewall backend %q", s.Backend)
+	}
+	plan := []string{
+		"备份 " + s.Backend + " 规则",
+		"执行：" + s.Command,
+		"60 秒内未确认则自动回滚（独立进程组，不随会话退出）",
+		"检查 SSH 端口仍放行",
+	}
+	// The rollback lives in its own session (setsid), so closing this SSH
+	// connection does not SIGHUP the timer away — that was the failure mode of
+	// the plain background job.
+	real := "set -e; " + check +
+		"TS=$(date +%Y%m%d-%H%M%S); mkdir -p /var/backups/hufu-ssh; " +
+		"BACKUP=/var/backups/hufu-ssh/" + s.Backend + ".$TS; " +
+		save + "; " +
+		"rm -f /tmp/hufu-fw-ok; " +
+		"setsid sh -c 'sleep 60; [ -f /tmp/hufu-fw-ok ] || " + restore + "' >/dev/null 2>&1 < /dev/null & " +
 		s.Command + "; " +
 		"PORT=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}'); " +
-		"if [ -n \"$PORT\" ] && ! (iptables -S INPUT 2>/dev/null | grep -q -- \"--dport $PORT .*ACCEPT\"); then echo \"warning: no explicit INPUT ACCEPT for SSH port $PORT\"; fi; " +
-		"echo 'rules applied; verify SSH then: touch /tmp/hufu-fw-ok'; true"
-	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: "/var/backups/hufu-ssh/"}
+		portCheck + "; " +
+		"echo 'rules applied; verify SSH then: touch /tmp/hufu-fw-ok'"
+	spec := safeSpec{
+		Plan:     plan,
+		Dry:      planScript(plan...),
+		Real:     real,
+		Backup:   "/var/backups/hufu-ssh/",
+		Rollback: restore,
+	}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
 }
@@ -662,25 +786,58 @@ func buildSafeSystem(raw json.RawMessage) (safeSpec, error) {
 	}
 	var plan []string
 	var real string
+	var rollback string
 	switch s.Action {
-	case "reboot":
-		plan = []string{"reboot", "检查活跃会话与维护标记"}
-		real = "set -e; [ -f /etc/hufu-maintenance ] || { echo 'maintenance marker missing'; exit 1; }; [ \"$(who | wc -l)\" -eq 0 ] || { echo 'active sessions; refusing reboot'; exit 1; }; reboot"
-	case "shutdown":
-		plan = []string{"shutdown -h now", "检查活跃会话与维护标记"}
-		real = "set -e; [ -f /etc/hufu-maintenance ] || { echo 'maintenance marker missing'; exit 1; }; [ \"$(who | wc -l)\" -eq 0 ] || { echo 'active sessions; refusing shutdown'; exit 1; }; shutdown -h now"
+	case "reboot", "shutdown":
+		cmd := "reboot"
+		if s.Action == "shutdown" {
+			cmd = "shutdown -h now"
+		}
+		plan = []string{cmd, "检查维护标记与活跃会话（不含本次 SSH 连接）"}
+		// `who` always lists this connection, so counting it rejected every
+		// reboot forever. Only *other* users count now.
+		real = "set -e; [ -f /etc/hufu-maintenance ] || { echo 'maintenance marker missing: touch /etc/hufu-maintenance first'; exit 1; }; " +
+			`OTHERS=$(who | awk '$1 != "'"$USER"'"' | wc -l); ` +
+			`[ "$OTHERS" -eq 0 ] || { echo "other users are logged in ($OTHERS sessions); refusing ` + s.Action + `"; exit 1; }; ` + cmd
 	case "sysctl":
 		if s.Key == "" {
 			return safeSpec{}, fmt.Errorf("key is required")
 		}
-		plan = []string{"sysctl " + s.Key + "=" + s.Value, "备份 /etc/sysctl.conf"}
-		real = "set -e; BAK=/etc/sysctl.conf.hufu-bak.$(date +%Y%m%d-%H%M%S); cp -a /etc/sysctl.conf \"$BAK\"; sysctl " + shellQuote(s.Key+"="+s.Value) + "; echo \"backup: $BAK\""
+		if criticalSysctl(s.Key) {
+			plan = []string{"sysctl " + s.Key + "=" + s.Value, "关键内核参数：需要审批"}
+		} else {
+			plan = []string{"sysctl " + s.Key + "=" + s.Value}
+		}
+		// The file backup alone cannot undo a runtime change, so the current
+		// value is read first and the exact rollback command is printed.
+		real = "set -e; BAK=/etc/sysctl.conf.hufu-bak.$(date +%Y%m%d-%H%M%S); cp -a /etc/sysctl.conf \"$BAK\" 2>/dev/null || true; " +
+			"OLD=$(sysctl -n " + shellQuote(s.Key) + " 2>/dev/null || echo 0); " +
+			"sysctl " + shellQuote(s.Key+"="+s.Value) + "; " +
+			"echo \"backup: $BAK\"; echo \"rollback: sysctl -w " + s.Key + "=$OLD\""
+		rollback = "sysctl -w " + s.Key + "=<原值>"
 	default:
 		return safeSpec{}, fmt.Errorf("unknown action %q", s.Action)
 	}
-	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real}
+	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Rollback: rollback}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
+}
+
+// criticalSysctl flags kernel parameters whose wrong value breaks networking,
+// address randomisation or file-system protections, so they deserve the
+// approval gate instead of running silently.
+func criticalSysctl(key string) bool {
+	for _, p := range []string{"kernel.", "fs.protected_", "vm.overcommit", "vm.swappiness"} {
+		if strings.HasPrefix(key, p) {
+			return true
+		}
+	}
+	for _, k := range []string{"net.ipv4.ip_forward", "net.ipv6.conf.all.forwarding", "net.ipv4.icmp_echo_ignore_all"} {
+		if strings.EqualFold(key, k) {
+			return true
+		}
+	}
+	return false
 }
 
 func safeAccountSchema() map[string]any {
@@ -701,10 +858,14 @@ func buildSafeAccount(raw json.RawMessage) (safeSpec, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return safeSpec{}, err
 	}
-	plan := []string{"备份 passwd/shadow/group/sudoers/sshd_config", "执行 " + s.Action + " " + s.User, "校验至少一个 sudo 用户、sshd -t、visudo -c"}
-	real := "set -e; TS=$(date +%Y%m%d-%H%M%S); mkdir -p /var/backups/hufu-ssh; " +
-		"cp -a /etc/passwd /etc/shadow /etc/group /etc/sudoers /etc/ssh/sshd_config /var/backups/hufu-ssh/ 2>/dev/null || true; " +
-		"SUDO_BEFORE=$(getent group sudo wheel | cut -d: -f4 | tr ',' ' ' | wc -w); " +
+	plan := []string{"备份 passwd/shadow/group/sudoers/sshd_config（0700 时间戳目录）", "执行 " + s.Action + " " + s.User, "校验至少一个 sudo 用户、sshd -t、visudo -c"}
+	// A 0700 timestamped directory: the copies include shadow, which must not be
+	// world readable, and a per-run folder keeps one change from clobbering
+	// another's backup.
+	real := "set -e; " + systemdGuard +
+		"TS=$(date +%Y%m%d-%H%M%S); BK=/var/backups/hufu-ssh/$TS; mkdir -m 700 -p \"$BK\"; " +
+		"cp -a /etc/passwd /etc/shadow /etc/group /etc/sudoers /etc/ssh/sshd_config \"$BK\"/ 2>/dev/null || true; " +
+		"SUDO_BEFORE=$(getent group sudo wheel 2>/dev/null | cut -d: -f4 | tr ',' ' ' | wc -w); " +
 		"[ \"$SUDO_BEFORE\" -ge 1 ] || { echo 'no sudo user before change'; exit 1; }; "
 	switch s.Action {
 	case "useradd":
@@ -720,9 +881,16 @@ func buildSafeAccount(raw json.RawMessage) (safeSpec, error) {
 	default:
 		return safeSpec{}, fmt.Errorf("unknown action %q", s.Action)
 	}
-	real += "SUDO_AFTER=$(getent group sudo wheel | cut -d: -f4 | tr ',' ' ' | wc -w); " +
-		"if [ \"$SUDO_AFTER\" -lt 1 ]; then cp -a /var/backups/hufu-ssh/passwd /var/backups/hufu-ssh/shadow /var/backups/hufu-ssh/group /etc/ 2>/dev/null || true; echo 'would leave no sudo user; rolled back'; exit 1; fi; sshd -t; visudo -c"
-	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: "/var/backups/hufu-ssh/"}
+	real += "SUDO_AFTER=$(getent group sudo wheel 2>/dev/null | cut -d: -f4 | tr ',' ' ' | wc -w); " +
+		// The rollback restores all five files, sudoers and sshd_config included:
+		// a broken sudoers or sshd_config is exactly the lock-out this guard exists
+		// to prevent, so leaving them broken while restoring the account files
+		// would defeat the point.
+		"if [ \"$SUDO_AFTER\" -lt 1 ]; then cp -a \"$BK\"/passwd \"$BK\"/shadow \"$BK\"/group /etc/ 2>/dev/null || true; " +
+		"cp -a \"$BK\"/sudoers /etc/sudoers 2>/dev/null || true; " +
+		"cp -a \"$BK\"/sshd_config /etc/ssh/sshd_config 2>/dev/null || true; " +
+		"echo 'would leave no sudo user; restored from backup'; exit 1; fi; sshd -t; visudo -c; echo \"backup: $BK\""
+	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: "/var/backups/hufu-ssh/<timestamp>/", Rollback: "cp -a /var/backups/hufu-ssh/<timestamp>/* 还原"}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
 }
@@ -753,9 +921,13 @@ func buildSafePackage(raw json.RawMessage) (safeSpec, error) {
 	dry := planScript(plan...)
 	if s.Action == "remove" || s.Action == "downgrade" {
 		dry = "set -e; if command -v apt-get >/dev/null; then apt-get -s " + map[string]string{"remove": "remove", "downgrade": "install --allow-downgrades"}[s.Action] + " " + shellQuote(s.Package) + " | sed -n '1,120p'; " +
+			// dnf gets the same dependency preview the apt branch has.
 			"elif command -v dnf >/dev/null; then dnf repoquery --whatrequires " + shellQuote(s.Package) + " 2>/dev/null | head -50; else echo 'unsupported package manager'; exit 1; fi"
 	}
-	real := "set -e; if command -v apt-get >/dev/null; then "
+	real := "set -e; "
+	// The installed version is printed before the change so the operator can
+	// reinstall exactly that build if the new one misbehaves.
+	real += "if command -v apt-get >/dev/null; then dpkg-query -W -f='${Version}\n' " + shellQuote(s.Package) + " 2>/dev/null | head -n 1; "
 	switch s.Action {
 	case "remove":
 		real += "apt-get -s remove " + shellQuote(s.Package) + " | grep -Eq 'Remv (systemd|openssh-server|linux-image|glibc|libc6|sudo)' && { echo 'refusing to remove a critical dependency'; exit 1; }; " +
@@ -765,8 +937,17 @@ func buildSafePackage(raw json.RawMessage) (safeSpec, error) {
 	default:
 		real += "apt-get install -y " + shellQuote(s.Package)
 	}
-	real += "; elif command -v dnf >/dev/null; then dnf " + shellQuote(s.Action) + " -y " + shellQuote(s.Package) +
-		"; else echo 'unsupported package manager'; exit 1; fi"
+	real += "; elif command -v dnf >/dev/null; then rpm -q " + shellQuote(s.Package) + " 2>/dev/null | head -n 1; "
+	switch s.Action {
+	case "remove":
+		real += "dnf repoquery --whatrequires " + shellQuote(s.Package) + " 2>/dev/null | grep -Eq '(^systemd-|^openssh-server-|^kernel-|^glibc-|^sudo-)' && { echo 'refusing to remove a critical dependency'; exit 1; }; " +
+			"dnf remove -y " + shellQuote(s.Package)
+	case "downgrade":
+		real += "dnf downgrade -y " + shellQuote(s.Package)
+	default:
+		real += "dnf install -y " + shellQuote(s.Package)
+	}
+	real += "; else echo 'unsupported package manager'; exit 1; fi"
 	spec := safeSpec{Plan: plan, Dry: dry, Real: real}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
@@ -791,15 +972,18 @@ func buildSafeCron(raw json.RawMessage) (safeSpec, error) {
 	if s.Action != "set" && s.Action != "remove" {
 		return safeSpec{}, fmt.Errorf("unknown cron action %q", s.Action)
 	}
-	plan := []string{"备份当前 crontab", s.Action + " crontab", "返回恢复命令"}
-	real := "set -e; TS=$(date +%Y%m%d-%H%M%S); crontab -l > /tmp/hufu-crontab.$TS 2>/dev/null || true; "
+	plan := []string{"备份当前 crontab 到 ~/.hufu-backup/（0700）", s.Action + " crontab", "返回恢复命令"}
+	// /tmp is world readable and predictable: a crontab copy belongs in a
+	// 0700 directory of the user's own home.
+	real := "set -e; TS=$(date +%Y%m%d-%H%M%S); BAK=$HOME/.hufu-backup/crontab.$TS; mkdir -m 700 -p \"$HOME/.hufu-backup\"; " +
+		"crontab -l > \"$BAK\" 2>/dev/null || true; "
 	if s.Action == "remove" {
 		real += "crontab -r"
 	} else {
 		real += "printf '%s' " + shellQuote(s.Content) + " | crontab -"
 	}
-	real += "; crontab -l > /tmp/hufu-crontab-new.$TS 2>/dev/null || true; diff -u /tmp/hufu-crontab.$TS /tmp/hufu-crontab-new.$TS || true"
-	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: "/tmp/hufu-crontab.<timestamp>", Rollback: "crontab /tmp/hufu-crontab.<timestamp>"}
+	real += "; crontab -l > \"$HOME/.hufu-backup/crontab-new.$TS\" 2>/dev/null || true; diff -u \"$BAK\" \"$HOME/.hufu-backup/crontab-new.$TS\" || true; echo \"backup: $BAK\""
+	spec := safeSpec{Plan: plan, Dry: planScript(plan...), Real: real, Backup: "$HOME/.hufu-backup/crontab.<timestamp>", Rollback: "crontab $HOME/.hufu-backup/crontab.<timestamp>"}
 	applyCommon(s.safeCommon, &spec)
 	return spec, nil
 }
