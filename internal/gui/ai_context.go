@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/plugins/terminal"
+
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 )
 
@@ -69,8 +71,8 @@ func (a *App) aiContextText() string {
 		if lines <= 0 {
 			lines = 50
 		}
-		if text := lastTerminalLines(string(tb.term.History()), lines); text != "" {
-			blocks = append(blocks, "## 最近终端输出（最后 "+fmt.Sprint(lines)+" 行）\n```text\n"+text+"\n```")
+		if block := terminalContextBlock(tb.term, lines); block != "" {
+			blocks = append(blocks, block)
 		}
 	}
 
@@ -86,6 +88,19 @@ func (a *App) aiContextText() string {
 
 	text := ai.JoinContext(blocks...)
 	return ai.TruncateContext(redactSecrets(text, cfg.Secrets()), ai.MaxContextBytes)
+}
+
+// terminalContextBlock renders what the active terminal shows as one prompt
+// block: its last lines as text, bounded from the tail because the newest
+// output is what a turn reads. Text, not History: History carries the VT
+// escape sequences a program wrote, and is empty while an alternate-screen
+// program runs.
+func terminalContextBlock(term *terminal.Terminal, lines int) string {
+	text := ai.TruncateTail(lastTerminalLines(term.Text(), lines), ai.MaxTerminalBytes)
+	if text == "" {
+		return ""
+	}
+	return "## 最近终端输出（最后 " + fmt.Sprint(lines) + " 行）\n```text\n" + text + "\n```"
 }
 
 // redactSecrets replaces every known literal secret before context leaves the

@@ -16,6 +16,23 @@ func TestTruncateContextKeepsRunes(t *testing.T) {
 	}
 }
 
+func TestTruncateTailKeepsTheNewest(t *testing.T) {
+	in := strings.Repeat("汉", 20)
+	got := TruncateTail(in, 25)
+	if !strings.HasPrefix(got, "…（较早内容已截断）\n") {
+		t.Fatalf("missing marker: %q", got)
+	}
+	if strings.Contains(got, "\ufffd") {
+		t.Fatalf("split a rune: %q", got)
+	}
+	if !strings.HasSuffix(got, "汉") {
+		t.Fatalf("the newest bytes were dropped: %q", got)
+	}
+	if short := TruncateTail("abc", 100); short != "abc" {
+		t.Fatalf("input within the budget changed: %q", short)
+	}
+}
+
 func TestSessionTurnPromptIncludesContext(t *testing.T) {
 	s := &Session{
 		systemPrompt: "base",
