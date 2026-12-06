@@ -171,6 +171,12 @@ func TestToolsList(t *testing.T) {
 		"ssh_list_hosts": false, "ssh_exec": false, "ssh_upload": false,
 		"ssh_download": false, "ssh_ping": false,
 		"ssh_health": false, "ssh_sample": false,
+		// Safe wrappers share the AI engine's registry (15 tools).
+		"ssh_safe_rm": false, "ssh_safe_write": false, "ssh_safe_rsync": false,
+		"ssh_safe_dd": false, "ssh_safe_mkfs": false, "ssh_safe_mount": false,
+		"ssh_safe_chmod": false, "ssh_safe_chown": false, "ssh_safe_kill": false,
+		"ssh_safe_service": false, "ssh_safe_firewall": false, "ssh_safe_system": false,
+		"ssh_safe_account": false, "ssh_safe_package": false, "ssh_safe_cron": false,
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)
