@@ -639,10 +639,7 @@ func (s *Server) redactResponse(r *proto.Response) {
 }
 
 func (s *Server) redact(in string) string {
-	s.secretsMu.RLock()
-	secrets := s.secrets
-	s.secretsMu.RUnlock()
-	for _, sec := range secrets {
+	for _, sec := range s.secretList() {
 		if sec != "" {
 			in = strings.ReplaceAll(in, sec, "***")
 		}
@@ -651,6 +648,15 @@ func (s *Server) redact(in string) string {
 		in = redactTokenPatterns(in)
 	}
 	return in
+}
+
+// secretList is the snapshot-taking half of redact: anyone scrubbing a value
+// that leaves the process must read the list under the lock, because SetConfig
+// replaces it whenever a password is saved while the daemon runs.
+func (s *Server) secretList() []string {
+	s.secretsMu.RLock()
+	defer s.secretsMu.RUnlock()
+	return s.secrets
 }
 
 func (s *Server) record(req proto.Request, resp proto.Response, reqID string) {

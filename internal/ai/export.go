@@ -112,8 +112,11 @@ func (s *Session) LastExecSummary() string {
 			text := fmt.Sprintf("%s，耗时 %s", status, tc.Duration)
 			if tc.Result != "" {
 				r := strings.TrimSpace(tc.Result)
-				if len(r) > 600 {
-					r = r[:600] + "…"
+				// Cut by rune: remote output is often UTF-8, and slicing a
+				// Chinese log mid-rune would put invalid bytes in front of the
+				// model. The marker says the summary is not the whole result.
+				if runes := []rune(r); len(runes) > 600 {
+					r = string(runes[:600]) + "…（已截断）"
 				}
 				text += "\n" + r
 			}

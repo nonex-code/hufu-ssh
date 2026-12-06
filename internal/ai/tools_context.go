@@ -29,33 +29,72 @@ func contextToolProvider(ep ipc.Endpoint) []contract.Callable {
 	}
 }
 
+// sshRun is what one read-only remote command came back with. The tools hand
+// the model text, but they must also say when that text is not everything
+// (F4.3.1, F4.3.2) and how long the round trip took (F4.3.9).
+type sshRun struct {
+	Out        string
+	ExitCode   int
+	Truncated  bool
+	DurationMs int64
+}
+
 // runSSHCommand sends one read-only command and returns stdout, or an error
 // with stderr appended. The daemon still decides whether the command needs a
 // human, so these tools cannot bypass policy.
 func runSSHCommand(ctx context.Context, ep ipc.Endpoint, tool, host, command string, sessionID ...string) (string, error) {
+	run, err := runSSHCommandMeta(ctx, ep, tool, host, command, false, sessionID...)
+	return run.Out, err
+}
+
+// runSSHCommandMeta is runSSHCommand with the metadata a caller needs to report
+// honestly. requireApproval forces a human confirmation on the daemon side and
+// is what the safe wrappers use when they actually change something.
+func runSSHCommandMeta(ctx context.Context, ep ipc.Endpoint, tool, host, command string, requireApproval bool, sessionID ...string) (sshRun, error) {
 	sid := ""
 	if len(sessionID) > 0 {
 		sid = sessionID[0]
 	}
 	resp := callAI(ctx, ep, proto.Request{
-		Op:        proto.OpExec,
-		Source:    proto.SourceAI,
-		Tool:      tool,
-		SessionID: sid,
-		Host:      host,
-		Command:   []string{command},
+		Op:              proto.OpExec,
+		Source:          proto.SourceAI,
+		Tool:            tool,
+		SessionID:       sid,
+		Host:            host,
+		Command:         []string{command},
+		RequireApproval: requireApproval,
 	})
+	run := sshRun{
+		Out:        resp.Stdout,
+		Truncated:  resp.Truncated,
+		DurationMs: resp.DurationMs,
+	}
+	if resp.ExitCode != nil {
+		run.ExitCode = *resp.ExitCode
+	}
 	if resp.Error != nil {
 		if resp.Stderr != "" {
-			return "", fmt.Errorf("%s: %s: %s", tool, resp.Error.Message, strings.TrimSpace(resp.Stderr))
+			return run, fmt.Errorf("%s: %s: %s", tool, resp.Error.Message, strings.TrimSpace(resp.Stderr))
 		}
-		return "", fmt.Errorf("%s: %s", tool, resp.Error.Message)
+		return run, fmt.Errorf("%s: %s", tool, resp.Error.Message)
 	}
-	out := resp.Stdout
 	if resp.Stderr != "" {
-		out = strings.TrimRight(out, "\n") + "\n" + resp.Stderr
+		run.Out = strings.TrimRight(run.Out, "\n") + "\n" + resp.Stderr
 	}
-	return out, nil
+	return run, nil
+}
+
+// capOutput marks a read-only result that hit its byte limit. The remote side
+// already cut it with head -c, so "exactly the cap" means there was more to
+// read; the daemon's own truncation flag is honoured too.
+func capOutput(out string, maxBytes int, truncated bool) string {
+	if truncated {
+		return strings.TrimRight(out, "\n") + "\n…（输出已达上限并被截断）"
+	}
+	if maxBytes > 0 && len(out) >= maxBytes {
+		return strings.TrimRight(out, "\n") + "\n…（输出超过 max_bytes=" + strconv.Itoa(maxBytes) + "，已截断）"
+	}
+	return out
 }
 
 func shellQuote(s string) string {
@@ -111,11 +150,17 @@ func (c *sshReadFileCallable) Run(ctx context.Context, env contract.RunContext, 
 	if strings.TrimSpace(a.Host) == "" || strings.TrimSpace(a.Path) == "" {
 		return "", fmt.Errorf("ssh_read_file: host and path are required")
 	}
-	cmd := readFileCommand(a.Path, a.StartLine, a.EndLine, a.MaxBytes)
-	return runSSHCommand(ctx, c.ep, "ssh_read_file", a.Host, cmd, runSessionID(env))
+	cmd, maxBytes := readFileCommand(a.Path, a.StartLine, a.EndLine, a.MaxBytes)
+	run, err := runSSHCommandMeta(ctx, c.ep, "ssh_read_file", a.Host, cmd, false, runSessionID(env))
+	if err != nil {
+		return "", err
+	}
+	return capOutput(run.Out, maxBytes, run.Truncated), nil
 }
 
-func readFileCommand(path string, start, end, maxBytes int) string {
+// readFileCommand builds the range read. It returns the byte cap it applied so
+// the caller can tell "exactly at the cap" from "the whole file".
+func readFileCommand(path string, start, end, maxBytes int) (string, int) {
 	start = positive(start, 1, 0)
 	maxBytes = positive(maxBytes, 64<<10, 1<<20)
 	var rangeExpr string
@@ -124,7 +169,7 @@ func readFileCommand(path string, start, end, maxBytes int) string {
 	} else {
 		rangeExpr = strconv.Itoa(start) + ",$p"
 	}
-	return "sed -n " + shellQuote(rangeExpr) + " -- " + shellQuote(path) + " | head -c " + strconv.Itoa(maxBytes)
+	return "sed -n " + shellQuote(rangeExpr) + " -- " + shellQuote(path) + " | head -c " + strconv.Itoa(maxBytes), maxBytes
 }
 
 // ── ssh_tail ───────────────────────────────────────────────────────────────
@@ -164,13 +209,19 @@ func (c *sshTailCallable) Run(ctx context.Context, env contract.RunContext, args
 	if strings.TrimSpace(a.Host) == "" || strings.TrimSpace(a.Path) == "" {
 		return "", fmt.Errorf("ssh_tail: host and path are required")
 	}
-	return runSSHCommand(ctx, c.ep, "ssh_tail", a.Host, tailCommand(a.Path, a.Lines, a.MaxBytes), runSessionID(env))
+	cmd, maxBytes := tailCommand(a.Path, a.Lines, a.MaxBytes)
+	run, err := runSSHCommandMeta(ctx, c.ep, "ssh_tail", a.Host, cmd, false, runSessionID(env))
+	if err != nil {
+		return "", err
+	}
+	return capOutput(run.Out, maxBytes, run.Truncated), nil
 }
 
-func tailCommand(path string, lines, maxBytes int) string {
+// tailCommand builds the tail read and reports the byte cap it applied.
+func tailCommand(path string, lines, maxBytes int) (string, int) {
 	lines = positive(lines, 200, 5000)
 	maxBytes = positive(maxBytes, 64<<10, 1<<20)
-	return "tail -n " + strconv.Itoa(lines) + " -- " + shellQuote(path) + " | head -c " + strconv.Itoa(maxBytes)
+	return "tail -n " + strconv.Itoa(lines) + " -- " + shellQuote(path) + " | head -c " + strconv.Itoa(maxBytes), maxBytes
 }
 
 // ── ssh_service ────────────────────────────────────────────────────────────
@@ -264,7 +315,10 @@ func processCommand(sortBy, filter string, limit int) string {
 	}
 	cmd := "ps -eo pid,ppid,pcpu,pmem,comm,args --sort=" + col
 	if strings.TrimSpace(filter) != "" {
-		cmd += " | grep -i -- " + shellQuote(filter)
+		// awk with the pattern in a variable keeps the header line: piping ps
+		// straight into grep drops the column names along with every process
+		// that does not match, and the model loses the meaning of the columns.
+		cmd += " | awk -v pat=" + shellQuote(filter) + " 'NR==1 || index(tolower($0), tolower(pat))'"
 	}
 	return cmd + " | head -n " + strconv.Itoa(limit)
 }

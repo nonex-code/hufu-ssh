@@ -24,6 +24,7 @@ type Shell struct {
 	host    string
 	id      string
 	client  *conn
+	jump    []string
 	session *ssh.Session
 	stdin   io.WriteCloser
 	stdout  io.Reader
@@ -47,7 +48,7 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 		rows = 24
 	}
 
-	client, err := s.dial(ctx, h, true) // the window's shell has a human behind it
+	client, jump, err := s.dialChain(ctx, h, true) // the window's shell has a human behind it
 	if err != nil {
 		return nil, err
 	}
@@ -103,6 +104,7 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 		host:    h.Alias,
 		id:      newID()[:12],
 		client:  client,
+		jump:    append([]string(nil), jump...),
 		session: sess,
 		stdin:   stdin,
 		stdout:  stdout,
@@ -122,12 +124,14 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 		Time:      time.Now().UTC().Format(time.RFC3339Nano),
 		Op:        "session",
 		Host:      h.Alias,
+		JumpPath:  strings.Join(sh.jump, ","),
 		SessionID: sh.id,
 		Detail:    recPath(rec),
 		OK:        true,
 	}))
 	s.serverLogEvent(logInfo, "shell", "", "session opened",
-		"host", h.Alias, "session_id", sh.id, "recording", recPath(rec))
+		"host", h.Alias, "session_id", sh.id, "recording", recPath(rec),
+		"jump_path", strings.Join(sh.jump, ">"))
 	return sh, nil
 }
 
@@ -265,6 +269,7 @@ func (sh *Shell) Close() error {
 			Time:       time.Now().UTC().Format(time.RFC3339Nano),
 			Op:         "session",
 			Host:       sh.host,
+			JumpPath:   strings.Join(sh.jump, ","),
 			SessionID:  sh.id,
 			Detail:     recPath(sh.rec),
 			OK:         true,

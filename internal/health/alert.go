@@ -93,6 +93,24 @@ func NewAlerter(cooldown time.Duration, services []string) *Alerter {
 	}
 }
 
+// WithThresholds applies the configured warn/crit pair and returns the alerter,
+// so a host that raised crit to 95%% (or lowered it to 85%%) alerts at that
+// number instead of the built-in 90. Zero means "keep the default".
+func (a *Alerter) WithThresholds(warn, crit float64) *Alerter {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if crit > 0 {
+		a.Crit = crit
+	}
+	if warn > 0 {
+		a.Warn = warn
+	}
+	return a
+}
+
 // Evaluate runs the checks on one sample. state is the connection state and
 // source says where the data came from; both are copied onto the alert so the
 // window can show provenance.

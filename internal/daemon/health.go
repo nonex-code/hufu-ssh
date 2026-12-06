@@ -71,7 +71,7 @@ func (s *Server) startHealthSampler(sh *Shell) *healthSampler {
 		sh:         sh,
 		interval:   policy.Interval,
 		thresholds: health.Thresholds{Warn: policy.Warn, Crit: policy.Crit},
-		alerter:    health.NewAlerter(policy.Cooldown, policy.Services),
+		alerter:    health.NewAlerter(policy.Cooldown, policy.Services).WithThresholds(policy.Warn, policy.Crit),
 		source:     healthSource,
 		notify:     policy.Notify,
 		created:    time.Now(),
@@ -352,7 +352,7 @@ func (s *Server) handleHealth(_ context.Context, req proto.Request) proto.Respon
 	} else {
 		snap = hs.snapshot()
 	}
-	health.RedactSnapshot(&snap, s.secrets)
+	health.RedactSnapshot(&snap, s.secretList())
 	health.TrimSnapshot(&snap, health.MaxToolBytes)
 	return proto.Response{OK: true, Host: req.Host, Health: &snap}
 }
@@ -385,7 +385,7 @@ func (s *Server) handleSample(ctx context.Context, req proto.Request) proto.Resp
 	approval, denied := s.gate(ctx, h, proto.Approval{
 		Op:      proto.OpSample,
 		Command: "collect health metrics (" + fmt.Sprint(n) + " samples)",
-	}, false, req.SourceOrDefault())
+	}, gateForce(req, false), req.SourceOrDefault())
 	if denied != nil {
 		return *denied
 	}
@@ -452,10 +452,10 @@ func (s *Server) handleSample(ctx context.Context, req proto.Request) proto.Resp
 	snap.IntervalS = int(interval / time.Second)
 	snap.Notify = policy.Notify
 	if len(samples) > 0 {
-		alerter := health.NewAlerter(policy.Cooldown, policy.Services)
+		alerter := health.NewAlerter(policy.Cooldown, policy.Services).WithThresholds(policy.Warn, policy.Crit)
 		snap.Alerts = alerter.Evaluate(samples[len(samples)-1], state, onDemandSource)
 	}
-	health.RedactSnapshot(&snap, s.secrets)
+	health.RedactSnapshot(&snap, s.secretList())
 	health.TrimSnapshot(&snap, health.MaxToolBytes)
 
 	if len(samples) == 0 {

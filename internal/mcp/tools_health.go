@@ -129,7 +129,9 @@ func (s *Server) renderHealth(resp proto.Response) any {
 	body := map[string]any{"ok": resp.Error == nil}
 	if resp.Health != nil {
 		snap := *resp.Health
-		health.TrimSnapshot(&snap, health.MaxToolBytes)
+		// Trim inside the wrapper, not to the wrapper's limit: the envelope and
+		// the error text need their own room, or the document overflows again.
+		health.TrimSnapshot(&snap, health.MaxToolBytes-2048)
 		body["health"] = snap
 	}
 	if resp.Error != nil {
@@ -137,7 +139,14 @@ func (s *Server) renderHealth(resp proto.Response) any {
 	}
 	text := marshal(body)
 	if len(text) > health.MaxToolBytes {
-		text = text[:health.MaxToolBytes]
+		// Nothing left to trim (one huge alert message, say). Cutting a JSON
+		// document in half would hand the model something it cannot parse, so
+		// fall back to a small, valid answer that says what happened.
+		text = marshal(map[string]any{
+			"ok":    resp.Error == nil,
+			"error": map[string]any{"code": proto.ErrInternal, "message": "health snapshot exceeded the tool size limit"},
+			"host":  resp.Host,
+		})
 	}
 	if resp.Error != nil && resp.Health == nil {
 		return textResult(text, true)

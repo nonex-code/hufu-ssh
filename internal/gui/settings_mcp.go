@@ -28,7 +28,7 @@ func (a *App) mcpSettings(c *ui.Context, t *ui.Theme) {
 	servers := append([]config.MCPServer(nil), cfg.MCP.Servers...)
 
 	section(c, t, "外部 MCP 服务器")
-	ui.Text(c, "连接外部 stdio / HTTP MCP server，把它们的工具以 server.tool 暴露给 AI。").FontSize(fontMicro).TextColor(t.TextMuted)
+	ui.Text(c, "连接外部 stdio / HTTP MCP server：权限、审计与配置里的键用 server.tool，发给模型的工具名按 [a-zA-Z0-9_-] 规整为 server__tool（供应商不接受点号）。").FontSize(fontMicro).TextColor(t.TextMuted)
 	ui.Row(c).Gap(gapSmall).Children(func() {
 		if ui.Button(c.Key("mcp:import"), "导入 JSON").Height(controlH).Clicked() {
 			go a.importMCPConfig()
@@ -138,7 +138,8 @@ func (a *App) mcpSettings(c *ui.Context, t *ui.Theme) {
 	if ui.TextArea(c, &perm).Height(90).Placeholder("server.tool=allow\nserver=deny\n*=approval").Changed() {
 		a.saveMCPPermissions(parsePermissionLines(perm))
 	}
-	ui.Text(c, "allow 直接调用，approval 需要在配置中改为 allow 后才可调用，deny 拒绝。").FontSize(fontMicro).TextColor(t.TextMuted)
+	ui.Text(c, tr("allow 直接调用；approval 每次调用先在窗口里弹出确认，拒绝则不执行；deny 直接拒绝。未列出的工具依次按 server.tool、server、* 匹配，默认 allow。")).
+		FontSize(fontMicro).TextColor(t.TextMuted)
 }
 
 // saveMCPServers writes a copy of the server list and restarts the AI engine so

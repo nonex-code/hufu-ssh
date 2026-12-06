@@ -70,12 +70,32 @@ func (f auditFilter) match(e auditEntry) bool {
 	case "ok":
 		return e.OK
 	case "denied":
-		return !e.OK && (e.Approval == "denied" || e.ErrorCode == proto.ErrApprovalDenied || e.ErrorCode == proto.ErrApprovalTimeout)
+		return auditDenied(e)
 	case "failed":
+		// Everything that did not succeed, refusals included: the bucket answers
+		// "did this work?", while "denied" answers "who stopped it?".
 		return !e.OK
 	default:
 		return true
 	}
+}
+
+// auditDenied says a person or a rule stopped this action, as opposed to the
+// remote failing at it: approval outcomes, shell-policy blocks, path and
+// elevation denials.
+func auditDenied(e auditEntry) bool {
+	if e.OK {
+		return false
+	}
+	if e.Approval == "denied" || e.Approval == "timeout" || e.Approval == "unavailable" {
+		return true
+	}
+	switch e.ErrorCode {
+	case proto.ErrApprovalDenied, proto.ErrApprovalTimeout, proto.ErrApprovalUnavailable,
+		proto.ErrBlocked, proto.ErrPathDenied, proto.ErrElevDenied:
+		return true
+	}
+	return false
 }
 
 func filterAudit(entries []auditEntry, f auditFilter) []auditEntry {

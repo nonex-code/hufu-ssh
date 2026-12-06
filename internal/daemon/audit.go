@@ -280,13 +280,20 @@ func auditFromRequest(req proto.Request, resp proto.Response, redact func(string
 	if redact != nil {
 		command, local, remote = redact(command), redact(local), redact(remote)
 	}
+	// ssh_health spends SessionID on choosing the sampler, so the AI conversation
+	// id never arrives with it. The snapshot names the session it actually read,
+	// which is the link an operator wants in the trail, so fall back to that.
+	sessionID := req.SessionID
+	if sessionID == "" && resp.Health != nil {
+		sessionID = resp.Health.SessionID
+	}
 	return auditEntry{
 		Time:       time.Now().UTC().Format(time.RFC3339Nano),
 		Op:         req.Op,
 		Actor:      actorForSource(source),
 		Source:     source,
 		Tool:       toolForRequest(req, source),
-		SessionID:  req.SessionID,
+		SessionID:  sessionID,
 		Host:       req.Host,
 		JumpPath:   strings.Join(resp.JumpPath, ","),
 		Command:    command,

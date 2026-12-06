@@ -85,7 +85,7 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 		Command:  raw,
 		Elevated: wantElevation,
 		Source:   req.SourceOrDefault(),
-	}, policyReview, req.SourceOrDefault())
+	}, gateForce(req, policyReview), req.SourceOrDefault())
 	if denied != nil {
 		return *denied
 	}
@@ -163,11 +163,33 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 	return resp
 }
 
+// gateForce is the reason a request needs a person even while the host and AI
+// approval policies stay quiet: a shell-policy review match, or a safe wrapper
+// whose real run changes something on the host. An empty string means nothing
+// was forced, so the configured policies decide on their own.
+func gateForce(req proto.Request, policyReview bool) string {
+	review := ""
+	if policyReview {
+		review = "command matches policy review list"
+	}
+	if !req.RequireApproval {
+		return review
+	}
+	why := "this action requires confirmation"
+	if req.Tool != "" {
+		why = req.Tool + " changes the host and requires confirmation"
+	}
+	if review != "" {
+		return why + "; " + review
+	}
+	return why
+}
+
 // gate asks a human when the host policy requires it or when the shell
 // policy flagged the command for review. It returns the approval label for
 // the response ("" when nothing asked) and, when the action must be refused,
 // the prepared failure.
-func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval, policyReview bool, source string) (string, *proto.Response) {
+func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval, force string, source string) (string, *proto.Response) {
 	cfg := s.config()
 	var need bool
 	var why string
@@ -178,9 +200,12 @@ func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval, po
 	} else {
 		need, why = cfg.NeedsApproval(h, ap.Elevated)
 	}
-	if policyReview && !need {
+	if force != "" && !need {
 		need = true
-		why = "command matches policy review list"
+		why = force
+		ap.Reason = why
+	} else if force != "" {
+		why = why + "; " + force
 		ap.Reason = why
 	}
 	if !need {

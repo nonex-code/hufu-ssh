@@ -39,6 +39,10 @@ type Files struct {
 	// source says who drives this pane: gui for the window, cli for a
 	// scripted session. It is audited so the trail can tell them apart.
 	source string
+	// jump is the ProxyJump chain this session was dialled through, audited
+	// with every transfer so "who reached that host by what route" is answerable.
+	// Guarded by mu: reconnect replaces it along with the client.
+	jump []string
 
 	// mu guards the session triple below. Every operation that touches the
 	// SFTP client holds mu for reading for its whole duration; reconnect and
@@ -71,7 +75,7 @@ func (s *Server) OpenFiles(ctx context.Context, alias string) (*Files, error) {
 	if err != nil {
 		return nil, errf(proto.ErrUnknownHost, "%v", err)
 	}
-	client, err := s.dial(ctx, h, true) // the SFTP pane has a human behind it
+	client, jump, err := s.dialChain(ctx, h, true) // the SFTP pane has a human behind it
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +85,8 @@ func (s *Server) OpenFiles(ctx context.Context, alias string) (*Files, error) {
 		_ = client.Close()
 		return nil, errf(proto.ErrTransfer, "start sftp: %v", err)
 	}
-	return &Files{srv: s, host: h.Alias, client: client, sc: sc, source: proto.SourceGUI}, nil
+	return &Files{srv: s, host: h.Alias, client: client, sc: sc,
+		source: proto.SourceGUI, jump: append([]string(nil), jump...)}, nil
 }
 
 // Home is the directory the pane opens at: the host's workdir, else the login
@@ -121,6 +126,7 @@ func (f *Files) auditTransfer(op, remote, local string, n int64, started time.Ti
 		Actor: "human", Source: f.sourceName(), OK: err == nil, Bytes: n,
 		DurationMs: time.Since(started).Milliseconds(),
 		Detail:     detail,
+		JumpPath:   f.jumpPath(),
 	}
 	if err != nil {
 		e.ErrorCode = proto.ErrTransfer
@@ -131,6 +137,17 @@ func (f *Files) auditTransfer(op, remote, local string, n int64, started time.Ti
 		}
 	}
 	f.srv.audit.write(e)
+}
+
+// jumpPath copies the route this pane is dialled through. The lock is only held
+// long enough to copy the slice, so reconnect cannot race the audit line.
+func (f *Files) jumpPath() string {
+	if f == nil {
+		return ""
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return strings.Join(f.jump, ",")
 }
 
 // reconnect replaces a dead SFTP session with a fresh one. Retrying on the same
@@ -152,7 +169,7 @@ func (f *Files) reconnect(ctx context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	client, err := f.srv.dial(ctx, h, true)
+	client, jump, err := f.srv.dialChain(ctx, h, true)
 	if err != nil {
 		return err
 	}
@@ -163,6 +180,7 @@ func (f *Files) reconnect(ctx context.Context) error {
 	}
 	oldSc, oldClient := f.sc, f.client
 	f.sc, f.client, f.closed = sc, client, false
+	f.jump = append([]string(nil), jump...)
 	if oldSc != nil {
 		_ = oldSc.Close()
 	}

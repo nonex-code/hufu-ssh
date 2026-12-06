@@ -33,6 +33,8 @@ type Forward struct {
 	ln     net.Listener
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	// jump is the ProxyJump chain the tunnel rides on, audited with the rule.
+	jump []string
 
 	mu     sync.Mutex
 	closed bool
@@ -62,13 +64,14 @@ func (s *Server) StartForward(ctx context.Context, alias, kind, listen, target s
 		}
 	}
 
-	client, err := s.dial(ctx, h, true) // the tunnel pane has a human behind it
+	client, jump, err := s.dialChain(ctx, h, true) // the tunnel pane has a human behind it
 	if err != nil {
 		return nil, err
 	}
 	s.startConnKeepAlive(client, h.Alias, s.config().KeepAlive(h))
 
-	f := &Forward{srv: s, host: h.Alias, kind: kind, target: target, client: client}
+	f := &Forward{srv: s, host: h.Alias, kind: kind, target: target, client: client,
+		jump: append([]string(nil), jump...)}
 	runCtx, cancel := context.WithCancel(context.Background())
 	f.cancel = cancel
 
@@ -98,7 +101,8 @@ func (s *Server) StartForward(ctx context.Context, alias, kind, listen, target s
 
 	s.audit.write(humanAudit(auditEntry{
 		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "forward", Host: h.Alias, Remote: kind + " " + f.listen + " → " + target, OK: true,
+		Op:   "forward", Host: h.Alias, Remote: kind + " " + f.listen + " → " + target,
+		JumpPath: strings.Join(f.jump, ","), OK: true,
 	}))
 	s.serverLogEvent(logInfo, "forward", "", "forward opened",
 		"host", h.Alias, "kind", kind, "listen", f.listen, "target", target)
@@ -269,7 +273,8 @@ func (f *Forward) Close() error {
 	if f.srv != nil {
 		f.srv.audit.write(humanAudit(auditEntry{
 			Time: time.Now().UTC().Format(time.RFC3339Nano),
-			Op:   "forward", Host: f.host, Remote: f.kind + " " + f.listen + " stopped", OK: true,
+			Op:   "forward", Host: f.host, Remote: f.kind + " " + f.listen + " stopped",
+			JumpPath: strings.Join(f.jump, ","), OK: true,
 		}))
 	}
 	return nil

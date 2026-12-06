@@ -73,6 +73,12 @@ type Request struct {
 	// it caused. They never carry credentials.
 	Tool      string `json:"tool,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
+	// RequireApproval asks the daemon to put a human in the loop for this one
+	// request even when the host and AI approval policies are quiet. The safe
+	// wrappers set it for the run that actually changes something, so
+	// "confirm=true" can never mean "no approval needed". It is only honoured
+	// for requests that reach the approval gate; it can never lower the policy.
+	RequireApproval bool `json:"require_approval,omitempty"`
 	// Samples is how many points OpSample collects (default 3).
 	Samples int `json:"samples,omitempty"`
 	// Interval is the spacing between OpSample points, in seconds (default

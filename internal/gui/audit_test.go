@@ -20,20 +20,22 @@ func TestActivityFilter(t *testing.T) {
 		{Op: "exec", Host: "prod", Actor: "ai", Source: proto.SourceAI, Command: "uptime", OK: true},
 		{Op: "exec", Host: "staging", Actor: "human", Source: proto.SourceCLI, Command: "df -h", OK: true},
 		{Op: "exec", Host: "prod", Actor: "ai", Source: proto.SourceMCP, Command: "rm -rf /", ErrorCode: proto.ErrApprovalDenied, Approval: "denied"},
+		{Op: "exec", Host: "prod", Actor: "ai", Source: proto.SourceAI, Command: "mkfs -t ext4 /dev/sdb", ErrorCode: proto.ErrBlocked},
+		{Op: "upload", Host: "staging", Actor: "human", Source: proto.SourceGUI, Command: "", ErrorCode: proto.ErrPathDenied},
 	}
 	cases := []struct {
 		name string
 		f    auditFilter
 		want int
 	}{
-		{"actor", auditFilter{Actor: "ai"}, 2},
+		{"actor", auditFilter{Actor: "ai"}, 3},
 		{"source", auditFilter{Source: "cli"}, 1},
-		{"host", auditFilter{Host: "prod"}, 2},
+		{"host", auditFilter{Host: "prod"}, 3},
 		{"ok", auditFilter{Result: "ok"}, 2},
-		{"failed", auditFilter{Result: "failed"}, 1},
-		{"denied", auditFilter{Result: "denied"}, 1},
-		{"combined", auditFilter{Result: "failed", Host: "prod"}, 1},
-		{"all", auditFilter{Result: "all"}, 3},
+		{"failed", auditFilter{Result: "failed"}, 3},
+		{"denied", auditFilter{Result: "denied"}, 3},
+		{"combined", auditFilter{Result: "failed", Host: "prod"}, 2},
+		{"all", auditFilter{Result: "all"}, 5},
 	}
 	for _, c := range cases {
 		if got := len(filterAudit(entries, c.f)); got != c.want {

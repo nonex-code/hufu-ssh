@@ -144,14 +144,20 @@ func (m *Manager) Call(ctx context.Context, server, tool string, args json.RawMe
 		perm = m.perm(server, tool)
 	}
 	if perm == "deny" {
-		return "", fmt.Errorf("mcp permission denied for %s.%s", server, tool)
+		err := fmt.Errorf("mcp permission denied for %s.%s", server, tool)
+		m.auditRefused(server, tool, args, "denied by mcp.permissions", err)
+		return "", err
 	}
 	if perm == "approval" {
 		if m.approve == nil {
-			return "", fmt.Errorf("mcp tool %s.%s requires approval; no approval UI is available", server, tool)
+			err := fmt.Errorf("mcp tool %s.%s requires approval; no approval UI is available", server, tool)
+			m.auditRefused(server, tool, args, "approval unavailable", err)
+			return "", err
 		}
 		if !m.approve(server, tool, args) {
-			return "", fmt.Errorf("mcp tool %s.%s was denied by the user", server, tool)
+			err := fmt.Errorf("mcp tool %s.%s was denied by the user", server, tool)
+			m.auditRefused(server, tool, args, "denied by the user", err)
+			return "", err
 		}
 	}
 
@@ -176,7 +182,7 @@ func (m *Manager) Call(ctx context.Context, server, tool string, args json.RawMe
 	out, err := client.Call(cctx, tool, args)
 	dur := time.Since(start)
 	if max := m.cfg.MaxBytes; max > 0 && len(out) > max {
-		out = out[:max] + "\n…（结果已截断）"
+		out = clipRunes(out, max) + "\n…（结果已截断）"
 	}
 	m.audit(server, tool, args, out, err, dur)
 	if err != nil {
@@ -186,6 +192,31 @@ func (m *Manager) Call(ctx context.Context, server, tool string, args json.RawMe
 }
 
 func (m *Manager) audit(server, tool string, args json.RawMessage, result string, callErr error, dur time.Duration) {
+	fields := map[string]any{
+		"result":      clip(result, 2000),
+		"duration_ms": dur.Milliseconds(),
+		"ok":          callErr == nil,
+	}
+	if callErr != nil {
+		fields["error"] = callErr.Error()
+	}
+	m.writeAudit(server, tool, args, fields)
+}
+
+// auditRefused records a call that never reached the server. F5.1.2 says a
+// refused action still belongs in the trail: "why did the agent's MCP call do
+// nothing" is the first thing an operator asks.
+func (m *Manager) auditRefused(server, tool string, args json.RawMessage, why string, callErr error) {
+	m.writeAudit(server, tool, args, map[string]any{
+		"result":      "",
+		"duration_ms": 0,
+		"ok":          false,
+		"refused":     why,
+		"error":       callErr.Error(),
+	})
+}
+
+func (m *Manager) writeAudit(server, tool string, args json.RawMessage, fields map[string]any) {
 	path := m.auditPath
 	if path == "" {
 		dir, err := appdir.Dir()
@@ -195,16 +226,13 @@ func (m *Manager) audit(server, tool string, args json.RawMessage, result string
 		path = filepath.Join(dir, "mcp-audit.jsonl")
 	}
 	entry := map[string]any{
-		"ts":          time.Now().UTC().Format(time.RFC3339Nano),
-		"server":      server,
-		"tool":        tool,
-		"args":        truncate(string(args), 2000),
-		"result":      truncate(result, 2000),
-		"duration_ms": dur.Milliseconds(),
-		"ok":          callErr == nil,
+		"ts":     time.Now().UTC().Format(time.RFC3339Nano),
+		"server": server,
+		"tool":   tool,
+		"args":   clip(string(args), 2000),
 	}
-	if callErr != nil {
-		entry["error"] = callErr.Error()
+	for k, v := range fields {
+		entry[k] = v
 	}
 	b, err := json.Marshal(entry)
 	if err != nil {
@@ -217,6 +245,27 @@ func (m *Manager) audit(server, tool string, args json.RawMessage, result string
 	}
 	defer f.Close()
 	_, _ = f.Write(append(b, '\n'))
+}
+
+// clip cuts a string to n bytes without splitting a UTF-8 rune, so a truncated
+// result or argument summary never writes invalid bytes into the audit file.
+func clip(s string, n int) string {
+	if n <= 0 || len(s) <= n {
+		return s
+	}
+	return clipRunes(s, n) + "…"
+}
+
+// clipRunes is clip without the marker, for callers that append their own.
+func clipRunes(s string, n int) string {
+	if n <= 0 || len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && s[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return s[:cut]
 }
 
 func truncate(s string, n int) string {

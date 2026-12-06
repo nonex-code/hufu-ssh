@@ -113,6 +113,11 @@ func newStdio(ctx context.Context, s config.MCPServer) (*stdioClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Say so now instead of after a connect timeout: a missing command is the
+	// most common reason an MCP server never shows up (F6.1.6).
+	if _, err := exec.LookPath(s.Command); err != nil {
+		return nil, fmt.Errorf("mcp server %q: command %q is not available (%v)", s.Name, s.Command, err)
+	}
 	cmd := exec.Command(s.Command, s.Args...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Dir = s.Cwd

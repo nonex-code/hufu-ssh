@@ -24,8 +24,11 @@ type AIConfig struct {
 	Memory  AIMemory  `json:"memory"`
 
 	Enabled bool `json:"enabled"`
-	Audit   bool `json:"audit"`
 
+	// Auditing is not something the AI gets to switch off: the daemon records
+	// every request that reaches it. A vault written by an older build may still
+	// carry "ai.audit"; it is deliberately not a field here, so the next save
+	// drops it (F4.4.6: no settings without a runtime effect).
 	rawAPIKey string
 }
 

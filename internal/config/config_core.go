@@ -508,7 +508,6 @@ const EmptyPayloadJSON = `{
   "hosts": {},
   "ai": {
     "enabled": false,
-    "audit": true,
     "provider": {
       "endpoint": "https://api.openai.com/v1",
       "api_key": "",
@@ -598,7 +597,6 @@ func (c *Config) Redacted() *Config {
 			Context:     c.AI.Context,
 			Memory:      c.AI.Memory,
 			Enabled:     c.AI.Enabled,
-			Audit:       c.AI.Audit,
 		}
 		if c.AI.rawAPIKey == "" && c.AI.APIKey != "" {
 			out.AI.APIKey = "***"

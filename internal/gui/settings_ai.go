@@ -490,7 +490,6 @@ type AIConfigUpdate struct {
 	MemoryEnabled                                         *bool
 	MemoryPath                                            string
 	MaxConcurrent                                         *int
-	Audit                                                 *bool
 	// Model management.
 	Models      []config.AIModel // full replacement of the model list
 	ActiveModel string           // separate from Model for clarity
@@ -548,9 +547,6 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 		}
 		if upd.MaxConcurrent != nil {
 			aiCfg.Policy.MaxConcurrent = *upd.MaxConcurrent
-		}
-		if upd.Audit != nil {
-			aiCfg.Audit = *upd.Audit
 		}
 		return nil
 	})
