@@ -349,6 +349,57 @@ func TestApprovalDenyButton(t *testing.T) {
 	}
 }
 
+// A long command or reason must scroll inside the prompt: both buttons stay
+// inside the window whatever the content's height, so the queue can still be
+// answered with the mouse.
+func TestApprovalLongContentKeepsButtonsClickable(t *testing.T) {
+	cases := []struct {
+		name string
+		cmd  string
+		w, h int
+	}{
+		{"many lines", strings.TrimRight(strings.Repeat("echo hello world\n", 12), "\n"), 560, 360},
+		{"one long line", strings.Repeat("dd if=/dev/zero of=/dev/sdb bs=1M count=100 && ", 30), 560, 360},
+		{"smallest window", strings.TrimRight(strings.Repeat("echo hello world\n", 60), "\n"), 480, 300},
+	}
+	for _, tc := range cases {
+		var got []proto.Decision
+		a := pendingApp(&got)
+		a.pending[0].Command = tc.cmd
+		tt := ui.NewTester(a.approvalView, tc.w, tc.h)
+
+		for _, label := range []string{"允许一次", "拒绝"} {
+			r, ok := tt.Find(label)
+			if !ok || r.Y+r.H > float32(tc.h) || r.W == 0 || r.H == 0 {
+				t.Fatalf("%s: %q is not inside the window: %+v (found=%v)", tc.name, label, r, ok)
+			}
+		}
+		if !tt.HasText(tc.cmd) {
+			t.Fatalf("%s: the command is gone from the view", tc.name)
+		}
+		if err := tt.Click("允许一次"); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		tt.Frame()
+		if len(got) != 1 || !got[0].Allow || got[0].ID != "ap-1" {
+			t.Fatalf("%s: decision = %+v", tc.name, got)
+		}
+
+		// The same content, answered with the deny button.
+		var denied []proto.Decision
+		d := pendingApp(&denied)
+		d.pending[0].Command = tc.cmd
+		dtt := ui.NewTester(d.approvalView, tc.w, tc.h)
+		if err := dtt.Click("拒绝"); err != nil {
+			t.Fatalf("%s: deny button unreachable: %v", tc.name, err)
+		}
+		dtt.Frame()
+		if len(denied) != 1 || denied[0].Allow {
+			t.Fatalf("%s: deny decision = %+v", tc.name, denied)
+		}
+	}
+}
+
 func TestApprovalQueueShowsCount(t *testing.T) {
 	a := pendingApp(nil)
 	a.pending = append(a.pending, proto.Approval{

@@ -45,15 +45,18 @@ func (a *App) syncApprovalWindow() {
 	}
 
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("授权"),
-		Width:         560,
-		Height:        360,
-		MinWidth:      480,
-		MinHeight:     300,
-		DisableResize: true,
-		DisableClose:  true, // answer, or wait for the timeout
-		AlwaysOnTop:   true,
-		Content:       ui.View(a.approvalView),
+		Title: tr("授权"),
+		// The size describes the room the view gets rather than the whole
+		// window, and the user may grow it: a long command scrolls in the
+		// details block instead of needing a bigger dialog.
+		Width:          560,
+		Height:         360,
+		UseContentSize: true,
+		MinWidth:       480,
+		MinHeight:      300,
+		DisableClose:   true, // answer, or wait for the timeout
+		AlwaysOnTop:    true,
+		Content:        ui.View(a.approvalView),
 	})
 	setWindowIcon(win)
 	a.popup = win
@@ -119,19 +122,23 @@ func (a *App) approvalView(c *ui.Context) {
 
 		ui.Text(c, approvalTitle(ap)).FontSize(fontCard)
 
-		ui.Column(c).FillWidth().Padding(12).Radius(8).Gap(gapSmall).Background(t.Surface).Children(func() {
-			if ap.Command != "" {
-				ui.Text(c, ap.Command).Font(mono).FontSize(fontBody)
-			}
-			if ap.Local != "" || ap.Remote != "" {
-				ui.Textf(c, "%s → %s", ap.Local, ap.Remote).Font(mono).FontSize(fontBody)
-			}
-			if ap.Reason != "" {
-				ui.Text(c, ap.Reason).FontSize(fontSmall).TextColor(t.TextMuted)
-			}
+		// The details scroll, and only this block shrinks: Scroll.Grow(1) is
+		// the one container here that may go below its content's height, so a
+		// long command or reason scrolls instead of pushing the buttons out
+		// of the window.
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).FillWidth().Padding(12).Radius(8).Gap(gapSmall).Background(t.Surface).Children(func() {
+				if ap.Command != "" {
+					ui.Text(c, ap.Command).Font(mono).FontSize(fontBody)
+				}
+				if ap.Local != "" || ap.Remote != "" {
+					ui.Textf(c, "%s → %s", ap.Local, ap.Remote).Font(mono).FontSize(fontBody)
+				}
+				if ap.Reason != "" {
+					ui.Text(c, ap.Reason).FontSize(fontSmall).TextColor(t.TextMuted)
+				}
+			})
 		})
-
-		ui.Spacer(c)
 
 		ui.Row(c).Gap(gapMid).Children(func() {
 			if ui.PrimaryButton(c.Key("approve"), tr("允许一次")).Clicked() {

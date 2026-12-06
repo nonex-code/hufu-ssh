@@ -468,15 +468,17 @@ func (u *autoUI) syncApprovalWindow() {
 	}
 
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("授权"),
-		Width:         560,
-		Height:        360,
-		MinWidth:      480,
-		MinHeight:     300,
-		DisableResize: true,
-		DisableClose:  true,
-		AlwaysOnTop:   true,
-		Content:       ui.View(u.approvalView),
+		Title: tr("授权"),
+		// As in the main window's prompt: the size is the room the view gets,
+		// and the details scroll rather than needing a bigger dialog.
+		Width:          560,
+		Height:         360,
+		UseContentSize: true,
+		MinWidth:       480,
+		MinHeight:      300,
+		DisableClose:   true,
+		AlwaysOnTop:    true,
+		Content:        ui.View(u.approvalView),
 	})
 	setWindowIcon(win)
 	u.approval = win
@@ -524,18 +526,21 @@ func (u *autoUI) approvalView(c *ui.Context) {
 			}
 		})
 		ui.Text(c, approvalTitle(ap)).FontSize(fontCard)
-		ui.Column(c).FillWidth().Padding(12).Radius(8).Gap(gapSmall).Background(t.Surface).Children(func() {
-			if ap.Command != "" {
-				ui.Text(c, ap.Command).Font(mono).FontSize(fontBody)
-			}
-			if ap.Local != "" || ap.Remote != "" {
-				ui.Textf(c, "%s → %s", ap.Local, ap.Remote).Font(mono).FontSize(fontBody)
-			}
-			if ap.Reason != "" {
-				ui.Text(c, ap.Reason).FontSize(fontSmall).TextColor(t.TextMuted)
-			}
+		// As in the main window's prompt: the details scroll, so a long
+		// command or reason never pushes the buttons out of the window.
+		ui.Scroll(c).Grow(1).Children(func() {
+			ui.Column(c).FillWidth().Padding(12).Radius(8).Gap(gapSmall).Background(t.Surface).Children(func() {
+				if ap.Command != "" {
+					ui.Text(c, ap.Command).Font(mono).FontSize(fontBody)
+				}
+				if ap.Local != "" || ap.Remote != "" {
+					ui.Textf(c, "%s → %s", ap.Local, ap.Remote).Font(mono).FontSize(fontBody)
+				}
+				if ap.Reason != "" {
+					ui.Text(c, ap.Reason).FontSize(fontSmall).TextColor(t.TextMuted)
+				}
+			})
 		})
-		ui.Spacer(c)
 		ui.Row(c).Gap(gapMid).Children(func() {
 			if ui.PrimaryButton(c.Key("approve"), tr("允许一次")).Clicked() {
 				u.decide(ap.ID, true)

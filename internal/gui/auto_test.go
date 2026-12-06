@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -22,6 +23,38 @@ func TestAutoPromptViewRenders(t *testing.T) {
 		if got := distinctColors(img.Pix, 4096); got < 3 {
 			t.Fatalf("create=%v: the frame looks blank (%d colours)", create, got)
 		}
+	}
+}
+
+// The agent's own prompt scrolls its details too: a long command must not put
+// the buttons out of reach.
+func TestAutoApprovalLongCommandKeepsButtonsClickable(t *testing.T) {
+	u := &autoUI{pending: []proto.Approval{{
+		ID:       "a1",
+		Op:       proto.OpExec,
+		Host:     "prod",
+		Command:  strings.Repeat("echo hello world && ", 40),
+		Elevated: true,
+		TimeoutS: 120,
+	}}}
+	tt := ui.NewTesterWith(u.approvalView, 560, 360, ui.TesterOptions{})
+
+	for _, label := range []string{"允许一次", "拒绝"} {
+		r, ok := tt.Find(label)
+		if !ok || r.Y+r.H > 360 || r.W == 0 || r.H == 0 {
+			t.Fatalf("%q is not inside the window: %+v (found=%v)", label, r, ok)
+		}
+	}
+	if err := tt.Click("允许一次"); err != nil {
+		t.Fatalf("allow button unreachable: %v", err)
+	}
+	tt.Frame()
+
+	u.mu.Lock()
+	left := len(u.pending)
+	u.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("pending not cleared: %d left", left)
 	}
 }
 
