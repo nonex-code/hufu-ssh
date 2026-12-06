@@ -163,7 +163,7 @@ restart. Automatic download/install is opt-in.
 }
 ```
 
-Tools: `ssh_list_hosts`, `ssh_ping`, `ssh_exec`, `ssh_upload`,
+Tools: `ssh_hosts`, `ssh_ping`, `ssh_exec`, `ssh_upload`,
 `ssh_download`. `ssh_exec` supports `sudo`, PTY, timeouts and output limits;
 every action is checked against the host's `deny`/`allow`, `approval` and
 optional path roots.
@@ -173,12 +173,6 @@ optional path roots.
 The only configuration file is the encrypted **vault** (default
 `~/.hufu-ssh/vault`; on Windows `C:\Users\<you>\.hufu-ssh\vault`). There is no
 plaintext configuration stage.
-
-Upgrading from the old `ai-ssh` moves the whole `~/.ai-ssh` directory to
-`~/.hufu-ssh` on first start, so an existing vault, audit log and window state
-come along. Environment variables changed prefix from `AISSH_` to `HUFU_` at
-the same time (for example `HUFU_MASTER_PASSWORD`); the old `AISSH_*` names are
-no longer read.
 
 Change it from the GUI form, `hufu-ssh config edit` or `hufu-ssh config import`.
 The JSON inside the vault looks like this:

@@ -149,7 +149,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 
 窗口右上角的 MCP 图标会复制本机实际路径的配置。
 
-主要工具：`ssh_list_hosts`、`ssh_ping`、`ssh_exec`、`ssh_upload`、`ssh_download`。
+主要工具：`ssh_hosts`、`ssh_ping`、`ssh_exec`、`ssh_upload`、`ssh_download`。
 `ssh_exec` 支持 `sudo`、PTY、超时和输出截断；所有动作受主机 `deny`/`allow`、
 `approval` 和可选的路径根限制。
 
@@ -157,10 +157,6 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 
 唯一的配置文件是加密的 **vault**（默认 `~/.hufu-ssh/vault`，Windows 为
 `C:\Users\<你>\.hufu-ssh\vault`），从创建第一刻起就是密文。没有明文配置阶段。
-
-从旧的 `ai-ssh` 升级时，首次启动会把整个 `~/.ai-ssh` 目录改名为 `~/.hufu-ssh`，
-已有的 vault、审计日志和窗口状态都跟着走。环境变量的前缀同时由 `AISSH_` 改为
-`HUFU_`（例如 `HUFU_MASTER_PASSWORD`），旧的 `AISSH_*` 不再读取。
 
 GUI 的连接表单、`hufu-ssh config edit`、`hufu-ssh config import` 都可以改配置。
 vault 内的 JSON 结构：
