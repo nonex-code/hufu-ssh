@@ -535,15 +535,34 @@ func (a *App) aiSend() {
 	p.streaming = true
 
 	session := a.aiEng.RestoreSession(p.transcript)
-	_ = session.Send(context.Background(), text)
 	p.activeSession = session
+	sendSID := p.sessionID
+	if err := session.Send(context.Background(), text); err != nil {
+		// The turn never started: surface the error and keep the transcript
+		// clean so the next send can retry from the same history.
+		session.Close()
+		p.activeSession = nil
+		p.streaming = false
+		p.messages[aiIdx].appendText("\n\n❌ " + err.Error())
+		return
+	}
 
 	// Consume deltas on a goroutine, apply via win.Update.
 	go func() {
 		defer session.Close()
 		for delta := range session.Deltas() {
 			if delta.Done {
+				// Persist the full conversation (including this turn's tool
+				// traffic) so the next send restores it as context. Without
+				// this the AI chat never carries over across turns.
+				snap := session.Snapshot()
 				a.window().Update(func() {
+					// Only adopt the transcript if the user is still on the
+					// conversation this turn belongs to; otherwise the old
+					// history would overwrite a restored/new session's.
+					if p.sessionID == sendSID {
+						p.transcript = snap
+					}
 					// Only mark done if this is still the latest AI message.
 					if aiIdx == len(p.messages)-1 {
 						p.messages[aiIdx].done = true
