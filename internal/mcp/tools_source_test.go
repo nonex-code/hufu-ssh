@@ -20,7 +20,7 @@ func TestMCPToolsTagRequestsAsMCP(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ssh_upload","arguments":{"host":"h","local":"/tmp/a","remote":"/tmp/b"}}}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ssh_download","arguments":{"host":"h","remote":"/tmp/a","local":"/tmp/b"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ssh_ping","arguments":{"host":"h"}}}`,
-		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ssh_list_hosts","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ssh_hosts","arguments":{}}}`,
 	}
 	var input string
 	for _, c := range calls {

@@ -111,11 +111,11 @@ func positive(n, def, max int) int {
 	return n
 }
 
-// ── ssh_read_file ──────────────────────────────────────────────────────────
+// ── ssh_read ───────────────────────────────────────────────────────────────
 
 type sshReadFileCallable struct{ ep ipc.Endpoint }
 
-func (c *sshReadFileCallable) Name() string { return "ssh_read_file" }
+func (c *sshReadFileCallable) Name() string { return "ssh_read" }
 func (c *sshReadFileCallable) Description() string {
 	return "按行区间读取远端普通文件，返回带截断标记的内容。用于查看配置、日志片段，比 cat 更安全。"
 }
@@ -145,13 +145,13 @@ func (c *sshReadFileCallable) Run(ctx context.Context, env contract.RunContext, 
 		MaxBytes  int    `json:"max_bytes"`
 	}
 	if err := json.Unmarshal([]byte(argsJSON), &a); err != nil {
-		return "", fmt.Errorf("ssh_read_file: %w", err)
+		return "", fmt.Errorf("ssh_read: %w", err)
 	}
 	if strings.TrimSpace(a.Host) == "" || strings.TrimSpace(a.Path) == "" {
-		return "", fmt.Errorf("ssh_read_file: host and path are required")
+		return "", fmt.Errorf("ssh_read: host and path are required")
 	}
 	cmd, maxBytes := readFileCommand(a.Path, a.StartLine, a.EndLine, a.MaxBytes)
-	run, err := runSSHCommandMeta(ctx, c.ep, "ssh_read_file", a.Host, cmd, false, runSessionID(env))
+	run, err := runSSHCommandMeta(ctx, c.ep, "ssh_read", a.Host, cmd, false, runSessionID(env))
 	if err != nil {
 		return "", err
 	}

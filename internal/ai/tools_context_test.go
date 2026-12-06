@@ -12,7 +12,7 @@ func TestContextToolsAreRegistered(t *testing.T) {
 	for _, c := range contextToolProvider(ipc.Endpoint{}) {
 		names[c.Name()] = true
 	}
-	for _, want := range []string{"ssh_read_file", "ssh_tail", "ssh_service", "ssh_process", "ssh_disk"} {
+	for _, want := range []string{"ssh_read", "ssh_tail", "ssh_service", "ssh_process", "ssh_disk"} {
 		if !names[want] {
 			t.Fatalf("missing %s", want)
 		}

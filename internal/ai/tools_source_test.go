@@ -98,7 +98,7 @@ func TestSSHToolsTagRequestsAsAI(t *testing.T) {
 			_, err := (&sshPingCallable{ep: ep}).Run(ctx, nil, `{"host":"h"}`)
 			return err
 		}},
-		{"ssh_list_hosts", func() error {
+		{"ssh_hosts", func() error {
 			_, err := (&sshListHostsCallable{ep: ep}).Run(ctx, nil, `{}`)
 			return err
 		}},

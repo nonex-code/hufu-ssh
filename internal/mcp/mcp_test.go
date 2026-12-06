@@ -168,7 +168,7 @@ func TestToolsList(t *testing.T) {
 	result := lines[0]["result"].(map[string]any)
 	tools := result["tools"].([]any)
 	want := map[string]bool{
-		"ssh_list_hosts": false, "ssh_exec": false, "ssh_upload": false,
+		"ssh_hosts": false, "ssh_exec": false, "ssh_upload": false,
 		"ssh_download": false, "ssh_ping": false,
 		"ssh_health": false, "ssh_sample": false,
 		// Safe wrappers share the AI engine's registry (15 tools).
@@ -281,7 +281,7 @@ func TestListHostsHidesAddressByDefault(t *testing.T) {
 		}
 	})
 
-	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_list_hosts","arguments":{}}}`
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_hosts","arguments":{}}}`
 	text := textOf(t, run(t, mcp.Config{Endpoint: fa.ep}, call+"\n")[0])
 	if strings.Contains(text, "10.0.0.5") {
 		t.Fatalf("address leaked by default: %s", text)
@@ -357,7 +357,7 @@ func TestListHostsIncludesTagsAndNotes(t *testing.T) {
 			},
 		}
 	})
-	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_list_hosts","arguments":{}}}`
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_hosts","arguments":{}}}`
 	text := textOf(t, run(t, mcp.Config{Endpoint: fa.ep}, call+"\n")[0])
 	if !strings.Contains(text, `"tags":["env=prod","role=web"]`) {
 		t.Fatalf("tags missing from hosts output: %s", text)

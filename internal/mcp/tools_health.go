@@ -22,7 +22,7 @@ func healthToolDefs() []tool {
 				"the most recently active session of that host. With no live session the result has " +
 				"connection_state \"no_session\" and a reason: connect to the host in the hufu-ssh window first.",
 			InputSchema: object(map[string]any{
-				"host":       str("Server alias from ssh_list_hosts."),
+				"host":       str("Server alias from ssh_hosts."),
 				"session_id": str("Session id (optional); the host's most recent live session is used when omitted."),
 			}, "host"),
 		},

@@ -176,7 +176,7 @@ func buildSystemPrompt(_ config.AIConfig) string {
 - 通过 ssh_exec 在远程服务器上执行命令（host 参数是配置的别名）
 - 通过 ssh_upload / ssh_download 传输文件
 - 通过 ssh_ping 验证连接
-- 通过 ssh_list_hosts 列出所有配置的主机
+- 通过 ssh_hosts 列出所有配置的主机
 - 通过 find / read / grep 在本机查找、读取和搜索文件（只读，路径可为绝对路径）
 
 ## 规则

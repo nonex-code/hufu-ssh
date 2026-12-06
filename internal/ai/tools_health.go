@@ -58,7 +58,7 @@ func (c *sshHealthCallable) Schema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"host":       map[string]any{"type": "string", "description": "主机别名，用 ssh_list_hosts 查看"},
+			"host":       map[string]any{"type": "string", "description": "主机别名，用 ssh_hosts 查看"},
 			"session_id": map[string]any{"type": "string", "description": "会话 ID（可选），默认该主机最近活跃的会话"},
 		},
 		"required": []any{"host"},

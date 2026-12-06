@@ -43,7 +43,7 @@ const (
 type Config struct {
 	// Endpoint is the daemon's socket. It is not a secret.
 	Endpoint ipc.Endpoint
-	// ExposeAddr includes server addresses in ssh_list_hosts. Off by default:
+	// ExposeAddr includes server addresses in ssh_hosts. Off by default:
 	// the AI's context may be sent to a third party model provider.
 	ExposeAddr bool
 	// Ensure is called before each tool call to make sure the agent is
@@ -196,7 +196,7 @@ func (s *Server) initialize(params json.RawMessage) any {
 		"instructions": "SSH access on behalf of the user. Credentials are held by the hufu-ssh agent, " +
 			"a separate process; you can only ask it to run commands and move files. " +
 			"If no agent is running, the first call starts one and may open a window asking the user " +
-			"for the master password: wait for that call instead of retrying. Call ssh_list_hosts first. " +
+			"for the master password: wait for that call instead of retrying. Call ssh_hosts first. " +
 			"Results are JSON with ok/exit_code/stdout/stderr/truncated/approval. " +
 			"If truncated is true, narrow the command or use ssh_download instead of dumping big output. " +
 			"Some hosts require the user to approve each action: a call then waits for the human and may " +

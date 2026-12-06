@@ -30,7 +30,18 @@ func TestEngineOffersSSHAndReadOnlyLocalTools(t *testing.T) {
 		got = append(got, c.Name())
 	}
 	sort.Strings(got)
-	want := []string{"find", "grep", "read", "ssh_disk", "ssh_download", "ssh_exec", "ssh_health", "ssh_list_hosts", "ssh_ping", "ssh_process", "ssh_read_file", "ssh_safe_account", "ssh_safe_chmod", "ssh_safe_chown", "ssh_safe_cron", "ssh_safe_dd", "ssh_safe_firewall", "ssh_safe_kill", "ssh_safe_mkfs", "ssh_safe_mount", "ssh_safe_package", "ssh_safe_rm", "ssh_safe_rsync", "ssh_safe_service", "ssh_safe_system", "ssh_safe_write", "ssh_sample", "ssh_service", "ssh_tail", "ssh_upload"}
+	want := []string{
+		"find", "grep", "read",
+		"ssh_disk", "ssh_download", "ssh_exec",
+		"ssh_health", "ssh_hosts", "ssh_ping",
+		"ssh_process", "ssh_read", "ssh_safe_account",
+		"ssh_safe_chmod", "ssh_safe_chown", "ssh_safe_cron",
+		"ssh_safe_dd", "ssh_safe_firewall", "ssh_safe_kill",
+		"ssh_safe_mkfs", "ssh_safe_mount", "ssh_safe_package",
+		"ssh_safe_rm", "ssh_safe_rsync", "ssh_safe_service",
+		"ssh_safe_system", "ssh_safe_write", "ssh_sample",
+		"ssh_service", "ssh_tail", "ssh_upload",
+	}
 	if len(got) != len(want) {
 		t.Fatalf("tools = %v, want %v", got, want)
 	}

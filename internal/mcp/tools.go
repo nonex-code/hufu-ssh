@@ -39,7 +39,7 @@ func str(desc string) map[string]any {
 func toolDefs() []tool {
 	defs := []tool{
 		{
-			Name:        "ssh_list_hosts",
+			Name:        "ssh_hosts",
 			Description: "List the servers the user has made available to you. Returns aliases, login user and whether sudo is available. Addresses are hidden unless the user enabled them.",
 			InputSchema: object(nil),
 		},
@@ -49,7 +49,7 @@ func toolDefs() []tool {
 				"stdout_bytes, truncated and duration_ms. A non-zero exit_code means the command ran and failed; " +
 				"an error object means it did not run (unknown host, policy denial, timeout, daemon locked).",
 			InputSchema: object(map[string]any{
-				"host":      str("Server alias from ssh_list_hosts."),
+				"host":      str("Server alias from ssh_hosts."),
 				"command":   str("Shell command line, run by the remote user's shell. Pipes and redirections work."),
 				"timeout_s": map[string]any{"type": "integer", "description": "Abort after this many seconds (server default when omitted)."},
 				"workdir":   str("Directory to cd into before running, on the remote host."),
@@ -115,7 +115,7 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 	}
 
 	switch p.Name {
-	case "ssh_list_hosts", "ssh_exec", "ssh_upload", "ssh_download", "ssh_ping":
+	case "ssh_hosts", "ssh_exec", "ssh_upload", "ssh_download", "ssh_ping":
 		if s.cfg.Ensure != nil {
 			if err := s.cfg.Ensure(ctx); err != nil {
 				return textResult(marshal(map[string]any{
@@ -137,7 +137,7 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 	}
 
 	switch p.Name {
-	case "ssh_list_hosts":
+	case "ssh_hosts":
 		return s.listHosts(ctx), nil
 	case "ssh_exec":
 		return s.exec(ctx, p.Arguments)
@@ -166,7 +166,7 @@ type hostView struct {
 }
 
 func (s *Server) listHosts(ctx context.Context) any {
-	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{Op: proto.OpHosts, Source: proto.SourceMCP, Tool: "ssh_list_hosts", SessionID: s.sid})
+	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{Op: proto.OpHosts, Source: proto.SourceMCP, Tool: "ssh_hosts", SessionID: s.sid})
 
 	views := make([]hostView, 0, len(resp.Hosts))
 	for _, h := range resp.Hosts {

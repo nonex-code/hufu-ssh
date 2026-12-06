@@ -339,7 +339,7 @@ func toolForRequest(req proto.Request, source string) string {
 	case proto.OpPing:
 		return "ssh_ping"
 	case proto.OpHosts:
-		return "ssh_list_hosts"
+		return "ssh_hosts"
 	default:
 		return req.Op
 	}

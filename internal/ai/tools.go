@@ -57,7 +57,7 @@ func (e *sshExtension) Info() contract.ExtensionInfo {
 		Kind:      contract.ExtensionKindNative,
 		Source:    protocol.HostGo,
 		Positions: []contract.Position{contract.PositionCallable},
-		Callables: []string{"ssh_exec", "ssh_upload", "ssh_download", "ssh_ping", "ssh_list_hosts"},
+		Callables: []string{"ssh_exec", "ssh_upload", "ssh_download", "ssh_ping", "ssh_hosts"},
 	}
 }
 
@@ -80,7 +80,7 @@ func (c *sshExecCallable) Schema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"host":    map[string]any{"type": "string", "description": "主机别名，用 ssh_list_hosts 查看"},
+			"host":    map[string]any{"type": "string", "description": "主机别名，用 ssh_hosts 查看"},
 			"command": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "命令及其参数"},
 			"sudo":    map[string]any{"type": "boolean", "description": "是否通过 sudo 提权执行"},
 			"workdir": map[string]any{"type": "string", "description": "工作目录（可选）"},
@@ -272,11 +272,11 @@ func (c *sshPingCallable) Run(ctx context.Context, env contract.RunContext, args
 	return fmt.Sprintf("%s: 连接正常 (%dms)", args.Host, resp.DurationMs), nil
 }
 
-// ── ssh_list_hosts ──────────────────────────────────────────────────────────
+// ── ssh_hosts ───────────────────────────────────────────────────────────────
 
 type sshListHostsCallable struct{ ep ipc.Endpoint }
 
-func (c *sshListHostsCallable) Name() string { return "ssh_list_hosts" }
+func (c *sshListHostsCallable) Name() string { return "ssh_hosts" }
 func (c *sshListHostsCallable) Description() string {
 	return "列出所有配置的 SSH 主机别名。"
 }
@@ -294,9 +294,9 @@ func (c *sshListHostsCallable) Schema() map[string]any {
 	}
 }
 func (c *sshListHostsCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
-	resp := callAI(ctx, c.ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceAI, Tool: "ssh_list_hosts", SessionID: runSessionID(env)})
+	resp := callAI(ctx, c.ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceAI, Tool: "ssh_hosts", SessionID: runSessionID(env)})
 	if resp.Error != nil {
-		return "", fmt.Errorf("ssh_list_hosts: %s", resp.Error.Message)
+		return "", fmt.Errorf("ssh_hosts: %s", resp.Error.Message)
 	}
 	var b strings.Builder
 	for _, h := range resp.Hosts {
