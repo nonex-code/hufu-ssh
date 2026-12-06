@@ -405,7 +405,7 @@ func cmdExec(args []string) int {
 	req := proto.Request{
 		Op:       proto.OpExec,
 		Host:     f.pos[0],
-		Command:  f.pos[1:],
+		Command:  []string{shellJoin(f.pos[1:])},
 		Workdir:  f.str("workdir", ""),
 		Timeout:  f.int("timeout", 0),
 		MaxBytes: f.int64("max-bytes", 0),
@@ -471,6 +471,41 @@ func splitFlagsAndCommand(args []string) (head, command []string, ok bool) {
 // `exec web1 --tag env=prod -- uptime` as a batch would quietly rewrite the
 // command to "web1 uptime" and run it on hosts the caller only meant to filter,
 // which is how a destructive command ends up somewhere nobody aimed it.
+// shellJoin re-quotes the argv after "--" into one shell command line, so the
+// daemon receives what the user actually wrote. The wire protocol carries a
+// []string but the remote side runs one shell string; joining with plain
+// spaces turned `exec h -- sh -c "echo A; echo B"` into `sh -c echo A; echo B`,
+// which silently dropped the quoted segment (and with it the first half of any
+// multi-statement command, every pipe and every shell variable). The daemon's
+// side of the same contract is strings.Join(req.Command, " "), so a single
+// pre-quoted element is what keeps the two halves honest.
+func shellJoin(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, a := range argv {
+		parts[i] = shellQuoteArg(a)
+	}
+	return strings.Join(parts, " ")
+}
+
+// shellQuoteArg quotes only when needed: a plain word stays bare, anything the
+// shell would interpret goes into single quotes with the usual '\” escape.
+func shellQuoteArg(s string) string {
+	if s == "" {
+		return "''"
+	}
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			continue
+		}
+		switch r {
+		case '.', '/', '_', '-', ':', '@', '^', '+', ',':
+			continue
+		}
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	return s
+}
+
 func cmdExecBatchArgs(args []string, spec map[string]bool) int {
 	head, command, hasSep := splitFlagsAndCommand(args)
 	f, err := parseFlags(head, spec)
@@ -550,7 +585,7 @@ func cmdExecBatch(f *flags, command []string) int {
 		return callAgent(ctx, ep, proto.Request{
 			Op:       proto.OpExec,
 			Host:     host,
-			Command:  command,
+			Command:  []string{shellJoin(command)},
 			Workdir:  f.str("workdir", ""),
 			Timeout:  f.int("timeout", 0),
 			MaxBytes: f.int64("max-bytes", 0),
