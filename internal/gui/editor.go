@@ -636,7 +636,7 @@ func (a *App) editorView(c *ui.Context) {
 						})
 					}
 				})
-				ui.Text(c, tr("只有这里开了 sudo/su，AI 才能用 --sudo；命令安全策略在设置的「策略」页配置。")).
+				ui.Text(c, tr("只有这里开了 sudo/su，AI 才能用 --sudo；命令安全策略在设置的「命令策略」页配置。")).
 					FontSize(fontSmall).TextColor(t.TextMuted)
 			})
 

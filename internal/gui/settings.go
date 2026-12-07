@@ -17,7 +17,7 @@ var settingsItems = []settingsItem{
 	{"language", "语言", "界面语言"},
 	{"appearance", "外观", "窗口的浅色 / 深色"},
 	{"terminal", "终端", "配色与字体"},
-	{"policy", "策略", "AI 命令安全策略"},
+	{"policy", "命令策略", "AI 命令安全策略"},
 	{"security", "安全", "主密码"},
 	{"ai", "AI Copilot", "LLM 连接与策略"},
 	{"mcp", "MCP", "外部工具服务器"},
@@ -362,10 +362,12 @@ func (a *App) policySettings(c *ui.Context, t *ui.Theme) {
 
 	section(c, t, tr("未列出的命令"))
 	ui.Text(c, tr("不在以上两个列表中的命令直接放行。")).FontSize(fontSmall).TextColor(t.TextMuted)
+	ui.Text(c, tr("没有配置 policy 时两个列表都是空的，等于不拦截任何命令。")).
+		FontSize(fontSmall).TextColor(t.TextMuted)
 
 	section(c, t, tr("编辑方式"))
-	ui.Text(c, tr("策略通过 vault 配置编辑：在服务器管理页面底部点击「编辑 vault」，")+
-		tr("在 defaults 下添加 policy.block 和 policy.review。")).
+	ui.Text(c, tr("窗口里不能编辑策略：在终端执行 hufu-ssh config edit，")+
+		tr("在 defaults 下添加 policy.block 和 policy.review，保存后 vault 会重新加密。")).
 		FontSize(fontSmall).TextColor(t.TextMuted)
 	ui.Text(c, tr("示例：")+"{\"cmd\":\"reboot\"}, {\"cmd\":\"rm\",\"arg\":\"-rf\",\"path\":\"/\"}").
 		Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
