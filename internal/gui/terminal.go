@@ -318,7 +318,6 @@ func (a *App) activeTerminal() *terminalTab {
 func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	ui.Column(c).Grow(1).FillHeight().Children(func() {
 		a.terminalToolbar(c, t, tb)
-		a.healthBanner(c, t, tb)
 		switch {
 		case tb.monitorPane.open:
 			a.monitorView(c, t, tb)

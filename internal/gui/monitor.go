@@ -163,37 +163,42 @@ func (a *App) monitorView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// monitorHeader is the one line above the panel: state, freshness, sampling
-// cadence and the actions.
+// monitorHeader is the one line above the panel: title, connection state and
+// the collection metadata.
 func (a *App) monitorHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	mp := &tb.monitorPane
 	ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tr("主机概览 · ")+tb.host).FontSize(fontCard).Bold()
 		if snap := tb.health; snap != nil {
-			ui.Text(c, healthStateText(snap.ConnectionState)).FontSize(fontMicro).
+			ui.Text(c, healthStateText(snap.ConnectionState)).FontSize(fontSmall).
 				TextColor(healthStateColor(snap.ConnectionState, t))
-			ui.Text(c, healthStatusText(snap.Status)).FontSize(fontMicro).TextColor(t.TextMuted)
-			if !snap.TS.IsZero() {
-				ui.Textf(c, tr("更新于 %s"), snap.TS.Format("15:04:05")).FontSize(fontMicro).TextColor(t.TextMuted)
+			if tb.monitorPane.busy || snap.ConnectionState == health.StateSampling {
+				ui.Text(c, tr("采样中…")).FontSize(fontSmall).TextColor(t.TextMuted)
 			}
-			if snap.IntervalS > 0 {
-				ui.Textf(c, tr("每 %d 秒采样"), snap.IntervalS).FontSize(fontMicro).TextColor(t.TextMuted)
-			}
-		} else if !tb.healthAt.IsZero() {
-			ui.Textf(c, tr("更新于 %s"), tb.healthAt.Format("15:04:05")).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
-		if mp.busy || (tb.health != nil && tb.health.ConnectionState == health.StateSampling) {
-			ui.Text(c, tr("采样中…")).FontSize(fontMicro).TextColor(t.TextMuted)
 		}
 		ui.Spacer(c)
 		a.exportButtons(c, t, tb)
 		a.stripButton(c, t, "mon:refresh", "refresh", tr("立即刷新"), t.TextMuted, func() {
-			mp.busy = false
+			tb.monitorPane.busy = false
 			a.requestHealthSample(tb)
 		})
 	})
-	if mp.err != "" {
-		ui.Text(c, mp.err).FontSize(fontSmall).TextColor(t.Danger)
+	var meta []string
+	if snap := tb.health; snap != nil {
+		meta = append(meta, healthStatusText(snap.Status))
+		if !snap.TS.IsZero() {
+			meta = append(meta, fmt.Sprintf(tr("更新于 %s"), snap.TS.Format("15:04:05")))
+		}
+		if snap.IntervalS > 0 {
+			meta = append(meta, fmt.Sprintf(tr("每 %d 秒采样"), snap.IntervalS))
+		}
+	} else if !tb.healthAt.IsZero() {
+		meta = append(meta, fmt.Sprintf(tr("更新于 %s"), tb.healthAt.Format("15:04:05")))
+	}
+	if len(meta) > 0 {
+		ui.Text(c, strings.Join(meta, " · ")).FontSize(fontMicro).TextColor(t.TextMuted)
+	}
+	if tb.monitorPane.err != "" {
+		ui.Text(c, tb.monitorPane.err).FontSize(fontSmall).TextColor(t.Danger)
 	}
 }
 

@@ -213,18 +213,26 @@ func TestMonitorShowsNoSessionState(t *testing.T) {
 	}
 }
 
-func TestHealthBannerInTerminalView(t *testing.T) {
+func TestHealthBannerOnlyInMonitorView(t *testing.T) {
 	a := readyApp(demoHosts...)
-	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane(), healthSeen: map[string]bool{}}
+	ttb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane(), healthSeen: map[string]bool{}}
 	snap := healthTestSnapshot()
-	tb.health = &snap
-	a.tabs = []*terminalTab{tb}
+	ttb.health = &snap
+	a.tabs = []*terminalTab{ttb}
 	a.activeTab = 0
 
+	// The terminal view must not show the alert banner.
 	tt := ui.NewTester(a.view, 1100, 700)
 	tt.Frame()
+	if tt.HasText("关键服务 sshd 未运行") {
+		t.Fatalf("the terminal view must not show the alert banner: %v", tt.Texts())
+	}
+
+	// The monitor pane still shows it.
+	a.showMonitor(ttb)
+	tt.Frame()
 	if !tt.HasText("关键服务 sshd 未运行") {
-		t.Fatalf("the alert is not visible above the terminal: %v", tt.Texts())
+		t.Fatalf("the monitor pane lost the alert banner: %v", tt.Texts())
 	}
 }
 
