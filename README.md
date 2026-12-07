@@ -6,15 +6,17 @@
 
 **虎符合一，凭据不出本机。**
 
-hufu-ssh 是一个单二进制的 SSH 客户端：桌面窗口、给 AI 用的 CLI、MCP 服务器和
-持有凭据的 agent 都在同一个程序里。客户端与 agent 各持一半凭据，合上才生效：AI 只拿到
-受策略约束的 `exec` / 上传 / 下载通道，主密码、私钥、登录口令和提权口令则只存在于
+hufu-ssh 是一个单二进制的 SSH 客户端：桌面窗口、内置 AI Copilot、给脚本用的 CLI、
+MCP 服务器和持有凭据的 agent 都在同一个程序里。客户端与 agent 各持一半凭据，合上才生效：
+AI 只拿到受策略约束的受限操作通道，主密码、私钥、登录口令和提权口令则只存在于
 本机 agent 内存和 Argon2id + AES-256-GCM 加密的 vault 中。
 
 > 项目还在 1.0 之前；CLI 的 JSON 结构和退出码已经当作稳定契约维护。
 
 ## 特性
 
+- **内置 AI Copilot**：窗口右侧面板直接对话，模型可选、上下文自动带上当前会话与主机状态，
+  运行过的命令在「命令」页单独成表，对话跨轮保留；AI 的能力受主机策略与审批约束。
 - **一个二进制**：双击打开窗口，带参数就是 CLI / MCP / agent。
 - **凭据不出本机**：AI 进程不读主密码、不读私钥；所有敏感操作由 agent 完成。
 - **真终端**：GUI 内嵌 Ghostty 的 libghostty-vt，支持备用屏、鼠标上报、括号粘贴、超链接、
@@ -116,6 +118,19 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
   （AI、MCP、脚本）首次连接直接信任并记入审计，下次即按钉住的指纹校验。
   密钥变化永远报错：弹窗并排显示新旧指纹，必须勾选“已通过可信渠道核对”才能更新并重连。
 
+### AI Copilot 面板
+
+窗口右侧是内置 AI 面板，主区与面板的分隔条可拖动，双击回到默认比例。
+
+- **对话**：流式输出，思考内容折叠为一行，展开可看；对话跨轮保留。
+- **模型**：输入框上方可切换已在配置里启用的模型。
+- **命令**：单独一页列出模型实际执行过（或请求本地工具执行）的命令，与对话分开。
+- **上下文**：带上当前会话的近期终端输出、主机信息与健康摘要，让模型看得懂你在做什么。
+- **记忆**：可选的长期记忆文件，默认在应用数据目录下。
+
+面板需要先在设置里启用并配置 API 端点与密钥（见下文 `ai` 配置）。AI 的所有动作仍要经过
+策略、审批与审计，与 MCP 走同一套约束。
+
 ### 设置
 
 标签条右侧的 `⚙` 打开设置窗口，左侧导航、右侧内容：
@@ -149,9 +164,16 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 
 窗口右上角的 MCP 图标会复制本机实际路径的配置。
 
-主要工具：`ssh_hosts`、`ssh_ping`、`ssh_exec`、`ssh_upload`、`ssh_download`。
-`ssh_exec` 支持 `sudo`、PTY、超时和输出截断；所有动作受主机 `deny`/`allow`、
-`approval` 和可选的路径根限制。
+主要工具按用途分组：
+
+- **核心传输**：`ssh_hosts`、`ssh_ping`、`ssh_exec`、`ssh_upload`、`ssh_download`
+- **状态读取**：`ssh_health`、`ssh_sample`
+- **安全封装**：`ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
+  等写操作走确认过的封装，参数先校验再执行
+
+`ssh_exec` 支持 `sudo`、PTY、超时和输出截断；所有动作受主机 `policy` 的
+`block`/`review`、`approval` 和可选的路径根限制。MCP 调用方还可通过
+`mcp.permissions` 按 `server` / `server.tool` / `*` 设 `allow` / `approval` / `deny`。
 
 ## 配置
 
@@ -203,6 +225,22 @@ vault 内的 JSON 结构：
         "password": "env:HUFU_PROD_SUDO"
       }
     }
+  },
+  "ai": {
+    "enabled": false,
+    "endpoint": "https://api.openai.com/v1",
+    "api_key": "env:HUFU_AI_KEY",
+    "timeout": "120s",
+    "models": [{"id": "gpt-4o", "temperature": 0.3, "max_tokens": 4096}],
+    "active_model": "gpt-4o",
+    "policy": {"approval": "auto", "max_concurrent": 5},
+    "context": {
+      "include_recent_output": true,
+      "recent_lines": 50,
+      "include_server_info": true,
+      "include_health": true
+    },
+    "memory": {"enabled": true, "path": "~/.hufu-ssh/ai-memory.md"}
   }
 }
 ```
@@ -221,6 +259,10 @@ vault 内的 JSON 结构：
   规则字段：`cmd`（命令名）、`arg`（参数包含匹配）、`path`（路径前缀匹配），为空则不限制。
   含变量或嵌套过深的命令无法静态分析，一律进入 review。
 - `defaults.groups` 决定分组顺序；主机上的 `group` 会自动补进去。
+- `ai`：内置 Copilot 的配置。`enabled` 打开面板；`endpoint` / `api_key` 指向模型服务
+  （密钥同样支持 `env:` / `file:` 引用）；`models` 列出可选模型，`active_model` 指定当前使用的；
+  `ai.policy.approval` 是 AI 动作的审批口径（`auto` / `elevate` / `always`），`max_concurrent`
+  限并发；`context` 决定模型能看到哪些终端与主机信息；`memory` 是长期记忆文件的开关与路径。
 
 配置命令：
 
@@ -244,8 +286,8 @@ hufu-ssh passwd           # 先锁定窗口或停掉 daemon
 - vault 用 Argon2id（3 次、64 MiB、4 并行）派生密钥，AES-256-GCM 加密；
 - 主密码只进入本机 agent 进程，CLI / MCP / AI 进程不持有主密码、私钥或登录口令；
 - 交互式 shell 只在 GUI 进程内通过 `agent.OpenSession` 打开，不在 AI 的协议里；
-- AI 只能发 `exec` / `upload` / `download` 等受限操作，受 `deny` / `allow`、提权策略、
-  可选的路径根和审批控制；
+- AI 只能发受限操作（执行、上传、下载、状态读取与安全封装等），受主机策略的
+  `block` / `review`、`ai.policy.approval`、可选的路径根和审批控制；
 - 审批弹窗、审计日志、host key 校验都不经过 AI；
 - 首次连接的主机密钥：窗口在时由人核对后钉住；没有窗口时（AI / MCP / 脚本）由 daemon
   信任一次并写审计（`host_key_trust`，含指纹），同时把指钉进 `host_key`，

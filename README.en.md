@@ -7,17 +7,22 @@
 **The tallies match; the credentials stay here.**
 
 hufu-ssh — Hufu, the tiger tally — is a single-binary SSH client: a desktop
-window, an AI-facing CLI, an MCP server and the credential-holding agent are one
-program. A tiger tally only worked when its two halves matched; here the AI side
-gets nothing but policy-checked `exec` / upload / download, while the master
-password, private keys, login passwords and sudo passwords live only in the
-local agent and in an Argon2id + AES-256-GCM encrypted vault.
+window, an embedded AI Copilot, a script-facing CLI, an MCP server and the
+credential-holding agent are one program. A tiger tally only worked when its two
+halves matched; here the AI side gets nothing but policy-checked limited
+operations, while the master password, private keys, login passwords and sudo
+passwords live only in the local agent and in an Argon2id + AES-256-GCM
+encrypted vault.
 
 > Pre-1.0. The CLI's JSON shapes and exit codes are already treated as a
 > stable contract.
 
 ## Features
 
+- **Embedded AI Copilot**: a right-side panel chats with a configurable model,
+  feeds it the current session and host state, lists the commands it ran on its
+  own tab, and keeps the conversation across turns; everything it may do is
+  bounded by host policy and approvals.
 - **One binary**: no arguments opens the window; arguments run the CLI, MCP or
   agent.
 - **Credentials stay local**: AI processes never read the master password or a
@@ -132,6 +137,26 @@ diagnostics go to stderr.
   changed key is always an error: both fingerprints are shown and a confirmation
   checkbox is required after checking it out of band.
 
+### AI Copilot panel
+
+The right side of the window is the built-in AI panel; drag the divider to
+resize, double-click it to return to the default split.
+
+- **Chat**: streamed replies, with the model's thinking folded to one line you
+  can expand; the conversation carries over across turns.
+- **Model**: switch between the models enabled in your configuration, just above
+  the input row.
+- **Commands**: a separate tab listing the commands the model actually ran (or
+  asked local tools to run), kept apart from the conversation.
+- **Context**: sends the current session's recent terminal output, host info and
+  health summary so the model understands what you are working on.
+- **Memory**: an optional long-term memory file, stored in the app data
+  directory by default.
+
+Enable the panel and set its endpoint and key in settings (see `ai` under
+Configuration). Its actions still go through policy, approval and the audit log,
+the same constraints MCP runs under.
+
 ### Settings
 
 The gear button opens a two-pane settings window:
@@ -163,10 +188,19 @@ restart. Automatic download/install is opt-in.
 }
 ```
 
-Tools: `ssh_hosts`, `ssh_ping`, `ssh_exec`, `ssh_upload`,
-`ssh_download`. `ssh_exec` supports `sudo`, PTY, timeouts and output limits;
-every action is checked against the host's `deny`/`allow`, `approval` and
-optional path roots.
+Tools, grouped by purpose:
+
+- **Core transport**: `ssh_hosts`, `ssh_ping`, `ssh_exec`, `ssh_upload`,
+  `ssh_download`
+- **State reading**: `ssh_health`, `ssh_sample`
+- **Safe wrappers**: `ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
+  — write operations go through validated wrappers that check arguments before
+  running
+
+`ssh_exec` supports `sudo`, PTY, timeouts and output limits; every action is
+checked against the host's `policy` `block`/`review`, `approval` and optional
+path roots. MCP callers can additionally set `allow` / `approval` / `deny` per
+`server`, `server.tool` or `*` through `mcp.permissions`.
 
 ## Configuration
 
@@ -190,7 +224,16 @@ The JSON inside the vault looks like this:
     "approval_timeout": "120s",
     "upload_roots": [],
     "download_roots": [],
-    "audit_log": ""
+    "audit_log": "",
+    "policy": {
+      "block": [
+        {"cmd": "reboot"}, {"cmd": "shutdown"}, {"cmd": "mkfs"},
+        {"cmd": "rm", "arg": "-rf", "path": "/"}
+      ],
+      "review": [
+        {"cmd": "systemctl", "arg": "restart"}, {"cmd": "kill"}
+      ]
+    }
   },
   "hosts": {
     "prod": {
@@ -204,13 +247,28 @@ The JSON inside the vault looks like this:
       },
       "host_key": "tofu",
       "workdir": "/srv/app",
-      "deny": ["^reboot", "rm[[:space:]]+-rf[[:space:]]+/"],
       "approval": "always",
       "elevate": {
         "mode": "sudo",
         "password": "env:HUFU_PROD_SUDO"
       }
     }
+  },
+  "ai": {
+    "enabled": false,
+    "endpoint": "https://api.openai.com/v1",
+    "api_key": "env:HUFU_AI_KEY",
+    "timeout": "120s",
+    "models": [{"id": "gpt-4o", "temperature": 0.3, "max_tokens": 4096}],
+    "active_model": "gpt-4o",
+    "policy": {"approval": "auto", "max_concurrent": 5},
+    "context": {
+      "include_recent_output": true,
+      "recent_lines": 50,
+      "include_server_info": true,
+      "include_health": true
+    },
+    "memory": {"enabled": true, "path": "~/.hufu-ssh/ai-memory.md"}
   }
 }
 ```
@@ -228,6 +286,19 @@ The JSON inside the vault looks like this:
   no directory restriction (the vault, audit log and `~/.ssh` are always
   blocked); set them to confine AI/CLI local files to those directories.
 - `defaults.groups` orders the groups; host `group` values are added to it.
+- `defaults.policy`: the global shell command policy, parsed from an AST.
+  Commands matching `block` are refused; commands matching `review` open an
+  approval window for a human; anything in neither list runs. Rule fields are
+  `cmd` (command name), `arg` (argument substring) and `path` (path prefix); an
+  empty field means no restriction. Commands containing variables or nested too
+  deeply for static analysis always go to review.
+- `ai`: settings for the embedded Copilot. `enabled` turns the panel on;
+  `endpoint` / `api_key` point at the model service (the key accepts `env:` /
+  `file:` references too); `models` lists selectable models and `active_model`
+  picks the current one; `ai.policy.approval` is the approval stance for AI
+  actions (`auto` / `elevate` / `always`) and `max_concurrent` caps concurrency;
+  `context` decides what terminal and host information the model may see;
+  `memory` toggles the long-term memory file and sets its path.
 
 Commands:
 
@@ -255,8 +326,9 @@ Implemented:
   processes hold no credentials;
 - interactive shells exist only inside the GUI process, never on the AI
   socket;
-- AI operations are checked by `deny`/`allow`, elevation policy, optional path
-  roots and approvals;
+- AI operations are limited to specific actions (exec, upload, download, state
+  reads and safe wrappers) and checked by the host policy's `block` / `review`,
+  `ai.policy.approval`, optional path roots and approvals;
 - host key checks and approvals never pass through the AI;
 - a first connection to an unpinned host is verified by a person at the window,
   or, when nobody is there (AI, MCP, scripts), trusted once by the daemon,
