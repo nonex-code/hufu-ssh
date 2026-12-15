@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/go-gocel/gocel/protocol"
+	"github.com/go-gocel/gocel/model"
+	"github.com/go-gocel/gocel/session"
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 )
 
@@ -28,10 +29,11 @@ func TestAISessionStoreRoundTrip(t *testing.T) {
 				Events: []aiPanelEvent{{Kind: "notice", Text: "done"}},
 			}}},
 		},
-		Transcript: []*protocol.Message{
-			protocol.NewUserMessage("检查磁盘"),
-			{Role: protocol.RoleAssistant, Content: "完成"},
+		Transcript: []*model.Message{
+			model.NewUserMessage("检查磁盘"),
+			{Role: model.RoleAssistant, Content: "完成"},
 		},
+		Compaction: &session.Compaction{Summary: "earlier rounds", FirstKept: 1},
 	}
 	if err := st.Save(f); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -58,6 +60,9 @@ func TestAISessionStoreRoundTrip(t *testing.T) {
 	}
 	if got.Transcript[1].Content != "完成" {
 		t.Fatalf("transcript = %+v", got.Transcript)
+	}
+	if got.Compaction == nil || got.Compaction.Summary != "earlier rounds" || got.Compaction.FirstKept != 1 {
+		t.Fatalf("compaction = %+v", got.Compaction)
 	}
 }
 
@@ -91,7 +96,8 @@ func TestAISessionNewAndRestore(t *testing.T) {
 			{Role: "user", Text: "hello"},
 			{Role: "ai", Parts: []aiStoredPart{{Kind: "text", Text: "world"}}},
 		},
-		Transcript: []*protocol.Message{protocol.NewUserMessage("hello"), {Role: protocol.RoleAssistant, Content: "world"}},
+		Transcript: []*model.Message{model.NewUserMessage("hello"), {Role: model.RoleAssistant, Content: "world"}},
+		Compaction: &session.Compaction{Summary: "earlier rounds", FirstKept: 1},
 	}
 	if err := st.Save(saved); err != nil {
 		t.Fatal(err)
@@ -102,11 +108,15 @@ func TestAISessionNewAndRestore(t *testing.T) {
 	a.aiPanel.messages = []aiPanelMsg{{role: "user", text: "unsaved"}}
 	a.aiPanel.sessionID = "old"
 	a.aiPanel.sessionTitle = "Old"
-	a.aiPanel.transcript = []*protocol.Message{protocol.NewUserMessage("old")}
+	a.aiPanel.transcript = []*model.Message{model.NewUserMessage("old")}
+	a.aiPanel.compaction = &session.Compaction{Summary: "old rounds", FirstKept: 1}
 
 	a.newAISession()
 	if len(a.aiPanel.messages) != 0 || a.aiPanel.sessionID != "" || len(a.aiPanel.transcript) != 0 {
 		t.Fatalf("new session did not clear: messages=%d id=%q transcript=%d", len(a.aiPanel.messages), a.aiPanel.sessionID, len(a.aiPanel.transcript))
+	}
+	if a.aiPanel.compaction != nil {
+		t.Fatalf("new session kept compaction = %+v", a.aiPanel.compaction)
 	}
 
 	a.restoreAISession("s1")
@@ -118,6 +128,9 @@ func TestAISessionNewAndRestore(t *testing.T) {
 	}
 	if len(a.aiPanel.transcript) != 2 {
 		t.Fatalf("restored transcript = %+v", a.aiPanel.transcript)
+	}
+	if a.aiPanel.compaction == nil || a.aiPanel.compaction.Summary != "earlier rounds" {
+		t.Fatalf("restored compaction = %+v", a.aiPanel.compaction)
 	}
 }
 
@@ -215,7 +228,7 @@ func TestDeleteAISessionsClearsCurrentChat(t *testing.T) {
 	a.aiPanel.sessionID = "s1"
 	a.aiPanel.sessionTitle = "s1"
 	a.aiPanel.messages = []aiPanelMsg{{role: "user", text: "hi", done: true}}
-	a.aiPanel.transcript = []*protocol.Message{protocol.NewUserMessage("hi")}
+	a.aiPanel.transcript = []*model.Message{model.NewUserMessage("hi")}
 	a.aiPanel.selecting = true
 	a.aiPanel.selected = map[string]bool{"s1": true, "s2": true}
 

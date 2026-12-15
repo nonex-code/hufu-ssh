@@ -11,9 +11,9 @@ import (
 	"os"
 	"sync"
 
-	"github.com/go-gocel/gocel"
-	"github.com/go-gocel/gocel/contract"
-	"github.com/go-gocel/gocel/protocol"
+	gocel "github.com/go-gocel/gocel/agent"
+	"github.com/go-gocel/gocel/model"
+	"github.com/go-gocel/gocel/session"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/mcpclient"
@@ -29,7 +29,6 @@ type Engine struct {
 	logger       *log.Logger
 	systemPrompt string
 	ctxProvider  ContextProvider
-	mcp          *mcpclient.Extension
 
 	mu  sync.Mutex
 	cur *Session // current conversation, nil when idle
@@ -72,16 +71,15 @@ func NewEngineWithMCP(cfg config.AIConfig, mcp config.MCPConfig, perm func(strin
 	opts := []gocel.Option{
 		gocel.WithName("hufu-ssh-copilot"),
 		gocel.WithModel(model),
-		gocel.With(sshExt, localExt),
+		gocel.WithExtension(sshExt, localExt),
 		gocel.WithSystemPrompt(systemPrompt),
 		gocel.WithMaxSteps(20),
 	}
-	var mcpExt *mcpclient.Extension
 	if len(mcp.Servers) > 0 {
-		mcpExt = mcpclient.NewExtension(mcp, perm, logger, approvers...)
-		if len(mcpExt.Callables()) > 0 {
-			opts = append(opts, gocel.With(mcpExt))
-		}
+		// Hand the extension to the agent even when no server advertised a
+		// usable tool: installation transfers ownership, so the agent's Close
+		// releases the manager's connections either way.
+		opts = append(opts, gocel.WithExtension(mcpclient.NewExtension(mcp, perm, logger, approvers...)))
 	}
 	agent, err := gocel.New(opts...)
 	if err != nil {
@@ -95,7 +93,6 @@ func NewEngineWithMCP(cfg config.AIConfig, mcp config.MCPConfig, perm func(strin
 		ep:           ep,
 		logger:       logger,
 		systemPrompt: systemPrompt,
-		mcp:          mcpExt,
 	}
 	return e, nil
 }
@@ -103,18 +100,25 @@ func NewEngineWithMCP(cfg config.AIConfig, mcp config.MCPConfig, perm func(strin
 // NewSession starts a fresh conversation. The previous session, if any, is
 // discarded.
 func (e *Engine) NewSession() *Session {
-	return e.RestoreSession(nil)
+	return e.RestoreSession(nil, nil)
 }
 
-// RestoreSession starts a conversation seeded with a saved transcript. The
-// next turn sees the old messages as context, so a restored chat continues
-// where it left off instead of starting from scratch.
-func (e *Engine) RestoreSession(msgs []*protocol.Message) *Session {
+// RestoreSession starts a conversation seeded with a saved transcript and its
+// compaction checkpoint. The next turn sees the old messages as context, so a
+// restored chat continues where it left off instead of starting from scratch.
+func (e *Engine) RestoreSession(msgs []*model.Message, cp *session.Compaction) *Session {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := newSession(e.agent, e.cfg, e.systemPrompt, e.ctxProvider)
 	if len(msgs) > 0 {
-		s.conv.Append(protocol.CloneMessages(msgs)...)
+		s.conv.Append(model.CloneMessages(msgs)...)
+	}
+	// The checkpoint is adopted only after the transcript is in place: the
+	// window refuses a boundary that names rounds this conversation does not
+	// hold, so a saved summary is restored only together with the messages it
+	// stands in for.
+	if w, ok := s.conv.(interface{ Restore(*session.Compaction) }); ok {
+		w.Restore(cp)
 	}
 	e.cur = s
 	return s
@@ -155,17 +159,19 @@ func (e *Engine) ListModels(ctx context.Context) ([]string, error) {
 	return e.model.ListModels(ctx)
 }
 
-// Close releases the engine's resources.
+// Close releases the engine's resources. gocel's Agent.Close is the single
+// teardown seam: it releases every installed extension in reverse installation
+// order — the SSH and local ones are no-ops, the MCP one closes its servers —
+// and detaches their hooks.
 func (e *Engine) Close() error {
 	e.mu.Lock()
-	mcp := e.mcp
-	e.mcp = nil
+	agent := e.agent
 	e.cur = nil
 	e.mu.Unlock()
-	if mcp != nil {
-		return mcp.Release()
+	if agent == nil {
+		return nil
 	}
-	return nil
+	return agent.Close()
 }
 
 // buildSystemPrompt constructs the system prompt from the AI config.
@@ -198,8 +204,3 @@ func buildSystemPrompt(_ config.AIConfig) string {
 - 重要警告用 > 引用块
 `
 }
-
-// compile-time checks.
-var (
-	_ contract.Extension = (*sshExtension)(nil)
-)

@@ -3,7 +3,7 @@ package ai
 import (
 	"sync"
 
-	"github.com/go-gocel/gocel/contract"
+	"github.com/go-gocel/gocel/tools"
 
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
@@ -11,7 +11,7 @@ import (
 // ToolProvider contributes callables to the AI engine. Each domain package
 // registers one from its init(), with the endpoint its callables need; the
 // engine merges them with the built-in SSH and local extensions.
-type ToolProvider func(ep ipc.Endpoint) []contract.Callable
+type ToolProvider func(ep ipc.Endpoint) []tools.Callable
 
 var (
 	toolMu        sync.Mutex
@@ -32,14 +32,14 @@ func RegisterToolProvider(p ToolProvider) {
 // MergeTools concatenates base with every registered provider's callables,
 // keeping the first callable for a name so a duplicate registration cannot
 // shadow the built-in tools.
-func MergeTools(base []contract.Callable, ep ipc.Endpoint) []contract.Callable {
+func MergeTools(base []tools.Callable, ep ipc.Endpoint) []tools.Callable {
 	toolMu.Lock()
 	providers := append([]ToolProvider{}, toolProviders...)
 	toolMu.Unlock()
 
 	seen := map[string]bool{}
-	out := make([]contract.Callable, 0, len(base))
-	add := func(c contract.Callable) {
+	out := make([]tools.Callable, 0, len(base))
+	add := func(c tools.Callable) {
 		if c == nil || seen[c.Name()] {
 			return
 		}

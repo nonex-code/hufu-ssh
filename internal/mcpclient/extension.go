@@ -7,8 +7,9 @@ import (
 	"log"
 	"strings"
 
-	"github.com/go-gocel/gocel/contract"
-	"github.com/go-gocel/gocel/protocol"
+	"github.com/go-gocel/gocel/admission"
+	extcontract "github.com/go-gocel/gocel/extension/contract"
+	"github.com/go-gocel/gocel/tools"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
@@ -17,7 +18,7 @@ import (
 // namespace, so two servers offering the same tool cannot shadow each other.
 type Extension struct {
 	m         *Manager
-	callables []contract.Callable
+	callables []tools.Callable
 }
 
 // NewExtension connects the configured servers and builds their callables.
@@ -36,7 +37,7 @@ func NewExtension(cfg config.MCPConfig, perm func(string, string) string, logger
 }
 
 func (e *Extension) Name() string { return "mcp" }
-func (e *Extension) Callables() []contract.Callable {
+func (e *Extension) Callables() []tools.Callable {
 	return e.callables
 }
 
@@ -49,7 +50,7 @@ func (e *Extension) ToolNames() []string {
 	return out
 }
 
-func (e *Extension) RegisterHooks(contract.Registrar) func() { return nil }
+func (e *Extension) RegisterHooks(extcontract.Registrar) func() { return nil }
 func (e *Extension) Release() error {
 	if e == nil || e.m == nil {
 		return nil
@@ -156,13 +157,23 @@ func (c *mcpCallable) Schema() map[string]any {
 	}
 	return map[string]any{"type": "object", "properties": map[string]any{}}
 }
-func (c *mcpCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{
-		Kind:    protocol.ToolKindFunction,
-		Source:  protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectExec},
+
+// Meta declares a bridged MCP tool the way gocel's own MCP host declares it: a
+// Go adapter presents a remote capability, so the tool is external and its
+// source is the MCP server; invoking it may execute on the remote side and
+// reaches the network. Provided is the full set because this bridge imposes no
+// sandbox — the server can do anything its own policy allows — and a zero value
+// would be read as "the host provides nothing", which the admission gate turns
+// into a denial of every call. The real gate is the manager's per-server
+// permission callback, not this declaration.
+func (c *mcpCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{
+		Kind:     tools.ToolKindExternal,
+		Source:   tools.HostMCP,
+		Effects:  []admission.Effect{admission.EffectExec, admission.EffectNetwork},
+		Provided: admission.AllEffects(),
 	}
 }
-func (c *mcpCallable) Run(ctx context.Context, _ contract.RunContext, argsJSON string) (string, error) {
+func (c *mcpCallable) Run(ctx context.Context, _ tools.Run, argsJSON string) (string, error) {
 	return c.m.Call(ctx, c.server, c.tool.Name, json.RawMessage(argsJSON))
 }

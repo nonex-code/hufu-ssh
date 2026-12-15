@@ -5,10 +5,57 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/go-gocel/gocel/protocol"
+	extcontract "github.com/go-gocel/gocel/extension/contract"
+	"github.com/go-gocel/gocel/model"
+	"github.com/go-gocel/gocel/session"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
+
+// TestSSHExtensionDescribesEveryProviderTool pins that the extension describes
+// the callables it actually holds: the domain providers' tools must appear
+// alongside the five base SSH tools, not a hand-maintained subset.
+func TestSSHExtensionDescribesEveryProviderTool(t *testing.T) {
+	ext := newSSHExtension(ipc.Endpoint{})
+	info := extcontract.Describe(ext)
+	if info.Name != "ssh" || info.Kind != extcontract.ExtensionKindNative {
+		t.Fatalf("info = %+v", info)
+	}
+	described := make(map[string]bool, len(info.Callables))
+	for _, name := range info.Callables {
+		described[name] = true
+	}
+	for _, c := range ext.Callables() {
+		if !described[c.Name()] {
+			t.Fatalf("%s missing from Info().Callables = %v", c.Name(), info.Callables)
+		}
+	}
+	if len(info.Callables) != len(ext.Callables()) {
+		t.Fatalf("described %d callables, holds %d", len(info.Callables), len(ext.Callables()))
+	}
+}
+
+// TestEngineCloseIsIdempotent pins that teardown goes through the agent, the
+// single seam that releases installed extensions: the extension set is emptied
+// on release, so a second Close must stay harmless.
+func TestEngineCloseIsIdempotent(t *testing.T) {
+	eng, err := NewEngine(config.AIConfig{
+		Enabled:     true,
+		Endpoint:    "http://127.0.0.1:1/v1",
+		APIKey:      "test-key",
+		Models:      []config.AIModel{{ID: "test-model"}},
+		ActiveModel: "test-model",
+	}, ipc.Endpoint{})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	if err := eng.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := eng.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+}
 
 // TestEngineOffersSSHAndReadOnlyLocalTools pins the enabled tool set: the SSH
 // tools plus gocel's read-only local find/read/grep, and none of its write,
@@ -65,17 +112,66 @@ func TestRestoreSessionKeepsTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
-	saved := []*protocol.Message{
-		protocol.NewUserMessage("first"),
-		{Role: protocol.RoleAssistant, Content: "answer"},
+	saved := []*model.Message{
+		model.NewUserMessage("first"),
+		{Role: model.RoleAssistant, Content: "answer"},
 	}
-	s := eng.RestoreSession(saved)
+	s := eng.RestoreSession(saved, nil)
 	got := s.Snapshot()
 	if len(got) != len(saved) {
 		t.Fatalf("snapshot = %d messages, want %d", len(got), len(saved))
 	}
 	if got[0].Content != "first" || got[1].Content != "answer" {
 		t.Fatalf("snapshot = %+v", got)
+	}
+}
+
+// TestRestoreSessionKeepsCompactionCheckpoint pins that a saved conversation is
+// reopened with the checkpoint that explains its trimmed context: the summary
+// and the boundary are session state, so losing them would resend every elided
+// round and forget what those rounds said.
+func TestRestoreSessionKeepsCompactionCheckpoint(t *testing.T) {
+	eng, err := NewEngine(config.AIConfig{
+		Enabled:     true,
+		Endpoint:    "http://127.0.0.1:1/v1",
+		APIKey:      "test-key",
+		Models:      []config.AIModel{{ID: "test-model"}},
+		ActiveModel: "test-model",
+	}, ipc.Endpoint{})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	saved := []*model.Message{
+		model.NewUserMessage("first"),
+		{Role: model.RoleAssistant, Content: "answer"},
+		model.NewUserMessage("second"),
+		{Role: model.RoleAssistant, Content: "answer two"},
+	}
+	cp := &session.Compaction{Summary: "they talked about the first thing", FirstKept: 2}
+
+	s := eng.RestoreSession(saved, cp)
+	got := s.Checkpoint()
+	if got == nil || got.Summary != cp.Summary || got.FirstKept != cp.FirstKept {
+		t.Fatalf("checkpoint = %+v, want %+v", got, cp)
+	}
+	if got := len(s.Snapshot()); got != len(saved) {
+		t.Fatalf("snapshot = %d messages, want %d", got, len(saved))
+	}
+
+	// The boundary is not bookkeeping: it decides what the next model call
+	// sees. The summary stands in for the elided rounds, and only the rounds
+	// from FirstKept on are sent again.
+	modelCtx := s.conv.Context(context.Background())
+	if len(modelCtx) != 3 || modelCtx[0].Content != cp.Summary {
+		t.Fatalf("model context = %d messages (first %q), want the summary plus 2 kept rounds",
+			len(modelCtx), modelCtx[0].Content)
+	}
+
+	// A checkpoint naming rounds this conversation does not hold is refused as
+	// a whole, so the restore never half-applies a summary.
+	bad := eng.RestoreSession(saved, &session.Compaction{Summary: "elsewhere", FirstKept: len(saved) + 1})
+	if got := bad.Checkpoint(); got != nil {
+		t.Fatalf("checkpoint = %+v, want it refused", got)
 	}
 }
 

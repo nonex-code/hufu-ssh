@@ -9,7 +9,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/go-gocel/gocel/protocol"
+	"github.com/go-gocel/gocel/model"
+	"github.com/go-gocel/gocel/session"
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -39,7 +40,8 @@ type aiPanelState struct {
 	// Conversation history. Main thread only.
 	sessionID      string
 	sessionTitle   string
-	transcript     []*protocol.Message
+	transcript     []*model.Message
+	compaction     *session.Compaction
 	sessions       []aiSessionSummary
 	sessionsLoaded bool
 	sessionsErr    string
@@ -534,7 +536,7 @@ func (a *App) aiSend() {
 	aiIdx := len(p.messages) - 1
 	p.streaming = true
 
-	session := a.aiEng.RestoreSession(p.transcript)
+	session := a.aiEng.RestoreSession(p.transcript, p.compaction)
 	p.activeSession = session
 	sendSID := p.sessionID
 	if err := session.Send(context.Background(), text); err != nil {
@@ -556,12 +558,14 @@ func (a *App) aiSend() {
 				// traffic) so the next send restores it as context. Without
 				// this the AI chat never carries over across turns.
 				snap := session.Snapshot()
+				cp := session.Checkpoint()
 				a.window().Update(func() {
 					// Only adopt the transcript if the user is still on the
 					// conversation this turn belongs to; otherwise the old
 					// history would overwrite a restored/new session's.
 					if p.sessionID == sendSID {
 						p.transcript = snap
+						p.compaction = cp
 					}
 					// Only mark done if this is still the latest AI message.
 					if aiIdx == len(p.messages)-1 {

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-gocel/gocel/protocol"
+	"github.com/go-gocel/gocel/model"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
@@ -27,8 +27,16 @@ func testModel(t *testing.T, endpoint string) *chatModel {
 	return m
 }
 
-func execTool() *protocol.ToolInfo {
-	return &protocol.ToolInfo{
+func TestChatModelNamesItsProviderModel(t *testing.T) {
+	// The wrapper must stay transparent: gocel attributes a completion to the
+	// model that produced it through the optional NamedModel capability.
+	if got := testModel(t, "http://127.0.0.1:1/v1").Name(); got != "deepseek-test" {
+		t.Fatalf("Name() = %q, want %q", got, "deepseek-test")
+	}
+}
+
+func execTool() *model.ToolInfo {
+	return &model.ToolInfo{
 		Name:        "ssh_exec",
 		Description: "run a command over SSH",
 		Parameters: map[string]any{
@@ -78,25 +86,25 @@ func TestChatModelSendsToolsAndToolHistory(t *testing.T) {
 	defer srv.Close()
 
 	m := testModel(t, srv.URL)
-	msgs := []*protocol.Message{
-		protocol.NewSystemMessage("system"),
-		protocol.NewUserMessage("check disk"),
+	msgs := []*model.Message{
+		model.NewSystemMessage("system"),
+		model.NewUserMessage("check disk"),
 		{
-			Role:    protocol.RoleAssistant,
+			Role:    model.RoleAssistant,
 			Content: "",
-			ToolCalls: []protocol.Call{{
+			ToolCalls: []model.Call{{
 				ID:   "call_0",
 				Type: "function",
-				Function: protocol.ToolCallFunction{
+				Function: model.ToolCallFunction{
 					Name:      "ssh_exec",
 					Arguments: `{"host":"dev","command":["df"]}`,
 				},
 			}},
 		},
-		protocol.NewToolMessage("filesystem ok", "call_0", "ssh_exec"),
+		model.NewToolMessage("filesystem ok", "call_0", "ssh_exec"),
 	}
 
-	msg, usage, err := m.Generate(context.Background(), msgs, protocol.WithTools([]*protocol.ToolInfo{execTool()}))
+	msg, usage, err := m.Generate(context.Background(), msgs, model.WithTools([]*model.ToolInfo{execTool()}))
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -165,8 +173,8 @@ func TestChatModelStreamsToolCallDeltas(t *testing.T) {
 	defer srv.Close()
 
 	m := testModel(t, srv.URL)
-	reader, err := m.Stream(context.Background(), []*protocol.Message{protocol.NewUserMessage("check disk")},
-		protocol.WithTools([]*protocol.ToolInfo{execTool()}))
+	reader, err := m.Stream(context.Background(), []*model.Message{model.NewUserMessage("check disk")},
+		model.WithTools([]*model.ToolInfo{execTool()}))
 	if err != nil {
 		t.Fatalf("Stream: %v", err)
 	}
@@ -177,7 +185,7 @@ func TestChatModelStreamsToolCallDeltas(t *testing.T) {
 	}
 
 	var text string
-	var calls []protocol.Call
+	var calls []model.Call
 	for {
 		chunk, err := reader.Recv()
 		if err == io.EOF {
@@ -193,7 +201,7 @@ func TestChatModelStreamsToolCallDeltas(t *testing.T) {
 			}
 			i := *tc.Index
 			for len(calls) <= i {
-				calls = append(calls, protocol.Call{})
+				calls = append(calls, model.Call{})
 			}
 			c := &calls[i]
 			if tc.ID != "" {

@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/go-gocel/gocel/contract"
-	"github.com/go-gocel/gocel/protocol"
+	"github.com/go-gocel/gocel/admission"
+	"github.com/go-gocel/gocel/tools"
 
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
@@ -18,8 +18,8 @@ import (
 func init() { RegisterToolProvider(healthToolProvider) }
 
 // healthToolProvider is the A3 domain's contribution to the AI tool set.
-func healthToolProvider(ep ipc.Endpoint) []contract.Callable {
-	return []contract.Callable{
+func healthToolProvider(ep ipc.Endpoint) []tools.Callable {
+	return []tools.Callable{
 		&sshHealthCallable{ep: ep},
 		&sshSampleCallable{ep: ep},
 	}
@@ -47,11 +47,11 @@ func (c *sshHealthCallable) Description() string {
 	return "读取一台主机的健康快照：当前值、最近采样、Δ、阈值与连接状态。" +
 		"session_id 可选，默认最近活跃会话；没有会话时返回明确状态与原因。"
 }
-func (c *sshHealthCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{
-		Kind:    protocol.ToolKindFunction,
-		Source:  protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead},
+func (c *sshHealthCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{
+		Kind:    tools.ToolKindFunction,
+		Source:  tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead},
 	}
 }
 func (c *sshHealthCallable) Schema() map[string]any {
@@ -64,7 +64,7 @@ func (c *sshHealthCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshHealthCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshHealthCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var args struct {
 		Host      string `json:"host"`
 		SessionID string `json:"session_id"`
@@ -94,11 +94,11 @@ func (c *sshSampleCallable) Description() string {
 	return "没有窗口会话时按需采样：默认 3 次、间隔 10 秒，返回采样与变化。" +
 		"受超时、审批与审计约束。"
 }
-func (c *sshSampleCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{
-		Kind:    protocol.ToolKindFunction,
-		Source:  protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead, protocol.EffectExec},
+func (c *sshSampleCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{
+		Kind:    tools.ToolKindFunction,
+		Source:  tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead, admission.EffectExec},
 	}
 }
 func (c *sshSampleCallable) Schema() map[string]any {
@@ -113,7 +113,7 @@ func (c *sshSampleCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshSampleCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshSampleCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var args struct {
 		Host     string `json:"host"`
 		Samples  int    `json:"samples"`

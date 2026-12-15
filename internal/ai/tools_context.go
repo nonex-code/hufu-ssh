@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-gocel/gocel/contract"
-	"github.com/go-gocel/gocel/protocol"
+	"github.com/go-gocel/gocel/admission"
+	"github.com/go-gocel/gocel/tools"
 
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -19,8 +19,8 @@ import (
 // remote action, instead of opening a second connection.
 func init() { RegisterToolProvider(contextToolProvider) }
 
-func contextToolProvider(ep ipc.Endpoint) []contract.Callable {
-	return []contract.Callable{
+func contextToolProvider(ep ipc.Endpoint) []tools.Callable {
+	return []tools.Callable{
 		&sshReadFileCallable{ep: ep},
 		&sshTailCallable{ep: ep},
 		&sshServiceCallable{ep: ep},
@@ -119,9 +119,9 @@ func (c *sshReadFileCallable) Name() string { return "ssh_read" }
 func (c *sshReadFileCallable) Description() string {
 	return "按行区间读取远端普通文件，返回带截断标记的内容。用于查看配置、日志片段，比 cat 更安全。"
 }
-func (c *sshReadFileCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{Kind: protocol.ToolKindFunction, Source: protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead}}
+func (c *sshReadFileCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{Kind: tools.ToolKindFunction, Source: tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead}}
 }
 func (c *sshReadFileCallable) Schema() map[string]any {
 	return map[string]any{
@@ -136,7 +136,7 @@ func (c *sshReadFileCallable) Schema() map[string]any {
 		"required": []any{"host", "path"},
 	}
 }
-func (c *sshReadFileCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshReadFileCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var a struct {
 		Host      string `json:"host"`
 		Path      string `json:"path"`
@@ -180,9 +180,9 @@ func (c *sshTailCallable) Name() string { return "ssh_tail" }
 func (c *sshTailCallable) Description() string {
 	return "读取远端文件最后 N 行，适合看日志尾部；返回最多 max_bytes 字节。"
 }
-func (c *sshTailCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{Kind: protocol.ToolKindFunction, Source: protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead}}
+func (c *sshTailCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{Kind: tools.ToolKindFunction, Source: tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead}}
 }
 func (c *sshTailCallable) Schema() map[string]any {
 	return map[string]any{
@@ -196,7 +196,7 @@ func (c *sshTailCallable) Schema() map[string]any {
 		"required": []any{"host", "path"},
 	}
 }
-func (c *sshTailCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshTailCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var a struct {
 		Host     string `json:"host"`
 		Path     string `json:"path"`
@@ -232,9 +232,9 @@ func (c *sshServiceCallable) Name() string { return "ssh_service" }
 func (c *sshServiceCallable) Description() string {
 	return "查询 systemd 服务的状态、是否开机自启，以及最近 50 行日志；只读。"
 }
-func (c *sshServiceCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{Kind: protocol.ToolKindFunction, Source: protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead}}
+func (c *sshServiceCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{Kind: tools.ToolKindFunction, Source: tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead}}
 }
 func (c *sshServiceCallable) Schema() map[string]any {
 	return map[string]any{
@@ -246,7 +246,7 @@ func (c *sshServiceCallable) Schema() map[string]any {
 		"required": []any{"host", "name"},
 	}
 }
-func (c *sshServiceCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshServiceCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var a struct {
 		Host string `json:"host"`
 		Name string `json:"name"`
@@ -275,9 +275,9 @@ func (c *sshProcessCallable) Name() string { return "ssh_process" }
 func (c *sshProcessCallable) Description() string {
 	return "列出远端进程，按 CPU 或内存排序，或按名称过滤；只读。"
 }
-func (c *sshProcessCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{Kind: protocol.ToolKindFunction, Source: protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead}}
+func (c *sshProcessCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{Kind: tools.ToolKindFunction, Source: tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead}}
 }
 func (c *sshProcessCallable) Schema() map[string]any {
 	return map[string]any{
@@ -291,7 +291,7 @@ func (c *sshProcessCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshProcessCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshProcessCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var a struct {
 		Host   string `json:"host"`
 		Sort   string `json:"sort"`
@@ -331,9 +331,9 @@ func (c *sshDiskCallable) Name() string { return "ssh_disk" }
 func (c *sshDiskCallable) Description() string {
 	return "查看远端磁盘空间与 inode 使用率；只读。"
 }
-func (c *sshDiskCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{Kind: protocol.ToolKindFunction, Source: protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead}}
+func (c *sshDiskCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{Kind: tools.ToolKindFunction, Source: tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead}}
 }
 func (c *sshDiskCallable) Schema() map[string]any {
 	return map[string]any{
@@ -344,7 +344,7 @@ func (c *sshDiskCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshDiskCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshDiskCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var a struct {
 		Host string `json:"host"`
 	}

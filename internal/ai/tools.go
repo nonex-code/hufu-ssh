@@ -6,35 +6,30 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/go-gocel/gocel/contract"
-	"github.com/go-gocel/gocel/native/find"
-	"github.com/go-gocel/gocel/native/grep"
-	"github.com/go-gocel/gocel/native/read"
-	"github.com/go-gocel/gocel/protocol"
+	"github.com/go-gocel/gocel/admission"
+	extcontract "github.com/go-gocel/gocel/extension/contract"
+	"github.com/go-gocel/gocel/tools"
+	"github.com/go-gocel/gocel/tools/native/find"
+	"github.com/go-gocel/gocel/tools/native/grep"
+	"github.com/go-gocel/gocel/tools/native/read"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// sshExtension is the SSH tool set exposed to the gocel agent as an Extension.
-type sshExtension struct {
-	callables []contract.Callable
-}
-
-func newSSHExtension(ep ipc.Endpoint) contract.Extension {
-	base := []contract.Callable{
+// newSSHExtension is the SSH tool set exposed to the gocel agent. gocel derives
+// the extension's description from the callables it actually holds, so the
+// domain providers' tools (ssh_read, ssh_health, …) are described alongside the
+// five base ones.
+func newSSHExtension(ep ipc.Endpoint) extcontract.Extension {
+	base := []tools.Callable{
 		&sshExecCallable{ep: ep},
 		&sshUploadCallable{ep: ep},
 		&sshDownloadCallable{ep: ep},
 		&sshPingCallable{ep: ep},
 		&sshListHostsCallable{ep: ep},
 	}
-	return &sshExtension{callables: MergeTools(base, ep)}
+	return extcontract.NewExtension("ssh", MergeTools(base, ep), nil)
 }
-
-func (e *sshExtension) Name() string                               { return "ssh" }
-func (e *sshExtension) Callables() []contract.Callable             { return e.callables }
-func (e *sshExtension) RegisterHooks(rt contract.Registrar) func() { return nil }
-func (e *sshExtension) Release() error                             { return nil }
 
 // newLocalExtension exposes the read-only part of gocel's general tool set:
 // finding files, reading them and searching their contents. write, edit and
@@ -43,22 +38,12 @@ func (e *sshExtension) Release() error                             { return nil 
 //
 // No workspace is bound, by request: absolute local paths are allowed. The
 // callables still declare Read only, so they never carry write or exec effects.
-func newLocalExtension() contract.Extension {
-	var cs []contract.Callable
-	cs = append(cs, find.AllCallables()...)
-	cs = append(cs, read.AllCallables()...)
-	cs = append(cs, grep.AllCallables()...)
-	return contract.NewExtension("local", cs, nil)
-}
-
-func (e *sshExtension) Info() contract.ExtensionInfo {
-	return contract.ExtensionInfo{
-		Name:      "ssh",
-		Kind:      contract.ExtensionKindNative,
-		Source:    protocol.HostGo,
-		Positions: []contract.Position{contract.PositionCallable},
-		Callables: []string{"ssh_exec", "ssh_upload", "ssh_download", "ssh_ping", "ssh_hosts"},
-	}
+func newLocalExtension() extcontract.Extension {
+	var cs []tools.Callable
+	cs = append(cs, find.Tools()...)
+	cs = append(cs, read.Tools()...)
+	cs = append(cs, grep.Tools()...)
+	return extcontract.NewExtension("local", cs, nil)
 }
 
 // ── ssh_exec ────────────────────────────────────────────────────────────────
@@ -69,11 +54,11 @@ func (c *sshExecCallable) Name() string { return "ssh_exec" }
 func (c *sshExecCallable) Description() string {
 	return "在远程主机上执行命令，返回 stdout/stderr。host 是配置的别名。"
 }
-func (c *sshExecCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{
-		Kind:    protocol.ToolKindFunction,
-		Source:  protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectExec, protocol.EffectRead},
+func (c *sshExecCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{
+		Kind:    tools.ToolKindFunction,
+		Source:  tools.HostGo,
+		Effects: []admission.Effect{admission.EffectExec, admission.EffectRead},
 	}
 }
 func (c *sshExecCallable) Schema() map[string]any {
@@ -89,7 +74,7 @@ func (c *sshExecCallable) Schema() map[string]any {
 		"required": []any{"host", "command"},
 	}
 }
-func (c *sshExecCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshExecCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var args struct {
 		Host    string   `json:"host"`
 		Command []string `json:"command"`
@@ -128,11 +113,11 @@ func (c *sshUploadCallable) Name() string { return "ssh_upload" }
 func (c *sshUploadCallable) Description() string {
 	return "上传本地文件到远程主机（SFTP）。"
 }
-func (c *sshUploadCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{
-		Kind:    protocol.ToolKindFunction,
-		Source:  protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectWrite, protocol.EffectExec},
+func (c *sshUploadCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{
+		Kind:    tools.ToolKindFunction,
+		Source:  tools.HostGo,
+		Effects: []admission.Effect{admission.EffectWrite, admission.EffectExec},
 	}
 }
 func (c *sshUploadCallable) Schema() map[string]any {
@@ -148,7 +133,7 @@ func (c *sshUploadCallable) Schema() map[string]any {
 		"required": []any{"host", "local", "remote"},
 	}
 }
-func (c *sshUploadCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshUploadCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var args struct {
 		Host   string `json:"host"`
 		Local  string `json:"local"`
@@ -182,11 +167,11 @@ type sshDownloadCallable struct{ ep ipc.Endpoint }
 
 func (c *sshDownloadCallable) Name() string        { return "ssh_download" }
 func (c *sshDownloadCallable) Description() string { return "从远程主机下载文件（SFTP）。" }
-func (c *sshDownloadCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{
-		Kind:    protocol.ToolKindFunction,
-		Source:  protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead, protocol.EffectExec},
+func (c *sshDownloadCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{
+		Kind:    tools.ToolKindFunction,
+		Source:  tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead, admission.EffectExec},
 	}
 }
 func (c *sshDownloadCallable) Schema() map[string]any {
@@ -201,7 +186,7 @@ func (c *sshDownloadCallable) Schema() map[string]any {
 		"required": []any{"host", "remote", "local"},
 	}
 }
-func (c *sshDownloadCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshDownloadCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var args struct {
 		Host   string `json:"host"`
 		Remote string `json:"remote"`
@@ -233,11 +218,11 @@ type sshPingCallable struct{ ep ipc.Endpoint }
 
 func (c *sshPingCallable) Name() string        { return "ssh_ping" }
 func (c *sshPingCallable) Description() string { return "验证与远程主机的连接和认证。" }
-func (c *sshPingCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{
-		Kind:    protocol.ToolKindFunction,
-		Source:  protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead},
+func (c *sshPingCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{
+		Kind:    tools.ToolKindFunction,
+		Source:  tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead},
 	}
 }
 func (c *sshPingCallable) Schema() map[string]any {
@@ -250,7 +235,7 @@ func (c *sshPingCallable) Schema() map[string]any {
 		"required": []any{"host"},
 	}
 }
-func (c *sshPingCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshPingCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	var args struct {
 		Host    string `json:"host"`
 		Timeout int    `json:"timeout"`
@@ -280,11 +265,11 @@ func (c *sshListHostsCallable) Name() string { return "ssh_hosts" }
 func (c *sshListHostsCallable) Description() string {
 	return "列出所有配置的 SSH 主机别名。"
 }
-func (c *sshListHostsCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{
-		Kind:    protocol.ToolKindFunction,
-		Source:  protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectRead},
+func (c *sshListHostsCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{
+		Kind:    tools.ToolKindFunction,
+		Source:  tools.HostGo,
+		Effects: []admission.Effect{admission.EffectRead},
 	}
 }
 func (c *sshListHostsCallable) Schema() map[string]any {
@@ -293,7 +278,7 @@ func (c *sshListHostsCallable) Schema() map[string]any {
 		"properties": map[string]any{},
 	}
 }
-func (c *sshListHostsCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *sshListHostsCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	resp := callAI(ctx, c.ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceAI, Tool: "ssh_hosts", SessionID: runSessionID(env)})
 	if resp.Error != nil {
 		return "", fmt.Errorf("ssh_hosts: %s", resp.Error.Message)

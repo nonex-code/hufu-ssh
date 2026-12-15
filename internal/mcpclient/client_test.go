@@ -13,8 +13,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-gocel/gocel/admission"
+	"github.com/go-gocel/gocel/tools"
+
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
+
+// TestMCPCallableIsAnExternalHostTool pins the taxonomy for bridged tools: the
+// Go adapter presents an MCP server's capability, so the tool is external and
+// sourced from MCP, and invoking it may execute remotely and reach the network.
+func TestMCPCallableIsAnExternalHostTool(t *testing.T) {
+	meta := (&mcpCallable{}).Meta()
+	if meta.Kind != tools.ToolKindExternal || meta.Source != tools.HostMCP {
+		t.Fatalf("meta = %+v, want an external tool sourced from MCP", meta)
+	}
+	got := admission.NewEffectSet(meta.Effects...)
+	want := admission.NewEffectSet(admission.EffectExec, admission.EffectNetwork)
+	if got != want {
+		t.Fatalf("effects = %v, want %v", meta.Effects, want.Effects())
+	}
+	if meta.Provided != admission.AllEffects() {
+		t.Fatalf("Provided = %v, want the full set: the bridge has no sandbox to confirm", meta.Provided)
+	}
+}
 
 func TestPipeClientInitializeListAndCall(t *testing.T) {
 	toServerR, toServerW := io.Pipe()

@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-gocel/gocel/contract"
-	"github.com/go-gocel/gocel/protocol"
+	"github.com/go-gocel/gocel/admission"
+	"github.com/go-gocel/gocel/tools"
 
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
@@ -23,8 +23,8 @@ func init() {
 	RegisterToolProvider(safeToolProvider)
 }
 
-func safeToolProvider(ep ipc.Endpoint) []contract.Callable {
-	return []contract.Callable{
+func safeToolProvider(ep ipc.Endpoint) []tools.Callable {
+	return []tools.Callable{
 		&safeToolCallable{ep: ep, name: "ssh_safe_rm"},
 		&safeToolCallable{ep: ep, name: "ssh_safe_write"},
 		&safeToolCallable{ep: ep, name: "ssh_safe_rsync"},
@@ -94,9 +94,9 @@ func (c *safeToolCallable) Description() string {
 	}
 	return c.name
 }
-func (c *safeToolCallable) Meta() protocol.ToolMeta {
-	return protocol.ToolMeta{Kind: protocol.ToolKindFunction, Source: protocol.HostGo,
-		Effects: []protocol.Effect{protocol.EffectExec, protocol.EffectWrite}}
+func (c *safeToolCallable) Meta() tools.ToolMeta {
+	return tools.ToolMeta{Kind: tools.ToolKindFunction, Source: tools.HostGo,
+		Effects: []admission.Effect{admission.EffectExec, admission.EffectWrite}}
 }
 func (c *safeToolCallable) Schema() map[string]any {
 	if b, ok := safeBuilders[c.name]; ok {
@@ -104,7 +104,7 @@ func (c *safeToolCallable) Schema() map[string]any {
 	}
 	return map[string]any{"type": "object", "properties": map[string]any{}}
 }
-func (c *safeToolCallable) Run(ctx context.Context, env contract.RunContext, argsJSON string) (string, error) {
+func (c *safeToolCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
 	spec, err := safeBuilders[c.name].build(json.RawMessage(argsJSON))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", c.name, err)

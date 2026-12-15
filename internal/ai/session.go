@@ -2,13 +2,17 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/go-gocel/gocel"
-	"github.com/go-gocel/gocel/contract"
-	"github.com/go-gocel/gocel/protocol"
+	gocel "github.com/go-gocel/gocel/agent"
+	"github.com/go-gocel/gocel/event"
+	"github.com/go-gocel/gocel/loop/conversation"
+	react "github.com/go-gocel/gocel/loop/react"
+	"github.com/go-gocel/gocel/model"
+	"github.com/go-gocel/gocel/session"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
@@ -52,7 +56,7 @@ type ToolCallEnd struct {
 // Session is one conversation between the user and the AI.
 type Session struct {
 	agent        *gocel.Agent
-	conv         contract.Conversation
+	conv         conversation.Conversation
 	cfg          config.AIConfig
 	systemPrompt string
 	ctxProvider  ContextProvider
@@ -134,13 +138,11 @@ func (s *Session) Send(ctx context.Context, userText string) error {
 	// subscribes once per turn. Frames at or below this watermark were
 	// published by earlier turns; without the cut-off the new answer would
 	// begin with the previous answers' text, rendering the conversation twice.
-	startSeq := s.agent.Channel().Seq()
+	startSeq := s.agent.Seq()
 
-	input := protocol.AgentInput{
-		Messages:     []*protocol.Message{protocol.NewUserMessage(userText)},
-		StreamMode:   true,
-		SystemPrompt: s.turnPrompt(),
-	}
+	input := s.agent.TurnInput(userText)
+	input.StreamMode = true
+	input.SystemPrompt = s.turnPrompt()
 
 	go func() {
 		defer cancel()
@@ -167,11 +169,17 @@ func (s *Session) Send(ctx context.Context, userText string) error {
 // consumeFrames runs one turn and emits a FrameDelta for each of its frames.
 // It ignores frames up to startSeq, the channel's replay watermark when the
 // turn began.
-func (s *Session) consumeFrames(ctx context.Context, input protocol.AgentInput, startSeq uint64) {
+func (s *Session) consumeFrames(ctx context.Context, input react.AgentInput, startSeq uint64) {
 	turnDone := make(chan struct{})
+	runErr := make(chan error, 1)
 	go func() {
 		defer close(turnDone)
-		_, _ = s.agent.RunTurn(ctx, s.conv, input)
+		res, _ := s.agent.RunTurn(ctx, s.conv, input)
+		if res == nil {
+			runErr <- nil
+			return
+		}
+		runErr <- res.Err
 	}()
 
 	// RunTurn publishes every frame before it returns, and Events keeps them
@@ -189,25 +197,47 @@ func (s *Session) consumeFrames(ctx context.Context, input protocol.AgentInput, 
 	}()
 
 	toolStarts := make(map[string]time.Time)
-	for frame := range s.agent.Channel().Events(iterCtx) {
-		if frame.Seq <= startSeq {
+	// The channel stamps the sequence number on its envelope, not on the
+	// frame payload, so the watermark is read from the envelope before the
+	// payload is unwrapped.
+	for ev := range s.agent.Channel().Events(iterCtx) {
+		if ev.Seq <= startSeq {
+			continue
+		}
+		frame, ok := ev.Payload.(*event.Frame)
+		if !ok {
 			continue
 		}
 		s.processFrame(frame, toolStarts)
 	}
+
+	// A failed turn reports through Result.Err, never through a frame: without
+	// this the UI would end the turn with a silent empty answer. A canceled
+	// turn is the user's own Stop, not an error. When ctx was canceled first the
+	// run has not returned yet, so there is nothing to report.
+	select {
+	case err := <-runErr:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			select {
+			case s.deltas <- FrameDelta{Err: err}:
+			default:
+			}
+		}
+	default:
+	}
 }
 
-func (s *Session) processFrame(frame *protocol.Frame, toolStarts map[string]time.Time) {
+func (s *Session) processFrame(frame *event.Frame, toolStarts map[string]time.Time) {
 	switch frame.Kind {
-	case protocol.FrameOutput:
+	case event.FrameOutput:
 		if frame.Content == "" {
 			return
 		}
 		delta := FrameDelta{}
 		switch frame.Style {
-		case protocol.StyleReasoning:
+		case event.StyleReasoning:
 			delta.Reasoning = frame.Content
-		case protocol.StyleToolOutput:
+		case event.StyleToolOutput:
 			delta.ToolOutput = frame.Content
 		default:
 			delta.AppendText = frame.Content
@@ -217,9 +247,9 @@ func (s *Session) processFrame(frame *protocol.Frame, toolStarts map[string]time
 		default:
 		}
 
-	case protocol.FrameMark:
+	case event.FrameMark:
 		switch frame.Mark {
-		case protocol.MarkToolCall:
+		case event.MarkToolCall:
 			toolStarts[frame.ToolCallID] = time.Now()
 			s.mu.Lock()
 			s.messages = append(s.messages, SessionMessage{
@@ -243,7 +273,7 @@ func (s *Session) processFrame(frame *protocol.Frame, toolStarts map[string]time
 			default:
 			}
 
-		case protocol.MarkToolResult:
+		case event.MarkToolResult:
 			dur := time.Duration(0)
 			if start, ok := toolStarts[frame.ToolCallID]; ok {
 				dur = time.Since(start)
@@ -291,9 +321,9 @@ func (s *Session) processFrame(frame *protocol.Frame, toolStarts map[string]time
 }
 
 // sessionEvent turns the marker kinds a reader should see into display data.
-func sessionEvent(frame *protocol.Frame) *SessionEvent {
+func sessionEvent(frame *event.Frame) *SessionEvent {
 	switch frame.Mark {
-	case protocol.MarkNotice:
+	case event.MarkNotice:
 		if n := frame.Notice; n != nil {
 			text := n.Label
 			if text == "" {
@@ -307,7 +337,7 @@ func sessionEvent(frame *protocol.Frame) *SessionEvent {
 			}
 			return &SessionEvent{Kind: "notice", Text: text}
 		}
-	case protocol.MarkDecision:
+	case event.MarkDecision:
 		if d := frame.Decision; d != nil {
 			text := d.Tool
 			if d.Decision != "" {
@@ -318,7 +348,7 @@ func sessionEvent(frame *protocol.Frame) *SessionEvent {
 			}
 			return &SessionEvent{Kind: "decision", Text: text}
 		}
-	case protocol.MarkInterrupt:
+	case event.MarkInterrupt:
 		text := frame.Content
 		if text == "" {
 			text = frame.ToolName
@@ -331,11 +361,24 @@ func sessionEvent(frame *protocol.Frame) *SessionEvent {
 // Snapshot returns the conversation's full transcript for saving. The
 // window conversation owns it; fall back to its bounded context for other
 // implementations.
-func (s *Session) Snapshot() []*protocol.Message {
-	if t, ok := s.conv.(interface{ Transcript() []*protocol.Message }); ok {
-		return protocol.CloneMessages(t.Transcript())
+func (s *Session) Snapshot() []*model.Message {
+	if t, ok := s.conv.(interface{ Transcript() []*model.Message }); ok {
+		return model.CloneMessages(t.Transcript())
 	}
-	return protocol.CloneMessages(s.conv.Context(context.Background()))
+	return model.CloneMessages(s.conv.Context(context.Background()))
+}
+
+// Checkpoint returns the conversation's compaction checkpoint: the summary
+// that stands in for the rounds the window elided, and the boundary from which
+// messages are kept verbatim. It is session state the host persists next to the
+// transcript — restoring the transcript alone would drop the summary and resend
+// every elided round.
+func (s *Session) Checkpoint() *session.Compaction {
+	c, ok := s.conv.(interface{ Compaction() *session.Compaction })
+	if !ok {
+		return nil
+	}
+	return c.Compaction()
 }
 
 // Deltas returns the channel the UI reads for frame deltas.

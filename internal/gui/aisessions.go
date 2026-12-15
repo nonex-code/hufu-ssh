@@ -12,19 +12,24 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-gocel/gocel/protocol"
+	"github.com/go-gocel/gocel/model"
+	"github.com/go-gocel/gocel/session"
 )
 
 // A conversation is saved with two views of the same turn: the panel messages
 // the window draws, and the protocol transcript the model needs to continue.
 // The panel view keeps fold state and tool cards; the transcript is the exact
-// context a restored chat sends to the provider.
+// context a restored chat sends to the provider. A long conversation also
+// carries the window's compaction checkpoint: it is what explains the rounds no
+// longer sent, so saving the transcript alone would reopen the chat with its
+// elided history unexplained.
 type aiSessionFile struct {
 	ID         string              `json:"id"`
 	Title      string              `json:"title"`
 	Updated    time.Time           `json:"updated"`
 	Messages   []aiStoredMessage   `json:"messages"`
-	Transcript []*protocol.Message `json:"transcript"`
+	Transcript []*model.Message    `json:"transcript"`
+	Compaction *session.Compaction `json:"compaction,omitempty"`
 }
 
 type aiSessionSummary struct {
@@ -406,6 +411,7 @@ func (a *App) deleteAISessions(ids []string) {
 		p.sessionID = ""
 		p.sessionTitle = ""
 		p.transcript = nil
+		p.compaction = nil
 		p.streaming = false
 		p.activeSession = nil
 		p.scroll.Y = 0
@@ -453,7 +459,8 @@ func (a *App) currentAISessionFile() *aiSessionFile {
 		Title:      title,
 		Updated:    time.Now(),
 		Messages:   stored,
-		Transcript: protocol.CloneMessages(p.transcript),
+		Transcript: model.CloneMessages(p.transcript),
+		Compaction: p.compaction,
 	}
 }
 
@@ -487,6 +494,7 @@ func (a *App) newAISession() {
 	p.sessionID = ""
 	p.sessionTitle = ""
 	p.transcript = nil
+	p.compaction = nil
 	p.streaming = false
 	p.activeSession = nil
 	p.selecting = false
@@ -532,7 +540,8 @@ func (a *App) restoreAISession(id string) {
 			}
 		}
 	}
-	p.transcript = protocol.CloneMessages(f.Transcript)
+	p.transcript = model.CloneMessages(f.Transcript)
+	p.compaction = f.Compaction
 	p.streaming = false
 	p.activeSession = nil
 	p.selecting = false
@@ -541,7 +550,7 @@ func (a *App) restoreAISession(id string) {
 	p.scroll.Y = math.MaxFloat32
 	p.sessionsErr = ""
 	if a.aiEng != nil {
-		a.aiEng.RestoreSession(p.transcript)
+		a.aiEng.RestoreSession(p.transcript, p.compaction)
 	}
 }
 

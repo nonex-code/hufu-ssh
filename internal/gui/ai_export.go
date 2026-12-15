@@ -15,7 +15,7 @@ func (a *App) exportAISession(format string) {
 	}
 	session := a.aiEng.Session()
 	if session == nil && len(a.aiPanel.transcript) > 0 {
-		session = a.aiEng.RestoreSession(a.aiPanel.transcript)
+		session = a.aiEng.RestoreSession(a.aiPanel.transcript, a.aiPanel.compaction)
 	}
 	if session == nil {
 		return
