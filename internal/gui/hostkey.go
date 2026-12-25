@@ -193,6 +193,9 @@ func (a *App) trustHostKey(tb *terminalTab, fingerprint string) {
 		if err != nil {
 			a.onMain(func() {
 				tb.err = err.Error()
+				// The dial's code no longer describes this failure: the save
+				// failed, not the handshake.
+				tb.errCode = codeOfErr(err)
 				a.invalidate()
 			})
 			return
