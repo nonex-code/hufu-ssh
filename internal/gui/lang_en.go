@@ -452,4 +452,5 @@ var enCatalog = map[string]string{
 	"从列表挑选远程文件还没做好，请直接写路径：xdn <远程路径> [本地目录]": "Picking from a remote listing is not built yet: write the path — xdn <remote path> [local dir]",
 	"取远程当前目录超时": "Timed out reading the remote working directory",
 	"会话尚未就绪":    "The session is not ready yet",
+	"选择要上传的文件":  "Choose the files to upload",
 }

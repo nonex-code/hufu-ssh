@@ -135,6 +135,19 @@ func (d *xferDeps) PickRemote(cwd string, entries []xfer.FileInfo) ([]string, er
 	return nil, errors.New(tr("从列表挑选远程文件还没做好，请直接写路径：xdn <远程路径> [本地目录]"))
 }
 
+// PickLocalFiles is the bare `xup`: the system's multi-select open dialog.
+func (d *xferDeps) PickLocalFiles() ([]string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:   d.a.window(),
+		Title:    tr("选择要上传的文件"),
+		Multiple: true,
+	})
+	if err != nil || len(paths) == 0 {
+		return nil, xfer.ErrCanceled
+	}
+	return paths, nil
+}
+
 // RemoteCwd is the remote shell's working directory (issue #2 §8.3): one
 // pwd -P on the existing shell, wrapped in a sentinel so the answer can be
 // read off the screen, and nothing else is ever sent to that shell.

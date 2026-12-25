@@ -53,8 +53,7 @@ type xdnJob struct {
 	deps Deps
 	rem  Remote
 
-	mode conflictMode
-	all  Choice // "all" answer from the human, valid for the rest of the run
+	plan conflictPlan
 
 	prog *progress
 	rep  report
@@ -72,6 +71,8 @@ type report struct {
 	failed  int
 	aborted bool // the transport died: stop everything, do not cascade
 	cancel  bool
+	// warned remembers that the one-off "mtime not kept" warning was said.
+	warned bool
 }
 
 func runXdn(ctx context.Context, inv *termcmd.Invocation) int {
@@ -104,7 +105,7 @@ func runXdn(ctx context.Context, inv *termcmd.Invocation) int {
 		say("xdn: SFTP 不可用：%v", err)
 		return exitSFTP
 	}
-	j.deps, j.rem, j.mode = deps, rem, opts.Mode
+	j.deps, j.rem, j.plan = deps, rem, conflictPlan{mode: opts.Mode}
 	defer func() { _ = rem.Close() }()
 	j.prog = newProgress(inv.Term)
 
@@ -214,6 +215,12 @@ func (j *xdnJob) execute(operands []string, say func(string, ...any)) int {
 			}
 		} else {
 			dirTarget = lt
+			// A directory target that is not there yet is created, parents and
+			// all, the way mkdir -p does it.
+			if err := os.MkdirAll(dirTarget, 0o777); err != nil {
+				say("xdn: %v", err)
+				return exitPartial
+			}
 		}
 	}
 
@@ -375,50 +382,9 @@ func (j *xdnJob) downloadFile(src, dest string, info FileInfo, say func(string, 
 // resolveConflict turns "the target is already there" into one of the three
 // actions, from the flag, an earlier "all" answer, or the human.
 func (j *xdnJob) resolveConflict(dest string, say func(string, ...any)) (conflictAction, error) {
-	if !localExists(dest) {
-		return actOverwrite, nil
-	}
-	switch j.all {
-	case ChoiceOverwrite:
-		return actOverwrite, nil
-	case ChoiceSkip:
-		return actSkip, nil
-	case ChoiceRename:
-		return actRename, nil
-	}
-	switch j.mode {
-	case modeForce:
-		return actOverwrite, nil
-	case modeSkip:
-		return actSkip, nil
-	case modeRename:
-		return actRename, nil
-	}
-	ch, err := j.deps.AskConflict(dest)
-	if err != nil {
-		if errors.Is(err, ErrCanceled) {
-			return actSkip, ErrCanceled
-		}
-		return actSkip, err
-	}
-	switch ch {
-	case ChoiceOverwrite:
-		return actOverwrite, nil
-	case ChoiceSkip:
-		return actSkip, nil
-	case ChoiceRename:
-		return actRename, nil
-	case ChoiceOverwriteAll:
-		j.all = ChoiceOverwrite
-		return actOverwrite, nil
-	case ChoiceSkipAll:
-		j.all = ChoiceSkip
-		return actSkip, nil
-	case ChoiceRenameAll:
-		j.all = ChoiceRename
-		return actRename, nil
-	}
-	return actSkip, ErrCanceled
+	return j.plan.decide(localExists(dest), func() (Choice, error) {
+		return j.deps.AskConflict(dest)
+	})
 }
 
 // expandOne resolves one source operand: ~, wildcards (client-side: the shell

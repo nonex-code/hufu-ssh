@@ -27,12 +27,15 @@ func (a *App) cmdEngine() *termcmd.Engine {
 	a.cmdOnce.Do(func() {
 		eng := termcmd.NewEngine()
 		eng.Tr = tr
-		for _, h := range a.cmdHandlers {
-			eng.Register(h)
-		}
 		// The commands that ship with the window: file transfer today; a
 		// Markdown viewer or a completer is one Register call each.
 		eng.Register(xfer.Xdn{})
+		eng.Register(xfer.Xup{})
+		// Anything registered before the first build wins over a built-in of
+		// the same name, which is how a test swaps one out.
+		for _, h := range a.cmdHandlers {
+			eng.Register(h)
+		}
 		a.cmdEng = eng
 	})
 	return a.cmdEng

@@ -35,10 +35,16 @@ type fakeRemote struct {
 	openErr   map[string]error
 	openCount int
 	onRead    func()
+
+	// the write side (xup)
+	createErr   map[string]error
+	setMtimeErr error
+	creates     int
+	onWrite     func()
 }
 
 func newFakeRemote() *fakeRemote {
-	return &fakeRemote{nodes: map[string]fnode{}, openErr: map[string]error{}, home: "/home/ops"}
+	return &fakeRemote{nodes: map[string]fnode{}, openErr: map[string]error{}, createErr: map[string]error{}, home: "/home/ops"}
 }
 
 func (r *fakeRemote) addFile(p string, data string, mode os.FileMode, mtime time.Time) {
@@ -129,9 +135,94 @@ func (r *fakeRemote) Open(p string) (io.ReadCloser, error) {
 	return &fakeReader{r: bytes.NewReader(n.data), onRead: r.onRead}, nil
 }
 
-func (r *fakeRemote) Close() error                      { return nil }
-func (r *fakeRemote) MkdirAll(string) error             { return nil }
-func (r *fakeRemote) SetMtime(string, time.Time) error  { return nil }
+func (r *fakeRemote) Close() error { return nil }
+
+func (r *fakeRemote) MkdirAll(p string) error {
+	for cur := p; cur != "/" && cur != "." && cur != ""; cur = path.Dir(cur) {
+		if _, ok := r.nodes[cur]; !ok {
+			r.nodes[cur] = fnode{isDir: true, mode: 0o755}
+		}
+	}
+	if _, ok := r.nodes["/"]; !ok {
+		r.nodes["/"] = fnode{isDir: true, mode: 0o755}
+	}
+	return nil
+}
+
+func (r *fakeRemote) Create(p string, mode os.FileMode) (io.WriteCloser, error) {
+	r.creates++
+	if err, ok := r.createErr[p]; ok {
+		return nil, err
+	}
+	if _, ok := r.nodes[path.Dir(p)]; !ok {
+		return nil, os.ErrNotExist
+	}
+	r.nodes[p] = fnode{mode: mode}
+	return &fakeWriter{r: r, p: p}, nil
+}
+
+func (r *fakeRemote) Chmod(p string, mode os.FileMode) error {
+	n, ok := r.nodes[p]
+	if !ok {
+		return os.ErrNotExist
+	}
+	n.mode = mode
+	r.nodes[p] = n
+	return nil
+}
+
+func (r *fakeRemote) Rename(oldPath, newPath string) error {
+	n, ok := r.nodes[oldPath]
+	if !ok {
+		return os.ErrNotExist
+	}
+	delete(r.nodes, oldPath)
+	r.nodes[newPath] = n
+	return nil
+}
+
+func (r *fakeRemote) Remove(p string) error {
+	delete(r.nodes, p)
+	return nil
+}
+
+func (r *fakeRemote) SetMtime(p string, mtime time.Time) error {
+	if r.setMtimeErr != nil {
+		return r.setMtimeErr
+	}
+	n, ok := r.nodes[p]
+	if !ok {
+		return os.ErrNotExist
+	}
+	n.mtime = mtime
+	r.nodes[p] = n
+	return nil
+}
+
+type fakeWriter struct {
+	r  *fakeRemote
+	p  string
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (w *fakeWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.r.onWrite != nil {
+		w.r.onWrite()
+	}
+	return w.b.Write(p)
+}
+
+func (w *fakeWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := w.r.nodes[w.p]
+	n.data = append([]byte(nil), w.b.Bytes()...)
+	w.r.nodes[w.p] = n
+	return nil
+}
 func (r *fakeRemote) RealPath(p string) (string, error) { return p, nil }
 
 type fakeReader struct {
@@ -162,9 +253,11 @@ type fakeDeps struct {
 	savePath     string
 	dirPath      string
 	remoteChoice []string
+	localChoice  []string
 	dialogErr    error
 	saveAsked    int
 	dirAsked     int
+	localAsked   int
 }
 
 func (d *fakeDeps) Remote() (Remote, error) { return d.rem, nil }
@@ -211,6 +304,13 @@ func (d *fakeDeps) PickRemote(cwd string, entries []FileInfo) ([]string, error) 
 		return nil, d.dialogErr
 	}
 	return d.remoteChoice, nil
+}
+func (d *fakeDeps) PickLocalFiles() ([]string, error) {
+	d.localAsked++
+	if d.dialogErr != nil {
+		return nil, d.dialogErr
+	}
+	return d.localChoice, nil
 }
 
 type fakeTerm struct {

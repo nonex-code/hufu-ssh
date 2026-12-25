@@ -36,4 +36,6 @@ type Deps interface {
 	PickDir() (string, error)
 	// PickRemote is the remote list selection, for a bare `xdn`.
 	PickRemote(cwd string, entries []FileInfo) ([]string, error)
+	// PickLocalFiles is the local file picker, for a bare `xup`.
+	PickLocalFiles() ([]string, error)
 }

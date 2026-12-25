@@ -42,9 +42,13 @@ func TestCmdEngineKnowsXdn(t *testing.T) {
 	if d := eng.Decide("xdn a.txt; ls"); d.Verdict != termcmd.VerdictNote || d.Handler != nil {
 		t.Fatalf("xdn with shell syntax = %+v", d)
 	}
-	// xup is not registered yet: it must pass through untouched.
-	if d := eng.Decide("xup a.txt"); d.Verdict != termcmd.VerdictPass {
-		t.Fatalf("xup line should pass until xup exists: %+v", d)
+	dec = eng.Decide("xup a.txt /srv/")
+	if dec.Verdict != termcmd.VerdictRun || dec.Handler == nil || dec.Handler.Name() != "xup" {
+		t.Fatalf("xup line = %+v", dec)
+	}
+	// A line that only mentions the name is still the shell's.
+	if d := eng.Decide("echo xdn"); d.Verdict != termcmd.VerdictPass {
+		t.Fatalf("echo xdn = %+v", d)
 	}
 }
 
