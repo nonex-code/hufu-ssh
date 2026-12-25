@@ -12,6 +12,7 @@ package termcmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -46,6 +47,10 @@ type Terminal interface {
 	Send(b []byte)
 	// Text is the screen and scrollback text, wrapped lines joined.
 	Text() string
+	// Ask shows a prompt and waits for one key. The prompt and the answer
+	// stay on this side: nothing reaches the shell. Ctrl-C or Escape returns
+	// context.Canceled.
+	Ask(ctx context.Context, prompt string) (byte, error)
 }
 
 // Handler is one client-side command: a plain line starting with its name runs
@@ -211,6 +216,7 @@ type Session struct {
 	cancel context.CancelFunc
 	timer  *time.Timer
 	typed  []byte // typeahead collected while a handler runs
+	askCh  chan byte
 }
 
 // NewSession binds an engine to one terminal.
@@ -228,6 +234,20 @@ func (s *Session) Typed(p []byte) []byte {
 	if s.state == stIdle {
 		s.tr.Typed(p)
 		return p
+	}
+	if s.askCh != nil {
+		// A key for Ask: the first answer wins, the rest is swallowed — it was
+		// typed at a question, not at the shell.
+		for _, b := range p {
+			if b == 0x03 || b == 0x1b || (b >= 0x20 && b < 0x7f) {
+				select {
+				case s.askCh <- b:
+				default:
+				}
+				break
+			}
+		}
+		return nil
 	}
 	if i := bytes.IndexByte(p, 0x03); i >= 0 {
 		s.cancelLocked()
@@ -258,6 +278,13 @@ func (s *Session) OnKey(k Key) bool {
 	defer s.mu.Unlock()
 	switch k {
 	case KeyCtrlC:
+		if s.askCh != nil {
+			select {
+			case s.askCh <- 0x03:
+			default:
+			}
+			return true
+		}
 		if s.state != stIdle {
 			s.cancelLocked()
 			return true
@@ -283,10 +310,50 @@ func (s *Session) Busy() bool {
 	return s.state != stIdle
 }
 
+// Ask shows a prompt and waits for one printable key, or Ctrl-C / Escape
+// (context.Canceled). It is the handler's way to ask a question like the
+// conflict prompt; the line stays on this side and never reaches the shell.
+func (s *Session) Ask(ctx context.Context, prompt string) (byte, error) {
+	s.mu.Lock()
+	if s.state != stRunning {
+		s.mu.Unlock()
+		return 0, errors.New("termcmd: Ask outside a running handler")
+	}
+	ch := make(chan byte, 1)
+	s.askCh = ch
+	s.mu.Unlock()
+
+	s.term.Feed([]byte(prompt))
+	end := func() {
+		s.mu.Lock()
+		s.askCh = nil
+		s.mu.Unlock()
+		s.term.Feed([]byte("\r\n"))
+	}
+	select {
+	case b := <-ch:
+		end()
+		if b == 0x03 || b == 0x1b || b == 0x0d {
+			return 0, context.Canceled
+		}
+		s.term.Feed([]byte(string(b) + "\r\n"))
+		return b, nil
+	case <-ctx.Done():
+		end()
+		return 0, ctx.Err()
+	}
+}
+
 // Close cancels whatever is running; the tab is going away.
 func (s *Session) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.askCh != nil {
+		select {
+		case s.askCh <- 0x03:
+		default:
+		}
+	}
 	s.cancelLocked()
 	if s.timer != nil {
 		s.timer.Stop()

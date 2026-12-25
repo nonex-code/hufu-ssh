@@ -1,12 +1,15 @@
 package gui
 
 import (
+	"context"
+	"errors"
 	"io"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
+	"github.com/nonex-code/hufu-ssh/internal/xfer"
 )
 
 // screen is the part of the terminal widget a termcmd session needs. The
@@ -27,6 +30,9 @@ func (a *App) cmdEngine() *termcmd.Engine {
 		for _, h := range a.cmdHandlers {
 			eng.Register(h)
 		}
+		// The commands that ship with the window: file transfer today; a
+		// Markdown viewer or a completer is one Register call each.
+		eng.Register(xfer.Xdn{})
 		a.cmdEng = eng
 	})
 	return a.cmdEng
@@ -39,6 +45,9 @@ func (a *App) cmdEngine() *termcmd.Engine {
 type termHost struct {
 	w  screen
 	sh io.Writer
+	// sess is the session this host belongs to: Ask is a question to the
+	// human, and the session is what knows one is being waited on.
+	sess *termcmd.Session
 }
 
 func (h *termHost) Cols() int {
@@ -66,6 +75,13 @@ func (h *termHost) Text() string {
 		return ""
 	}
 	return h.w.Text()
+}
+
+func (h *termHost) Ask(ctx context.Context, prompt string) (byte, error) {
+	if h.sess == nil {
+		return 0, errors.New("termcmd: no session for Ask")
+	}
+	return h.sess.Ask(ctx, prompt)
 }
 
 // shellConn sits between the terminal widget and the shell. It lets the
@@ -121,6 +137,8 @@ func (c *shellConn) Close() error {
 func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.Options) {
 	host := &termHost{sh: shell}
 	sess := termcmd.NewSession(a.cmdEngine(), host)
+	host.sess = sess
+	sess.Env = &xferDeps{a: a, tb: tb}
 	tb.cmds = sess
 	tb.cmdHost = host
 	opts.Conn = &shellConn{rw: shell, sess: sess}

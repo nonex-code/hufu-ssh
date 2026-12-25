@@ -129,6 +129,7 @@ func (r *fakeRemote) Open(p string) (io.ReadCloser, error) {
 	return &fakeReader{r: bytes.NewReader(n.data), onRead: r.onRead}, nil
 }
 
+func (r *fakeRemote) Close() error                      { return nil }
 func (r *fakeRemote) MkdirAll(string) error             { return nil }
 func (r *fakeRemote) SetMtime(string, time.Time) error  { return nil }
 func (r *fakeRemote) RealPath(p string) (string, error) { return p, nil }
@@ -191,7 +192,7 @@ func (d *fakeDeps) PickSave(defaultName string) (string, error) {
 		return "", d.dialogErr
 	}
 	if d.savePath == "" {
-		return "", errCanceled
+		return "", ErrCanceled
 	}
 	return d.savePath, nil
 }
@@ -201,7 +202,7 @@ func (d *fakeDeps) PickDir() (string, error) {
 		return "", d.dialogErr
 	}
 	if d.dirPath == "" {
-		return "", errCanceled
+		return "", ErrCanceled
 	}
 	return d.dirPath, nil
 }
@@ -217,7 +218,10 @@ type fakeTerm struct {
 	out strings.Builder
 }
 
-func (t *fakeTerm) Cols() int     { return 80 }
+func (t *fakeTerm) Cols() int { return 80 }
+func (t *fakeTerm) Ask(context.Context, string) (byte, error) {
+	return 0, errors.New("no ask in these tests")
+}
 func (t *fakeTerm) Feed(b []byte) { t.mu.Lock(); t.out.Write(b); t.mu.Unlock() }
 func (t *fakeTerm) Send(b []byte) {}
 func (t *fakeTerm) Text() string  { return "" }

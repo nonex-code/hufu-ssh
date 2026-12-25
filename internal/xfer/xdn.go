@@ -28,8 +28,9 @@ const (
 // maxDepth is the recursion limit a directory transfer stops at.
 const maxDepth = 64
 
-// errCanceled is a dialog dismissed or a conflict answered with c.
-var errCanceled = errors.New("已取消")
+// ErrCanceled is a dialog dismissed, or a conflict answered with c: nothing
+// is transferred and the exit code is 130.
+var ErrCanceled = errors.New("已取消")
 
 // Xdn is the download command: xdn [-f|-n|-b] [远程路径...] [本地目录]
 type Xdn struct{}
@@ -104,6 +105,7 @@ func runXdn(ctx context.Context, inv *termcmd.Invocation) int {
 		return exitSFTP
 	}
 	j.deps, j.rem, j.mode = deps, rem, opts.Mode
+	defer func() { _ = rem.Close() }()
 	j.prog = newProgress(inv.Term)
 
 	start := time.Now()
@@ -327,7 +329,7 @@ func (j *xdnJob) downloadDir(src, dest string, depth int, say func(string, ...an
 func (j *xdnJob) downloadFile(src, dest string, info FileInfo, say func(string, ...any)) {
 	act, err := j.resolveConflict(dest, say)
 	if err != nil {
-		if errors.Is(err, errCanceled) {
+		if errors.Is(err, ErrCanceled) {
 			j.rep.cancel = true
 			return
 		}
@@ -394,8 +396,8 @@ func (j *xdnJob) resolveConflict(dest string, say func(string, ...any)) (conflic
 	}
 	ch, err := j.deps.AskConflict(dest)
 	if err != nil {
-		if errors.Is(err, errCanceled) {
-			return actSkip, errCanceled
+		if errors.Is(err, ErrCanceled) {
+			return actSkip, ErrCanceled
 		}
 		return actSkip, err
 	}
@@ -416,7 +418,7 @@ func (j *xdnJob) resolveConflict(dest string, say func(string, ...any)) (conflic
 		j.all = ChoiceRename
 		return actRename, nil
 	}
-	return actSkip, errCanceled
+	return actSkip, ErrCanceled
 }
 
 // expandOne resolves one source operand: ~, wildcards (client-side: the shell
@@ -528,7 +530,7 @@ func (j *xdnJob) pickRemoteSources() ([]string, error) {
 		return nil, err
 	}
 	if len(chosen) == 0 {
-		return nil, errCanceled
+		return nil, ErrCanceled
 	}
 	out := make([]string, 0, len(chosen))
 	for _, c := range chosen {
@@ -543,7 +545,7 @@ func (j *xdnJob) pickRemoteSources() ([]string, error) {
 
 // userErr turns a dialog error into the exit code it deserves.
 func (j *xdnJob) userErr(err error, say func(string, ...any)) int {
-	if errors.Is(err, errCanceled) {
+	if errors.Is(err, ErrCanceled) {
 		j.rep.cancel = true
 		return exitCancel
 	}

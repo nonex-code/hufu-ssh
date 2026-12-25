@@ -45,6 +45,8 @@ type Remote interface {
 	MkdirAll(p string) error
 	SetMtime(p string, mtime time.Time) error
 	RealPath(p string) (string, error)
+	// Close releases the channel: one is opened per command run.
+	Close() error
 }
 
 // sftpRemote is the Remote a session's SFTP channel gives.
@@ -90,3 +92,5 @@ func (r *sftpRemote) MkdirAll(p string) error { return r.sc.MkdirAll(p) }
 func (r *sftpRemote) SetMtime(p string, mtime time.Time) error { return r.sc.Chtimes(p, mtime, mtime) }
 
 func (r *sftpRemote) RealPath(p string) (string, error) { return r.sc.RealPath(p) }
+
+func (r *sftpRemote) Close() error { return r.sc.Close() }

@@ -446,4 +446,10 @@ var enCatalog = map[string]string{
 	"保存为配置 ":              "Save as a configuration ",
 	"名称 ":                 "The name ",
 	" 正被一条临时连接占用：换一个名称，或先关掉那条临时连接": " is in use by a temporary connection: pick another name, or close that connection first",
+	"已存在":  "already exists",
+	"保存到":  "Save to",
+	"选择目录": "Choose a directory",
+	"从列表挑选远程文件还没做好，请直接写路径：xdn <远程路径> [本地目录]": "Picking from a remote listing is not built yet: write the path — xdn <remote path> [local dir]",
+	"取远程当前目录超时": "Timed out reading the remote working directory",
+	"会话尚未就绪":    "The session is not ready yet",
 }

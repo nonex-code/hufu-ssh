@@ -2,6 +2,7 @@ package termcmd
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,9 @@ import (
 
 type fakeTerm struct {
 	cols int
+	// sess is the session that owns this terminal: Ask is a question to the
+	// human, so it goes through the session that knows one is being waited on.
+	sess *Session
 
 	mu     sync.Mutex
 	fed    []string
@@ -18,6 +22,12 @@ type fakeTerm struct {
 }
 
 func (f *fakeTerm) Cols() int { return f.cols }
+func (f *fakeTerm) Ask(ctx context.Context, prompt string) (byte, error) {
+	if f.sess == nil {
+		return 0, errors.New("no session")
+	}
+	return f.sess.Ask(ctx, prompt)
+}
 func (f *fakeTerm) Feed(b []byte) {
 	f.mu.Lock()
 	f.fed = append(f.fed, string(b))
@@ -365,4 +375,94 @@ func TestScreenPrompt(t *testing.T) {
 	if _, ok := screenPrompt("", "xup a.txt"); ok {
 		t.Fatal("an empty screen must not validate")
 	}
+}
+
+// askHandler asks the human one question while it runs.
+type askHandler struct {
+	name string
+	got  chan byte
+	err  chan error
+	done chan struct{}
+}
+
+func (h *askHandler) Name() string { return h.name }
+func (h *askHandler) Run(ctx context.Context, inv *Invocation) int {
+	b, err := inv.Term.Ask(ctx, "a.txt 已存在? ")
+	h.got <- b
+	h.err <- err
+	h.done <- struct{}{}
+	return 0
+}
+
+func TestSessionAskKeepsTheAnswerOffTheShell(t *testing.T) {
+	h := &askHandler{name: "xdn", got: make(chan byte, 1), err: make(chan error, 1), done: make(chan struct{}, 1)}
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h), term)
+	term.sess = s
+
+	typeLine(s, term, prompt0, "xdn a.txt")
+	s.OnKey(KeyEnter)
+	term.mu.Lock()
+	term.screen = prompt0
+	term.mu.Unlock()
+	s.Output([]byte(prompt0))
+	<-time.After(5 * time.Millisecond)
+
+	// Wait for the question to be on screen.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(term.fedText(), "a.txt 已存在?") {
+		time.Sleep(time.Millisecond)
+	}
+	if !strings.Contains(term.fedText(), "a.txt 已存在?") {
+		t.Fatalf("the question was never shown: %q", term.fedText())
+	}
+
+	// One key answers it; nothing reaches the shell.
+	if fwd := s.Typed([]byte("o")); fwd != nil {
+		t.Fatalf("the answer went to the shell: %q", fwd)
+	}
+	select {
+	case <-h.done:
+	case <-time.After(time.Second):
+		t.Fatal("the handler never got an answer")
+	}
+	if b := <-h.got; b != 'o' {
+		t.Fatalf("answer = %q", b)
+	}
+	if err := <-h.err; err != nil {
+		t.Fatalf("ask error = %v", err)
+	}
+	waitIdle(t, s)
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("sent to the shell: %q", got)
+	}
+}
+
+func TestSessionAskCtrlCCancelsTheQuestion(t *testing.T) {
+	h := &askHandler{name: "xdn", got: make(chan byte, 1), err: make(chan error, 1), done: make(chan struct{}, 1)}
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h), term)
+	term.sess = s
+
+	typeLine(s, term, prompt0, "xdn a.txt")
+	s.OnKey(KeyEnter)
+	term.mu.Lock()
+	term.screen = prompt0
+	term.mu.Unlock()
+	s.Output([]byte(prompt0))
+	<-time.After(5 * time.Millisecond)
+
+	if !s.OnKey(KeyCtrlC) {
+		t.Fatal("Ctrl-C at a question belongs to the question")
+	}
+	select {
+	case <-h.done:
+	case <-time.After(time.Second):
+		t.Fatal("the handler never returned")
+	}
+	if err := <-h.err; !errors.Is(err, context.Canceled) {
+		t.Fatalf("ask error = %v, want context.Canceled", err)
+	}
+	<-h.got
+	waitIdle(t, s)
 }
