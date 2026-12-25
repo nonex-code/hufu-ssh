@@ -397,6 +397,8 @@ var enCatalog = map[string]string{
 	"编辑方式": "How to edit",
 	"窗口里不能编辑策略：在终端执行 hufu-ssh config edit，":                        "The policy cannot be edited in this window: run hufu-ssh config edit in a terminal, ",
 	"在 defaults 下添加 policy.block 和 policy.review，保存后 vault 会重新加密。": "add policy.block and policy.review under defaults, and the vault is re-encrypted on save.",
-	"示例：": "Example: ",
-	"（空）": "(empty)",
+	"示例：":                  "Example: ",
+	"（空）":                  "(empty)",
+	"10.0.0.5（端口可空，默认 22）": "10.0.0.5 (port optional, 22 by default)",
+	"只填主机即可；非 22 端口写 主机:端口": "just the host; use host:port for anything but 22",
 }

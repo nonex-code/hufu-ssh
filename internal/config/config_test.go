@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -329,5 +330,42 @@ func TestPolicyRuleValidation(t *testing.T) {
 	}
 	if c.Defaults.Policy == nil || len(c.Defaults.Policy.Block) != 1 {
 		t.Fatal("policy not preserved")
+	}
+}
+
+func TestAddrWithoutPortDefaultsTo22(t *testing.T) {
+	// A host on the default sshd port needs no typed port: "10.0.0.5" is
+	// 10.0.0.5:22, and an explicit port is left as written.
+	cases := []struct {
+		addr string
+		port int
+		want string
+	}{
+		{"10.0.0.5", 0, "10.0.0.5:22"},
+		{"10.0.0.5:2222", 0, "10.0.0.5:2222"},
+		{"10.0.0.5:", 0, "10.0.0.5:22"},
+		{" 10.0.0.5 ", 0, "10.0.0.5:22"},
+		{"::1", 0, "[::1]:22"},
+		{"[::1]", 0, "[::1]:22"},
+		{"[::1]:2200", 0, "[::1]:2200"},
+		{"10.0.0.5", 2200, "10.0.0.5:2200"},
+	}
+	for _, c := range cases {
+		src := fmt.Sprintf(`{"hosts": {"a": {"addr": %q, "port": %d, "user": "u", "auth": {"type": "key", "key": "/k"}}}}`, c.addr, c.port)
+		cfg, err := Parse([]byte(src), "")
+		if err != nil {
+			t.Fatalf("addr %q: %v", c.addr, err)
+		}
+		if got := cfg.Hosts["a"].Addr; got != c.want {
+			t.Errorf("addr %q (port %d) = %q, want %q", c.addr, c.port, got, c.want)
+		}
+	}
+
+	// A colon that is neither a port nor an IPv6 literal stays an error
+	// instead of being guessed into an address.
+	_, err := Parse([]byte(`{"hosts": {"a": {"addr": "10.0.0.5:22:22", "user": "u",
+		"auth": {"type": "key", "key": "/k"}}}}`), "")
+	if err == nil {
+		t.Error("an address with two colons and no IPv6 form should still be rejected")
 	}
 }

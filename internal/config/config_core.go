@@ -798,13 +798,37 @@ func (c *Config) DeleteGroup(name string) {
 	}
 }
 
+// defaultPort fills in the port an address leaves out: 22 unless the host
+// names one, so typing "10.0.0.5" for a default sshd is enough. A bare IPv6
+// literal is bracketed the way net.JoinHostPort wants it; anything else that
+// still does not split ("host:22:22") is left alone so validation reports it.
+func defaultPort(addr string, port int) string {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return addr
+	}
+	if _, p, err := net.SplitHostPort(addr); err == nil && p != "" {
+		return addr
+	}
+	host := strings.TrimSuffix(addr, ":") // "10.0.0.5:" is 10.0.0.5
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if host == "" {
+		return addr
+	}
+	if strings.Contains(host, ":") && net.ParseIP(host) == nil {
+		return addr
+	}
+	if port <= 0 {
+		port = 22
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
 func (c *Config) prepareHost(h *Host) error {
 	if h.Addr == "" {
 		return fmt.Errorf("addr is required")
 	}
-	if h.Port > 0 && !strings.Contains(h.Addr, ":") {
-		h.Addr = net.JoinHostPort(h.Addr, strconv.Itoa(h.Port))
-	}
+	h.Addr = defaultPort(h.Addr, h.Port)
 	if _, _, err := net.SplitHostPort(h.Addr); err != nil {
 		return fmt.Errorf("addr %q must be host:port: %w", h.Addr, err)
 	}

@@ -556,7 +556,9 @@ func (a *App) editorView(c *ui.Context) {
 			})
 
 			a.field(c, t, tr("地址"), func() ui.Element {
-				return ui.TextInput(c.Key("f:addr"), &d.addr).Placeholder("10.0.0.5:22")
+				return ui.TextInput(c.Key("f:addr"), &d.addr).
+					Placeholder(tr("10.0.0.5（端口可空，默认 22）")).
+					Tooltip(tr("只填主机即可；非 22 端口写 主机:端口"))
 			})
 
 			ui.Row(c).FillWidth().Gap(gapMid).Children(func() {
