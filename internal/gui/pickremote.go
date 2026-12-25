@@ -64,28 +64,30 @@ func (a *App) pickRemote(cwd string, entries []xfer.FileInfo) ([]string, error) 
 	return []string{name}, nil
 }
 
-// choosePick answers the window: the row was clicked.
+// choosePick answers the window: the row was clicked. The answer goes in
+// first and the window closes after, so the close handler's empty answer (the
+// channel holds one) cannot turn a pick into a cancel.
 func (a *App) choosePick(name string) {
 	req := a.pickReq
-	a.closePickWindow()
 	if req != nil {
 		select {
 		case req.done <- name:
 		default:
 		}
 	}
+	a.closePickWindow()
 }
 
 // cancelPick answers the window with nothing.
 func (a *App) cancelPick() {
 	req := a.pickReq
-	a.closePickWindow()
 	if req != nil {
 		select {
 		case req.done <- "":
 		default:
 		}
 	}
+	a.closePickWindow()
 }
 
 func (a *App) closePickWindow() {

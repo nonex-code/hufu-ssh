@@ -142,7 +142,7 @@ func (j *xupJob) execute(operands []string, say func(string, ...any)) int {
 	// 3. A whole root or home upload asks once.
 	home, _ := os.UserHomeDir()
 	for _, s := range sources {
-		if s == string(os.PathSeparator) || (home != "" && s == home) {
+		if isWholeRoot(s) || (home != "" && s == home) {
 			ok, err := j.deps.Confirm(fmt.Sprintf("将上传 %s 下的全部内容，继续吗？", s))
 			if err != nil || !ok {
 				j.rep.cancel = true
@@ -445,6 +445,10 @@ func remoteMkdirAll(rem Remote, p string) error {
 func remotePart(target string) string {
 	return path.Join(path.Dir(target), "."+path.Base(target)+".part")
 }
+
+// isWholeRoot reports whether a local path is a filesystem root: "/" on a
+// POSIX system, "C:\" on Windows. filepath.Dir of a root is the root itself.
+func isWholeRoot(p string) bool { return filepath.Dir(p) == p }
 
 // expandOne-name mirror for local sources: ~, then wildcards expanded here
 // (the shell never sees the line), then absolute paths.

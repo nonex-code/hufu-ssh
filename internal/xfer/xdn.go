@@ -348,7 +348,8 @@ func (j *xdnJob) downloadFile(src, dest string, info FileInfo, say func(string, 
 		j.rep.skipped++
 		return
 	case actRename:
-		dest = uniqueName(dest, localExists)
+		dir, base := filepath.Split(dest)
+		dest = dir + uniqueName(base, func(p string) bool { return localExists(dir + p) })
 	}
 
 	rc, err := j.rem.Open(src)

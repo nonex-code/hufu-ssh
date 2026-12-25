@@ -160,20 +160,37 @@ func (d *xferDeps) RemoteCwd() (string, error) {
 	host.Send([]byte("printf '" + mark + "%s__\\n' \"$PWD\"\r"))
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		text := host.Text()
-		if i := strings.Index(text, mark); i >= 0 {
-			rest := text[i+len(mark):]
-			if j := strings.Index(rest, "__"); j >= 0 {
-				cwd := strings.TrimSpace(rest[:j])
-				// Take the probe's echo and output off the screen: the progress
-				// line is redrawn by the transfer that asked for this.
-				host.Feed([]byte("\x1b[K\x1b[1A\x1b[K\x1b[1A\x1b[K\r"))
-				if cwd != "" {
-					return cwd, nil
-				}
-			}
+		if cwd, ok := cwdFromScreen(host.Text(), mark); ok {
+			// Take the probe's echo and output off the screen: the progress line
+			// is redrawn by the transfer that asked for this.
+			host.Feed([]byte("\x1b[K\x1b[1A\x1b[K\x1b[1A\x1b[K\r"))
+			return cwd, nil
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	return "", errors.New(tr("取远程当前目录超时"))
+}
+
+// cwdFromScreen reads the sentinel's answer off the screen text. The echoed
+// command line carries the same marker, so every occurrence is tried and the
+// first real value wins: the echo's literal "%s" (or an empty value) is not an
+// answer.
+func cwdFromScreen(text, mark string) (string, bool) {
+	rest := text
+	for {
+		i := strings.Index(rest, mark)
+		if i < 0 {
+			return "", false
+		}
+		rest = rest[i+len(mark):]
+		j := strings.Index(rest, "__")
+		if j < 0 {
+			return "", false
+		}
+		val := strings.TrimSpace(rest[:j])
+		if val != "" && val != "%s" && !strings.ContainsAny(val, "\r\n") {
+			return val, true
+		}
+		rest = rest[j+2:]
+	}
 }
