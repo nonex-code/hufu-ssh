@@ -93,6 +93,10 @@ type Server struct {
 	healthSeq  atomic.Int64
 	healthByID map[string]*healthSampler
 	healthBySh map[*Shell]*healthSampler
+
+	// Temporary connections the window opened without saving them. They are
+	// resolved by hostFor alongside the catalogue, and are never written to it.
+	temp tempHosts
 }
 
 // MFAPrompt asks the local human for keyboard-interactive answers, usually an
@@ -309,7 +313,7 @@ func (s *Server) TestHost(ctx context.Context, h *config.Host) error {
 // RunHuman runs one command for the window, in-process: the monitor pane and
 // other human-only views use it. The AI's socket protocol does not reach it.
 func (s *Server) RunHuman(ctx context.Context, alias, command string, timeout time.Duration) (string, string, error) {
-	h, err := s.config().Host(alias)
+	h, err := s.hostFor(alias)
 	if err != nil {
 		return "", "", err
 	}
@@ -551,35 +555,47 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 }
 
 func (s *Server) handleHosts() proto.Response {
-	aliases := s.config().Aliases()
-	sort.Strings(aliases)
-	out := make([]proto.HostInfo, 0, len(aliases))
-	for _, a := range aliases {
-		h := s.config().Hosts[a]
-		elevate := ""
-		if h.Elevate != nil {
-			elevate = h.Elevate.Mode
-		}
-		out = append(out, proto.HostInfo{
-			Alias:    h.Alias,
-			Addr:     h.Addr,
-			User:     h.User,
-			Auth:     h.Auth.Type,
-			HostKey:  h.HostKey,
-			Workdir:  h.Workdir,
-			Elevate:  elevate,
-			Group:    h.Group,
-			Favorite: h.Favorite,
-			Tags:     append([]string(nil), h.Tags...),
-			Notes:    h.Notes,
-			Jump:     append([]string(nil), h.Jump...),
-		})
+	saved := s.config().Aliases()
+	sort.Strings(saved)
+	out := make([]proto.HostInfo, 0, len(saved))
+	for _, a := range saved {
+		out = append(out, hostInfoOf(s.config().Hosts[a], false))
+	}
+	// Temporary connections are listed too: the AI's ssh_hosts has to see the
+	// host the human just opened. The flag says it is not in the catalogue, so
+	// a model never treats it as something that will still be there later.
+	for _, a := range s.tempAliases() {
+		out = append(out, hostInfoOf(s.tempHost(a), true))
 	}
 	return proto.Response{OK: true, Hosts: out}
 }
 
+// hostInfoOf is the catalogue entry a front end sees. temporary marks a host
+// that lives in this process only.
+func hostInfoOf(h *config.Host, temporary bool) proto.HostInfo {
+	elevate := ""
+	if h.Elevate != nil {
+		elevate = h.Elevate.Mode
+	}
+	return proto.HostInfo{
+		Alias:     h.Alias,
+		Addr:      h.Addr,
+		User:      h.User,
+		Auth:      h.Auth.Type,
+		HostKey:   h.HostKey,
+		Workdir:   h.Workdir,
+		Elevate:   elevate,
+		Group:     h.Group,
+		Favorite:  h.Favorite,
+		Tags:      append([]string(nil), h.Tags...),
+		Notes:     h.Notes,
+		Jump:      append([]string(nil), h.Jump...),
+		Temporary: temporary,
+	}
+}
+
 func (s *Server) handlePing(ctx context.Context, req proto.Request) proto.Response {
-	h, err := s.config().Host(req.Host)
+	h, err := s.hostFor(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}

@@ -500,6 +500,15 @@ func (s *Server) trustOnFirstUse(h *config.Host, fingerprint, source string) {
 	if mode := strings.TrimSpace(h.HostKey); mode != "" && mode != config.HostKeyTOFU {
 		return
 	}
+	if s.tempHost(h.Alias) != nil {
+		// A temporary connection has no catalogue entry to pin into: the pin
+		// lives exactly as long as the connection does.
+		if err := s.TrustTempHostKey(h.Alias, fingerprint); err != nil {
+			s.serverLogEvent(logWarn, "ssh", "", "could not pin the temporary host key",
+				"host", h.Alias, "err", err)
+		}
+		return
+	}
 	if s.pinHostKey == nil {
 		return
 	}

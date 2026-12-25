@@ -71,7 +71,7 @@ func (f *Files) session() (*sftp.Client, func(), error) {
 
 // OpenFiles dials a dedicated SFTP session for one window tab.
 func (s *Server) OpenFiles(ctx context.Context, alias string) (*Files, error) {
-	h, err := s.config().Host(alias)
+	h, err := s.hostFor(alias)
 	if err != nil {
 		return nil, errf(proto.ErrUnknownHost, "%v", err)
 	}
@@ -92,7 +92,7 @@ func (s *Server) OpenFiles(ctx context.Context, alias string) (*Files, error) {
 // Home is the directory the pane opens at: the host's workdir, else the login
 // directory.
 func (f *Files) Home() string {
-	if h, err := f.srv.config().Host(f.host); err == nil && h.Workdir != "" {
+	if h, err := f.srv.hostFor(f.host); err == nil && h.Workdir != "" {
 		return h.Workdir
 	}
 	f.mu.RLock()
@@ -157,7 +157,7 @@ func (f *Files) reconnect(ctx context.Context) error {
 	if f.srv == nil {
 		return nil
 	}
-	h, err := f.srv.config().Host(f.host)
+	h, err := f.srv.hostFor(f.host)
 	if err != nil {
 		return err
 	}

@@ -40,7 +40,7 @@ func toolDefs() []tool {
 	defs := []tool{
 		{
 			Name:        "ssh_hosts",
-			Description: "List the servers the user has made available to you. Returns aliases, login user and whether sudo is available. Addresses are hidden unless the user enabled them.",
+			Description: "List the servers the user has made available to you. Returns aliases, login user and whether sudo is available. Addresses are hidden unless the user enabled them. A host flagged temporary was opened from the window without being saved: it works now and disappears once its session closes.",
 			InputSchema: object(nil),
 		},
 		{
@@ -49,7 +49,7 @@ func toolDefs() []tool {
 				"stdout_bytes, truncated and duration_ms. A non-zero exit_code means the command ran and failed; " +
 				"an error object means it did not run (unknown host, policy denial, timeout, daemon locked).",
 			InputSchema: object(map[string]any{
-				"host":      str("Server alias from ssh_hosts."),
+				"host":      str("Server alias from ssh_hosts (temporary ones included)."),
 				"command":   str("Shell command line, run by the remote user's shell. Pipes and redirections work."),
 				"timeout_s": map[string]any{"type": "integer", "description": "Abort after this many seconds (server default when omitted)."},
 				"workdir":   str("Directory to cd into before running, on the remote host."),
@@ -163,6 +163,8 @@ type hostView struct {
 	Workdir string   `json:"workdir,omitempty"`
 	Tags    []string `json:"tags,omitempty"`
 	Notes   string   `json:"notes,omitempty"`
+	// Temporary marks a host the window opened without saving it.
+	Temporary bool `json:"temporary,omitempty"`
 }
 
 func (s *Server) listHosts(ctx context.Context) any {
@@ -171,13 +173,14 @@ func (s *Server) listHosts(ctx context.Context) any {
 	views := make([]hostView, 0, len(resp.Hosts))
 	for _, h := range resp.Hosts {
 		v := hostView{
-			Alias:   h.Alias,
-			User:    h.User,
-			Auth:    h.Auth,
-			Elevate: h.Elevate,
-			Workdir: h.Workdir,
-			Tags:    h.Tags,
-			Notes:   h.Notes,
+			Alias:     h.Alias,
+			User:      h.User,
+			Auth:      h.Auth,
+			Elevate:   h.Elevate,
+			Workdir:   h.Workdir,
+			Tags:      h.Tags,
+			Notes:     h.Notes,
+			Temporary: h.Temporary,
 		}
 		if s.cfg.ExposeAddr {
 			v.Addr = h.Addr

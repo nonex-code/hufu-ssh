@@ -184,6 +184,11 @@ type HostInfo struct {
 	Tags     []string `json:"tags,omitempty"`
 	Notes    string   `json:"notes,omitempty"`
 	Jump     []string `json:"jump,omitempty"`
+	// Temporary marks a connection the window opened without saving it: it
+	// lives in the daemon's memory, not in the catalogue, and disappears when
+	// its last session closes. An AI reading ssh_hosts needs to know that a
+	// host it sees now may be gone in the next turn.
+	Temporary bool `json:"temporary,omitempty"`
 }
 
 // Response is a single daemon -> client reply.

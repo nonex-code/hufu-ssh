@@ -37,7 +37,7 @@ type Shell struct {
 
 // OpenShell starts a login shell in a PTY on the remote host.
 func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*Shell, error) {
-	h, err := s.config().Host(alias)
+	h, err := s.hostFor(alias)
 	if err != nil {
 		return nil, errf(proto.ErrUnknownHost, "%v", err)
 	}

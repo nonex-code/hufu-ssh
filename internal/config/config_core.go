@@ -9,6 +9,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -830,6 +831,25 @@ func defaultPort(addr string, port int) string {
 		port = 22
 	}
 	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// PrepareHost validates and completes a host the way a saved one is prepared:
+// a bare address gets port 22, an empty host_key becomes TOFU, env:/file:
+// secrets are resolved. It is for hosts that are not in the catalogue (a
+// temporary connection the window opened), and it does not write to c: the
+// scratch copy keeps prepareHost's secret bookkeeping off the live catalogue,
+// which other goroutines read.
+func (c *Config) PrepareHost(h *Host) (*Host, error) {
+	if h == nil {
+		return nil, errors.New("host is nil")
+	}
+	cp := *c
+	cp.Hosts = map[string]*Host{"t": h}
+	cp.secrets = nil
+	if err := cp.prepareHost(h); err != nil {
+		return nil, err
+	}
+	return h, nil
 }
 
 func (c *Config) prepareHost(h *Host) error {

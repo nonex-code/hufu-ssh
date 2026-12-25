@@ -369,3 +369,34 @@ func TestAddrWithoutPortDefaultsTo22(t *testing.T) {
 		t.Error("an address with two colons and no IPv6 form should still be rejected")
 	}
 }
+
+func TestPrepareHostLeavesTheCatalogueAlone(t *testing.T) {
+	// A temporary connection is prepared by the same rules as a saved host, but
+	// nothing about it may leak into the catalogue the daemon is serving.
+	cfg, err := Parse([]byte(`{"defaults": {"timeout": "30s"}, "hosts": {}}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PREP_PW", "s3cret")
+	h := &Host{User: "deploy", Addr: "10.0.0.5", Auth: Auth{Type: "password", Password: "env:PREP_PW"}}
+
+	out, err := cfg.PrepareHost(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Addr != "10.0.0.5:22" || out.HostKey != HostKeyTOFU {
+		t.Errorf("prepared host = %+v, want port 22 and TOFU", out)
+	}
+	if out.Auth.Password != "s3cret" || out.Auth.PasswordRef() != "env:PREP_PW" {
+		t.Errorf("secret not resolved the way a saved host's is: %+v", out.Auth)
+	}
+	if len(cfg.Hosts) != 0 {
+		t.Errorf("the catalogue gained a host: %v", cfg.Aliases())
+	}
+	if len(cfg.Secrets()) != 0 {
+		t.Errorf("the prepared secret was recorded on the live catalogue: %v", cfg.Secrets())
+	}
+	if _, err := cfg.PrepareHost(nil); err == nil {
+		t.Error("a nil host must be rejected")
+	}
+}

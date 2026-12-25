@@ -342,7 +342,7 @@ func (s *Server) healthThresholds(alias string) health.Thresholds {
 }
 
 func (s *Server) handleHealth(_ context.Context, req proto.Request) proto.Response {
-	if _, err := s.config().Host(req.Host); err != nil {
+	if _, err := s.hostFor(req.Host); err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}
 	hs := s.healthSamplerFor(req.Host, req.SessionID)
@@ -361,7 +361,7 @@ func (s *Server) handleHealth(_ context.Context, req proto.Request) proto.Respon
 // spaced by the requested interval. It goes through the same approval gate and
 // audit trail as exec, and the dial is an ordinary non-human connection.
 func (s *Server) handleSample(ctx context.Context, req proto.Request) proto.Response {
-	h, err := s.config().Host(req.Host)
+	h, err := s.hostFor(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}

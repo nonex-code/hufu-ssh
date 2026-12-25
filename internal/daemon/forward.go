@@ -44,7 +44,7 @@ type Forward struct {
 // 127.0.0.1); target is host:port for local and remote forwards, ignored by a
 // dynamic one.
 func (s *Server) StartForward(ctx context.Context, alias, kind, listen, target string) (*Forward, error) {
-	h, err := s.config().Host(alias)
+	h, err := s.hostFor(alias)
 	if err != nil {
 		return nil, errf(proto.ErrUnknownHost, "%v", err)
 	}

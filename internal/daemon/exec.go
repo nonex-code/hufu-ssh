@@ -24,7 +24,7 @@ type elevation struct {
 }
 
 func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Response {
-	h, err := s.config().Host(req.Host)
+	h, err := s.hostFor(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}

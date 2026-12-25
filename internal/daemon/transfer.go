@@ -29,7 +29,7 @@ const transferRetryDelay = 200 * time.Millisecond
 const defaultTransferRetries = 2
 
 func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Response {
-	h, err := s.config().Host(req.Host)
+	h, err := s.hostFor(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}
@@ -208,7 +208,7 @@ func (s *Server) handleUploadOnce(ctx context.Context, req proto.Request, h *con
 // handleDownload is the download half of handleUpload's retry and resume
 // behaviour.
 func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Response {
-	h, err := s.config().Host(req.Host)
+	h, err := s.hostFor(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}

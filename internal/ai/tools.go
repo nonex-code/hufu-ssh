@@ -65,7 +65,7 @@ func (c *sshExecCallable) Schema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"host":    map[string]any{"type": "string", "description": "主机别名，用 ssh_hosts 查看"},
+			"host":    map[string]any{"type": "string", "description": "主机别名，用 ssh_hosts 查看；标记 temporary 的主机是窗口临时连的，没保存"},
 			"command": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "命令及其参数"},
 			"sudo":    map[string]any{"type": "boolean", "description": "是否通过 sudo 提权执行"},
 			"workdir": map[string]any{"type": "string", "description": "工作目录（可选）"},
@@ -263,7 +263,7 @@ type sshListHostsCallable struct{ ep ipc.Endpoint }
 
 func (c *sshListHostsCallable) Name() string { return "ssh_hosts" }
 func (c *sshListHostsCallable) Description() string {
-	return "列出所有配置的 SSH 主机别名。"
+	return "列出所有 SSH 主机别名，包括窗口临时连接、未保存的主机（输出里标 temporary）。"
 }
 func (c *sshListHostsCallable) Meta() tools.ToolMeta {
 	return tools.ToolMeta{
@@ -285,7 +285,13 @@ func (c *sshListHostsCallable) Run(ctx context.Context, env tools.Run, argsJSON 
 	}
 	var b strings.Builder
 	for _, h := range resp.Hosts {
-		fmt.Fprintf(&b, "%s (%s@%s)\n", h.Alias, h.User, h.Addr)
+		// A temporary host is one the human opened from the window without
+		// saving it: it works now, and is gone once its last session closes.
+		mark := ""
+		if h.Temporary {
+			mark = " [temporary, not saved]"
+		}
+		fmt.Fprintf(&b, "%s (%s@%s)%s\n", h.Alias, h.User, h.Addr, mark)
 	}
 	return b.String(), nil
 }
