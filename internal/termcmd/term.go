@@ -1,0 +1,410 @@
+// Package termcmd is the layer that lets a few commands typed inside a remote
+// shell be handled on this side: the line never reaches the remote shell, its
+// output is drawn locally, and the prompt is put back afterwards.
+//
+// Nothing here knows about a particular command. A command is a Handler
+// registered by name; the engine, the line tracker and the terminal plumbing
+// are the same for every one of them, which is what makes xup/xdn the first
+// users of a layer a Markdown viewer or an inline completer can plug into
+// without touching it.
+package termcmd
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+)
+
+// defaultRedrawWait bounds the wait for the shell to answer ^U with a fresh
+// prompt. It is a safety net, not a delay: the redraw normally arrives in one
+// round trip and Output ends the wait immediately.
+const defaultRedrawWait = 200 * time.Millisecond
+
+// Key is the named key the terminal hands over. Only named keys arrive here:
+// the terminal widget does not see plain text on every platform, which is why
+// the line is followed from the bytes sent to the shell, not from keys.
+type Key int
+
+const (
+	KeyOther Key = iota
+	KeyEnter
+	KeyCtrlC
+)
+
+// Terminal is what the engine and a handler may do to the session's terminal.
+type Terminal interface {
+	// Cols is the visible width, for wrapping local output.
+	Cols() int
+	// Feed writes local output as if the remote program had written it.
+	Feed(b []byte)
+	// Send hands bytes to the remote shell as if typed. It must not come back
+	// through the terminal's write path, or the tracker would see the engine's
+	// own bytes as the user's.
+	Send(b []byte)
+	// Text is the screen and scrollback text, wrapped lines joined.
+	Text() string
+}
+
+// Handler is one client-side command: a plain line starting with its name runs
+// it here instead of in the remote shell.
+type Handler interface {
+	Name() string
+	// Run does the work and returns the exit code. It prints its own lines
+	// through Invocation.Term.
+	Run(ctx context.Context, inv *Invocation) int
+}
+
+// Invocation is one intercepted call.
+type Invocation struct {
+	// Args are the operands with quoting removed; Raw the same operands as
+	// written, for telling a $-expansion or a brace expansion from a literal.
+	Args []string
+	Raw  []string
+	// Dollar and Brace are set when the line used $... or {a,b}: nothing on
+	// this side can expand them, and passing the line on is not an option
+	// (the shell never sees it), so handlers that take paths refuse.
+	Dollar bool
+	Brace  bool
+	Term   Terminal
+	// Env is the capability bundle the window handed to the session (dialogs,
+	// an SFTP bridge, a local working directory). The core never looks at it.
+	Env any
+}
+
+// Verdict is what the engine decided about one typed line.
+type Verdict int
+
+const (
+	// VerdictPass lets the remote shell have the line.
+	VerdictPass Verdict = iota
+	// VerdictRun handles the line here.
+	VerdictRun
+	// VerdictNote passes the line but says why it was not handled: it looks
+	// like one of ours behind a prefix command, in quotes, or with shell
+	// syntax around it.
+	VerdictNote
+)
+
+// Decision is the engine's answer for one line.
+type Decision struct {
+	Verdict Verdict
+	Handler Handler
+	Inv     *Invocation
+	Note    string
+}
+
+// Engine is the registry of client-side commands. Adding one is adding a
+// Handler; nothing else in the layer changes.
+type Engine struct {
+	handlers map[string]Handler
+	// Tr localizes the engine's own messages; a window sets it to its own
+	// translation function. Nil leaves them as written.
+	Tr func(string) string
+}
+
+// NewEngine builds an engine over the given handlers.
+func NewEngine(handlers ...Handler) *Engine {
+	e := &Engine{handlers: map[string]Handler{}}
+	for _, h := range handlers {
+		e.Register(h)
+	}
+	return e
+}
+
+// Register adds a handler under its name.
+func (e *Engine) Register(h Handler) {
+	if h == nil {
+		return
+	}
+	e.handlers[h.Name()] = h
+}
+
+func (e *Engine) tr(s string) string {
+	if e.Tr != nil {
+		return e.Tr(s)
+	}
+	return s
+}
+
+// wrapperCommands are the prefixes that make a handler name an argument
+// rather than the command: `sudo xup a` is the shell's business.
+var wrapperCommands = map[string]bool{
+	"sudo": true, "doas": true, "pkexec": true, "env": true, "nohup": true,
+	"time": true, "nice": true, "ionice": true, "command": true, "exec": true,
+	"xargs": true, "strace": true, "watch": true,
+}
+
+// Decide reads one line and says whether it is a call of a registered
+// handler. Anything it cannot read with certainty is passed to the shell.
+func (e *Engine) Decide(line string) Decision {
+	ln := Parse(line)
+	if ln.Incomplete || len(ln.Words) == 0 {
+		return Decision{Verdict: VerdictPass}
+	}
+	first := ln.Words[0]
+	bare := ln.Raw[0] == first
+	if h, ok := e.handlers[first]; ok && bare {
+		if ln.Meta {
+			// `xup a; ls`: the shell has to run the rest, so the whole line goes to it.
+			return Decision{Verdict: VerdictNote, Note: e.note(first)}
+		}
+		return Decision{
+			Verdict: VerdictRun,
+			Handler: h,
+			Inv: &Invocation{
+				Args:   ln.Words[1:],
+				Raw:    ln.Raw[1:],
+				Dollar: ln.Dollar,
+				Brace:  ln.Brace,
+			},
+		}
+	}
+
+	// Passed, but worth a line of explanation: quoted command word, a wrapper
+	// in front of it, or shell syntax around it.
+	for i, w := range ln.Words {
+		if _, ok := e.handlers[w]; !ok {
+			continue
+		}
+		switch {
+		case i == 0 && !bare, i == 1 && wrapperCommands[ln.Words[0]], ln.Meta:
+			return Decision{Verdict: VerdictNote, Note: e.note(w)}
+		}
+	}
+	return Decision{Verdict: VerdictPass}
+}
+
+func (e *Engine) note(name string) string {
+	return fmt.Sprintf(e.tr("%s: 该行含 shell 语法或前缀命令，未作为 %s 处理"), name, name)
+}
+
+type sessState int
+
+const (
+	stIdle sessState = iota
+	stAwaiting
+	stRunning
+)
+
+// Session is one tab's view of the layer: it follows the line being typed,
+// takes Enter when a handler should run, and puts the prompt back afterwards.
+//
+// The window forwards three things (see Typed, Output, OnKey) and nothing
+// else. Handlers never talk to the session; they get the Terminal.
+type Session struct {
+	eng  *Engine
+	term Terminal
+	// Env is handed to every handler as Invocation.Env.
+	Env any
+	// RedrawWait bounds the wait for the shell's prompt after ^U; tests set it
+	// short. Zero means defaultRedrawWait.
+	RedrawWait time.Duration
+
+	mu     sync.Mutex
+	tr     Tracker
+	state  sessState
+	dec    Decision
+	prompt string
+	cancel context.CancelFunc
+	timer  *time.Timer
+	typed  []byte // typeahead collected while a handler runs
+}
+
+// NewSession binds an engine to one terminal.
+func NewSession(eng *Engine, term Terminal) *Session {
+	return &Session{eng: eng, term: term}
+}
+
+// Typed is called on the terminal's write path, with the bytes about to go to
+// the remote shell. It returns the bytes that may go; while a handler is
+// running the keyboard is kept as typeahead instead, except Ctrl-C, which
+// cancels the work and is not replayed.
+func (s *Session) Typed(p []byte) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == stIdle {
+		s.tr.Typed(p)
+		return p
+	}
+	if i := bytes.IndexByte(p, 0x03); i >= 0 {
+		s.cancelLocked()
+		rest := make([]byte, 0, len(p)-1)
+		rest = append(rest, p[:i]...)
+		rest = append(rest, p[i+1:]...)
+		p = rest
+	}
+	s.typed = append(s.typed, p...)
+	return nil
+}
+
+// Output is called with each chunk the remote shell wrote, after the chunk
+// has been shown: the first chunk after ^U is the redrawn prompt, and its
+// arrival is what lets the handler start and wipe that line.
+func (s *Session) Output(p []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == stAwaiting {
+		s.beginLocked()
+	}
+}
+
+// OnKey is what the terminal calls for a named key. It reports whether the
+// key was taken, in which case nothing is sent to the remote shell.
+func (s *Session) OnKey(k Key) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch k {
+	case KeyCtrlC:
+		if s.state != stIdle {
+			s.cancelLocked()
+			return true
+		}
+		return false
+	case KeyEnter:
+		if s.state != stIdle {
+			return true // the text of a typeahead line still goes through Typed
+		}
+		return s.enterLocked()
+	default:
+		if s.state != stIdle {
+			return true
+		}
+		return false
+	}
+}
+
+// Busy reports whether a handler is running or about to.
+func (s *Session) Busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state != stIdle
+}
+
+// Close cancels whatever is running; the tab is going away.
+func (s *Session) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancelLocked()
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.state = stIdle
+}
+
+func (s *Session) cancelLocked() {
+	if s.cancel != nil {
+		s.cancel()
+	}
+}
+
+func (s *Session) enterLocked() bool {
+	line, ok := s.tr.Line()
+	if !ok {
+		// Something the tracker cannot mirror was typed: pass the line on
+		// rather than risk running a command read wrong.
+		s.tr.Reset()
+		return false
+	}
+	if strings.TrimSpace(line) == "" {
+		s.tr.Reset()
+		return false
+	}
+	dec := s.eng.Decide(line)
+	if dec.Verdict != VerdictRun {
+		if dec.Verdict == VerdictNote && dec.Note != "" {
+			// Printed above the shell's own "command not found": ordering it
+			// after would mean matching the shell's localized output.
+			s.term.Feed([]byte("\r\n" + dec.Note + "\r\n"))
+		}
+		s.tr.Reset()
+		return false
+	}
+	prompt, ok := screenPrompt(s.term.Text(), line)
+	if !ok {
+		s.tr.Reset()
+		return false
+	}
+	s.tr.Reset()
+	s.dec = dec
+	s.prompt = prompt
+	s.state = stAwaiting
+	// ^U makes the shell drop the line it has and redraw its prompt.
+	s.term.Send([]byte{0x15})
+	wait := s.RedrawWait
+	if wait <= 0 {
+		wait = defaultRedrawWait
+	}
+	s.timer = time.AfterFunc(wait, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.state == stAwaiting {
+			s.beginLocked()
+		}
+	})
+	return true
+}
+
+// beginLocked starts the handler: the prompt ^U produced is on screen, wipe
+// the line and print from its start.
+func (s *Session) beginLocked() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.term.Feed([]byte("\r\x1b[K"))
+	s.state = stRunning
+	dec := s.dec
+	s.dec = Decision{}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
+	inv := dec.Inv
+	inv.Term = s.term
+	inv.Env = s.Env
+	go func() {
+		code := dec.Handler.Run(ctx, inv)
+		s.mu.Lock()
+		s.finishLocked(code)
+		s.mu.Unlock()
+	}()
+}
+
+// finishLocked puts a prompt back and replays the typeahead. The prompt is
+// drawn here rather than asked for: a bare Enter to the shell would clear its
+// $?.
+func (s *Session) finishLocked(code int) {
+	_ = code
+	s.cancel = nil
+	s.state = stIdle
+	s.term.Feed([]byte("\r\n" + s.prompt))
+	if len(s.typed) > 0 {
+		buf := s.typed
+		s.typed = nil
+		// Replayed bytes are the user's typing as far as the next line is
+		// concerned: let the tracker see them too.
+		s.tr.Typed(buf)
+		s.term.Send(buf)
+	}
+}
+
+// screenPrompt is the prompt in front of the typed line. The last non-empty
+// screen line must end with exactly what was typed — that is the cross-check
+// that keeps a mis-tracked line from being intercepted — and what stands
+// before it is the prompt to draw again at the end.
+func screenPrompt(screen, line string) (string, bool) {
+	lines := strings.Split(screen, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimRight(lines[i], "\r")
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if !strings.HasSuffix(l, line) {
+			return "", false
+		}
+		return l[:len(l)-len(line)], true
+	}
+	return "", false
+}
