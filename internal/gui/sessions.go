@@ -3,8 +3,6 @@ package gui
 import (
 	"fmt"
 	"os"
-	"strconv"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -56,60 +54,6 @@ func (a *App) bookmarkOrder() []string {
 		return nil
 	}
 	return ag.Config().Defaults.Bookmarks
-}
-
-func (a *App) quickConnect() {
-	raw := strings.TrimSpace(a.quick)
-	if raw == "" {
-		return
-	}
-	user, host, port, ok := parseQuick(raw)
-	if !ok {
-		a.flash = tr("写不成连接：") + raw + tr("，试试 user@host:22")
-		a.flashStyle = flashWarning
-		a.invalidate()
-		return
-	}
-
-	draft := editorDraft{
-		alias:   host,
-		addr:    host + ":" + port,
-		user:    user,
-		auth:    "key",
-		key:     "~/.ssh/id_ed25519",
-		hostKey: config.HostKeyTOFU,
-		elev:    "none",
-	}
-	a.quick = ""
-	a.flash = ""
-	a.flashStyle = flashInfo
-	a.openEditorDraft(draft, "", true)
-}
-
-// parseQuick splits user@host[:port], defaulting the port to 22 and the user to
-// this machine's login name.
-func parseQuick(raw string) (user, host, port string, ok bool) {
-	port = "22"
-	rest := strings.TrimSpace(raw)
-	if i := strings.LastIndex(rest, "@"); i >= 0 {
-		user, rest = rest[:i], rest[i+1:]
-	}
-	if rest == "" {
-		return "", "", "", false
-	}
-	host = rest
-	if i := strings.LastIndex(rest, ":"); i >= 0 {
-		if n, err := strconv.Atoi(rest[i+1:]); err == nil && n > 0 && n < 65536 {
-			host, port = rest[:i], rest[i+1:]
-		}
-	}
-	if host == "" {
-		return "", "", "", false
-	}
-	if user == "" {
-		user = osUser()
-	}
-	return user, host, port, true
 }
 
 func osUser() string {

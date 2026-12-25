@@ -199,10 +199,19 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 	ui.Divider(c)
 }
 
-// addServerButton is the + right after the quick connect field: it opens the
-// empty connection form.
-func (a *App) addServerButton(c *ui.Context, t *ui.Theme) {
-	el := ui.ButtonBase(c.Key("strip:add")).Label(tr("添加服务器")).Tooltip(tr("添加服务器")).
+// addServerButton is the + right after the quick connect field. With nothing
+// typed it opens the empty connection form, as it always did; with text in the
+// field it saves that text as a configuration (opening the form prefilled), or
+// edits the saved connection the text already names.
+func (a *App) addServerButton(c *ui.Context, t *ui.Theme, hosts []proto.HostInfo) {
+	label := tr("添加服务器")
+	switch classifyQuick(a.quick, hosts).kind {
+	case quickSavedAlias, quickSavedAddr:
+		label = tr("编辑连接")
+	case quickTemp, quickBad:
+		label = tr("保存为配置")
+	}
+	el := ui.ButtonBase(c.Key("strip:add")).Label(label).Tooltip(label).
 		Width(inputH).Height(inputH).Radius(radiusCard)
 	el.Children(func() {
 		ui.Icon(c, icon("plus")).Size(20, 20).TextColor(t.TextMuted)
@@ -211,7 +220,7 @@ func (a *App) addServerButton(c *ui.Context, t *ui.Theme) {
 		el.Background(t.SurfaceHover)
 	}
 	if el.Clicked() {
-		a.openEditor("")
+		a.quickPlus()
 	}
 }
 
@@ -478,15 +487,15 @@ func (a *App) startPage(c *ui.Context, t *ui.Theme, s uiState) {
 			})
 			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 				field := ui.TextInput(c.Key("quick"), &a.quick).
-					Placeholder("user@host:port").
+					Placeholder("user@host").
 					Height(inputH).
 					FontSize(fontBody).Grow(1)
 				if field.Submitted() {
-					a.quickConnect()
+					a.quickEnter()
 				}
-				a.addServerButton(c, t)
+				a.addServerButton(c, t, s.hosts)
 			})
-			ui.Text(c, tr("Enter 连接并保存为配置")).FontSize(fontSmall).TextColor(t.TextMuted)
+			ui.Text(c, a.quickHint(s.hosts)).FontSize(fontSmall).TextColor(t.TextMuted)
 			a.flashLine(c, t)
 			a.localShellRow(c, t)
 			a.hostList(c, t, s)

@@ -73,7 +73,7 @@ func TestStartPageQuickConnect(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tt := ui.NewTester(a.view, 1000, 700)
 
-	if !tt.HasText("Enter 连接并保存为配置") {
+	if !tt.HasText("输入 user@host 后按 Enter 连接；+ 新建配置") {
 		t.Fatalf("quick connect field missing: %v", tt.Texts())
 	}
 	// The home page has the field and the add-server button; imports moved
@@ -89,19 +89,24 @@ func TestStartPageQuickConnect(t *testing.T) {
 	}
 }
 
-func TestQuickConnectPrefillsEditor(t *testing.T) {
+func TestQuickPlusPrefillsEditor(t *testing.T) {
+	// + is the way to save what was typed: it opens the whole form prefilled,
+	// and saving it connects (the behaviour Enter used to have).
 	a := readyApp(demoHosts...)
 	a.quick = "ops@bastion:2222"
-	a.quickConnect()
+	a.quickPlus()
 
 	if a.draft.addr != "bastion:2222" || a.draft.user != "ops" {
 		t.Fatalf("draft = %+v", a.draft)
 	}
 	if !a.connectOnSave {
-		t.Fatal("quick connect should open a terminal after saving")
+		t.Fatal("saving the prefilled form should open a terminal")
 	}
 	if a.editAlias != "" {
-		t.Fatalf("quick connect creates a new host, editAlias = %q", a.editAlias)
+		t.Fatalf("a new connection must not carry an edit alias, got %q", a.editAlias)
+	}
+	if a.quick != "" {
+		t.Fatalf("the field should be cleared after +, got %q", a.quick)
 	}
 }
 

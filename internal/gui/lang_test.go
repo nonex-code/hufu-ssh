@@ -100,6 +100,9 @@ func TestEnglishViewsHaveNoChinese(t *testing.T) {
 		{"failed-connect", failedTabApp(proto.ErrConnect, "boom"), (*App).view, 1000, 700},
 		{"failed-hostkey", failedTabApp(proto.ErrHostKey, "boom"), (*App).view, 1000, 700},
 		{"auth-prompt", authPromptApp(), (*App).authView, 460, 300},
+		{"start-temp", quickShotApp("ops@10.0.0.9"), (*App).view, 1000, 700},
+		{"start-saved", quickShotApp("prod"), (*App).view, 1000, 700},
+		{"start-bad", quickShotApp("foo bar"), (*App).view, 1000, 700},
 	}
 	setLanguage("en")
 	t.Cleanup(func() { setLanguage("zh") })

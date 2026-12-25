@@ -40,7 +40,18 @@ func (a *App) bootstrapInfo(ctx context.Context, ag *agent.Agent) ([]proto.HostI
 			audit = p
 		}
 	}
-	return resp.Hosts, audit
+	// Temporary connections are the window's own: the server manager, the
+	// start page's list, the batch targets and the new-tab menu all operate on
+	// the catalogue, and editing or deleting a host that is not in it would be
+	// wrong. They keep living in the tab strip; the AI's ssh_hosts still sees
+	// them, flagged temporary.
+	kept := make([]proto.HostInfo, 0, len(resp.Hosts))
+	for _, h := range resp.Hosts {
+		if !h.Temporary {
+			kept = append(kept, h)
+		}
+	}
+	return kept, audit
 }
 
 // hostAssets is the server manager's asset state. Main thread only, except

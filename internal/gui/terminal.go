@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -45,6 +46,11 @@ type terminalTab struct {
 	shell  *agent.Session
 	term   *terminal.Terminal
 	err    string
+	// temp is the spec of a connection the human typed on the start page
+	// without saving it: the daemon holds the same record under tb.host. The
+	// tab carries it so the failure pane and the AI panel can say what the
+	// connection is, and it is dropped when the last tab using it closes.
+	temp *config.Host
 	// errCode is the protocol error code behind err, when the daemon
 	// classified the failure; the pane picks its wording and its buttons from
 	// it. errOpen remembers whether the raw text is unfolded.
@@ -71,10 +77,19 @@ type terminalTab struct {
 // openTerminal dials in the background and builds the terminal on the main
 // thread once the session is up.
 func (a *App) openTerminal(alias string) {
-	a.noteRecent(alias)
+	a.openTerminalWith(alias, nil)
+}
+
+// openTerminalWith is openTerminal for a saved host (temp == nil) and for a
+// temporary connection, whose spec travels with the tab. Only saved hosts go
+// into the recent list: a temporary alias would be a dead entry after restart.
+func (a *App) openTerminalWith(alias string, temp *config.Host) {
+	if temp == nil {
+		a.noteRecent(alias)
+	}
 	// Every call opens a new session: the same server can have as many tabs
 	// as you want, as a browser opens a page again.
-	tb := &terminalTab{id: a.nextTab, host: alias, label: alias, forwardPane: newForwardPane(), status: tabConnecting}
+	tb := &terminalTab{id: a.nextTab, host: alias, label: alias, temp: temp, forwardPane: newForwardPane(), status: tabConnecting}
 	a.nextTab++
 	a.tabs = append(a.tabs, tb)
 	a.activeTab = len(a.tabs) - 1
@@ -223,6 +238,7 @@ func (a *App) closeTab(i int) {
 		a.closeForwards(tb)
 		a.stopMonitor(tb)
 	}
+	a.forgetTempIfUnused(tb)
 	a.tabs = append(a.tabs[:i], a.tabs[i+1:]...)
 	switch {
 	case a.activeTab == i:

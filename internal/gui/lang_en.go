@@ -429,4 +429,12 @@ var enCatalog = map[string]string{
 	"认证失败":      "Authentication failed",
 	"需要核对主机指纹：": "Host key needs checking: ",
 	"在弹窗里比对指纹，信任后会自动重连；不再信任就断开。": "Compare the fingerprint in the dialog; trusting it reconnects, declining disconnects.",
+	"Enter 打开已保存的连接 ":            "Enter opens the saved connection ",
+	"Enter 直接连接，不保存 · + 保存为配置":   "Enter connects directly, without saving · + saves it as a configuration",
+	"保存为配置": "Save as a configuration",
+	"写不成连接，改成 user@host 或 user@host:端口": "That is not a connection: write user@host or user@host:port",
+	"编辑连接": "Edit connection",
+	"输入 user@host 后按 Enter 连接；+ 新建配置": "Type user@host and press Enter to connect; + creates a configuration",
+	"这台已保存为 ": "This machine is already saved as ",
+	"，直接用它连接": "; connecting with it",
 }

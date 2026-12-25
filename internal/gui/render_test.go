@@ -38,6 +38,8 @@ func TestViewRenders(t *testing.T) {
 		"editor":            {editorApp(), (*App).editorView, 540, 620, false},
 		"editor-password":   {passwordEditorApp(), (*App).editorView, 540, 620, false},
 		"editor-open":       {openEditorApp(), (*App).editorView, 540, 760, false},
+		"start-temp":        {quickShotApp("ops@10.0.0.9"), (*App).view, 1000, 700, false},
+		"start-saved":       {quickShotApp("prod"), (*App).view, 1000, 700, false},
 		"servers":           {readyApp(demoHosts...), (*App).serversView, 760, 620, false},
 		"servers-groups":    {groupedServersApp(), (*App).serversView, 760, 620, false},
 		"group-dialog":      {groupDialogShotApp(), (*App).groupDialogView, 460, 250, false},
@@ -286,5 +288,13 @@ const (
 func failedOpenTabApp() *App {
 	a := failedTabApp(proto.ErrAuth, failedRawAuth)
 	a.tabs[0].errOpen = true
+	return a
+}
+
+// quickShotApp is the start page with something typed in the field, so the
+// contextual hint and the + button's label can be looked at.
+func quickShotApp(typed string) *App {
+	a := readyApp(demoHosts...)
+	a.quick = typed
 	return a
 }

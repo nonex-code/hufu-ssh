@@ -62,7 +62,9 @@ func (a *App) duplicateTab(tb *terminalTab) {
 		a.openLocalTerminal(*tb.localShell)
 		return
 	}
-	a.openTerminal(tb.host)
+	// A temporary connection's spec travels with the tab, so the copy dials
+	// the same unsaved host under the same alias.
+	a.openTerminalWith(tb.host, tb.temp)
 }
 
 // localShellRow is the home page's list of shells on this machine: one click

@@ -89,7 +89,7 @@ func TestReadyViewShowsTabs(t *testing.T) {
 	if tt.HasText("断开 prod") {
 		t.Fatalf("a saved connection must not be open before it is clicked: %v", tt.Texts())
 	}
-	for _, want := range []string{"连接", "prod", "staging", "deploy@10.0.0.5:22", "Enter 连接并保存为配置"} {
+	for _, want := range []string{"连接", "prod", "staging", "deploy@10.0.0.5:22", "输入 user@host 后按 Enter 连接；+ 新建配置"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
 		}
@@ -110,7 +110,7 @@ func TestTabBarShowsSessions(t *testing.T) {
 		}
 	}
 	// The start page is shown while a tab is not active.
-	if !tt.HasText("Enter 连接并保存为配置") {
+	if !tt.HasText("输入 user@host 后按 Enter 连接；+ 新建配置") {
 		t.Fatalf("start page missing: %v", tt.Texts())
 	}
 }
@@ -169,7 +169,7 @@ func TestServerTabReturnsToStartPage(t *testing.T) {
 	if a.activeTab != -1 {
 		t.Fatalf("activeTab = %d", a.activeTab)
 	}
-	if !tt.HasText("Enter 连接并保存为配置") {
+	if !tt.HasText("输入 user@host 后按 Enter 连接；+ 新建配置") {
 		t.Fatalf("start page missing: %v", tt.Texts())
 	}
 }
@@ -737,7 +737,7 @@ func TestStartPageIsCenteredAndStripIsOneRow(t *testing.T) {
 	if r, ok := tt.Find("主页"); !ok || r.Y > 80 {
 		t.Fatalf("the tab strip must sit at the top, got %+v", r)
 	}
-	hint, ok := tt.Find("Enter 连接并保存为配置")
+	hint, ok := tt.Find("输入 user@host 后按 Enter 连接；+ 新建配置")
 	if !ok {
 		t.Fatalf("quick connect hint missing: %v", tt.Texts())
 	}
@@ -763,7 +763,7 @@ func TestHomeTabIsPinned(t *testing.T) {
 	if a.activeTab != -1 {
 		t.Fatalf("home tab did not switch: activeTab = %d", a.activeTab)
 	}
-	if !tt.HasText("Enter 连接并保存为配置") {
+	if !tt.HasText("输入 user@host 后按 Enter 连接；+ 新建配置") {
 		t.Fatalf("home page missing: %v", tt.Texts())
 	}
 }
@@ -819,7 +819,7 @@ func TestHomeContentIsCentered(t *testing.T) {
 	a.recent = []recentConn{{Alias: "prod", At: time.Now()}}
 	tt := ui.NewTester(a.view, 1000, 700)
 
-	hint, ok := tt.Find("Enter 连接并保存为配置")
+	hint, ok := tt.Find("输入 user@host 后按 Enter 连接；+ 新建配置")
 	if !ok {
 		t.Fatalf("quick connect hint missing: %v", tt.Texts())
 	}
