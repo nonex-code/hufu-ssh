@@ -795,11 +795,11 @@ func (a *App) aiContextTab(c *ui.Context, t *ui.Theme) {
 			tb := a.tabs[a.activeTab]
 			if tb != nil && tb.host != "" {
 				ui.Text(c, tb.host).FontSize(fontCard).Bold()
-				if tb.host != "" {
-					h := a.hostInfo(tb.host)
-					if h != nil {
-						ui.Text(c, h.User+"@"+h.Addr).FontSize(fontSmall).TextColor(t.TextMuted)
-					}
+				if h := a.hostInfoForTab(tb); h != nil {
+					ui.Text(c, h.User+"@"+h.Addr).FontSize(fontSmall).TextColor(t.TextMuted)
+				}
+				if tb.temp != nil {
+					ui.Text(c, tr("临时连接 · 未保存")).FontSize(fontMicro).TextColor(t.TextMuted)
 				}
 			} else {
 				ui.Text(c, tr("本机终端")).FontSize(fontSmall).TextColor(t.TextMuted)

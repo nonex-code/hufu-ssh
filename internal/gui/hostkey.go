@@ -182,14 +182,21 @@ func (a *App) trustHostKey(tb *terminalTab, fingerprint string) {
 		return
 	}
 	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			h := cfg.Hosts[tb.host]
-			if h == nil {
-				return fmt.Errorf(tr("连接 %s 已经不存在"), tb.host)
-			}
-			h.HostKey = fingerprint
-			return nil
-		})
+		var err error
+		if tb.temp != nil {
+			// A temporary connection has no catalogue entry: the pin lives in
+			// the daemon's memory for as long as the connection does.
+			err = ag.TrustTempHostKey(tb.host, fingerprint)
+		} else {
+			err = ag.UpdateConfig(func(cfg *config.Config) error {
+				h := cfg.Hosts[tb.host]
+				if h == nil {
+					return fmt.Errorf(tr("连接 %s 已经不存在"), tb.host)
+				}
+				h.HostKey = fingerprint
+				return nil
+			})
+		}
 		if err != nil {
 			a.onMain(func() {
 				tb.err = err.Error()
@@ -201,8 +208,14 @@ func (a *App) trustHostKey(tb *terminalTab, fingerprint string) {
 			return
 		}
 		a.onMain(func() {
+			if tb.temp != nil {
+				// Dial the replacement first: closing the last tab of a temporary
+				// connection forgets the record the replacement needs.
+				a.openTerminalWith(tb.host, tb.temp)
+			} else {
+				a.openTerminal(tb.host)
+			}
 			a.closeTabByID(tb.id)
-			a.openTerminal(tb.host)
 		})
 	}()
 }

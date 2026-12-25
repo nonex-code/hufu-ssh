@@ -51,6 +51,8 @@ func TestViewRenders(t *testing.T) {
 		"failed-connect":    {failedTabApp(proto.ErrConnect, failedRawConnect), (*App).view, 1000, 700, false},
 		"failed-auth-open":  {failedOpenTabApp(), (*App).view, 1000, 700, false},
 		"auth-prompt":       {authPromptApp(), (*App).authView, 460, 300, false},
+		"auth-prompt-temp":  {tempAuthPromptApp(), (*App).authView, 460, 300, false},
+		"failed-temp":       {tempFailedTabApp(proto.ErrAuth, tempSpecFor("ops", "10.0.0.9:22")), (*App).view, 1000, 700, false},
 		"confirm":           {confirmShotApp(), (*App).confirmView, 480, 260, false},
 		"settings-security": {securityShotApp(), (*App).settingsView, 840, 600, false},
 		"settings":          {readyApp(demoHosts...), (*App).settingsView, 840, 600, false},

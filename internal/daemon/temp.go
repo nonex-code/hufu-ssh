@@ -83,11 +83,36 @@ func (s *Server) TrustTempHostKey(alias, fingerprint string) error {
 	return nil
 }
 
+// SetTempHostPassword changes what a temporary connection authenticates with:
+// the named password replaces whatever the record had (a key that was refused,
+// or a password that was wrong). It lives in this process only, like the rest
+// of the record, and the updated record is returned so the window can hold the
+// same one. The record is replaced rather than mutated, so a dial holding the
+// old pointer never reads a field that is being written.
+func (s *Server) SetTempHostPassword(alias, pw string) (*config.Host, error) {
+	s.temp.mu.Lock()
+	defer s.temp.mu.Unlock()
+	h, ok := s.temp.m[alias]
+	if !ok {
+		return nil, fmt.Errorf("unknown host %q", alias)
+	}
+	next := *h
+	next.Auth = config.Auth{Type: "password"}
+	next.Auth.SetPassword(pw)
+	s.temp.m[alias] = &next
+	return &next, nil
+}
+
 // tempHost is the temporary record behind an alias, or nil.
 func (s *Server) tempHost(alias string) *config.Host {
 	s.temp.mu.RLock()
 	defer s.temp.mu.RUnlock()
 	return s.temp.m[alias]
+}
+
+// TempHostSpec is the temporary record behind an alias, or nil.
+func (s *Server) TempHostSpec(alias string) *config.Host {
+	return s.tempHost(alias)
 }
 
 // tempAliases is every temporary alias, in the order the hosts list shows them.

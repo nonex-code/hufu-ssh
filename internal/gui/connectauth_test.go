@@ -21,19 +21,26 @@ func TestAuthFailureActionFor(t *testing.T) {
 	cases := []struct {
 		code string
 		kind authKind
+		temp bool
 		want authFailureAction
 	}{
-		{proto.ErrAuth, authPassword, authFailurePassword},
-		{proto.ErrAuth, authPasswordRef, authFailureEdit},
-		{proto.ErrAuth, authKey, authFailureEdit},
-		{proto.ErrConnect, authPassword, authFailureNone},
-		{proto.ErrTimeout, authPassword, authFailureNone},
-		{proto.ErrUnknownHost, authKey, authFailureNone},
-		{"", authPassword, authFailureNone},
+		{proto.ErrAuth, authPassword, false, authFailurePassword},
+		{proto.ErrAuth, authPasswordRef, false, authFailureEdit},
+		{proto.ErrAuth, authKey, false, authFailureEdit},
+		// A temporary connection has no catalogue entry to edit, and its key
+		// can be swapped for a password in memory.
+		{proto.ErrAuth, authKey, true, authFailurePassword},
+		{proto.ErrAuth, authPassword, true, authFailurePassword},
+		{proto.ErrConnect, authPassword, false, authFailureNone},
+		{proto.ErrTimeout, authPassword, false, authFailureNone},
+		{proto.ErrUnknownHost, authKey, false, authFailureNone},
+		{proto.ErrAuth, authPassword, true, authFailurePassword},
+		{proto.ErrConnect, authKey, true, authFailureNone},
+		{"", authPassword, false, authFailureNone},
 	}
 	for _, c := range cases {
-		if got := authFailureActionFor(c.code, c.kind); got != c.want {
-			t.Errorf("code %q kind %v = %v, want %v", c.code, c.kind, got, c.want)
+		if got := authFailureActionFor(c.code, c.kind, c.temp); got != c.want {
+			t.Errorf("code %q kind %v temp=%v = %v, want %v", c.code, c.kind, c.temp, got, c.want)
 		}
 	}
 }

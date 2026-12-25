@@ -36,8 +36,12 @@ func (a *App) aiContextText() string {
 	if aiCfg.Context.IncludeServerInfo && host != "" {
 		var b strings.Builder
 		fmt.Fprintf(&b, "alias: %s\n", host)
-		if h := a.hostInfo(host); h != nil {
+		if h := a.hostInfoForTab(tb); h != nil {
 			fmt.Fprintf(&b, "user: %s\naddr: %s\n", h.User, h.Addr)
+			if h.Temporary {
+				// The AI may act on it right now, but it is not in the catalogue.
+				fmt.Fprintf(&b, "temporary: yes (opened in the window, not saved)\n")
+			}
 			if h.Workdir != "" {
 				fmt.Fprintf(&b, "configured_workdir: %s\n", h.Workdir)
 			}

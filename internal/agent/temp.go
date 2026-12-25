@@ -26,3 +26,17 @@ func (a *Agent) ForgetTempHost(alias string) {
 func (a *Agent) TrustTempHostKey(alias, fingerprint string) error {
 	return a.srv.TrustTempHostKey(alias, fingerprint)
 }
+
+// TempHostSpec is the temporary record behind an alias, or nil. The window
+// keeps its own copy for display; this is the daemon's, which is the one that
+// dials — they are replaced, never mutated, so reading it is safe.
+func (a *Agent) TempHostSpec(alias string) *config.Host {
+	return a.srv.TempHostSpec(alias)
+}
+
+// SetTempHostPassword gives a temporary connection a password to authenticate
+// with. It stays in the daemon's memory; the returned record is the one the
+// window should hold from then on.
+func (a *Agent) SetTempHostPassword(alias, pw string) (*config.Host, error) {
+	return a.srv.SetTempHostPassword(alias, pw)
+}

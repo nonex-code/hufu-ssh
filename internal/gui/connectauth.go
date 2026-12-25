@@ -15,8 +15,11 @@ import (
 // failed: the human types a new password, the client writes it back to the
 // vault and dials again.
 type authRequest struct {
-	tb     *terminalTab
-	host   string
+	tb   *terminalTab
+	host string
+	// temp marks a temporary connection: the password is kept in memory for
+	// this session and is never written to the vault.
+	temp   bool
 	pw     string
 	err    string
 	saving bool
@@ -34,12 +37,14 @@ const (
 )
 
 // authFailureActionFor decides the next step from the error code alone, so the
-// pane never has to read the error's prose.
-func authFailureActionFor(code string, kind authKind) authFailureAction {
+// pane never has to read the error's prose. A temporary connection has no
+// catalogue entry to edit, and its key can be swapped for a password held in
+// memory: that is the way forward for it, whatever it authenticated with.
+func authFailureActionFor(code string, kind authKind, temp bool) authFailureAction {
 	if code != proto.ErrAuth {
 		return authFailureNone
 	}
-	if kind == authPassword {
+	if temp || kind == authPassword {
 		return authFailurePassword
 	}
 	return authFailureEdit
@@ -68,10 +73,16 @@ func setHostPassword(cfg *config.Config, alias, pw string) error {
 // connectFailureAction draws the code's own primary button beside retry and
 // disconnect.
 func (a *App) connectFailureAction(c *ui.Context, tb *terminalTab) {
-	kind, _ := authOf(a.hostConfig(tb.host))
-	switch authFailureActionFor(tb.errCode, kind) {
+	kind, _ := authOf(a.specOf(tb))
+	switch authFailureActionFor(tb.errCode, kind, tb.temp != nil) {
 	case authFailurePassword:
-		if ui.PrimaryButton(c.Key("fail:pw"), tr("改密码并重连")).Clicked() {
+		label := tr("改密码并重连")
+		if tb.temp != nil {
+			// There is no stored password to change: a temporary connection asks
+			// for one (its key was refused) or asks again (the password was wrong).
+			label = tr("输入密码并重连")
+		}
+		if ui.PrimaryButton(c.Key("fail:pw"), label).Clicked() {
 			a.promptAuth(tb)
 		}
 	case authFailureEdit:
@@ -89,7 +100,7 @@ func (a *App) promptAuth(tb *terminalTab) {
 	if a.authWin != nil {
 		a.authWin.Close()
 	}
-	a.authReq = &authRequest{tb: tb, host: tb.host}
+	a.authReq = &authRequest{tb: tb, host: tb.host, temp: tb.temp != nil}
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:         tr("认证失败"),
 		Width:         460,
@@ -136,8 +147,13 @@ func (a *App) authView(c *ui.Context) {
 	var input ui.Element
 	ui.Column(c).Fill().Background(t.Background).Padding(24).Gap(gapMid).Children(func() {
 		ui.Text(c, tr("认证失败：")+req.host).FontSize(fontPage).Bold()
-		ui.Text(c, tr("服务器拒绝了这条连接的密码。输入新密码后保存到 vault 并重连；已经开着的会话不受影响。")).
-			FontSize(fontBody).TextColor(t.TextMuted)
+		if req.temp {
+			ui.Text(c, tr("服务器拒绝了这条连接。输入密码后用重连：这是临时连接，密码只留到本次会话结束，不写进 vault。")).
+				FontSize(fontBody).TextColor(t.TextMuted)
+		} else {
+			ui.Text(c, tr("服务器拒绝了这条连接的密码。输入新密码后保存到 vault 并重连；已经开着的会话不受影响。")).
+				FontSize(fontBody).TextColor(t.TextMuted)
+		}
 
 		input = ui.TextInput(c.Key("auth:pw"), &req.pw).Placeholder(tr("密码")).Password().AutoFocus()
 
@@ -150,7 +166,11 @@ func (a *App) authView(c *ui.Context) {
 		ui.Spacer(c)
 
 		ui.Row(c).Gap(gapMid).Children(func() {
-			if ui.PrimaryButton(c.Key("auth:save"), tr("保存并重连")).
+			save := tr("保存并重连")
+			if req.temp {
+				save = tr("用这个密码重连")
+			}
+			if ui.PrimaryButton(c.Key("auth:save"), save).
 				Disabled(req.saving).Clicked() {
 				a.submitAuth()
 			}
@@ -186,12 +206,22 @@ func (a *App) submitAuth() {
 	}
 	req.pw, req.err, req.saving = "", "", true
 	alias, tb := req.host, req.tb
+	temp := req.temp
 	a.invalidateAuth()
 
 	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			return setHostPassword(cfg, alias, pw)
-		})
+		// A temporary connection has no catalogue entry: the password goes into
+		// the daemon's in-memory record and nowhere else. A saved one is written
+		// back to the vault, as before.
+		var next *config.Host
+		var err error
+		if temp {
+			next, err = ag.SetTempHostPassword(alias, pw)
+		} else {
+			err = ag.UpdateConfig(func(cfg *config.Config) error {
+				return setHostPassword(cfg, alias, pw)
+			})
+		}
 		a.onMain(func() {
 			req.saving = false
 			if err != nil {
@@ -200,6 +230,16 @@ func (a *App) submitAuth() {
 				return
 			}
 			a.closeAuth()
+			if temp {
+				// Open the replacement before closing the failed tab: closing the
+				// last tab of a temporary connection forgets it, and the
+				// replacement dials that same record.
+				a.openTerminalWith(alias, next)
+				if tb != nil {
+					a.closeTabByID(tb.id)
+				}
+				return
+			}
 			if tb != nil {
 				a.closeTabByID(tb.id)
 			}

@@ -44,6 +44,39 @@ func (a *App) hostConfig(alias string) *config.Host {
 	return ag.Config().Hosts[alias]
 }
 
+// specOf is the host spec behind a tab: the temporary record the tab carries,
+// or the saved one. Every place that words a failure or asks for a password
+// goes through it, so a temporary connection is treated like any other host
+// except that there is no catalogue entry to write to.
+func (a *App) specOf(tb *terminalTab) *config.Host {
+	if tb == nil {
+		return nil
+	}
+	if tb.temp != nil {
+		return tb.temp
+	}
+	return a.hostConfig(tb.host)
+}
+
+// hostInfoForTab is hostInfo for the tab's host, temporary or saved: the AI
+// panel's active-host card and the AI context block use it.
+func (a *App) hostInfoForTab(tb *terminalTab) *proto.HostInfo {
+	if tb == nil {
+		return nil
+	}
+	if tb.temp == nil {
+		return a.hostInfo(tb.host)
+	}
+	return &proto.HostInfo{
+		Alias:     tb.host,
+		Addr:      tb.temp.Addr,
+		User:      tb.temp.User,
+		Auth:      tb.temp.Auth.Type,
+		HostKey:   tb.temp.HostKey,
+		Temporary: true,
+	}
+}
+
 // authKind is how a connection proves who it is. It decides what a human can
 // actually do about an authentication failure: a stored password can be
 // re-typed, a key cannot.
@@ -87,8 +120,7 @@ func (a *App) connectFailureView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.Row(c).Gap(gapSmall).Children(func() {
 			a.connectFailureAction(c, tb)
 			if ui.Button(c.Key("retry"), tr("重试")).Clicked() {
-				a.closeTab(a.activeTab)
-				a.duplicateTab(tb) // the same host, or the same local shell
+				a.retryTab(tb)
 			}
 			if ui.Button(c.Key("dismiss"), tr("断开")).Clicked() {
 				a.closeTab(a.activeTab)
@@ -102,11 +134,19 @@ func (a *App) connectFailureView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
+// retryTab replaces a failed session with a fresh one. The replacement is
+// dialled before this tab closes: closing the last tab of a temporary
+// connection forgets the record the replacement is about to use.
+func (a *App) retryTab(tb *terminalTab) {
+	a.duplicateTab(tb) // the same host, or the same local shell
+	a.closeTabByID(tb.id)
+}
+
 // connectFailureText turns one error code into the three lines the pane
 // shows. SSH cannot tell a wrong password from a locked account: both arrive
 // as "permission denied", so the text lists the causes instead of guessing.
 func (a *App) connectFailureText(tb *terminalTab) (title, hint, warn string) {
-	h := a.hostConfig(tb.host)
+	h := a.specOf(tb)
 	switch tb.errCode {
 	case proto.ErrAuth:
 		kind, ref := authOf(h)
