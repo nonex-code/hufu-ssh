@@ -67,6 +67,7 @@ func (a *App) openEditor(alias string) {
 // openEditorDraft shows the form with a prepared draft. connectOnSave opens a
 // terminal as soon as the connection is stored.
 func (a *App) openEditorDraft(draft editorDraft, alias string, connectOnSave bool) {
+	a.editFromTemp = ""
 	a.editAlias = alias
 	a.editErr = ""
 	a.saving = false
@@ -210,12 +211,14 @@ func (a *App) closeEditor() {
 	}
 	win := a.editor
 	a.editor = nil
+	a.editFromTemp = ""
 	win.Close()
 }
 
 func (a *App) closeEditorSoon() {
 	win := a.editor
 	a.editor = nil
+	a.editFromTemp = ""
 	if win != nil {
 		// Closing from inside the window's own frame is unsafe.
 		go win.Close()
@@ -582,6 +585,9 @@ func (a *App) editorView(c *ui.Context) {
 						Placeholder(tr("env:PROD_PASSWORD（也可直接填写）")).Password().
 						Tooltip(tr("建议写 env:NAME 或 file:PATH，明文只存在加密 vault 里"))
 				})
+				if note := a.tempPasswordNote(); note != "" {
+					ui.Text(c, note).FontSize(fontSmall).TextColor(t.Warning)
+				}
 			} else {
 				a.field(c, t, tr("私钥"), func() ui.Element {
 					return ui.Row(c).FillWidth().Gap(gapSmall).Children(func() {

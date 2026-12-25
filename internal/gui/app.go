@@ -114,13 +114,17 @@ type App struct {
 	serversErr  string
 	hostKeyWin  *mygo.Window
 	hostKeyReq  *hostKeyRequest
-	authWin     *mygo.Window
-	authReq     *authRequest
-	confirmWin  *mygo.Window
-	confirmReq  *confirmRequest
-	mfaWin      *mygo.Window
-	mfaReq      *mfaRequest
-	serverQuery string
+	// editFromTemp is the temporary alias the open connection form was
+	// prefilled from, so it can warn that the password is about to leave
+	// memory for the vault. Empty for every other way into the form.
+	editFromTemp string
+	authWin      *mygo.Window
+	authReq      *authRequest
+	confirmWin   *mygo.Window
+	confirmReq   *confirmRequest
+	mfaWin       *mygo.Window
+	mfaReq       *mfaRequest
+	serverQuery  string
 	// hostsUI carries the server manager's tag filter, multi-selection and the
 	// bulk exec/transfer dialog. Main thread only.
 	hostsUI hostAssets

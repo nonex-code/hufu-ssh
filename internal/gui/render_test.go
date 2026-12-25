@@ -38,6 +38,7 @@ func TestViewRenders(t *testing.T) {
 		"editor":            {editorApp(), (*App).editorView, 540, 620, false},
 		"editor-password":   {passwordEditorApp(), (*App).editorView, 540, 620, false},
 		"editor-open":       {openEditorApp(), (*App).editorView, 540, 760, false},
+		"editor-promoted":   {promoteEditorApp(), (*App).editorView, 540, 620, false},
 		"start-temp":        {quickShotApp("ops@10.0.0.9"), (*App).view, 1000, 700, false},
 		"start-saved":       {quickShotApp("prod"), (*App).view, 1000, 700, false},
 		"servers":           {readyApp(demoHosts...), (*App).serversView, 760, 620, false},
@@ -298,5 +299,15 @@ func failedOpenTabApp() *App {
 func quickShotApp(typed string) *App {
 	a := readyApp(demoHosts...)
 	a.quick = typed
+	return a
+}
+
+// promoteEditorApp is the connection form opened from a temporary connection,
+// showing the warning about the in-memory password.
+func promoteEditorApp() *App {
+	spec := &config.Host{User: "ops", Addr: "10.0.0.9:22", Auth: config.Auth{Type: "password"}, HostKey: config.HostKeyTOFU}
+	spec.Auth.SetPassword("s3cret")
+	a, tb := tempTabApp(spec)
+	a.promoteTemp(tb)
 	return a
 }

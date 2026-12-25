@@ -369,7 +369,13 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			a.duplicateTab(tb)
 		})
 		if !tb.isLocal() {
-			a.stripButton(c, t, "edit", "pencil", tr("编辑连接 ")+tb.host, t.TextMuted, func() { a.openEditor(tb.host) })
+			if tb.temp != nil {
+				// A temporary connection has nothing to edit yet: saving it is the
+				// way to get a catalogue entry.
+				a.stripButton(c, t, "promote", "pencil", tr("保存为配置")+"，"+tb.host, t.TextMuted, func() { a.promoteTemp(tb) })
+			} else {
+				a.stripButton(c, t, "edit", "pencil", tr("编辑连接 ")+tb.host, t.TextMuted, func() { a.openEditor(tb.host) })
+			}
 		}
 	})
 }

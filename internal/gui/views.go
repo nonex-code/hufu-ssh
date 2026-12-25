@@ -380,6 +380,9 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tb *terminalTab) {
 		if m.Item(tr("新会话（复制标签）")).Chosen() {
 			a.duplicateTab(tb)
 		}
+		if tb.temp != nil && m.Item(tr("保存为配置…")).Chosen() {
+			a.promoteTemp(tb)
+		}
 		if m.Item(tr("断开")).Chosen() {
 			a.closeTabByID(tb.id)
 		}

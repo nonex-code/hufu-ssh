@@ -438,7 +438,10 @@ var enCatalog = map[string]string{
 	"这台已保存为 ": "This machine is already saved as ",
 	"，直接用它连接": "; connecting with it",
 	"服务器拒绝了这条连接。输入密码后用重连：这是临时连接，密码只留到本次会话结束，不写进 vault。": "The server rejected this connection. Type a password to reconnect: this is a temporary connection, so the password lives only for this session and is never written to the vault.",
-	"用这个密码重连":    "Reconnect with this password",
-	"输入密码并重连":    "Enter a password and reconnect",
-	"临时连接 · 未保存": "Temporary connection · not saved",
+	"用这个密码重连":             "Reconnect with this password",
+	"输入密码并重连":             "Enter a password and reconnect",
+	"临时连接 · 未保存":          "Temporary connection · not saved",
+	"保存为配置…":              "Save as a configuration…",
+	"这个密码原本只在临时连接 ":       "This password used to live only in the memory of the temporary connection ",
+	" 的内存里；保存后会写进 vault。": "; saving the form writes it into the vault.",
 }

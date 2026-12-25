@@ -91,6 +91,7 @@ func TestEnglishViewsHaveNoChinese(t *testing.T) {
 	}{
 		{"servers", servers, (*App).serversView, 760, 620},
 		{"editor", editorApp(), (*App).editorView, 540, 620},
+		{"editor-promoted", promoteEditorApp(), (*App).editorView, 540, 620},
 		{"files", filesShotApp(), (*App).view, 1200, 700},
 		{"monitor", monitorShotApp(), (*App).view, 1100, 700},
 		{"activity", activityApp(), (*App).activityView, 680, 480},

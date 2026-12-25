@@ -119,6 +119,9 @@ func (a *App) connectFailureView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		}
 		ui.Row(c).Gap(gapSmall).Children(func() {
 			a.connectFailureAction(c, tb)
+			if tb.temp != nil && ui.Button(c.Key("fail:save"), tr("保存为配置…")).Clicked() {
+				a.promoteTemp(tb)
+			}
 			if ui.Button(c.Key("retry"), tr("重试")).Clicked() {
 				a.retryTab(tb)
 			}
