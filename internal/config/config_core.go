@@ -1105,10 +1105,16 @@ func (c *Config) expandAll(ps []string) []string {
 
 // refOnly keeps "env:NAME" / "file:PATH" references and drops literal values.
 func refOnly(v string) string {
-	if strings.HasPrefix(v, "env:") || strings.HasPrefix(v, "file:") {
+	if IsSecretRef(v) {
 		return v
 	}
 	return ""
+}
+
+// IsSecretRef reports whether a value is the "env:NAME" / "file:PATH" form a
+// human wrote, rather than a literal secret.
+func IsSecretRef(v string) bool {
+	return strings.HasPrefix(v, "env:") || strings.HasPrefix(v, "file:")
 }
 
 // resolve turns "env:NAME" / "file:PATH" into the actual secret value.

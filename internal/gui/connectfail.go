@@ -1,0 +1,135 @@
+package gui
+
+import (
+	"errors"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+)
+
+// codeOfErr reads the protocol error code out of a failure. The daemon
+// classifies every failure once, in classifyDialError / classifyHandshake; the
+// window only maps that code onto what it shows, so wording on either side can
+// change without the other noticing.
+func codeOfErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	var ce *daemon.CodedError
+	if errors.As(err, &ce) {
+		return ce.Code
+	}
+	return ""
+}
+
+// hostConfig is the saved connection behind an alias: nil when it was deleted
+// while the tab was open, or when the tab is a local shell.
+func (a *App) hostConfig(alias string) *config.Host {
+	ag := a.agentRef()
+	if ag == nil || alias == "" {
+		return nil
+	}
+	return ag.Config().Hosts[alias]
+}
+
+// authKind is how a connection proves who it is. It decides what a human can
+// actually do about an authentication failure: a stored password can be
+// re-typed, a key cannot.
+type authKind int
+
+const (
+	authKey         authKind = iota
+	authPassword             // a literal password, stored in the vault
+	authPasswordRef          // env:NAME or file:PATH: the client must not overwrite it
+)
+
+// authOf reports the authentication a host uses and, for a reference, the
+// "env:NAME" / "file:PATH" string the human wrote.
+func authOf(h *config.Host) (authKind, string) {
+	if h == nil {
+		return authKey, ""
+	}
+	if h.Auth.Type != "password" {
+		return authKey, ""
+	}
+	ref := h.Auth.PasswordRef()
+	if config.IsSecretRef(ref) {
+		return authPasswordRef, ref
+	}
+	return authPassword, ""
+}
+
+// connectFailureView is the pane a session shows when it could not open: one
+// conclusion, one next step, and the raw error folded away for whoever needs
+// to paste it somewhere.
+func (a *App) connectFailureView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	title, hint, warn := a.connectFailureText(tb)
+	ui.Column(c).Grow(1).FillWidth().Center().Gap(gapMid).Padding(24).Children(func() {
+		ui.Text(c, title).FontSize(fontCard).TextColor(t.Danger)
+		if hint != "" {
+			ui.Text(c, hint).FontSize(fontBody).TextColor(t.TextMuted)
+		}
+		if warn != "" {
+			ui.Text(c, warn).FontSize(fontSmall).TextColor(t.Warning)
+		}
+		ui.Row(c).Gap(gapSmall).Children(func() {
+			if ui.Button(c.Key("retry"), tr("重试")).Clicked() {
+				a.closeTab(a.activeTab)
+				a.duplicateTab(tb) // the same host, or the same local shell
+			}
+			if ui.Button(c.Key("dismiss"), tr("断开")).Clicked() {
+				a.closeTab(a.activeTab)
+			}
+		})
+		if tb.err != "" {
+			ui.Collapsible(c, tr("原始错误"), &tb.errOpen, func() {
+				ui.Text(c, tb.err).Font(mono).FontSize(fontSmall).TextColor(t.TextMuted)
+			})
+		}
+	})
+}
+
+// connectFailureText turns one error code into the three lines the pane
+// shows. SSH cannot tell a wrong password from a locked account: both arrive
+// as "permission denied", so the text lists the causes instead of guessing.
+func (a *App) connectFailureText(tb *terminalTab) (title, hint, warn string) {
+	h := a.hostConfig(tb.host)
+	switch tb.errCode {
+	case proto.ErrAuth:
+		kind, ref := authOf(h)
+		switch kind {
+		case authPassword:
+			title = tr("认证失败：") + tb.host
+			hint = tr("密码被服务器拒绝。可能是密码改了、账号被锁、或服务器不允许这个用户登录——SSH 不区分这几种原因，要确认得到服务器上看日志。")
+		case authPasswordRef:
+			title = tr("认证失败：") + tb.host
+			hint = tr("密码来自 ") + ref + tr("，客户端不会覆盖它。改那个变量或文件后再重试。")
+		default:
+			title = tr("认证失败：") + tb.host
+			hint = tr("密钥被服务器拒绝。可能是私钥不对、口令错、公钥不在服务器的 authorized_keys 里，或账号被锁——SSH 不区分这几种原因。")
+		}
+		warn = tr("重试由你手动点击：连续失败可能触发服务器的登录锁定。")
+	case proto.ErrTimeout:
+		title = tr("连接超时：") + tb.host
+		hint = tr("网络不通或握手太慢。稍后重试，或检查地址、端口与防火墙。")
+	case proto.ErrConnect:
+		title = tr("连不上：") + tb.host
+		if h != nil {
+			hint = tr("检查地址与端口 ") + h.Addr + tr("：端口默认 22，非 22 端口写成 主机:端口。")
+		} else {
+			hint = tr("检查地址、端口与网络。")
+		}
+	case proto.ErrUnknownHost:
+		title = tr("连接已不存在：") + tb.host
+		hint = tr("它可能已被删除或改名。")
+	case proto.ErrLocked, proto.ErrUnlockRequired:
+		title = tr("vault 已锁定")
+		hint = tr("解锁后重试。")
+	default:
+		title = tr("无法打开终端")
+	}
+	return title, hint, warn
+}

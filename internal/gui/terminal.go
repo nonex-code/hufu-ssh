@@ -45,7 +45,12 @@ type terminalTab struct {
 	shell  *agent.Session
 	term   *terminal.Terminal
 	err    string
-	closed bool
+	// errCode is the protocol error code behind err, when the daemon
+	// classified the failure; the pane picks its wording and its buttons from
+	// it. errOpen remembers whether the raw text is unfolded.
+	errCode string
+	errOpen bool
+	closed  bool
 
 	// localShell is set for a shell on this machine: no agent, no vault, no
 	// remote panes. host then carries the shell's label.
@@ -89,6 +94,7 @@ func (a *App) openTerminal(alias string) {
 			a.onMain(func() {
 				tb.status = tabFailed
 				tb.err = err.Error()
+				tb.errCode = codeOfErr(err)
 				a.invalidate()
 				var unk *daemon.UnknownHostKeyError
 				if errors.As(err, &unk) {
@@ -378,19 +384,7 @@ func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		terminal.View(c, tb.term).Grow(1).FillWidth().AutoFocus()
 
 	case tb.err != "":
-		ui.Column(c).Grow(1).FillWidth().Center().Gap(gapMid).Children(func() {
-			ui.Text(c, tr("无法打开终端")).FontSize(fontCard).TextColor(t.Danger)
-			ui.Text(c, tb.err).Font(mono).FontSize(fontSmall).TextColor(t.TextMuted)
-			ui.Row(c).Gap(gapSmall).Children(func() {
-				if ui.Button(c.Key("retry"), tr("重试")).Clicked() {
-					a.closeTab(a.activeTab)
-					a.duplicateTab(tb) // the same host, or the same local shell
-				}
-				if ui.Button(c.Key("dismiss"), tr("断开")).Clicked() {
-					a.closeTab(a.activeTab)
-				}
-			})
-		})
+		a.connectFailureView(c, t, tb)
 
 	default:
 		ui.Column(c).Grow(1).FillWidth().Center().Gap(gapSmall).Children(func() {
