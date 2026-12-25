@@ -79,7 +79,7 @@ func TestTempTabOffersSavingInsteadOfEditing(t *testing.T) {
 
 	found := false
 	for _, text := range tt.Texts() {
-		if strings.HasPrefix(text, "保存为配置，ops@10.0.0.9:22") {
+		if strings.HasPrefix(text, "保存为配置 ops@10.0.0.9:22") {
 			found = true
 		}
 		if strings.HasPrefix(text, "编辑连接 ") {

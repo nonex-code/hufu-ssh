@@ -183,10 +183,16 @@ func (a *App) trustHostKey(tb *terminalTab, fingerprint string) {
 	}
 	go func() {
 		var err error
+		var spec *config.Host
 		if tb.temp != nil {
 			// A temporary connection has no catalogue entry: the pin lives in
 			// the daemon's memory for as long as the connection does.
 			err = ag.TrustTempHostKey(tb.host, fingerprint)
+			if err == nil {
+				// The daemon replaced the record: take the pinned one back so the
+				// tabs and a later promote see the fingerprint, not "tofu".
+				spec = ag.TempHostSpec(tb.host)
+			}
 		} else {
 			err = ag.UpdateConfig(func(cfg *config.Config) error {
 				h := cfg.Hosts[tb.host]
@@ -211,7 +217,8 @@ func (a *App) trustHostKey(tb *terminalTab, fingerprint string) {
 			if tb.temp != nil {
 				// Dial the replacement first: closing the last tab of a temporary
 				// connection forgets the record the replacement needs.
-				a.openTerminalWith(tb.host, tb.temp)
+				a.adoptTempSpec(tb.host, spec)
+				a.openTerminalWith(tb.host, spec)
 			} else {
 				a.openTerminal(tb.host)
 			}

@@ -243,6 +243,21 @@ func (a *App) freeAlias(base string) string {
 	}
 }
 
+// adoptTempSpec installs a record the daemon just replaced (a pin, a password)
+// on every tab that holds the alias. The daemon replaces temporary records
+// instead of mutating them, so a tab still pointing at the old one would show
+// — and promote — a stale host key or authentication method.
+func (a *App) adoptTempSpec(alias string, spec *config.Host) {
+	if spec == nil {
+		return
+	}
+	for _, tb := range a.tabs {
+		if tb.temp != nil && tb.host == alias {
+			tb.temp = spec
+		}
+	}
+}
+
 // forgetTempIfUnused drops a temporary connection from the daemon once no open
 // tab uses it. While any tab still holds the alias the record has to stay: its
 // files pane, forwards and health watcher are keyed by that name.

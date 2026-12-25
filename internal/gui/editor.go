@@ -417,6 +417,14 @@ func (a *App) saveEditor() {
 	}
 	d := a.draft
 	editAlias := a.editAlias
+	// A live temporary connection holds its own alias in the daemon: saving a
+	// catalogue host under the same name would shadow it (temporary records are
+	// resolved first), and the human would be dialling the wrong machine.
+	if alias := strings.TrimSpace(d.alias); alias != "" && ag.TempHostSpec(alias) != nil {
+		a.editErr = tr("名称 ") + alias + tr(" 正被一条临时连接占用：换一个名称，或先关掉那条临时连接")
+		a.invalidate()
+		return
+	}
 	a.saving = true
 	a.editErr = ""
 	a.invalidate()

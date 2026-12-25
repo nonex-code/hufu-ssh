@@ -233,7 +233,9 @@ func (a *App) submitAuth() {
 			if temp {
 				// Open the replacement before closing the failed tab: closing the
 				// last tab of a temporary connection forgets it, and the
-				// replacement dials that same record.
+				// replacement dials that same record. Every tab on the alias takes
+				// the replaced record, so a later promote sees the password.
+				a.adoptTempSpec(alias, next)
 				a.openTerminalWith(alias, next)
 				if tb != nil {
 					a.closeTabByID(tb.id)
