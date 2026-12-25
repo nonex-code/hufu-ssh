@@ -27,6 +27,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 	"github.com/nonex-code/hufu-ssh/internal/update"
 )
 
@@ -114,6 +115,12 @@ type App struct {
 	serversErr  string
 	hostKeyWin  *mygo.Window
 	hostKeyReq  *hostKeyRequest
+	// cmdEng is the registry of client-side commands (xup/xdn, later a
+	// Markdown viewer or a completer); cmdHandlers are the handlers registered
+	// before it is first built. Main thread only.
+	cmdOnce     sync.Once
+	cmdEng      *termcmd.Engine
+	cmdHandlers []termcmd.Handler
 	// editFromTemp is the temporary alias the open connection form was
 	// prefilled from, so it can warn that the password is about to leave
 	// memory for the vault. Empty for every other way into the form.

@@ -15,6 +15,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 )
 
 // terminalTab is one interactive session. The human's shells live in this
@@ -51,6 +52,11 @@ type terminalTab struct {
 	// tab carries it so the failure pane and the AI panel can say what the
 	// connection is, and it is dropped when the last tab using it closes.
 	temp *config.Host
+	// cmds is this tab's client-side command layer (xup/xdn and anything
+	// else registered on the engine): the line tracker and the state machine.
+	// Only remote shells have one; local shells leave it nil.
+	cmds    *termcmd.Session
+	cmdHost *termHost
 	// errCode is the protocol error code behind err, when the daemon
 	// classified the failure; the pane picks its wording and its buttons from
 	// it. errOpen remembers whether the raw text is unfolded.
@@ -128,7 +134,9 @@ func (a *App) openTerminalWith(alias string, temp *config.Host) {
 				_ = shell.Close()
 				return
 			}
-			if !a.attachTerminal(tb, terminal.Options{Conn: shell}) {
+			opts := terminal.Options{Conn: shell}
+			a.wireCommands(tb, shell, &opts)
+			if !a.attachTerminal(tb, opts) {
 				_ = shell.Close()
 				return
 			}
@@ -170,6 +178,11 @@ func (a *App) attachTerminal(tb *terminalTab, opts terminal.Options) bool {
 		tb.err = err.Error()
 		a.invalidate()
 		return false
+	}
+	if tb.cmdHost != nil {
+		// The widget exists now: local output and the screen cross-check go
+		// through it.
+		tb.cmdHost.w = term
 	}
 	tb.term = term
 	tb.status = tabLive
@@ -224,6 +237,9 @@ func (a *App) closeTab(i int) {
 	tb := a.tabs[i]
 	if !tb.closed {
 		tb.closed = true
+		if tb.cmds != nil {
+			tb.cmds.Close()
+		}
 		if tb.term != nil {
 			_ = tb.term.Close()
 		}

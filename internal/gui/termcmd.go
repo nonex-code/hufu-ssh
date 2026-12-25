@@ -1,0 +1,140 @@
+package gui
+
+import (
+	"io"
+
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/hufu-ssh/internal/termcmd"
+)
+
+// screen is the part of the terminal widget a termcmd session needs. The
+// widget satisfies it; tests pass a fake.
+type screen interface {
+	Feed([]byte)
+	Text() string
+	Size() (cols, rows int)
+}
+
+// cmdEngine is the window's registry of client-side commands: the words whose
+// line never reaches the remote shell. One engine serves every tab; each tab
+// gets its own termcmd.Session (see wireCommands).
+func (a *App) cmdEngine() *termcmd.Engine {
+	a.cmdOnce.Do(func() {
+		eng := termcmd.NewEngine()
+		eng.Tr = tr
+		for _, h := range a.cmdHandlers {
+			eng.Register(h)
+		}
+		a.cmdEng = eng
+	})
+	return a.cmdEng
+}
+
+// termHost is the Terminal one tab's termcmd.Session drives: it feeds the
+// widget with local output, reads the screen for the line cross-check, and
+// writes to the shell directly — Send must not come back through the
+// terminal, or the tracker would see the engine's own bytes as typing.
+type termHost struct {
+	w  screen
+	sh io.Writer
+}
+
+func (h *termHost) Cols() int {
+	if h.w == nil {
+		return 80
+	}
+	cols, _ := h.w.Size()
+	return cols
+}
+
+func (h *termHost) Feed(b []byte) {
+	if h.w != nil {
+		h.w.Feed(b)
+	}
+}
+
+func (h *termHost) Send(b []byte) {
+	if h.sh != nil {
+		_, _ = h.sh.Write(b)
+	}
+}
+
+func (h *termHost) Text() string {
+	if h.w == nil {
+		return ""
+	}
+	return h.w.Text()
+}
+
+// shellConn sits between the terminal widget and the shell. It lets the
+// termcmd session see every byte typed (and hold it as typeahead while a
+// command runs), and tells the session when a chunk of the shell's output has
+// reached the screen.
+type shellConn struct {
+	rw   io.ReadWriter
+	sess *termcmd.Session
+	// shown is set when a chunk was handed to the widget but not yet taken
+	// in by its screen. The widget calls Read again only after its VT has
+	// the chunk, so that next call is the moment the session can safely draw
+	// over it (the prompt the shell redrew after ^U).
+	shown bool
+}
+
+func (c *shellConn) Write(p []byte) (int, error) {
+	fwd := c.sess.Typed(p)
+	if len(fwd) == 0 {
+		// Held as typeahead: report it written so the widget does not retry.
+		return len(p), nil
+	}
+	if _, err := c.rw.Write(fwd); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (c *shellConn) Read(p []byte) (int, error) {
+	if c.shown {
+		c.shown = false
+		c.sess.Output(nil)
+	}
+	n, err := c.rw.Read(p)
+	if n > 0 {
+		c.shown = true
+	}
+	return n, err
+}
+
+// Close closes the shell underneath: the widget closes its Conn when the
+// terminal goes away, and the shell's Close is idempotent.
+func (c *shellConn) Close() error {
+	if cl, ok := c.rw.(io.Closer); ok {
+		return cl.Close()
+	}
+	return nil
+}
+
+// wireCommands gives a remote tab its termcmd session and the options that
+// hook it to the terminal widget: OnKey for the named keys the layer acts on,
+// and a Conn that routes through shellConn.
+func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.Options) {
+	host := &termHost{sh: shell}
+	sess := termcmd.NewSession(a.cmdEngine(), host)
+	tb.cmds = sess
+	tb.cmdHost = host
+	opts.Conn = &shellConn{rw: shell, sess: sess}
+	opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
+		if mods&ui.Super != 0 {
+			return false // the app's own shortcuts stay the app's
+		}
+		switch {
+		case key == ui.KeyEnter:
+			return sess.OnKey(termcmd.KeyEnter)
+		case key == ui.KeyC && mods&ui.Ctrl != 0:
+			return sess.OnKey(termcmd.KeyCtrlC)
+		default:
+			return sess.OnKey(termcmd.KeyOther)
+		}
+	}
+}
