@@ -311,6 +311,40 @@ func TestSessionRefusesASecondCommandWhileBusy(t *testing.T) {
 	}
 }
 
+// TestSessionEnterAtQuestionEndsIt: Enter is not a line for the shell later,
+// it ends the question (as a cancel).
+func TestSessionEnterAtQuestionEndsIt(t *testing.T) {
+	h := &askHandler{name: "xdn", got: make(chan byte, 1), err: make(chan error, 1), done: make(chan struct{}, 1)}
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h), term)
+	term.sess = s
+
+	typeLine(s, term, prompt0, "xdn a.txt")
+	s.OnKey(KeyEnter)
+	term.mu.Lock()
+	term.screen = prompt0
+	term.mu.Unlock()
+	s.Output([]byte(prompt0))
+	<-time.After(5 * time.Millisecond)
+
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter at a question belongs to the question")
+	}
+	select {
+	case <-h.done:
+	case <-time.After(time.Second):
+		t.Fatal("the handler never returned")
+	}
+	if err := <-h.err; !errors.Is(err, context.Canceled) {
+		t.Fatalf("ask error = %v, want context.Canceled", err)
+	}
+	<-h.got
+	waitIdle(t, s)
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("the Enter leaked to the shell as typeahead: %q", got)
+	}
+}
+
 // TestSessionReplaysAPlainLineTypedWhileBusy is the other half: a line that is
 // not ours is replayed to the shell when the handler ends.
 func TestSessionReplaysAPlainLineTypedWhileBusy(t *testing.T) {

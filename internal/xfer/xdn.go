@@ -150,13 +150,20 @@ func (j *xdnJob) execute(operands []string, say func(string, ...any)) int {
 	case 1:
 		srcArgs = operands[:1]
 	default:
-		srcArgs, target = operands[:len(operands)-1], operands[len(operands)-1]
-		dirTarget := j.isLocalDirTarget(target)
-		if len(srcArgs) > 1 && !dirTarget {
-			say("xdn: %s 不是目录（多源传输需要一个本地目录）", target)
-			return exitUsage
+		last := operands[len(operands)-1]
+		if looksLocalTarget(last) {
+			srcArgs, target = operands[:len(operands)-1], last
+			dirTarget := j.isLocalDirTarget(target)
+			if len(srcArgs) > 1 && !dirTarget {
+				say("xdn: %s 不是目录（多源传输需要一个本地目录）", target)
+				return exitUsage
+			}
+			renameTo = len(srcArgs) == 1 && !dirTarget
+		} else {
+			// `xdn a.txt b.log`: both are remote sources, and the local
+			// directory is asked for once (§3).
+			srcArgs = operands
 		}
-		renameTo = len(srcArgs) == 1 && !dirTarget
 	}
 
 	// 2. Expand and resolve every source against the remote side.
@@ -225,6 +232,7 @@ func (j *xdnJob) execute(operands []string, say func(string, ...any)) int {
 	}
 
 	// 5. Transfer.
+	noTargetDir := ""
 	for _, src := range sources {
 		if j.ctx.Err() != nil {
 			j.rep.cancel = true
@@ -247,13 +255,17 @@ func (j *xdnJob) execute(operands []string, say func(string, ...any)) int {
 		case renameTarget != "":
 			dest = renameTarget
 		case target == "":
-			// Nothing was given: the dialog follows the source's type.
-			if info.IsDir {
-				dir, err := j.deps.PickDir()
-				if err != nil {
-					return j.userErr(err, say)
+			// Nothing was given: several sources ask for one directory and keep
+			// their names; a single one follows its type (Save as, or a directory).
+			if len(sources) > 1 || info.IsDir {
+				if noTargetDir == "" {
+					dir, err := j.deps.PickDir()
+					if err != nil {
+						return j.userErr(err, say)
+					}
+					noTargetDir = dir
 				}
-				dest = filepath.Join(dir, path.Base(src))
+				dest = filepath.Join(noTargetDir, path.Base(src))
 			} else {
 				file, err := j.deps.PickSave(path.Base(src))
 				if err != nil {
@@ -527,6 +539,24 @@ func (j *xdnJob) fail(path string, err error, say func(string, ...any)) {
 
 func (j *xdnJob) warn(path, msg string, say func(string, ...any)) {
 	say("xdn: %s: %s", path, msg)
+}
+
+// looksLocalTarget says whether the last operand is meant as a local target
+// rather than one more remote source: it ends in a separator, it is a home or
+// absolute or explicitly relative path, or something is already there. A bare
+// name that is not on disk (`xdn a.txt b.log`) is another source (§3).
+func looksLocalTarget(p string) bool {
+	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, string(os.PathSeparator)) {
+		return true
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		return true
+	}
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../") ||
+		strings.HasPrefix(p, `.\`) || strings.HasPrefix(p, `..\`) {
+		return true
+	}
+	return localExists(p)
 }
 
 // localExists reports whether something is at p.

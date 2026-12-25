@@ -303,6 +303,15 @@ func (s *Session) OnKey(k Key) bool {
 		}
 		return false
 	case KeyEnter:
+		if s.askCh != nil {
+			// Enter at a question ends it (Ask reads it as a cancel); it is not
+			// a line for the shell to get later.
+			select {
+			case s.askCh <- 0x0d:
+			default:
+			}
+			return true
+		}
 		if s.state != stIdle {
 			// The text of the line already went through Typed; the Enter is
 			// remembered so the replay can tell where the line ended.

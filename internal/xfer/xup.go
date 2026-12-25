@@ -111,7 +111,13 @@ func (j *xupJob) execute(operands []string, say func(string, ...any)) int {
 	case 1:
 		srcArgs = operands[:1]
 	default:
-		srcArgs, target = operands[:len(operands)-1], operands[len(operands)-1]
+		last := operands[len(operands)-1]
+		if j.looksRemoteTarget(last) {
+			srcArgs, target = operands[:len(operands)-1], last
+		} else {
+			// `xup a.txt b.log`: both are local sources, into the remote cwd (§3).
+			srcArgs = operands
+		}
 	}
 
 	// 2. Expand and resolve every source on the local side.
@@ -444,6 +450,28 @@ func remoteMkdirAll(rem Remote, p string) error {
 // process's filesystem, so filepath must not touch it.
 func remotePart(target string) string {
 	return path.Join(path.Dir(target), "."+path.Base(target)+".part")
+}
+
+// looksRemoteTarget says whether the last operand is meant as a remote target
+// rather than one more local source: a trailing slash, a home or absolute
+// remote path, or a directory that is already there. A bare name that is not
+// on this machine (`xup a.txt b.log`) is another source (§3).
+func (j *xupJob) looksRemoteTarget(p string) bool {
+	if strings.HasSuffix(p, "/") {
+		return true
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "/") {
+		return true
+	}
+	if localExists(p) {
+		return false // it is here: a source, not a destination
+	}
+	abs, err := j.resolveRemote(p)
+	if err != nil {
+		return false
+	}
+	info, err := j.rem.Stat(abs)
+	return err == nil && info.IsDir
 }
 
 // isWholeRoot reports whether a local path is a filesystem root: "/" on a
