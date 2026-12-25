@@ -425,6 +425,8 @@ var enCatalog = map[string]string{
 	"打开编辑连接":                    "Open the connection form",
 	"改密码并重连":                    "Change password and reconnect",
 	"服务器拒绝了这条连接的密码。输入新密码后保存到 vault 并重连；已经开着的会话不受影响。": "The server rejected this connection's password. Type a new one; it is saved to the vault and the host is dialled again. Sessions already open are untouched.",
-	"正在保存…": "Saving…",
-	"认证失败":  "Authentication failed",
+	"正在保存…":     "Saving…",
+	"认证失败":      "Authentication failed",
+	"需要核对主机指纹：": "Host key needs checking: ",
+	"在弹窗里比对指纹，信任后会自动重连；不再信任就断开。": "Compare the fingerprint in the dialog; trusting it reconnects, declining disconnects.",
 }

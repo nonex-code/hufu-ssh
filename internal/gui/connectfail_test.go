@@ -55,6 +55,7 @@ func TestConnectFailureTextFollowsTheCode(t *testing.T) {
 		{proto.ErrTimeout, "连接超时"},
 		{proto.ErrConnect, "连不上"},
 		{proto.ErrUnknownHost, "连接已不存在"},
+		{proto.ErrHostKey, "需要核对主机指纹"},
 		{proto.ErrLocked, "vault 已锁定"},
 		{"", "无法打开终端"},
 	}
@@ -102,6 +103,14 @@ func TestFailedTabKeepsItsErrorCode(t *testing.T) {
 	}
 	if got := codeOfErr(errors.New("plain")); got != "" {
 		t.Fatalf("an uncoded error must stay empty, got %q", got)
+	}
+	// The host-key errors are not coded errors on the daemon side; they are the
+	// same failure class the daemon's own codeOf() reports as ErrHostKey.
+	if got := codeOfErr(&daemon.UnknownHostKeyError{Host: "prod", Fingerprint: "SHA256:x"}); got != proto.ErrHostKey {
+		t.Fatalf("unknown host key = %q, want %q", got, proto.ErrHostKey)
+	}
+	if got := codeOfErr(&daemon.HostKeyMismatchError{Host: "prod", Got: "a", Want: "b"}); got != proto.ErrHostKey {
+		t.Fatalf("changed host key = %q, want %q", got, proto.ErrHostKey)
 	}
 }
 

@@ -13,7 +13,8 @@ import (
 // codeOfErr reads the protocol error code out of a failure. The daemon
 // classifies every failure once, in classifyDialError / classifyHandshake; the
 // window only maps that code onto what it shows, so wording on either side can
-// change without the other noticing.
+// change without the other noticing. The two host-key errors never go through
+// codeOf on the daemon side, so they are mapped here the same way it maps them.
 func codeOfErr(err error) string {
 	if err == nil {
 		return ""
@@ -21,6 +22,14 @@ func codeOfErr(err error) string {
 	var ce *daemon.CodedError
 	if errors.As(err, &ce) {
 		return ce.Code
+	}
+	var unk *daemon.UnknownHostKeyError
+	if errors.As(err, &unk) {
+		return proto.ErrHostKey
+	}
+	var mm *daemon.HostKeyMismatchError
+	if errors.As(err, &mm) {
+		return proto.ErrHostKey
 	}
 	return ""
 }
@@ -126,6 +135,11 @@ func (a *App) connectFailureText(tb *terminalTab) (title, hint, warn string) {
 	case proto.ErrUnknownHost:
 		title = tr("连接已不存在：") + tb.host
 		hint = tr("它可能已被删除或改名。")
+	case proto.ErrHostKey:
+		// The window opens the fingerprint dialog on its own; this is what is
+		// left behind when the human closes it without trusting.
+		title = tr("需要核对主机指纹：") + tb.host
+		hint = tr("在弹窗里比对指纹，信任后会自动重连；不再信任就断开。")
 	case proto.ErrLocked, proto.ErrUnlockRequired:
 		title = tr("vault 已锁定")
 		hint = tr("解锁后重试。")

@@ -45,6 +45,10 @@ func TestViewRenders(t *testing.T) {
 		"monitor":           {monitorShotApp(), (*App).view, 1100, 700, false},
 		"trust":             {trustShotApp(), (*App).hostKeyView, 520, 300, false},
 		"trust-changed":     {changedKeyShotApp(), (*App).hostKeyView, 600, 520, false},
+		"failed-auth":       {failedTabApp(proto.ErrAuth, failedRawAuth), (*App).view, 1000, 700, false},
+		"failed-connect":    {failedTabApp(proto.ErrConnect, failedRawConnect), (*App).view, 1000, 700, false},
+		"failed-auth-open":  {failedOpenTabApp(), (*App).view, 1000, 700, false},
+		"auth-prompt":       {authPromptApp(), (*App).authView, 460, 300, false},
 		"confirm":           {confirmShotApp(), (*App).confirmView, 480, 260, false},
 		"settings-security": {securityShotApp(), (*App).settingsView, 840, 600, false},
 		"settings":          {readyApp(demoHosts...), (*App).settingsView, 840, 600, false},
@@ -270,4 +274,17 @@ func distinctColors(pix []byte, max int) int {
 		}
 	}
 	return len(seen)
+}
+
+// The raw daemon sentences a real failure carries, kept here so the shots show
+// what a human would actually read.
+const (
+	failedRawAuth    = `10.0.0.5:22: authentication failed for user "deploy" (check auth.key/auth.password and the remote authorized_keys): ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey], no supported methods remain`
+	failedRawConnect = `connect 10.0.0.5:22: connection refused (is sshd running, and is defaults.addr/port right?)`
+)
+
+func failedOpenTabApp() *App {
+	a := failedTabApp(proto.ErrAuth, failedRawAuth)
+	a.tabs[0].errOpen = true
+	return a
 }

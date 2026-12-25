@@ -96,6 +96,10 @@ func TestEnglishViewsHaveNoChinese(t *testing.T) {
 		{"activity", activityApp(), (*App).activityView, 680, 480},
 		{"first-key", trustShotApp(), (*App).hostKeyView, 520, 320},
 		{"changed-key", changedKeyShotApp(), (*App).hostKeyView, 600, 520},
+		{"failed-auth", failedTabApp(proto.ErrAuth, "boom"), (*App).view, 1000, 700},
+		{"failed-connect", failedTabApp(proto.ErrConnect, "boom"), (*App).view, 1000, 700},
+		{"failed-hostkey", failedTabApp(proto.ErrHostKey, "boom"), (*App).view, 1000, 700},
+		{"auth-prompt", authPromptApp(), (*App).authView, 460, 300},
 	}
 	setLanguage("en")
 	t.Cleanup(func() { setLanguage("zh") })
