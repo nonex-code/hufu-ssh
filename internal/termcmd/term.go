@@ -292,7 +292,10 @@ func (s *Session) OnKey(k Key) bool {
 		return false
 	case KeyEnter:
 		if s.state != stIdle {
-			return true // the text of a typeahead line still goes through Typed
+			// The text of the line already went through Typed; the Enter is
+			// remembered so the replay can tell where the line ended.
+			s.typed = append(s.typed, '\r')
+			return true
 		}
 		return s.enterLocked()
 	default:
@@ -446,15 +449,48 @@ func (s *Session) finishLocked(code int) {
 	_ = code
 	s.cancel = nil
 	s.state = stIdle
+	replay := s.filterTypeahead()
 	s.term.Feed([]byte("\r\n" + s.prompt))
-	if len(s.typed) > 0 {
-		buf := s.typed
-		s.typed = nil
+	if len(replay) > 0 {
 		// Replayed bytes are the user's typing as far as the next line is
 		// concerned: let the tracker see them too.
-		s.tr.Typed(buf)
-		s.term.Send(buf)
+		s.tr.Typed(replay)
+		s.term.Send(replay)
 	}
+}
+
+// filterTypeahead takes the lines typed while a handler ran and drops the ones
+// that are client-side commands themselves: only one runs at a time, so the
+// second is answered here instead of being sent to the shell to come back as
+// "command not found". An unfinished line stays as typeahead.
+func (s *Session) filterTypeahead() []byte {
+	buf := s.typed
+	s.typed = nil
+	var out []byte
+	for len(buf) > 0 {
+		i := bytes.IndexByte(buf, '\r')
+		if i < 0 {
+			out = append(out, buf...)
+			break
+		}
+		line := string(buf[:i])
+		buf = buf[i+1:]
+		if strings.TrimSpace(line) == "" {
+			out = append(out, '\r')
+			continue
+		}
+		if dec := s.eng.Decide(line); dec.Verdict == VerdictRun && dec.Handler != nil {
+			name := ""
+			if dec.Handler != nil {
+				name = dec.Handler.Name()
+			}
+			s.term.Feed([]byte(fmt.Sprintf(s.eng.tr("%s: 另一个命令正在运行，该行未执行"), name) + "\r\n"))
+			continue
+		}
+		out = append(out, line...)
+		out = append(out, '\r')
+	}
+	return out
 }
 
 // screenPrompt is the prompt in front of the typed line. The last non-empty

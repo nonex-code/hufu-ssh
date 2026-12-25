@@ -201,9 +201,6 @@ func TestWireCommandsHoldsTypeaheadWhileBusy(t *testing.T) {
 	if _, err := opts.Conn.Write([]byte("ls")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := opts.Conn.Write([]byte("\r")); err != nil {
-		t.Fatal(err)
-	}
 	if !opts.OnKey(0, ui.KeyEnter) {
 		t.Fatal("Enter while busy is swallowed")
 	}

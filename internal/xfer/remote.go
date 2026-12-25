@@ -45,6 +45,7 @@ type Remote interface {
 	// Create makes or truncates p with the given mode: uploads write a .part
 	// through it before renaming into place.
 	Create(p string, mode os.FileMode) (io.WriteCloser, error)
+	Mkdir(p string) error
 	MkdirAll(p string) error
 	Chmod(p string, mode os.FileMode) error
 	Rename(oldPath, newPath string) error
@@ -92,6 +93,8 @@ func (r *sftpRemote) ReadDir(p string) ([]FileInfo, error) {
 }
 
 func (r *sftpRemote) Open(p string) (io.ReadCloser, error) { return r.sc.Open(p) }
+
+func (r *sftpRemote) Mkdir(p string) error { return r.sc.Mkdir(p) }
 
 func (r *sftpRemote) MkdirAll(p string) error { return r.sc.MkdirAll(p) }
 

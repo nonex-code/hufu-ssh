@@ -68,13 +68,16 @@ func (p *progress) beginFile(name string, total int64) {
 	}
 	p.name, p.total, p.done = name, total, 0
 	p.fileStart, p.lastByte = now, now
-	p.draw(true)
+	p.drawAt(now, true)
 }
 
+// add counts bytes just read and refreshes the line. The stall is measured
+// against the last byte before this one, so the gap is read, then closed.
 func (p *progress) add(n int64) {
+	now := p.now()
 	p.done += n
-	p.lastByte = p.now()
-	p.draw(false)
+	p.drawAt(now, false)
+	p.lastByte = now
 }
 
 // endFile takes the progress line away: what stays is the summary.
@@ -85,8 +88,7 @@ func (p *progress) endFile() {
 	}
 }
 
-func (p *progress) draw(force bool) {
-	now := p.now()
+func (p *progress) drawAt(now time.Time, force bool) {
 	if !force && now.Sub(p.shown) < progressEvery {
 		return
 	}

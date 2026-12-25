@@ -197,7 +197,7 @@ func (j *xupJob) execute(operands []string, say func(string, ...any)) int {
 	// A directory target that is not there yet is created, parents and all,
 	// the way mkdir -p does it.
 	if dirTarget != "" {
-		if err := j.rem.MkdirAll(dirTarget); err != nil {
+		if err := remoteMkdirAll(j.rem, dirTarget); err != nil {
 			say("xup: %v", err)
 			if transportDead(err) {
 				return exitSFTP
@@ -255,7 +255,7 @@ func (j *xupJob) uploadDir(src, dest string, depth int, say func(string, ...any)
 		j.fail(src, fmt.Errorf("目录层级超过 %d 层", maxDepth), say)
 		return
 	}
-	if err := j.rem.MkdirAll(dest); err != nil {
+	if err := remoteMkdirAll(j.rem, dest); err != nil {
 		j.fail(src, err, say)
 		if transportDead(err) {
 			j.rep.aborted = true
@@ -391,6 +391,38 @@ func (j *xupJob) uploadFile(src, dest string, fi os.FileInfo, say func(string, .
 	j.prog.endFile()
 	j.rep.items++
 	j.rep.bytes += n
+}
+
+// remoteMkdirAll makes p and its parents on the far side, stopping at the
+// first directory that already exists. SFTP's own MkdirAll walks all the way
+// to "/", which on a Windows far end (the test sshd serves this process's
+// filesystem) runs into a drive root like "C:" that cannot be stat'ed or
+// created, and reports the whole thing as a dead connection.
+func remoteMkdirAll(rem Remote, p string) error {
+	var missing []string
+	for cur := p; cur != "" && cur != "/" && cur != "."; cur = path.Dir(cur) {
+		// A bare drive root ("C:") is the far end of a Windows test filesystem.
+		// Asking the server about it kills the channel; treat it as existing.
+		if !strings.Contains(cur, "/") {
+			break
+		}
+		if info, err := rem.Stat(cur); err == nil && info.IsDir {
+			break
+		}
+		missing = append(missing, cur)
+		if parent := path.Dir(cur); parent == cur {
+			break
+		}
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		if err := rem.Mkdir(missing[i]); err != nil {
+			if info, serr := rem.Stat(missing[i]); serr == nil && info.IsDir {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // remotePart is the upload's temporary file, beside the target on the far

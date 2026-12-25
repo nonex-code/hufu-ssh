@@ -44,7 +44,12 @@ type fakeRemote struct {
 }
 
 func newFakeRemote() *fakeRemote {
-	return &fakeRemote{nodes: map[string]fnode{}, openErr: map[string]error{}, createErr: map[string]error{}, home: "/home/ops"}
+	return &fakeRemote{
+		nodes:     map[string]fnode{"/": {isDir: true, mode: 0o755}},
+		openErr:   map[string]error{},
+		createErr: map[string]error{},
+		home:      "/home/ops",
+	}
 }
 
 func (r *fakeRemote) addFile(p string, data string, mode os.FileMode, mtime time.Time) {
@@ -136,6 +141,14 @@ func (r *fakeRemote) Open(p string) (io.ReadCloser, error) {
 }
 
 func (r *fakeRemote) Close() error { return nil }
+
+func (r *fakeRemote) Mkdir(p string) error {
+	if _, ok := r.nodes[path.Dir(p)]; !ok {
+		return os.ErrNotExist
+	}
+	r.nodes[p] = fnode{isDir: true, mode: 0o755}
+	return nil
+}
 
 func (r *fakeRemote) MkdirAll(p string) error {
 	for cur := p; cur != "/" && cur != "." && cur != ""; cur = path.Dir(cur) {

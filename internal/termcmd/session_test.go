@@ -267,8 +267,71 @@ func TestSessionTypeaheadWhileRunning(t *testing.T) {
 	close(h.block)
 	<-h.finish
 	waitIdle(t, s)
-	if got := term.sentText(); got != "\x15ls -la" {
+	if got := term.sentText(); got != "\x15ls -la\r" {
 		t.Fatalf("typeahead not replayed: %q", got)
+	}
+}
+
+// TestSessionRefusesASecondCommandWhileBusy: only one client-side command runs
+// at a time (issue #2 §4), so a second one typed while the first is running is
+// answered here — not replayed to the shell to come back as command not found.
+func TestSessionRefusesASecondCommandWhileBusy(t *testing.T) {
+	h := newFakeHandler("xup")
+	second := newFakeHandler("xdn")
+	h.block = make(chan struct{})
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h, second), term)
+
+	typeLine(s, term, prompt0, "xup a.txt")
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter should be taken")
+	}
+	s.Output([]byte(prompt0))
+	<-h.got
+	<-time.After(5 * time.Millisecond)
+
+	// A second command, typed while the first runs.
+	s.Typed([]byte("xdn b.txt"))
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter while busy is swallowed into the typeahead")
+	}
+
+	close(h.block)
+	<-h.finish
+	waitIdle(t, s)
+
+	if second.callCount() != 0 {
+		t.Fatal("the second command ran while the first was busy")
+	}
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("the refused line reached the shell: %q", got)
+	}
+	if !strings.Contains(term.fedText(), "xdn: 另一个命令正在运行，该行未执行") {
+		t.Fatalf("no refusal note: %q", term.fedText())
+	}
+}
+
+// TestSessionReplaysAPlainLineTypedWhileBusy is the other half: a line that is
+// not ours is replayed to the shell when the handler ends.
+func TestSessionReplaysAPlainLineTypedWhileBusy(t *testing.T) {
+	h := newFakeHandler("xup")
+	h.block = make(chan struct{})
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h), term)
+
+	typeLine(s, term, prompt0, "xup a.txt")
+	s.OnKey(KeyEnter)
+	s.Output([]byte(prompt0))
+	<-h.got
+
+	s.Typed([]byte("ls -la"))
+	s.OnKey(KeyEnter)
+
+	close(h.block)
+	<-h.finish
+	waitIdle(t, s)
+	if got := term.sentText(); got != "\x15ls -la\r" {
+		t.Fatalf("a plain line was not replayed: %q", got)
 	}
 }
 
