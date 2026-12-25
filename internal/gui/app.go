@@ -129,6 +129,8 @@ type App struct {
 	authReq      *authRequest
 	confirmWin   *mygo.Window
 	confirmReq   *confirmRequest
+	pickWin      *mygo.Window
+	pickReq      *pickRequest
 	mfaWin       *mygo.Window
 	mfaReq       *mfaRequest
 	serverQuery  string

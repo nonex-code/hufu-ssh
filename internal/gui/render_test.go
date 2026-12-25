@@ -14,6 +14,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/xfer"
 )
 
 // TestViewRenders proves the views actually rasterise, not just build a tree.
@@ -55,6 +56,7 @@ func TestViewRenders(t *testing.T) {
 		"auth-prompt-temp":  {tempAuthPromptApp(), (*App).authView, 460, 300, false},
 		"failed-temp":       {tempFailedTabApp(proto.ErrAuth, tempSpecFor("ops", "10.0.0.9:22")), (*App).view, 1000, 700, false},
 		"confirm":           {confirmShotApp(), (*App).confirmView, 480, 260, false},
+		"pick-remote":       {pickShotApp(), (*App).pickView, 520, 420, false},
 		"settings-security": {securityShotApp(), (*App).settingsView, 840, 600, false},
 		"settings":          {readyApp(demoHosts...), (*App).settingsView, 840, 600, false},
 		"settings-dark":     {readyApp(demoHosts...), (*App).settingsView, 840, 600, true},
@@ -309,5 +311,20 @@ func promoteEditorApp() *App {
 	spec.Auth.SetPassword("s3cret")
 	a, tb := tempTabApp(spec)
 	a.promoteTemp(tb)
+	return a
+}
+
+// pickShotApp is the remote-selection window a bare xdn opens.
+func pickShotApp() *App {
+	a := readyApp(demoHosts...)
+	a.pickReq = &pickRequest{
+		cwd: "/srv/app",
+		entries: []xfer.FileInfo{
+			{Name: "app.tar.gz", Size: 10 << 20},
+			{Name: "logs", IsDir: true},
+			{Name: "README.md", Size: 2048},
+		},
+		done: make(chan string, 1),
+	}
 	return a
 }

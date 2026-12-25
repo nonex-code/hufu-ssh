@@ -156,14 +156,26 @@ func (e *Engine) Decide(line string) Decision {
 			// `xup a; ls`: the shell has to run the rest, so the whole line goes to it.
 			return Decision{Verdict: VerdictNote, Note: e.note(first)}
 		}
+		// A $ or a brace that made it into a word is refused by the handler
+		// whether it was quoted or not: a file literally called "$HOME/a.txt"
+		// is a typo far more often than a file (issue #2 §10 case 17).
+		dollar, brace := ln.Dollar, ln.Brace
+		for _, w := range ln.Words[1:] {
+			if strings.ContainsRune(w, '$') {
+				dollar = true
+			}
+			if strings.ContainsAny(w, "{},}") {
+				brace = true
+			}
+		}
 		return Decision{
 			Verdict: VerdictRun,
 			Handler: h,
 			Inv: &Invocation{
 				Args:   ln.Words[1:],
 				Raw:    ln.Raw[1:],
-				Dollar: ln.Dollar,
-				Brace:  ln.Brace,
+				Dollar: dollar,
+				Brace:  brace,
 			},
 		}
 	}

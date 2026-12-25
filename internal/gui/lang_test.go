@@ -101,6 +101,7 @@ func TestEnglishViewsHaveNoChinese(t *testing.T) {
 		{"failed-connect", failedTabApp(proto.ErrConnect, "boom"), (*App).view, 1000, 700},
 		{"failed-hostkey", failedTabApp(proto.ErrHostKey, "boom"), (*App).view, 1000, 700},
 		{"auth-prompt", authPromptApp(), (*App).authView, 460, 300},
+		{"pick-remote", pickShotApp(), (*App).pickView, 520, 420},
 		{"auth-prompt-temp", tempAuthPromptApp(), (*App).authView, 460, 300},
 		{"failed-temp", tempFailedTabApp(proto.ErrAuth, tempSpecFor("ops", "10.0.0.9:22")), (*App).view, 1000, 700},
 		{"start-temp", quickShotApp("ops@10.0.0.9"), (*App).view, 1000, 700},

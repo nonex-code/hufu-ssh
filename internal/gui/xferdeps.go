@@ -128,11 +128,10 @@ func (d *xferDeps) PickDir() (string, error) {
 	return paths[0], nil
 }
 
-// PickRemote is the bare `xdn`: choosing from a listing of the remote
-// directory. Until that dialog exists, say what to type instead of failing
-// silently.
+// PickRemote is the bare `xdn`: the listing of the remote directory, in the
+// app's own window, one row to pick.
 func (d *xferDeps) PickRemote(cwd string, entries []xfer.FileInfo) ([]string, error) {
-	return nil, errors.New(tr("从列表挑选远程文件还没做好，请直接写路径：xdn <远程路径> [本地目录]"))
+	return d.a.pickRemote(cwd, entries)
 }
 
 // PickLocalFiles is the bare `xup`: the system's multi-select open dialog.

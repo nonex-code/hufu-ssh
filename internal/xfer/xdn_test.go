@@ -253,6 +253,7 @@ func (f *fakeReader) Close() error { return nil }
 
 type fakeDeps struct {
 	rem      *fakeRemote
+	remErr   error
 	cwd      string
 	cwdErr   error
 	cwdAsked int
@@ -273,7 +274,12 @@ type fakeDeps struct {
 	localAsked   int
 }
 
-func (d *fakeDeps) Remote() (Remote, error) { return d.rem, nil }
+func (d *fakeDeps) Remote() (Remote, error) {
+	if d.remErr != nil {
+		return nil, d.remErr
+	}
+	return d.rem, nil
+}
 func (d *fakeDeps) RemoteCwd() (string, error) {
 	d.cwdAsked++
 	if d.cwdErr != nil {
@@ -652,16 +658,13 @@ func TestXdnRefusesVariablesAndBraces(t *testing.T) {
 		t.Fatalf("brace code = %d", code)
 	}
 
-	// A single-quoted $ is a literal path: not refused, and when such a file
-	// exists it is what gets downloaded.
-	rem.addFile("/home/ops/$HOME/a.txt", "x", 0o644, time.Now())
-	code, out := runXdnFor(t, context.Background(), deps, "$HOME/a.txt", dir+"/")
-	if code != exitOK {
-		t.Fatalf("literal dollar code = %d\n%s", code, out)
+	// A $ in an operand is refused even when it was quoted (§10 case 17).
+	term = &fakeTerm{}
+	inv = &termcmd.Invocation{Args: []string{"$HOME/a.txt", dir + "/"}, Term: term, Env: deps, Dollar: true}
+	if code := (Xdn{}).Run(context.Background(), inv); code != exitUsage || !strings.Contains(term.text(), "不支持变量/花括号展开") {
+		t.Fatalf("quoted dollar = %d %q", code, term.text())
 	}
-	if strings.Contains(out, "不支持") {
-		t.Errorf("a quoted $ must not be refused: %q", out)
-	}
+	_ = deps
 }
 
 func TestXdnUsageErrors(t *testing.T) {

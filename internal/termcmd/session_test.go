@@ -418,9 +418,13 @@ func TestDecide(t *testing.T) {
 	if d.Verdict != VerdictRun || !d.Inv.Brace {
 		t.Fatalf("brace line = %+v", d)
 	}
+	// Quoted or not, a $ that made it into an operand is refused (§10 case 17).
 	d = eng.Decide("xup '$HOME/a.txt'")
-	if d.Verdict != VerdictRun || d.Inv.Dollar {
+	if d.Verdict != VerdictRun || !d.Inv.Dollar {
 		t.Fatalf("single-quoted dollar line = %+v", d)
+	}
+	if d = eng.Decide("xup '{a,b}'"); d.Verdict != VerdictRun || !d.Inv.Brace {
+		t.Fatalf("quoted brace line = %+v", d)
 	}
 }
 

@@ -256,6 +256,12 @@ func (j *xupJob) uploadDir(src, dest string, depth int, say func(string, ...any)
 		return
 	}
 	if err := remoteMkdirAll(j.rem, dest); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			j.fail(src, err, say)
+			say("xup: 远程不允许写入（只读或权限不足），已停止")
+			j.rep.aborted = true
+			return
+		}
 		j.fail(src, err, say)
 		if transportDead(err) {
 			j.rep.aborted = true
@@ -342,6 +348,14 @@ func (j *xupJob) uploadFile(src, dest string, fi os.FileInfo, say func(string, .
 	_ = j.rem.Remove(part)
 	wc, err := j.rem.Create(part, 0o600)
 	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			// A read-only chroot or a directory that refuses writes: nothing
+			// after this can work either.
+			j.fail(src, err, say)
+			say("xup: 远程不允许写入（只读或权限不足），已停止")
+			j.rep.aborted = true
+			return
+		}
 		j.fail(src, err, say)
 		if transportDead(err) {
 			j.rep.aborted = true
