@@ -173,6 +173,14 @@ func (a Auth) PasswordRef() string {
 	return a.Password
 }
 
+// SetPassword stores a literal password, dropping any env:/file: reference so
+// what the human just typed is what gets saved. Cert and Username are left
+// alone: this replaces the secret, not the whole method.
+func (a *Auth) SetPassword(pw string) {
+	a.Password = pw
+	a.rawPassword = ""
+}
+
 // PassphraseRef is the form the user wrote for the key passphrase.
 func (a Auth) PassphraseRef() string {
 	if a.rawPassphrase != "" {

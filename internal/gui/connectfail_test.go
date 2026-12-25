@@ -104,3 +104,21 @@ func TestFailedTabKeepsItsErrorCode(t *testing.T) {
 		t.Fatalf("an uncoded error must stay empty, got %q", got)
 	}
 }
+
+func TestFailurePaneOffersTheCodesAction(t *testing.T) {
+	// prod authenticates with a key: the pane points at the connection form
+	// and never offers a password box, which would silently change the method.
+	tt := ui.NewTester(failedTabApp(proto.ErrAuth, "boom").view, 1000, 700)
+	if !tt.HasText("打开编辑连接") {
+		t.Fatalf("key auth failure has no way forward: %v", tt.Texts())
+	}
+	if tt.HasText("改密码并重连") {
+		t.Fatal("a key connection must not offer to change a password")
+	}
+
+	// A network failure has no code-specific action at all.
+	tt = ui.NewTester(failedTabApp(proto.ErrConnect, "boom").view, 1000, 700)
+	if tt.HasText("打开编辑连接") || tt.HasText("改密码并重连") {
+		t.Fatalf("connect failure grew an action it should not have: %v", tt.Texts())
+	}
+}

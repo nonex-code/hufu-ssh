@@ -76,6 +76,7 @@ func (a *App) connectFailureView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ui.Text(c, warn).FontSize(fontSmall).TextColor(t.Warning)
 		}
 		ui.Row(c).Gap(gapSmall).Children(func() {
+			a.connectFailureAction(c, tb)
 			if ui.Button(c.Key("retry"), tr("重试")).Clicked() {
 				a.closeTab(a.activeTab)
 				a.duplicateTab(tb) // the same host, or the same local shell

@@ -1,0 +1,65 @@
+package gui
+
+import (
+	"testing"
+
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+)
+
+func TestAuthFailureActionFor(t *testing.T) {
+	cases := []struct {
+		code string
+		kind authKind
+		want authFailureAction
+	}{
+		{proto.ErrAuth, authPassword, authFailurePassword},
+		{proto.ErrAuth, authPasswordRef, authFailureEdit},
+		{proto.ErrAuth, authKey, authFailureEdit},
+		{proto.ErrConnect, authPassword, authFailureNone},
+		{proto.ErrTimeout, authPassword, authFailureNone},
+		{proto.ErrUnknownHost, authKey, authFailureNone},
+		{"", authPassword, authFailureNone},
+	}
+	for _, c := range cases {
+		if got := authFailureActionFor(c.code, c.kind); got != c.want {
+			t.Errorf("code %q kind %v = %v, want %v", c.code, c.kind, got, c.want)
+		}
+	}
+}
+
+func TestSetHostPasswordRefusesWhatItDoesNotOwn(t *testing.T) {
+	t.Setenv("CFG_PW_TEST", "from-env")
+	cfg, err := config.Parse([]byte(`{"hosts": {
+		"pw":  {"addr": "a:22", "user": "u", "auth": {"type": "password", "password": "old"}},
+		"env": {"addr": "b:22", "user": "u", "auth": {"type": "password", "password": "env:CFG_PW_TEST"}},
+		"key": {"addr": "c:22", "user": "u", "auth": {"type": "key", "key": "/k"}}
+	}}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := setHostPassword(cfg, "pw", "fresh"); err != nil {
+		t.Fatalf("literal password host: %v", err)
+	}
+	if got := cfg.Hosts["pw"].Auth.PasswordRef(); got != "fresh" {
+		t.Errorf("stored password = %q, want the new literal", got)
+	}
+
+	// A password the human keeps in an env var is not ours to replace with a
+	// literal: that would quietly drop their secret management.
+	if err := setHostPassword(cfg, "env", "fresh"); err == nil {
+		t.Error("an env: reference must be refused")
+	}
+	if got := cfg.Hosts["env"].Auth.PasswordRef(); got != "env:CFG_PW_TEST" {
+		t.Errorf("env: reference was rewritten to %q", got)
+	}
+
+	// Nor is a connection that no longer uses a password.
+	if err := setHostPassword(cfg, "key", "fresh"); err == nil {
+		t.Error("a key host must be refused")
+	}
+	if err := setHostPassword(cfg, "gone", "fresh"); err == nil {
+		t.Error("a missing host must be refused")
+	}
+}

@@ -114,6 +114,8 @@ type App struct {
 	serversErr  string
 	hostKeyWin  *mygo.Window
 	hostKeyReq  *hostKeyRequest
+	authWin     *mygo.Window
+	authReq     *authRequest
 	confirmWin  *mygo.Window
 	confirmReq  *confirmRequest
 	mfaWin      *mygo.Window

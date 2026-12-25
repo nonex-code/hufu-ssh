@@ -418,4 +418,13 @@ var enCatalog = map[string]string{
 	"vault 已锁定":                 "The vault is locked",
 	"解锁后重试。":                    "Unlock it and retry.",
 	"原始错误":                      "Raw error",
+	"%s 的密码来自 %s，客户端不会覆盖它":      "%s keeps its password in %s; the client will not overwrite it",
+	"%s 的认证方式已经不是密码了":           "%s no longer authenticates with a password",
+	"保存并重连":                     "Save and reconnect",
+	"密码不能为空":                    "The password cannot be empty",
+	"打开编辑连接":                    "Open the connection form",
+	"改密码并重连":                    "Change password and reconnect",
+	"服务器拒绝了这条连接的密码。输入新密码后保存到 vault 并重连；已经开着的会话不受影响。": "The server rejected this connection's password. Type a new one; it is saved to the vault and the host is dialled again. Sessions already open are untouched.",
+	"正在保存…": "Saving…",
+	"认证失败":  "Authentication failed",
 }
