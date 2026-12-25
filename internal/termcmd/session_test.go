@@ -335,6 +335,37 @@ func TestSessionReplaysAPlainLineTypedWhileBusy(t *testing.T) {
 	}
 }
 
+// TestSessionRefusesACommandPastedWhileBusy: a paste with a newline in it is a
+// line too, not just Enter's \r.
+func TestSessionRefusesACommandPastedWhileBusy(t *testing.T) {
+	h := newFakeHandler("xup")
+	second := newFakeHandler("xdn")
+	h.block = make(chan struct{})
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h, second), term)
+
+	typeLine(s, term, prompt0, "xup a.txt")
+	s.OnKey(KeyEnter)
+	s.Output([]byte(prompt0))
+	<-h.got
+	<-time.After(5 * time.Millisecond)
+
+	s.Typed([]byte("xdn b\n")) // a paste: no OnKey involved
+
+	close(h.block)
+	<-h.finish
+	waitIdle(t, s)
+	if second.callCount() != 0 {
+		t.Fatal("the pasted command ran while the first was busy")
+	}
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("the pasted line reached the shell: %q", got)
+	}
+	if !strings.Contains(term.fedText(), "xdn: 另一个命令正在运行，该行未执行") {
+		t.Fatalf("no refusal note: %q", term.fedText())
+	}
+}
+
 func TestSessionCtrlCCancelsTheHandler(t *testing.T) {
 	h := newFakeHandler("xup")
 	h.block = make(chan struct{})

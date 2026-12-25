@@ -175,6 +175,10 @@ func (d *xferDeps) RemoteCwd() (string, error) {
 // command line carries the same marker, so every occurrence is tried and the
 // first real value wins: the echo's literal "%s" (or an empty value) is not an
 // answer.
+//
+// The answer is a whole line: <mark><path>__ — the path itself may contain
+// "__", so the terminator only counts at the end of the line, and a line that
+// is not on screen in full yet is not an answer either.
 func cwdFromScreen(text, mark string) (string, bool) {
 	rest := text
 	for {
@@ -183,14 +187,18 @@ func cwdFromScreen(text, mark string) (string, bool) {
 			return "", false
 		}
 		rest = rest[i+len(mark):]
-		j := strings.Index(rest, "__")
-		if j < 0 {
-			return "", false
+		nl := strings.IndexAny(rest, "\r\n")
+		if nl < 0 {
+			return "", false // the answer line has not finished arriving
 		}
-		val := strings.TrimSpace(rest[:j])
-		if val != "" && val != "%s" && !strings.ContainsAny(val, "\r\n") {
+		line := rest[:nl]
+		rest = rest[nl:]
+		if !strings.HasSuffix(line, "__") {
+			continue
+		}
+		val := strings.TrimSuffix(line, "__")
+		if val != "" && val != "%s" {
 			return val, true
 		}
-		rest = rest[j+2:]
 	}
 }

@@ -26,9 +26,14 @@ func (a *App) pickRemote(cwd string, entries []xfer.FileInfo) ([]string, error) 
 	}
 	req := &pickRequest{cwd: cwd, entries: entries, done: make(chan string, 1)}
 	ready := make(chan struct{})
+	refused := make(chan error, 1)
 	a.onMain(func() {
-		if a.pickWin != nil {
-			a.pickWin.Close()
+		defer close(ready)
+		// One picker at a time: a.pickReq is the app's single slot, and
+		// overwriting it would leave the first handler waiting forever.
+		if a.pickReq != nil {
+			refused <- errors.New(tr("已经有一个选择窗口开着"))
+			return
 		}
 		a.pickReq = req
 		win := mygo.NewWindow(mygo.WindowOptions{
@@ -54,9 +59,13 @@ func (a *App) pickRemote(cwd string, entries []xfer.FileInfo) ([]string, error) 
 		})
 		win.Center()
 		win.Focus()
-		close(ready)
 	})
 	<-ready
+	select {
+	case err := <-refused:
+		return nil, err
+	default:
+	}
 	name := <-req.done
 	if name == "" {
 		return nil, xfer.ErrCanceled

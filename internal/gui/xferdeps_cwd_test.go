@@ -26,6 +26,18 @@ func TestCwdFromScreenSkipsTheEcho(t *testing.T) {
 		t.Fatalf("spaced answer = %q %v", got, ok)
 	}
 
+	// A path that contains "__" itself is still read whole: the terminator
+	// only counts at the end of the line.
+	under := echoOnly + mark + "/srv/my__dir__\n"
+	if got, ok := cwdFromScreen(under, mark); !ok || got != "/srv/my__dir" {
+		t.Fatalf("path with a double underscore = %q %v, want /srv/my__dir", got, ok)
+	}
+
+	// An answer line that has not finished arriving is not an answer yet.
+	if got, ok := cwdFromScreen(mark+"/srv/ap", mark); ok {
+		t.Fatalf("an incomplete line was read as an answer: %q", got)
+	}
+
 	// Every probe carries its own token, so an answer from an earlier one
 	// cannot be mistaken for this one.
 	other := mark + "/old__\n"

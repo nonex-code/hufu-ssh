@@ -480,16 +480,24 @@ func (s *Session) filterTypeahead() []byte {
 	s.typed = nil
 	var out []byte
 	for len(buf) > 0 {
-		i := bytes.IndexByte(buf, '\r')
+		// Enter leaves a \r here, a paste may leave \n or \r\n: both end a line.
+		i := bytes.IndexAny(buf, "\r\n")
 		if i < 0 {
 			out = append(out, buf...)
 			break
 		}
 		line := string(buf[:i])
 		buf = buf[i+1:]
+		if line == "" {
+			out = append(out, '\r')
+			continue
+		}
 		if strings.TrimSpace(line) == "" {
 			out = append(out, '\r')
 			continue
+		}
+		if strings.HasPrefix(string(buf), "\n") {
+			buf = buf[1:] // \r\n: one line break
 		}
 		if dec := s.eng.Decide(line); dec.Verdict == VerdictRun && dec.Handler != nil {
 			name := ""
