@@ -18,6 +18,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+	"github.com/go-gocel/gocel/model"
+	"github.com/go-gocel/gocel/window"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 
@@ -189,13 +191,25 @@ type App struct {
 	aiModelsLoading bool     // detection in progress
 	aiPanel         aiPanelState
 	aiStore         *aiSessionStore // saved conversations, nil in tests
-	aiMemoryDraft   string
-	aiMemoryLoaded  bool
-	aiMemoryMsg     string
-	mcpMsg          string
-	mcpTesting      bool
-	popout          *mygo.Window // AI panel pop-out, at most one
-	cancel          context.CancelFunc
+	// The AI cockpit's writes into the terminal the human is looking at
+	// (issue #10). The policy comes from ai.policy.terminal; these three are
+	// the seams a headless window needs — it has no agent to read the policy
+	// from, no dialog to ask, and no engine to open a session with.
+	aiTermMode      aiTerminalMode
+	approveTerminal func(host, command string) bool
+	aiConfigFn      func() (*config.AIConfig, []string, bool)
+	// aiToolsOnce registers the window's tool provider (see registerAITools).
+	aiToolsOnce sync.Once
+	// aiTermSess builds the session for one `ai` turn typed in a terminal
+	// (issue #11); nil means a.aiEng.RestoreSession.
+	aiTermSess     func(msgs []*model.Message, cp *window.Compaction) aiTermSession
+	aiMemoryDraft  string
+	aiMemoryLoaded bool
+	aiMemoryMsg    string
+	mcpMsg         string
+	mcpTesting     bool
+	popout         *mygo.Window // AI panel pop-out, at most one
+	cancel         context.CancelFunc
 
 	// Transfers run one at a time, across tabs.
 	q           *transferQueue
@@ -500,6 +514,9 @@ func (a *App) unlock() {
 			a.phase = phaseReady
 			cfg := ag.Config()
 			if cfg.AI != nil && cfg.AI.Enabled {
+				// The tool set is merged when the engine is built, so the
+				// window's own tools have to be registered first.
+				a.registerAITools()
 				eng, aiErr := ai.NewEngineWithMCP(*cfg.AI, cfg.MCP, cfg.MCPPermission, a.opts.Endpoint, a.approveMCPTool)
 				if aiErr != nil {
 					log.Printf("hufu-ssh: AI copilot: %v", aiErr)

@@ -152,8 +152,16 @@ resize, double-click it to return to the default split.
   the input row.
 - **Commands**: a separate tab listing the commands the model actually ran (or
   asked local tools to run), kept apart from the conversation.
-- **Context**: sends the current session's recent terminal output, host info and
+- **Context**: sends the current session's recent terminal output, host info,
+  the terminal's current state (busy or not, size, last line on screen) and the
   health summary so the model understands what you are working on.
+- **Filling the terminal**: the AI can put one command on the input line of the
+  active tab (fill only, no Enter by default). `ai.policy.terminal` defaults to
+  `fill`; `execute` is an explicit opt-in that asks for confirmation before the
+  Enter is sent; `off` turns it off.
+- **Asking the AI in the terminal**: type `ai <plain-language request>` in a
+  remote terminal and the answer is drawn above the prompt; it shares the same
+  conversation as the panel (ask again for another round; Ctrl+C interrupts).
 - **Memory**: an optional long-term memory file, stored in the app data
   directory by default.
 
@@ -301,6 +309,8 @@ The JSON inside the vault looks like this:
   `file:` references too); `models` lists selectable models and `active_model`
   picks the current one; `ai.policy.approval` is the approval stance for AI
   actions (`auto` / `elevate` / `always`) and `max_concurrent` caps concurrency;
+  `ai.policy.terminal` decides whether the AI may write into the active
+  terminal (`fill` types only / `execute` asks first / `off`);
   `context` decides what terminal and host information the model may see;
   `memory` toggles the long-term memory file and sets its path.
 

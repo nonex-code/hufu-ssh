@@ -371,6 +371,17 @@ func (s *Session) Busy() bool {
 	return s.state != stIdle
 }
 
+// MarkExternalTyping marks the line the terminal shows as one the tracker
+// cannot mirror: a client-side writer (the AI cockpit) put bytes into the
+// shell through termHost.Send, which bypasses the tracker, so tr.buf is not
+// what is on screen. Unknown is the honest state for that line: the next Enter
+// passes it to the shell instead of deciding on a line read wrong.
+func (s *Session) MarkExternalTyping() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tr.unknown = true
+}
+
 // Ask shows a prompt and waits for one printable key, or Ctrl-C / Escape
 // (context.Canceled). It is the handler's way to ask a question like the
 // conflict prompt; the line stays on this side and never reaches the shell.

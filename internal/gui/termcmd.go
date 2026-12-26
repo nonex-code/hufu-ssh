@@ -34,6 +34,7 @@ func (a *App) cmdEngine() *termcmd.Engine {
 		eng.Register(xfer.Xdn{})
 		eng.Register(xfer.Xup{})
 		eng.Register(mdview.Mdview{})
+		eng.Register(aiCmd{})
 		// Anything registered before the first build wins over a built-in of
 		// the same name, which is how a test swaps one out.
 		for _, h := range a.cmdHandlers {
