@@ -376,7 +376,7 @@ func (a *App) allTabsButton(c *ui.Context, t *ui.Theme) {
 	btn := ui.ButtonBase(c.Key("tab:all")).Label(label).Tooltip(label).
 		Width(tabAllW).Height(controlH).Radius(radiusTab)
 	btn.Children(func() {
-		ui.Icon(c, icon("audit")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+		ui.Icon(c, icon("tabs")).Size(iconSize, iconSize).TextColor(t.TextMuted)
 		ui.Icon(c, icon("chevron-down")).Size(7, 7).TextColor(t.TextMuted)
 	})
 	if btn.Hovered() {
