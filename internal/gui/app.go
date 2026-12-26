@@ -18,6 +18,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
+	"github.com/go-gocel/gocel/model"
+	"github.com/go-gocel/gocel/window"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 
@@ -197,7 +199,10 @@ type App struct {
 	approveTerminal func(host, command string) bool
 	aiConfigFn      func() (*config.AIConfig, []string, bool)
 	// aiToolsOnce registers the window's tool provider (see registerAITools).
-	aiToolsOnce    sync.Once
+	aiToolsOnce sync.Once
+	// aiTermSess builds the session for one `ai` turn typed in a terminal
+	// (issue #11); nil means a.aiEng.RestoreSession.
+	aiTermSess     func(msgs []*model.Message, cp *window.Compaction) aiTermSession
 	aiMemoryDraft  string
 	aiMemoryLoaded bool
 	aiMemoryMsg    string
