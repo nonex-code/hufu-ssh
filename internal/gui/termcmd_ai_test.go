@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -161,7 +162,7 @@ func TestAICmdInterceptedNotSentToShell(t *testing.T) {
 // Feed, tool calls are summarised, and the transcript the next turn restores
 // is the one this turn produced — read before the session is closed.
 func TestAICmdFeedsAnswerToTerminal(t *testing.T) {
-	a, tb, sh, scr, _, sess := newAIAskApp(t)
+	a, _, sh, scr, _, sess := newAIAskApp(t)
 	sess.reply = []ai.FrameDelta{
 		{AppendText: "磁盘用了 42%\n"},
 		{ToolCallStart: &ai.ToolCallStart{ID: "c1", Name: "ssh_exec"}},
@@ -171,7 +172,7 @@ func TestAICmdFeedsAnswerToTerminal(t *testing.T) {
 	}
 	term := &fakeAITerm{scr: scr, sh: sh}
 
-	if code := a.aiTerminalAsk(context.Background(), term, tb, "看看磁盘"); code != 0 {
+	if code := a.aiTerminalAsk(context.Background(), term, "看看磁盘"); code != 0 {
 		t.Fatalf("ai returned %d, want 0", code)
 	}
 	fed := scr.fedString()
@@ -206,11 +207,11 @@ func TestAICmdFeedsAnswerToTerminal(t *testing.T) {
 // TestAICmdFeedDoesNotReachShell: the answer is drawn locally. None of it goes
 // to the remote shell.
 func TestAICmdFeedDoesNotReachShell(t *testing.T) {
-	a, tb, sh, scr, _, sess := newAIAskApp(t)
+	a, _, sh, scr, _, sess := newAIAskApp(t)
 	sess.reply = []ai.FrameDelta{{AppendText: "ANSWER-TEXT"}, {Done: true}}
 	term := &fakeAITerm{scr: scr, sh: sh}
 
-	if code := a.aiTerminalAsk(context.Background(), term, tb, "看看磁盘"); code != 0 {
+	if code := a.aiTerminalAsk(context.Background(), term, "看看磁盘"); code != 0 {
 		t.Fatalf("ai returned %d", code)
 	}
 	if !strings.Contains(scr.fedString(), "ANSWER-TEXT") {
@@ -252,7 +253,7 @@ func TestAICmdDecision(t *testing.T) {
 // dropping the question. The busy test is the panel's streaming flag and
 // nothing else — a freshly replaced engine session says nothing about it.
 func TestAICmdBusySaysSo(t *testing.T) {
-	a, tb, sh, scr, _, sess := newAIAskApp(t)
+	a, _, sh, scr, _, sess := newAIAskApp(t)
 	term := &fakeAITerm{scr: scr, sh: sh}
 
 	a.aiPanel.streaming = true
@@ -260,7 +261,7 @@ func TestAICmdBusySaysSo(t *testing.T) {
 	// RestoreSession in the real window): its Running() cannot be asked and
 	// must not be what decides.
 	a.aiEng = &ai.Engine{}
-	if code := a.aiTerminalAsk(context.Background(), term, tb, "看看磁盘"); code != 1 {
+	if code := a.aiTerminalAsk(context.Background(), term, "看看磁盘"); code != 1 {
 		t.Fatalf("ai returned %d while the panel streamed, want 1", code)
 	}
 	if !strings.Contains(scr.fedString(), "正在忙") {
@@ -273,7 +274,7 @@ func TestAICmdBusySaysSo(t *testing.T) {
 	// Once the panel is done the same window accepts the question.
 	a.aiPanel.streaming = false
 	sess.reply = []ai.FrameDelta{{AppendText: "ok"}, {Done: true}}
-	if code := a.aiTerminalAsk(context.Background(), term, tb, "看看磁盘"); code != 0 {
+	if code := a.aiTerminalAsk(context.Background(), term, "看看磁盘"); code != 0 {
 		t.Fatalf("ai returned %d after the panel stopped streaming, want 0", code)
 	}
 }
@@ -359,6 +360,63 @@ func TestAICmdCtrlCCancels(t *testing.T) {
 	waitFor(t, "the prompt to come back", func() bool {
 		return strings.HasSuffix(scr.fedString(), "\r\nuser@host:~$ ")
 	})
+}
+
+// TestAICmdErrDeltaShown: a failed turn arrives as its own frame — no text,
+// no Done — so the terminal must draw it where it arrives and return a failing
+// exit code. Otherwise a dead network or a bad key looks like a silent
+// success.
+func TestAICmdErrDeltaShown(t *testing.T) {
+	a, _, sh, scr, _, sess := newAIAskApp(t)
+	sess.reply = []ai.FrameDelta{{Err: errors.New("boom: model call failed")}, {Done: true}}
+	term := &fakeAITerm{scr: scr, sh: sh}
+
+	if code := a.aiTerminalAsk(context.Background(), term, "看看磁盘"); code != 1 {
+		t.Fatalf("exit code = %d, want 1 for a failed turn", code)
+	}
+	if got := scr.fedString(); !strings.Contains(got, "boom: model call failed") {
+		t.Fatalf("the failure was not shown: %q", got)
+	}
+	if a.aiPanel.termBusy {
+		t.Fatal("termBusy was left set after a failed turn")
+	}
+}
+
+// TestAICmdTerminalTurnHoldsThePanel: while the terminal's `ai` answers, the
+// panel may not start a second turn — both would restore the same transcript
+// and the later write-back would drop the other.
+func TestAICmdTerminalTurnHoldsThePanel(t *testing.T) {
+	a, _, sh, scr, opts, sess := newAIAskApp(t)
+
+	runAICmdInTerminal(t, "ai 看看磁盘", sh, scr, opts)
+	waitFor(t, "the terminal turn to start", func() bool {
+		sent, _, _, _, running := sess.state()
+		return len(sent) == 1 && running
+	})
+	if !a.aiPanel.termBusy {
+		t.Fatal("the panel was not told the terminal is answering")
+	}
+
+	a.aiPanel.input = "另一个问题"
+	a.aiSend()
+	if sent, _, _, _, _ := sess.state(); len(sent) != 1 {
+		t.Fatalf("the panel started a second turn while the terminal was answering: %q", sent)
+	}
+	if len(a.aiPanel.messages) != 0 || a.aiPanel.input != "另一个问题" {
+		t.Fatalf("the panel took the input: %d messages, input %q", len(a.aiPanel.messages), a.aiPanel.input)
+	}
+
+	// When the terminal's turn ends the panel is released. The prompt coming
+	// back is the last thing the handler does, so once it is on the screen
+	// the panel's state is already settled.
+	sess.frames <- ai.FrameDelta{AppendText: "好了"}
+	sess.frames <- ai.FrameDelta{Done: true}
+	waitFor(t, "the prompt to come back", func() bool {
+		return strings.HasSuffix(scr.fedString(), "\r\nuser@host:~$ ")
+	})
+	if a.aiPanel.termBusy {
+		t.Fatal("the panel was not released when the terminal turn ended")
+	}
 }
 
 // runAICmdInTerminal drives one line through the tab's command layer the way

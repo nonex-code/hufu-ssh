@@ -32,5 +32,5 @@ func (aiCmd) Run(ctx context.Context, inv *termcmd.Invocation) int {
 		inv.Term.Feed([]byte("\r\n" + tr("AI 未启用：在设置里配置 API Key 并开启 Copilot") + "\r\n"))
 		return 1
 	}
-	return d.a.aiTerminalAsk(ctx, inv.Term, d.tb, text)
+	return d.a.aiTerminalAsk(ctx, inv.Term, text)
 }

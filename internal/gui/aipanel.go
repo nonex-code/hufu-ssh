@@ -35,7 +35,11 @@ type aiPanelState struct {
 	input         string
 	streaming     bool
 	activeSession *ai.Session // non-nil while streaming
-	scroll        ui.ScrollState
+	// termBusy is set while the terminal's `ai` command is answering. It
+	// holds the panel's send button: the two share one transcript, and two
+	// turns at once would each restore the same history.
+	termBusy bool
+	scroll   ui.ScrollState
 
 	// Conversation history. Main thread only.
 	sessionID      string
@@ -511,11 +515,14 @@ func (a *App) aiInputRow(c *ui.Context, t *ui.Theme) {
 		}
 
 		// Composer: a taller input and a send button of the same height.
+		if p.termBusy {
+			ui.Text(c, tr("终端里的 AI 回答进行中")).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
 		ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			in := ui.TextInput(c, &p.input).
 				Placeholder(tr("输入消息…")).Grow(1).Height(38).FontSize(fontBody).
 				Radius(radiusTab).AutoFocus()
-			canSend := strings.TrimSpace(p.input) != "" && !p.streaming
+			canSend := strings.TrimSpace(p.input) != "" && !p.streaming && !p.termBusy
 			if p.streaming {
 				if ui.Button(c, tr("停止")).Height(38).Width(64).Radius(radiusTab).Clicked() {
 					a.aiStop()
@@ -538,8 +545,8 @@ func (a *App) aiSend() {
 	if text == "" || a.aiEng == nil {
 		return
 	}
-	if p.streaming {
-		return // Already streaming; wait or stop first.
+	if p.streaming || p.termBusy {
+		return // A turn is running here or in a terminal; wait or stop first.
 	}
 	p.input = ""
 

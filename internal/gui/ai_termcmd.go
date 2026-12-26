@@ -31,27 +31,28 @@ type aiTermSession interface {
 // The conversation is the cockpit's own transcript, so what is asked in the
 // terminal and what is asked in the panel are one conversation; the panel's
 // message list is deliberately not touched (plan-11 §4.3).
-func (a *App) aiTerminalAsk(ctx context.Context, term termcmd.Terminal, tb *terminalTab, text string) int {
+func (a *App) aiTerminalAsk(ctx context.Context, term termcmd.Terminal, text string) int {
 	p := &a.aiPanel
 
 	// The one busy test is p.streaming. Not aiEng.Session().Running(): that
 	// is e.cur, which RestoreSession replaces before a turn even starts, so a
 	// running turn would read as idle. Not p.activeSession either: this
-	// function sets it itself.
-	if p.streaming {
+	// function sets it itself. It is read on the main thread, as every write
+	// of a panel field is.
+	var (
+		eng       *ai.Engine
+		msgs      []*model.Message
+		cp        *window.Compaction
+		sendSID   string
+		streaming bool
+	)
+	a.onMain(func() {
+		eng, msgs, cp, sendSID, streaming = a.aiEng, p.transcript, p.compaction, p.sessionID, p.streaming
+	})
+	if streaming {
 		term.Feed([]byte("\r\n" + tr("AI 正在忙，请等它答完或先在面板里点停止") + "\r\n"))
 		return 1
 	}
-
-	var (
-		eng     *ai.Engine
-		msgs    []*model.Message
-		cp      *window.Compaction
-		sendSID string
-	)
-	a.onMain(func() {
-		eng, msgs, cp, sendSID = a.aiEng, p.transcript, p.compaction, p.sessionID
-	})
 	if eng == nil {
 		term.Feed([]byte("\r\n" + tr("AI 未启用：在设置里配置 API Key 并开启 Copilot") + "\r\n"))
 		return 1
@@ -64,25 +65,43 @@ func (a *App) aiTerminalAsk(ctx context.Context, term termcmd.Terminal, tb *term
 		session = eng.RestoreSession(msgs, cp)
 	}
 	// Bookkeeping only: aiStop() returns at once while p.streaming is false,
-	// so the panel's Stop button cannot stop this turn (Ctrl+C can).
-	if s, ok := session.(*ai.Session); ok {
-		a.onMain(func() { p.activeSession = s })
-	}
+	// so the panel's Stop button cannot stop this turn (Ctrl+C can). termBusy
+	// is the other direction: it holds the panel's send button for as long as
+	// this turn runs, because both turns would restore the same transcript and
+	// the later write-back would drop the other.
+	a.onMain(func() {
+		if s, ok := session.(*ai.Session); ok {
+			p.activeSession = s
+		}
+		p.termBusy = true
+	})
 
 	if err := session.Send(ctx, text); err != nil {
 		session.Close()
-		a.onMain(func() { p.activeSession = nil })
+		a.onMain(func() { p.activeSession, p.termBusy = nil, false })
 		term.Feed([]byte("\r\n❌ " + aiFeedText(err.Error()) + "\r\n"))
 		return 1
 	}
 
+	// A failed turn is its own frame (internal/ai/session.go: no Done, no
+	// text), so it is drawn where it arrives; the Done frame then decides the
+	// exit code.
+	hadErr := false
 	for {
 		select {
 		case d, ok := <-session.Deltas():
 			if !ok {
 				// The channel is closed: nothing more to draw and nothing to
 				// close — Close on a closed session would close it twice.
+				a.onMain(func() { p.activeSession, p.termBusy = nil, false })
+				if hadErr {
+					return 1
+				}
 				return 0
+			}
+			if d.Err != nil {
+				hadErr = true
+				term.Feed([]byte("\r\n❌ " + aiFeedText(d.Err.Error()) + "\r\n"))
 			}
 			if d.Done {
 				// Snapshot and Checkpoint are taken here, before Close:
@@ -95,12 +114,12 @@ func (a *App) aiTerminalAsk(ctx context.Context, term termcmd.Terminal, tb *term
 					if p.sessionID == sendSID {
 						p.transcript, p.compaction = snap, checkpoint
 					}
-					p.activeSession = nil
+					p.activeSession, p.termBusy = nil, false
 				})
-				if d.Err != nil {
-					term.Feed([]byte("\r\n❌ " + aiFeedText(d.Err.Error()) + "\r\n"))
-				}
 				session.Close()
+				if hadErr {
+					return 1
+				}
 				return 0
 			}
 			if d.AppendText != "" {
@@ -123,7 +142,7 @@ func (a *App) aiTerminalAsk(ctx context.Context, term termcmd.Terminal, tb *term
 			// running flag and done channel are reset by Stop, not by ctx
 			// reaching the model call, so Stop is called here explicitly.
 			session.Stop()
-			a.onMain(func() { p.activeSession = nil })
+			a.onMain(func() { p.activeSession, p.termBusy = nil, false })
 			term.Feed([]byte("\r\n" + tr("（已中断）") + "\r\n"))
 			// Close is left to the turn's own goroutine: it waits for that
 			// goroutine to exit, and a model call that ignores the canceled
