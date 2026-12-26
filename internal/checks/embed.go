@@ -6,12 +6,13 @@ import (
 	"strings"
 )
 
-// Built-in packs are content, not code: deleting internal/checks/packs and
-// rebuilding leaves the binary working with the filesystem levels only (plan-3
-// §6 "内容层可删"). The embed directive is what makes "no rebuild to add a
-// pack" work for the built-in ones.
+// Built-in packs are content, not code: deleting the *.json files under
+// internal/checks/packs and rebuilding still leaves a working binary (only the
+// still-embedded placeholder stays), which is what plan-3 §6 "内容层可删"
+// checks. `all:` is needed because Go's embed refuses a directory with no
+// matchable files, and the placeholder is a dotfile.
 //
-//go:embed packs/*.json
+//go:embed all:packs
 var packFS embed.FS
 
 func embeddedPack(name string) ([]byte, error) {

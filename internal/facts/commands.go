@@ -3,9 +3,9 @@ package facts
 import "strings"
 
 // Marker prefixes every section header the collection script prints. It is
-// deliberately different from internal/health's "## hufu:" prefix: both
-// collectors can run on the same host and neither parser may ever read the
-// other's output (plan-3 §3.4).
+// deliberately different from internal/health's section prefix (health uses
+// the short plain form with no "-facts"): both collectors can run on the same
+// host and neither parser may ever read the other's output (plan-3 §3.4).
 const Marker = "## hufu-facts:"
 
 // Options selects the package names the collection script asks about. Every

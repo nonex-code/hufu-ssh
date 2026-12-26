@@ -6,11 +6,12 @@ import (
 	"strings"
 )
 
-// Built-in runbooks are content: deleting internal/runbook/runbooks and
-// rebuilding leaves the runbook runner working with filesystem runbooks only
-// (plan-3 §6 "内容层可删").
+// Built-in runbooks are content: deleting the *.json files under
+// internal/runbook/runbooks and rebuilding still leaves a working binary
+// (plan-3 §6 "内容层可删"). `all:` keeps the embed valid when only the
+// placeholder is left.
 //
-//go:embed runbooks/*.json
+//go:embed all:runbooks
 var runbookFS embed.FS
 
 func embeddedRunbook(name string) ([]byte, error) {
