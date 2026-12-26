@@ -403,6 +403,8 @@ func TestContainerLangEntries(t *testing.T) {
 		"没有匹配的容器", "查看最近日志", "这台主机上没有发现 docker / podman / kubectl",
 		"这台主机上有 kubectl，但容器列表只支持 docker / podman；集群读取请用 ssh_k8s_get",
 		"在目标主机上安装后点『重新探测』",
+		"启动", "重启", "确认", "确认执行：%s",
+		"容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）",
 	} {
 		if enCatalog[zh] == "" {
 			t.Fatalf("missing English text for %q", zh)
@@ -473,5 +475,139 @@ func TestContainerModeButtonUsesOwnIcon(t *testing.T) {
 	}
 	if !strings.Contains(string(src), `modeButton(c, t, "cube", tr("容器")`) {
 		t.Fatal("the container modeButton must use the cube icon")
+	}
+}
+
+// #264 item 1: the container pane drives start/stop/restart/rm. A click only
+// asks for the in-pane confirmation; the write carries RequireApproval so the
+// daemon's approval window asks too, and the list refreshes afterwards.
+func TestContainerWriteButtonFlow(t *testing.T) {
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	run := containerFakeRun(t)
+	var wrote []string
+	var approvals []bool
+	stubContainerHooks(tb, podmanProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
+		if strings.Contains(cmd, " ps ") {
+			return "a1b2c3d4e5f6a7b8\tredis\tredis:7\tUp 5 minutes\t0.0.0.0:6379->6379/tcp\t2024-05-02 09:00:00 +0800 CST\n", nil
+		}
+		return run(cmd, tail, maxBytes)
+	})
+	tb.containerPane.hooks.write = func(ctx context.Context, host, command string, requireApproval bool) (string, string, error) {
+		wrote = append(wrote, command)
+		approvals = append(approvals, requireApproval)
+		return "approved", "redis\n", nil
+	}
+	a := containerTabApp(tb)
+	a.showContainer(tb)
+	tt := ui.NewTester(a.view, 1000, 700)
+	tt.Frame()
+
+	for _, label := range []string{"启动", "停止", "重启", "删除"} {
+		if !tt.HasText(label) {
+			t.Fatalf("the row action %q is missing: %v", label, tt.Texts())
+		}
+	}
+	// The exec limitation is stated in the pane instead of a fake button.
+	if !tt.HasText("容器 exec 需要交互终端") {
+		t.Fatalf("the exec note is missing: %v", tt.Texts())
+	}
+	if tt.HasText("进入容器") || tt.HasText("exec 进容器") {
+		t.Fatalf("there must be no fake exec button: %v", tt.Texts())
+	}
+
+	// Clicking an action only arms the confirmation.
+	if err := tt.Click("重启"); err != nil {
+		t.Fatalf("click 重启: %v", err)
+	}
+	tt.Frame()
+	p := tb.containerPane.pending
+	if p == nil || p.action != "restart" || p.name != "redis" {
+		t.Fatalf("pending = %+v", p)
+	}
+	if !tt.HasText("确认执行：podman restart 'redis'") {
+		t.Fatalf("the confirm strip is missing: %v", tt.Texts())
+	}
+	if len(wrote) != 0 {
+		t.Fatalf("nothing may be sent before 确认: %v", wrote)
+	}
+
+	// 取消 clears it and sends nothing.
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if tb.containerPane.pending != nil {
+		t.Fatalf("取消 left the pending action: %+v", tb.containerPane.pending)
+	}
+	if len(wrote) != 0 {
+		t.Fatalf("取消 sent something: %v", wrote)
+	}
+
+	// 重启 → 确认 sends the command with RequireApproval and refreshes.
+	before := tb.containerPane.gen
+	if err := tt.Click("重启"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("确认"); err != nil {
+		t.Fatalf("click 确认: %v", err)
+	}
+	tt.Frame()
+	if len(wrote) != 1 || wrote[0] != "podman restart 'redis'" {
+		t.Fatalf("wrote = %v", wrote)
+	}
+	if !approvals[0] {
+		t.Fatal("the GUI write must carry RequireApproval")
+	}
+	if tb.containerPane.pending != nil || tb.containerPane.busy {
+		t.Fatalf("after the write: pending=%+v busy=%v", tb.containerPane.pending, tb.containerPane.busy)
+	}
+	if tb.containerPane.gen == before {
+		t.Fatal("the list was not refreshed after the write")
+	}
+	if tb.containerPane.err != "" {
+		t.Fatalf("err = %q", tb.containerPane.err)
+	}
+}
+
+// A denied approval is shown in the pane and leaves the list alone.
+func TestContainerWriteButtonDenied(t *testing.T) {
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	stubContainerHooks(tb, podmanProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
+		return "a1b2c3d4e5f6a7b8\tredis\tredis:7\tUp 5 minutes\t\t2024-05-02 09:00:00 +0800 CST\n", nil
+	})
+	tb.containerPane.hooks.write = func(ctx context.Context, host, command string, requireApproval bool) (string, string, error) {
+		if command != "podman rm 'redis'" {
+			t.Fatalf("command = %q", command)
+		}
+		if strings.Contains(command, " -f") {
+			t.Fatalf("rm must not force: %q", command)
+		}
+		return "denied", "", context.Canceled
+	}
+	a := containerTabApp(tb)
+	a.showContainer(tb)
+	tb.containerPane.pending = &containerPending{action: "rm", name: "redis", id: "a1b2c3d4e5f6a7b8"}
+	a.runContainerAction(tb)
+
+	cp := &tb.containerPane
+	if cp.busy {
+		t.Fatal("busy stayed on after a denied write")
+	}
+	if !strings.Contains(cp.err, "context canceled") {
+		t.Fatalf("err = %q", cp.err)
+	}
+}
+
+// The four row actions are exactly internal/container's WriteActions.
+func TestContainerRowActionsMatchWriteActions(t *testing.T) {
+	got := containerRowActions()
+	if len(got) != len(container.WriteActions) {
+		t.Fatalf("row actions = %v", got)
+	}
+	for i, a := range container.WriteActions {
+		if got[i].action != a {
+			t.Fatalf("row action %d = %q, want %q", i, got[i].action, a)
+		}
 	}
 }

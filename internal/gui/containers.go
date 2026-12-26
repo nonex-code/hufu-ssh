@@ -13,10 +13,13 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// containerPane is the 容器 pane of one session tab (issue #12, M1). It is
-// read-only: list containers, the last N log lines of one container and the
-// local images. There is no remote handle to close (every call is a single
-// OpExec), so closing the tab is all the cleanup there is.
+// containerPane is the 容器 pane of one session tab (issue #12). M1 listed
+// containers, the last N log lines of one container and the local images; M2
+// adds the four changing actions per row (start/stop/restart/rm), each one
+// confirmed in the pane and then sent with RequireApproval, so the daemon's
+// approval window and the audit trail stay the single path. There is no remote
+// handle to close (every call is a single OpExec), so closing the tab is all
+// the cleanup there is.
 type containerPane struct {
 	open bool
 	busy bool
@@ -39,15 +42,28 @@ type containerPane struct {
 	err         string
 	lastRefresh time.Time
 
+	// pending is the write action waiting for the in-pane confirmation
+	// (click a row button, then 确认). A pointer keeps terminalTab small.
+	pending *containerPending
+
 	// hooks are the seams a headless test replaces: nil means the real
 	// daemon over OpExec. Production never sets them. It is one pointer so
 	// terminalTab stays inside its size budget (perf_test.go).
 	hooks *containerHooks
 
 	// gen drops a late refresh answer (a reprobe or a second refresh bumps
-	// it), logsGen the same for a log read.
-	gen     int
-	logsGen int
+	// it), logsGen the same for a log read. int32 keeps the struct small.
+	gen     int32
+	logsGen int32
+}
+
+// containerPending is one changing action waiting for the human to confirm it
+// in the pane. The write itself then carries RequireApproval, so the daemon's
+// approval window asks once more before anything runs (plan-12 §4.7).
+type containerPending struct {
+	action string // start | stop | restart | rm
+	name   string
+	id     string
 }
 
 // containerLogLines caps how many log lines the pane renders.
@@ -58,6 +74,9 @@ const containerLogLines = 200
 type containerHooks struct {
 	probe func(ctx context.Context, host string) (container.ProbeResult, error)
 	run   func(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error)
+	// write sends a changing command with RequireApproval. It returns the
+	// approval label and stdout; a denied approval is an error.
+	write func(ctx context.Context, host, command string, requireApproval bool) (string, string, error)
 }
 
 func (a *App) containerHooks(tb *terminalTab) containerHooks {
@@ -70,6 +89,9 @@ func (a *App) containerHooks(tb *terminalTab) containerHooks {
 	}
 	if h.run == nil {
 		h.run = a.containerExec
+	}
+	if h.write == nil {
+		h.write = a.containerWriteExec
 	}
 	return h
 }
@@ -105,7 +127,7 @@ func (a *App) reprobeContainers(tb *terminalTab) {
 // containerFetch is what one refresh came back with, computed off the main
 // thread and applied on it.
 type containerFetch struct {
-	gen        int
+	gen        int32
 	probed     bool
 	backends   []container.Backend
 	backend    container.Backend
@@ -353,8 +375,14 @@ func (a *App) containerView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			a.containerImagesTable(c, t, tb)
 			return
 		}
+		// #264 item 3: no fake button for a feature that cannot work. An
+		// interactive `docker exec -it` needs a bidirectional stdin, which
+		// OpExec does not have, so the pane says so instead.
+		ui.Text(c, tr("容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）")).
+			FontSize(fontMicro).TextColor(t.TextMuted)
 		a.containerFilterRow(c, t, tb)
 		a.containerTable(c, t, tb)
+		a.containerConfirm(c, t, tb)
 		a.containerLogView(c, t, tb)
 	})
 }
@@ -496,7 +524,21 @@ func (a *App) containerTable(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					ports = "—"
 				}
 				ui.Text(c, ports).Width(ctPortsW).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-				ui.Text(c, ct.Created).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, ct.Created).Width(ctCreatedW).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+				// The four changing actions. A click only asks for the in-pane
+				// confirmation; the write itself carries RequireApproval, so the
+				// daemon's approval window asks too (plan-12 §4.7).
+				for _, act := range containerRowActions() {
+					act := act
+					b := ui.ButtonBase(c.Key("ct:act:"+ct.ID+":"+act.action)).Label(tr(act.label)).
+						Tooltip(tr(act.label)).Height(controlH-8).Padding(6, 2).Radius(radiusTab)
+					if b.Hovered() {
+						b.Background(t.SurfaceHover)
+					}
+					if b.Clicked() {
+						cp.pending = &containerPending{action: act.action, name: ct.Name, id: ct.ID}
+					}
+				}
 			})
 		}
 	})
@@ -505,13 +547,133 @@ func (a *App) containerTable(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	}
 }
 
-// Column widths of the container table.
+// Column widths of the container table. The four action buttons live on the
+// right of every row, so the columns are sized to leave them room.
 const (
-	ctNameW  = 150
-	ctImageW = 190
-	ctStateW = 130
-	ctPortsW = 190
+	ctNameW    = 130
+	ctImageW   = 170
+	ctStateW   = 120
+	ctPortsW   = 170
+	ctCreatedW = 170
 )
+
+type containerRowAction struct {
+	action string
+	label  string
+}
+
+// containerRowActions is the per-row write menu: the four actions of
+// internal/container.WriteActions, in the same order.
+func containerRowActions() []containerRowAction {
+	return []containerRowAction{
+		{"start", "启动"},
+		{"stop", "停止"},
+		{"restart", "重启"},
+		{"rm", "删除"},
+	}
+}
+
+// containerWriteExec sends one changing command with source=gui and
+// RequireApproval, so the daemon's approval window asks the human before it
+// runs and the audit trail records the answer. It returns the approval label
+// and stdout.
+func (a *App) containerWriteExec(ctx context.Context, host, command string, requireApproval bool) (string, string, error) {
+	resp := client.Call(ctx, a.opts.Endpoint, proto.Request{
+		Op:              proto.OpExec,
+		Source:          proto.SourceGUI,
+		Tool:            "container",
+		Host:            host,
+		Command:         []string{command},
+		MaxBytes:        containerExecMaxBytes,
+		RequireApproval: requireApproval,
+	})
+	if resp.Error != nil {
+		return resp.Approval, "", fmt.Errorf("%s", resp.Error.Message)
+	}
+	if resp.ExitCode != nil && *resp.ExitCode != 0 {
+		msg := strings.TrimSpace(resp.Stderr)
+		if msg == "" {
+			msg = strings.TrimSpace(resp.Stdout)
+		}
+		return resp.Approval, resp.Stdout, fmt.Errorf("exit %d: %s", *resp.ExitCode, msg)
+	}
+	return resp.Approval, resp.Stdout, nil
+}
+
+// containerConfirm is the in-pane confirmation strip: the exact command and
+// 确认 / 取消. Nothing is sent until 确认.
+func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	cp := &tb.containerPane
+	p := cp.pending
+	if p == nil {
+		return
+	}
+	cmd, err := container.WriteCommand(cp.backend, p.action, p.name)
+	if err != nil {
+		ui.Text(c, err.Error()).FontSize(fontSmall).TextColor(t.Danger)
+		return
+	}
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, fmt.Sprintf(tr("确认执行：%s"), cmd)).Font(mono).FontSize(fontSmall).TextColor(t.Warning)
+		el := ui.ButtonBase(c.Key("ct:confirm:yes")).Label(tr("确认")).Height(controlH).Padding(10, 4)
+		if el.Hovered() {
+			el.Background(t.SurfaceHover)
+		}
+		if el.Clicked() {
+			a.runContainerAction(tb)
+		}
+		el = ui.ButtonBase(c.Key("ct:confirm:no")).Label(tr("取消")).Height(controlH).Padding(10, 4)
+		if el.Hovered() {
+			el.Background(t.SurfaceHover)
+		}
+		if el.Clicked() {
+			cp.pending = nil
+		}
+	})
+}
+
+// runContainerAction sends the pending write with RequireApproval and then
+// refreshes the list. Headless (tests) it runs inline like a refresh.
+func (a *App) runContainerAction(tb *terminalTab) {
+	cp := &tb.containerPane
+	p := cp.pending
+	if p == nil {
+		return
+	}
+	cmd, err := container.WriteCommand(cp.backend, p.action, p.name)
+	cp.pending = nil
+	if err != nil {
+		cp.err = err.Error()
+		a.invalidate()
+		return
+	}
+	cp.err = ""
+	cp.busy = true
+	host := tb.host
+	hooks := a.containerHooks(tb)
+	a.invalidate()
+
+	apply := func(err error) {
+		cp.busy = false
+		if err != nil {
+			cp.err = err.Error()
+			a.invalidate()
+			return
+		}
+		cp.err = ""
+		a.refreshContainers(tb)
+		a.invalidate()
+	}
+	if a.window() == nil {
+		_, _, werr := hooks.write(context.Background(), host, cmd, true)
+		apply(werr)
+		return
+	}
+	go func() {
+		_, _, werr := hooks.write(context.Background(), host, cmd, true)
+		a.onMain(func() { apply(werr) })
+	}()
+}
 
 func containerStateColor(state string, t *ui.Theme) ui.Color {
 	switch strings.ToLower(state) {

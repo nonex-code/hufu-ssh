@@ -507,4 +507,10 @@ var enCatalog = map[string]string{
 	"这台主机上没有发现 docker / podman / kubectl":                        "No docker / podman / kubectl found on this host",
 	"这台主机上有 kubectl，但容器列表只支持 docker / podman；集群读取请用 ssh_k8s_get": "This host has kubectl; the container list reads docker and podman only (use ssh_k8s_get for the cluster)",
 	"在目标主机上安装后点『重新探测』":                                           "Install one on the host, then press Probe again",
+	// Container write menu and the exec note (#264 items 1 and 3).
+	"启动":      "Start",
+	"重启":      "Restart",
+	"确认":      "Confirm",
+	"确认执行：%s": "Run: %s",
+	"容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）": "Container exec needs an interactive terminal and is not offered here (run docker exec in the terminal, or ssh_exec for one-shot commands)",
 }
