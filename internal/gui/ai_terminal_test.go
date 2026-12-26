@@ -255,25 +255,38 @@ func TestTerminalInputToolIsVisibleAndDeclaresExec(t *testing.T) {
 		t.Fatalf("effects = %v, want exec", meta.Effects)
 	}
 	// Registers once per window: the registry is a package-level slice that
-	// every engine creation merges again.
+	// every engine creation merges again. MergeTools dedups by name, so
+	// counting the merged set would not catch a missing sync.Once — count the
+	// registry itself.
+	before := countToolName(ai.RegisteredToolNames(ipc.Endpoint{}), "terminal_input")
 	a.registerAITools()
 	a.registerAITools()
-	var merged []string
-	for _, tc := range ai.MergeTools(nil, ipc.Endpoint{}) {
-		merged = append(merged, tc.Name())
+	after := countToolName(ai.RegisteredToolNames(ipc.Endpoint{}), "terminal_input")
+	if after != before+1 {
+		t.Fatalf("terminal_input is registered %d times, want %d after two calls", after, before+1)
 	}
-	n := 0
-	for _, name := range merged {
-		if name == "terminal_input" {
-			n++
+	visible := false
+	for _, tc := range ai.MergeTools(nil, ipc.Endpoint{}) {
+		if tc.Name() == "terminal_input" {
+			visible = true
 		}
 	}
-	if n != 1 {
-		t.Fatalf("terminal_input appears %d times in the merged tool set: %v", n, merged)
+	if !visible {
+		t.Fatal("terminal_input is not in the merged tool set the engine builds")
 	}
 	if got := c.Schema()["required"]; len(got.([]any)) != 1 || got.([]any)[0] != "text" {
 		t.Fatalf("schema required = %v, want text", got)
 	}
+}
+
+func countToolName(names []string, want string) int {
+	n := 0
+	for _, name := range names {
+		if name == want {
+			n++
+		}
+	}
+	return n
 }
 
 // TestAITerminalToolBadge: the card says in its header whether the line was

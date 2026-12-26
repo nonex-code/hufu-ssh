@@ -105,7 +105,9 @@ const (
 
 // contextShares names the blocks the window supplies, highest priority first.
 // The heading is matched by prefix: the terminal block carries a suffix
-// naming how many lines it holds.
+// naming how many lines it holds. Compared with the order plan-10 §2.3 e
+// lists, the 1 KB state block sits ahead of the 8 KB output block: it is the
+// cheapest block to keep and the one a write decision needs.
 var contextShares = []struct {
 	heading string
 	share   int
