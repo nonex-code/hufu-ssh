@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,19 +14,31 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
+// containerTab is the pane's sub view: the container list, the image list,
+// the docker-compose projects or the cluster (k8s). A byte because the pane is
+// embedded in terminalTab (perf_test.go).
+type containerTab uint8
+
+const (
+	containerTabList containerTab = iota
+	containerTabImages
+	containerTabCompose
+	containerTabK8s
+)
+
 // containerPane is the 容器 pane of one session tab (issue #12). M1 listed
 // containers, the last N log lines of one container and the local images; M2
-// adds the four changing actions per row (start/stop/restart/rm), each one
-// confirmed in the pane and then sent with RequireApproval, so the daemon's
-// approval window and the audit trail stay the single path. There is no remote
-// handle to close (every call is a single OpExec), so closing the tab is all
-// the cleanup there is.
+// adds the four changing actions per row (start/stop/restart/rm), the compose
+// tab and the k8s tab, each write confirmed in the pane and then sent with
+// RequireApproval, so the daemon's approval window and the audit trail stay the
+// single path. There is no remote handle to close (every call is a single
+// OpExec), so closing the tab is all the cleanup there is.
 type containerPane struct {
 	open bool
 	busy bool
 
-	// imagesTab is the sub view: false lists containers, true lists images.
-	imagesTab bool
+	// tab is the sub view (list, images, compose, k8s).
+	tab containerTab
 
 	// probed is set once a probe answered for this tab, so re-entering the
 	// pane does not probe again; the 重新探测 button clears it.
@@ -42,9 +55,10 @@ type containerPane struct {
 	err         string
 	lastRefresh time.Time
 
-	// pending is the write action waiting for the in-pane confirmation
-	// (click a row button, then 确认). A pointer keeps terminalTab small.
-	pending *containerPending
+	// extra holds the M2 state behind one pointer (the pending write
+	// confirmation and the compose / k8s tabs), so containerPane itself stays
+	// small enough for terminalTab (perf_test.go).
+	extra *containerExtra
 
 	// hooks are the seams a headless test replaces: nil means the real
 	// daemon over OpExec. Production never sets them. It is one pointer so
@@ -57,13 +71,100 @@ type containerPane struct {
 	logsGen int32
 }
 
-// containerPending is one changing action waiting for the human to confirm it
-// in the pane. The write itself then carries RequireApproval, so the daemon's
-// approval window asks once more before anything runs (plan-12 §4.7).
-type containerPending struct {
-	action string // start | stop | restart | rm
-	name   string
-	id     string
+// containerExtra is the pane's M2 state: the pending write confirmation and
+// the compose / k8s tab data. Allocated on first use so a tab that only ever
+// lists containers pays nothing.
+type containerExtra struct {
+	pending *guiPendingWrite
+
+	// compose tab
+	composeOut       string
+	composeNote      string
+	composeDir       string
+	composeDetail    string
+	composeDetailFor string
+	composeBusy      bool
+
+	// k8s tab
+	k8sOut        string
+	k8sNote       string
+	k8sErr        string
+	k8sBusy       bool
+	k8sResource   string
+	k8sNamespace  string
+	k8sKubeconfig string
+	k8sName       string
+	k8sReplicas   string
+	k8sDetail     string
+	k8sDetailFor  string
+}
+
+// guiPendingWrite is one changing action waiting for the human to confirm it
+// in the pane. kind says which front end builds the command: container
+// (start/stop/restart/rm), compose (up/down/restart) or k8s (scale,
+// rollout_restart, delete). The write itself then carries RequireApproval, so
+// the daemon's approval window asks once more before anything runs (plan-12
+// §4.7).
+type guiPendingWrite struct {
+	kind     string // container | compose | k8s
+	action   string
+	name     string // container name, compose project or k8s object
+	dir      string // compose project directory
+	resource string // k8s resource kind
+	ns       string // k8s namespace
+	kube     string // k8s kubeconfig path
+	replicas string // k8s scale target
+}
+
+// extraState returns the M2 state, allocating it on first use. Main thread
+// only (it is called from view and event handlers).
+func (cp *containerPane) extraState() *containerExtra {
+	if cp.extra == nil {
+		cp.extra = &containerExtra{}
+	}
+	return cp.extra
+}
+
+// pendingWrite is the armed confirmation, nil when nothing is armed.
+func (cp *containerPane) pendingWrite() *guiPendingWrite {
+	if cp.extra == nil {
+		return nil
+	}
+	return cp.extra.pending
+}
+
+// setPendingWrite arms or clears the confirmation.
+func (cp *containerPane) setPendingWrite(p *guiPendingWrite) {
+	cp.extraState().pending = p
+}
+
+// guiPendingCommand builds the exact command an armed confirmation will run.
+// It is pure, so a headless test can pin the strip's command without a window
+// or a daemon.
+func guiPendingCommand(backend container.Backend, p *guiPendingWrite) (string, error) {
+	if p == nil {
+		return "", fmt.Errorf("no pending action")
+	}
+	switch p.kind {
+	case "container":
+		return container.WriteCommand(backend, p.action, p.name)
+	case "compose":
+		return container.ComposeCommand(backend, p.action, p.name, p.dir, 0)
+	case "k8s":
+		switch p.action {
+		case "scale":
+			n, err := strconv.Atoi(strings.TrimSpace(p.replicas))
+			if err != nil {
+				return "", fmt.Errorf("replicas must be a number")
+			}
+			return container.K8sScaleCommand(p.resource, p.name, p.ns, n, p.kube)
+		case "rollout_restart":
+			return container.K8sRolloutRestartCommand(p.resource, p.name, p.ns, p.kube)
+		default:
+			return container.K8sDeleteCommand(p.resource, p.name, p.ns, p.kube)
+		}
+	}
+	return "", fmt.Errorf("unknown pending kind %q", p.kind)
 }
 
 // containerLogLines caps how many log lines the pane renders.
@@ -180,6 +281,15 @@ func (a *App) refreshContainers(tb *terminalTab) {
 		}
 		cp.err = res.err
 		cp.lastRefresh = time.Now()
+		// A probe that just answered unblocks the compose / k8s tabs (both
+		// depend on what it found). If the user already switched to one, read
+		// it now instead of waiting for the header 刷新.
+		if res.probed && cp.tab == containerTabCompose && cp.extraState().composeOut == "" && cp.extraState().composeNote == "" {
+			a.refreshCompose(tb)
+		}
+		if res.probed && cp.tab == containerTabK8s && cp.extraState().k8sOut == "" && cp.extraState().k8sNote == "" && cp.extraState().k8sErr == "" {
+			a.refreshK8s(tb)
+		}
 		a.invalidate()
 	}
 	// Headless (tests) there is no window to post a frame to, so run inline:
@@ -263,7 +373,7 @@ func collectContainers(ctx context.Context, host string, h containerHooks, needP
 // the cluster has its own read path) from a host with no container tool.
 func containerNoBackendText(probe container.ProbeResult) string {
 	if probe.Available[container.BackendKubectl] {
-		return tr("这台主机上有 kubectl，但容器列表只支持 docker / podman；集群读取请用 ssh_k8s_get")
+		return tr("这台主机上有 kubectl，但容器列表只支持 docker / podman；集群请在 K8s 页查看")
 	}
 	return tr("这台主机上没有发现 docker / podman / kubectl")
 }
@@ -366,12 +476,22 @@ func (a *App) containerView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		if cp.err != "" {
 			ui.Text(c, cp.err).FontSize(fontSmall).TextColor(t.Danger)
 		}
+		a.containerTabBar(c, t, tb)
+		// The compose and k8s tabs render even on a host without docker: the
+		// k8s tab works on a kubectl-only host, compose says what is missing.
+		switch cp.tab {
+		case containerTabCompose:
+			a.containerComposeView(c, t, tb)
+			return
+		case containerTabK8s:
+			a.containerK8sView(c, t, tb)
+			return
+		}
 		if cp.note != "" {
 			a.containerEmpty(c, t, cp.note)
 			return
 		}
-		a.containerTabBar(c, t, tb)
-		if cp.imagesTab {
+		if cp.tab == containerTabImages {
 			a.containerImagesTable(c, t, tb)
 			return
 		}
@@ -411,7 +531,16 @@ func (a *App) containerHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		}
 		if el.Clicked() {
 			cp.busy = false
-			a.refreshContainers(tb)
+			cp.extraState().composeBusy = false
+			cp.extraState().k8sBusy = false
+			switch cp.tab {
+			case containerTabCompose:
+				a.refreshCompose(tb)
+			case containerTabK8s:
+				a.refreshK8s(tb)
+			default:
+				a.refreshContainers(tb)
+			}
 		}
 		el = ui.ButtonBase(c.Key("ct:reprobe")).Label(tr("重新探测")).Tooltip(tr("重新探测")).Height(controlH).Padding(10, 4)
 		if el.Hovered() {
@@ -439,26 +568,40 @@ func (a *App) containerEmpty(c *ui.Context, t *ui.Theme, note string) {
 	})
 }
 
+// containerTabBar is the sub view switch: 容器 | 镜像 | Compose | K8s. Switching to
+// the compose or k8s tab reads that tab's list once, so the tab is never empty
+// while the data is available.
 func (a *App) containerTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 		for _, tab := range []struct {
-			images bool
-			key    string
-			label  string
+			kind  containerTab
+			key   string
+			label string
 		}{
-			{false, "containers", tr("容器")},
-			{true, "images", tr("镜像")},
+			{containerTabList, "containers", tr("容器")},
+			{containerTabImages, "images", tr("镜像")},
+			{containerTabCompose, "compose", tr("Compose")},
+			{containerTabK8s, "k8s", tr("K8s")},
 		} {
 			el := ui.ButtonBase(c.Key("ct:tab:"+tab.key)).Label(tab.label).Tooltip(tab.label).
 				Height(controlH).Padding(10, 4).Radius(radiusTab)
-			if tab.images == cp.imagesTab {
+			if tab.kind == cp.tab {
 				el.Background(t.SurfacePressed)
 			} else if el.Hovered() {
 				el.Background(t.SurfaceHover)
 			}
-			if el.Clicked() && tab.images != cp.imagesTab {
-				cp.imagesTab = tab.images
+			if el.Clicked() && tab.kind != cp.tab {
+				// An armed confirmation belongs to the view that armed it; the
+				// strip is shared by all three, so drop it on the way out.
+				cp.setPendingWrite(nil)
+				cp.tab = tab.kind
+				switch tab.kind {
+				case containerTabCompose:
+					a.refreshCompose(tb)
+				case containerTabK8s:
+					a.refreshK8s(tb)
+				}
 			}
 		}
 	})
@@ -536,7 +679,7 @@ func (a *App) containerTable(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 						b.Background(t.SurfaceHover)
 					}
 					if b.Clicked() {
-						cp.pending = &containerPending{action: act.action, name: ct.Name, id: ct.ID}
+						a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
 					}
 				}
 			})
@@ -600,17 +743,46 @@ func (a *App) containerWriteExec(ctx context.Context, host, command string, requ
 	return resp.Approval, resp.Stdout, nil
 }
 
-// containerConfirm is the in-pane confirmation strip: the exact command and
-// 确认 / 取消. Nothing is sent until 确认.
+// armPendingWrite arms the confirmation for one changing action after
+// checking that the command builds. A write that cannot even be built (compose
+// up without a directory, pods asked to scale, a name with shell syntax) never
+// arms the strip: the reason shows in the pane's error line and the pending
+// slot stays empty, so a half-filled form cannot leave a stuck confirmation.
+func (a *App) armPendingWrite(tb *terminalTab, p *guiPendingWrite) {
+	cp := &tb.containerPane
+	if _, err := guiPendingCommand(cp.backend, p); err != nil {
+		cp.err = err.Error()
+		a.invalidate()
+		return
+	}
+	cp.err = ""
+	cp.setPendingWrite(p)
+	a.invalidate()
+}
+
+// containerConfirm is the in-pane confirmation strip, shared by the container,
+// compose and k8s tabs: the exact command and 确认 / 取消. Nothing is sent until
+// 确认.
 func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
-	p := cp.pending
+	p := cp.pendingWrite()
 	if p == nil {
 		return
 	}
-	cmd, err := container.WriteCommand(cp.backend, p.action, p.name)
+	cmd, err := guiPendingCommand(cp.backend, p)
 	if err != nil {
-		ui.Text(c, err.Error()).FontSize(fontSmall).TextColor(t.Danger)
+		// Defensive: armPendingWrite refuses what cannot be built, so this
+		// only shows if the state changed after arming. 取消 is still offered.
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, err.Error()).FontSize(fontSmall).TextColor(t.Danger)
+			el := ui.ButtonBase(c.Key("ct:confirm:no")).Label(tr("取消")).Height(controlH).Padding(10, 4)
+			if el.Hovered() {
+				el.Background(t.SurfaceHover)
+			}
+			if el.Clicked() {
+				cp.setPendingWrite(nil)
+			}
+		})
 		return
 	}
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -620,28 +792,29 @@ func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			el.Background(t.SurfaceHover)
 		}
 		if el.Clicked() {
-			a.runContainerAction(tb)
+			a.runPendingWrite(tb)
 		}
 		el = ui.ButtonBase(c.Key("ct:confirm:no")).Label(tr("取消")).Height(controlH).Padding(10, 4)
 		if el.Hovered() {
 			el.Background(t.SurfaceHover)
 		}
 		if el.Clicked() {
-			cp.pending = nil
+			cp.setPendingWrite(nil)
 		}
 	})
 }
 
-// runContainerAction sends the pending write with RequireApproval and then
-// refreshes the list. Headless (tests) it runs inline like a refresh.
-func (a *App) runContainerAction(tb *terminalTab) {
+// runPendingWrite sends the armed write with RequireApproval and then refreshes
+// the list the write came from (containers, compose projects or k8s objects).
+// Headless (tests) it runs inline like a refresh.
+func (a *App) runPendingWrite(tb *terminalTab) {
 	cp := &tb.containerPane
-	p := cp.pending
+	p := cp.pendingWrite()
 	if p == nil {
 		return
 	}
-	cmd, err := container.WriteCommand(cp.backend, p.action, p.name)
-	cp.pending = nil
+	cmd, err := guiPendingCommand(cp.backend, p)
+	cp.setPendingWrite(nil)
 	if err != nil {
 		cp.err = err.Error()
 		a.invalidate()
@@ -651,6 +824,7 @@ func (a *App) runContainerAction(tb *terminalTab) {
 	cp.busy = true
 	host := tb.host
 	hooks := a.containerHooks(tb)
+	kind := p.kind
 	a.invalidate()
 
 	apply := func(err error) {
@@ -661,7 +835,16 @@ func (a *App) runContainerAction(tb *terminalTab) {
 			return
 		}
 		cp.err = ""
-		a.refreshContainers(tb)
+		switch kind {
+		case "compose":
+			cp.extraState().composeBusy = false
+			a.refreshCompose(tb)
+		case "k8s":
+			cp.extraState().k8sBusy = false
+			a.refreshK8s(tb)
+		default:
+			a.refreshContainers(tb)
+		}
 		a.invalidate()
 	}
 	if a.window() == nil {

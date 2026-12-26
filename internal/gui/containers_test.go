@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -240,7 +241,7 @@ func TestContainerPanePodmanList(t *testing.T) {
 	}
 
 	// Clicking a container name loads its log.
-	tb.containerPane.imagesTab = false
+	tb.containerPane.tab = containerTabList
 	tt.Frame()
 	if err := tt.Click("redis"); err != nil {
 		t.Fatalf("click redis: %v", err)
@@ -401,7 +402,7 @@ func TestContainerLangEntries(t *testing.T) {
 		"容器", "容器 · ", "镜像", "筛选", "容器名或镜像", "端口", "创建", "大小",
 		"读取中…", "已发现：", "重新探测", "日志 · ", "没有日志", "没有容器", "没有镜像",
 		"没有匹配的容器", "查看最近日志", "这台主机上没有发现 docker / podman / kubectl",
-		"这台主机上有 kubectl，但容器列表只支持 docker / podman；集群读取请用 ssh_k8s_get",
+		"这台主机上有 kubectl，但容器列表只支持 docker / podman；集群请在 K8s 页查看",
 		"在目标主机上安装后点『重新探测』",
 		"启动", "重启", "确认", "确认执行：%s",
 		"容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）",
@@ -430,21 +431,57 @@ func TestContainerNoBackendTextDistinguishesKubectl(t *testing.T) {
 	}
 }
 
-// The reverse of TestContainerLangEntries: every tr("…") literal in
-// containers.go needs an English entry, so a new string cannot ship without
-// one (S1: "没有镜像" was missed by the hand-written list).
+// The reverse of TestContainerLangEntries: every tr("…") literal in the
+// containers*.go sources (and every label the row-action menus pass to tr())
+// needs an English entry, so a new string cannot ship without one (S1: "没有镜像"
+// was missed by the hand-written list). Pure ASCII keys read the same in both
+// languages, so they are skipped.
 func TestContainerLangCoversEveryTrInSource(t *testing.T) {
-	src, err := os.ReadFile("containers.go")
-	if err != nil {
-		t.Fatalf("read containers.go: %v", err)
+	files, err := filepath.Glob("containers*.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("glob: %v (%v)", err, files)
 	}
-	keys := regexp.MustCompile(`tr\("([^"]+)"\)`).FindAllStringSubmatch(string(src), -1)
-	if len(keys) == 0 {
-		t.Fatal("no tr() literal found; the scan is broken")
+	keys := map[string]bool{}
+	re := regexp.MustCompile(`tr\("([^"]+)"\)`)
+	scanned := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, rerr := os.ReadFile(f)
+		if rerr != nil {
+			t.Fatalf("read %s: %v", f, rerr)
+		}
+		scanned++
+		for _, m := range re.FindAllStringSubmatch(string(src), -1) {
+			keys[m[1]] = true
+		}
 	}
-	for _, m := range keys {
-		if enCatalog[m[1]] == "" {
-			t.Errorf("missing English text for tr(%q)", m[1])
+	if scanned == 0 || len(keys) == 0 {
+		t.Fatal("no source or no tr() literal found; the scan is broken")
+	}
+	// Labels reached through tr(act.label) are literals in the action menus.
+	for _, menu := range [][]containerRowAction{containerRowActions(), composeRowActions(), k8sWriteActions()} {
+		for _, a := range menu {
+			keys[a.label] = true
+		}
+	}
+	for _, extra := range []string{"日志", "describe"} {
+		keys[extra] = true
+	}
+	for k := range keys {
+		ascii := true
+		for _, r := range k {
+			if r > 0x7f {
+				ascii = false
+				break
+			}
+		}
+		if ascii {
+			continue
+		}
+		if enCatalog[k] == "" {
+			t.Errorf("missing English text for tr(%q)", k)
 		}
 	}
 }
@@ -520,7 +557,7 @@ func TestContainerWriteButtonFlow(t *testing.T) {
 		t.Fatalf("click 重启: %v", err)
 	}
 	tt.Frame()
-	p := tb.containerPane.pending
+	p := tb.containerPane.pendingWrite()
 	if p == nil || p.action != "restart" || p.name != "redis" {
 		t.Fatalf("pending = %+v", p)
 	}
@@ -536,8 +573,8 @@ func TestContainerWriteButtonFlow(t *testing.T) {
 		t.Fatalf("click 取消: %v", err)
 	}
 	tt.Frame()
-	if tb.containerPane.pending != nil {
-		t.Fatalf("取消 left the pending action: %+v", tb.containerPane.pending)
+	if tb.containerPane.pendingWrite() != nil {
+		t.Fatalf("取消 left the pending action: %+v", tb.containerPane.pendingWrite())
 	}
 	if len(wrote) != 0 {
 		t.Fatalf("取消 sent something: %v", wrote)
@@ -559,8 +596,8 @@ func TestContainerWriteButtonFlow(t *testing.T) {
 	if !approvals[0] {
 		t.Fatal("the GUI write must carry RequireApproval")
 	}
-	if tb.containerPane.pending != nil || tb.containerPane.busy {
-		t.Fatalf("after the write: pending=%+v busy=%v", tb.containerPane.pending, tb.containerPane.busy)
+	if tb.containerPane.pendingWrite() != nil || tb.containerPane.busy {
+		t.Fatalf("after the write: pending=%+v busy=%v", tb.containerPane.pendingWrite(), tb.containerPane.busy)
 	}
 	if tb.containerPane.gen == before {
 		t.Fatal("the list was not refreshed after the write")
@@ -587,8 +624,8 @@ func TestContainerWriteButtonDenied(t *testing.T) {
 	}
 	a := containerTabApp(tb)
 	a.showContainer(tb)
-	tb.containerPane.pending = &containerPending{action: "rm", name: "redis", id: "a1b2c3d4e5f6a7b8"}
-	a.runContainerAction(tb)
+	tb.containerPane.setPendingWrite(&guiPendingWrite{kind: "container", action: "rm", name: "redis"})
+	a.runPendingWrite(tb)
 
 	cp := &tb.containerPane
 	if cp.busy {
