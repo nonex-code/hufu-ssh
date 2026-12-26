@@ -2,6 +2,7 @@ package gui
 
 import (
 	"image"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -71,10 +72,31 @@ func TestPaneLabelsAreDrawn(t *testing.T) {
 		a.showContainer(tb)
 		tt := ui.NewTester(a.view, 1200, 900)
 		check(t, tt, "container", []string{
-			// the 容器 / 镜像 tab bar: the row under the 容器 · prod title
-			"容器", "镜像",
+			// the 容器 / 镜像 / Compose / K8s tab bar: the row under the 容器 · prod title
+			"容器", "镜像", "Compose", "K8s",
 			// the header actions, the container name column and the row actions
 			"刷新", "重新探测", "redis", "启动", "删除",
 		})
+	})
+
+	// The Compose tab (issue #12) draws its row actions the same way, so they
+	// get the same check.
+	t.Run("container compose tab", func(t *testing.T) {
+		tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+		stubContainerHooks(tb, dockerProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
+			switch {
+			case strings.HasPrefix(cmd, "docker compose ls"):
+				return guiComposeLSFixture, nil
+			}
+			return "", nil
+		})
+		a := containerTabApp(tb)
+		a.showContainer(tb)
+		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
+		if err := tt.Click("Compose"); err != nil {
+			t.Fatalf("click Compose: %v", err)
+		}
+		check(t, tt, "compose", []string{"web", "日志", "up -d", "down"})
 	})
 }

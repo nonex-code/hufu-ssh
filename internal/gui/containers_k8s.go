@@ -163,6 +163,11 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			res := res
 			el := ui.ButtonBase(c.Key("ct:k8s:res:"+res)).Label(res).Tooltip(res).
 				Height(controlH).Padding(8, 4).Radius(radiusTab)
+			color := t.TextMuted
+			if res == ex.k8sResource {
+				color = t.Text
+			}
+			buttonText(c, el, res, color)
 			if res == ex.k8sResource {
 				el.Background(t.SurfacePressed)
 			} else if el.Hovered() {
@@ -196,6 +201,7 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			act := act
 			el := ui.ButtonBase(c.Key("ct:k8s:do:"+act.action)).Label(tr(act.label)).Tooltip(tr(act.label)).
 				Height(controlH).Padding(8, 4).Radius(radiusTab)
+			buttonText(c, el, tr(act.label), t.Text)
 			if el.Hovered() {
 				el.Background(t.SurfaceHover)
 			}
