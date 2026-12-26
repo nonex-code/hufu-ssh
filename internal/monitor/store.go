@@ -10,6 +10,7 @@ package monitor
 import (
 	"bufio"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,6 +129,10 @@ func SanitizeHostKey(alias string) string {
 	if len(key) > 64 {
 		key = key[:64]
 	}
+	// Windows strips trailing dots from a file name, so "web." and "web" would
+	// be the same directory there: drop them up front instead of ending up
+	// with two aliases sharing a directory.
+	key = strings.TrimRight(key, ".")
 	if key == "" || key == "." || key == ".." {
 		return "host"
 	}
@@ -239,6 +244,19 @@ func pidOfShard(path string) int {
 // mid-append) ends the read at the last line that parsed: it is not an error
 // and never panics.
 func readShard(path string) []record {
+	return readShardContext(context.Background(), path)
+}
+
+// readShardContext is readShard with a cancellation check between lines: a
+// year of shards is a lot of lines to parse for a request whose caller is
+// already gone.
+func readShardContext(ctx context.Context, path string) []record {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -257,6 +275,9 @@ func readShard(path string) []record {
 	sc := bufio.NewScanner(zr)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for sc.Scan() {
+		if len(out)%256 == 0 && ctx.Err() != nil {
+			return out
+		}
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
@@ -275,13 +296,23 @@ func readShard(path string) []record {
 // on the same day are merged; of two samples with the same timestamp the one
 // from the higher pid wins, so a merged read is stable.
 func (s *Store) readAll() []record {
+	return s.readAllContext(context.Background())
+}
+
+func (s *Store) readAllContext(ctx context.Context) []record {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	paths, err := s.shards()
 	if err != nil {
 		return nil
 	}
 	var out []record
 	for _, p := range paths {
-		out = append(out, readShard(p)...)
+		if ctx.Err() != nil {
+			return out
+		}
+		out = append(out, readShardContext(ctx, p)...)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i].Sample.Time, out[j].Sample.Time
@@ -306,7 +337,19 @@ func (s *Store) readAll() []record {
 // oldest first, merged across the day shards and writer processes. Gaps are
 // not interpolated: a missing interval simply has no samples.
 func (s *Store) ReadRange(from, to time.Time) ([]health.Sample, error) {
-	recs := s.readAll()
+	return s.ReadRangeContext(context.Background(), from, to)
+}
+
+// ReadRangeContext is ReadRange with cancellation: the scan stops between
+// shards and between lines when ctx is done, and reports ctx.Err().
+func (s *Store) ReadRangeContext(ctx context.Context, from, to time.Time) ([]health.Sample, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	recs := s.readAllContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	out := make([]health.Sample, 0, len(recs))
 	for _, r := range recs {
 		t := r.Sample.Time
@@ -364,13 +407,26 @@ const (
 // Coverage reads the store and reports what it covers. An empty store is
 // "not_running", not an error.
 func (s *Store) Coverage() (Coverage, error) {
-	recs := s.readAll()
+	return s.CoverageContext(context.Background())
+}
+
+// CoverageContext is Coverage with cancellation; the runs file is read once
+// and reused for the gap list and the state.
+func (s *Store) CoverageContext(ctx context.Context) (Coverage, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	recs := s.readAllContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return Coverage{}, err
+	}
 	now := time.Now()
+	runs := s.ReadRuns()
 	cov := Coverage{
 		Points: len(recs),
 		Bytes:  s.Size(),
-		Runs:   s.ReadRuns(),
-		State:  State(s.ReadRuns(), now),
+		Runs:   runs,
+		State:  State(runs, now),
 	}
 	if len(recs) > 0 {
 		cov.First = recs[0].Sample.Time

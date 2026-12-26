@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -100,6 +101,127 @@ func TestRatesDoesNotMutateInputAndHandlesReset(t *testing.T) {
 	if out[2].Net[0].HasRate {
 		t.Fatalf("a counter reset must stay unknown: %+v", out[2].Net[0])
 	}
+}
+
+// bigHistory builds a history of the shape a real answer has: every field the
+// aggregator produces, one point per bucket across span at step.
+func bigHistory(span, step time.Duration) History {
+	base := time.Date(2025, 3, 4, 0, 0, 0, 0, time.UTC)
+	var samples []health.Sample
+	for at := base; !at.After(base.Add(span)); at = at.Add(15 * time.Second) {
+		samples = append(samples, sampleAt(at, float64(at.Minute()%50)))
+	}
+	return History{
+		Host: "prod", Range: "24h", From: base, To: base.Add(span), StepS: int(step / time.Second),
+		Series: Aggregate(samples, base, base.Add(span), step),
+		Coverage: Coverage{
+			First: base, Last: base.Add(span), Points: len(samples), Bytes: 1 << 20,
+			Runs: []Run{{Start: base, End: base.Add(span)}}, State: StateOK,
+		},
+		Points: len(samples),
+	}
+}
+
+// TestTrimHistoryLargeShapesStayFast locks the regression the review found: the
+// first version dropped one point per marshal (O(n²)), which took 5.5s for the
+// 16 × 240 shape and minutes for 16 × 1440. Trimming must take a handful of
+// marshals.
+func TestTrimHistoryLargeShapesStayFast(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		span    time.Duration
+		step    time.Duration
+		budget  int
+		maxWait time.Duration
+	}{
+		{"16 fields × 240 buckets (4h at --step 1m)", 4 * time.Hour, time.Minute, 10240, 2 * time.Second},
+		{"16 fields × 1440 buckets (24h at --step 1m)", 24 * time.Hour, time.Minute, 10240, 3 * time.Second},
+	} {
+		h := bigHistory(tc.span, tc.step)
+		total := 0
+		for _, s := range h.Series {
+			total += len(s.Points)
+		}
+		if total < len(FieldNames)*240 {
+			t.Fatalf("%s: test shape is too small (%d points)", tc.name, total)
+		}
+		full, _ := json.Marshal(h)
+		if len(full) < 50*1024 {
+			t.Fatalf("%s: test shape is too small (%d bytes)", tc.name, len(full))
+		}
+		// The newest point of each series is the one that must survive: trimming
+		// drops from the head.
+		tails := map[string]time.Time{}
+		for _, s := range h.Series {
+			if len(s.Points) > 0 {
+				tails[s.Field] = s.Points[len(s.Points)-1].At
+			}
+		}
+
+		start := time.Now()
+		TrimHistory(&h, tc.budget)
+		elapsed := time.Since(start)
+		if elapsed > tc.maxWait {
+			t.Fatalf("%s: TrimHistory took %v (want under %v)", tc.name, elapsed, tc.maxWait)
+		}
+		t.Logf("%s: %d points, %d bytes → %d bytes in %v", tc.name, total, len(full), mustJSONLen(h), elapsed)
+
+		if got := mustJSONLen(h); got > tc.budget {
+			t.Fatalf("%s: trimmed history is %d bytes, budget %d", tc.name, got, tc.budget)
+		}
+		// Every series keeps its newest point: trimming drops from the head in
+		// turn, never from the tail and never invents a point.
+		if h.Coverage.State != StateOK || h.Coverage.First.IsZero() {
+			t.Fatalf("%s: coverage lost its identity: %+v", tc.name, h.Coverage)
+		}
+		if len(h.Series) != len(tails) {
+			t.Fatalf("%s: %d series left, want %d", tc.name, len(h.Series), len(tails))
+		}
+		for _, s := range h.Series {
+			if len(s.Points) == 0 {
+				t.Fatalf("%s: series %s lost every point", tc.name, s.Field)
+			}
+			if got := s.Points[len(s.Points)-1].At; !got.Equal(tails[s.Field]) {
+				t.Fatalf("%s: series %s ends at %v, want its newest %v", tc.name, s.Field, got, tails[s.Field])
+			}
+			for i := 1; i < len(s.Points); i++ {
+				if s.Points[i].At.Before(s.Points[i-1].At) {
+					t.Fatalf("%s: series %s is out of order", tc.name, s.Field)
+				}
+			}
+		}
+	}
+}
+
+// TestTrimHistoryDropsEmptySeries: once the points are gone, a series with
+// nothing left is removed too, so a history with more series than the
+// aggregator produces still converges on the budget.
+func TestTrimHistoryDropsEmptySeries(t *testing.T) {
+	base := time.Date(2025, 3, 4, 0, 0, 0, 0, time.UTC)
+	h := History{Host: "prod", Range: "all", Coverage: Coverage{State: StateOK}}
+	for i := 0; i < 200; i++ {
+		h.Series = append(h.Series, Series{
+			Field:  "f" + strconv.Itoa(i),
+			Points: []Point{{At: base, Vals: map[string]float64{"x": float64(i)}, N: 1}},
+		})
+	}
+	TrimHistory(&h, 1024)
+	if got := mustJSONLen(h); got > 1024 {
+		t.Fatalf("trimmed history is %d bytes", got)
+	}
+	for _, s := range h.Series {
+		if len(s.Points) == 0 {
+			t.Fatalf("an empty series survived: %s", s.Field)
+		}
+	}
+}
+
+func mustJSONLen(h History) int {
+	b, err := json.Marshal(h)
+	if err != nil {
+		return -1
+	}
+	return len(b)
 }
 
 func TestTrimHistoryStaysWithinBudget(t *testing.T) {

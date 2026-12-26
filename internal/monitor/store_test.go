@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,8 @@ func TestSanitizeHostKey(t *testing.T) {
 		"a/b":       "a%2Fb",
 		"..":        "host",
 		".":         "host",
+		"web.":      "web",
+		"web...":    "web",
 		"":          "host",
 		"CON":       "host-con",
 		"nul.txt":   "host-nul.txt",
@@ -190,6 +193,33 @@ func TestTruncatedGzipTailDoesNotPanic(t *testing.T) {
 		if s.CPUPct != float64(i) {
 			t.Fatalf("sample %d = %v", i, s.CPUPct)
 		}
+	}
+}
+
+// A cancelled caller stops the scan instead of parsing a year of shards for
+// nobody.
+func TestReadRangeContextCancelled(t *testing.T) {
+	st, err := Open(t.TempDir(), "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2025, 3, 4, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 3; i++ {
+		if err := st.Append(sampleAt(base.Add(time.Duration(i)*15*time.Second), float64(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := st.ReadRangeContext(ctx, time.Time{}, time.Time{}); err == nil {
+		t.Fatal("a cancelled read must report ctx.Err()")
+	}
+	if _, err := st.CoverageContext(ctx); err == nil {
+		t.Fatal("a cancelled coverage read must report ctx.Err()")
+	}
+	// A live context still answers.
+	if got, err := st.ReadRangeContext(context.Background(), time.Time{}, time.Time{}); err != nil || len(got) != 3 {
+		t.Fatalf("live read = %d samples, err=%v", len(got), err)
 	}
 }
 

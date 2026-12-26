@@ -241,9 +241,15 @@ type History struct {
 	Points   int       `json:"points"`
 }
 
-// TrimHistory drops the oldest points, then the runs and gaps, keeping the
-// history within maxBytes as JSON, the same way TrimSnapshot bounds a
-// snapshot. Coverage keeps First/Last/State when everything else is gone.
+// TrimHistory drops the oldest points, then empty series, then the runs and
+// gaps, keeping the history within maxBytes as JSON, the same way
+// TrimSnapshot bounds a snapshot. Coverage keeps First/Last/State when
+// everything else is gone.
+//
+// Points are dropped in batches estimated from the overshoot (the loop runs a
+// handful of marshals, not one per dropped point): a real 24h answer has 16
+// series × 240 buckets, and trimming it one point at a time would marshal the
+// whole document thousands of times.
 func TrimHistory(h *History, maxBytes int) {
 	if h == nil {
 		return
@@ -256,7 +262,27 @@ func TrimHistory(h *History, maxBytes int) {
 		if err != nil || len(b) <= maxBytes {
 			return
 		}
-		if dropOldestPoint(h) {
+		total := 0
+		for i := range h.Series {
+			total += len(h.Series[i].Points)
+		}
+		if total > 0 {
+			// Estimate how many points the overshoot is worth. Per-point size
+			// is measured including the document's fixed overhead, so the
+			// estimate errs on the side of dropping too few, never too many
+			// (the next round corrects it).
+			perPoint := len(b) / total
+			if perPoint < 1 {
+				perPoint = 1
+			}
+			drop := (len(b)-maxBytes)/perPoint + 1
+			if drop > total {
+				drop = total
+			}
+			dropOldestPoints(h, drop)
+			continue
+		}
+		if dropEmptySeries(h) {
 			continue
 		}
 		if len(h.Coverage.Runs) > 0 {
@@ -286,24 +312,43 @@ func TrimHistory(h *History, maxBytes int) {
 	}
 }
 
-// dropOldestPoint removes the earliest point from the series that has one.
-func dropOldestPoint(h *History) bool {
-	best := -1
-	for i := range h.Series {
-		pts := h.Series[i].Points
-		if len(pts) == 0 {
+// dropOldestPoints removes k points, one from each series in turn so the
+// series stay aligned in time.
+func dropOldestPoints(h *History, k int) {
+	for k > 0 {
+		progress := false
+		for i := range h.Series {
+			if k == 0 {
+				return
+			}
+			if len(h.Series[i].Points) == 0 {
+				continue
+			}
+			h.Series[i].Points = h.Series[i].Points[1:]
+			if len(h.Series[i].Points) == 0 {
+				h.Series[i].Gaps = nil
+			}
+			k--
+			progress = true
+		}
+		if !progress {
+			return
+		}
+	}
+}
+
+// dropEmptySeries removes series that have no points left, so a history with
+// more series than the aggregator produces still converges.
+func dropEmptySeries(h *History) bool {
+	kept := h.Series[:0]
+	changed := false
+	for _, s := range h.Series {
+		if len(s.Points) == 0 {
+			changed = true
 			continue
 		}
-		if best < 0 || pts[0].At.Before(h.Series[best].Points[0].At) {
-			best = i
-		}
+		kept = append(kept, s)
 	}
-	if best < 0 {
-		return false
-	}
-	h.Series[best].Points = h.Series[best].Points[1:]
-	if len(h.Series[best].Points) == 0 {
-		h.Series[best].Gaps = nil
-	}
-	return true
+	h.Series = kept
+	return changed
 }
