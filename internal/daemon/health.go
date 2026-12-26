@@ -247,16 +247,25 @@ func (hs *healthSampler) capture() {
 			hs.mu.Unlock()
 			return // the session is closing; not a connection failure
 		}
-		hs.state = health.StateDisconnected
 		hs.status = health.StatusError
 		hs.reason = err.Error()
+		hs.fresh = nil
+		// Only a dead transport means the SSH connection dropped (one of the
+		// four fixed checks). A round the host failed to answer -- the
+		// collection command timed out, or the circuit breaker tripped -- is
+		// a *sampling* failure: the session is still up, so the state stays
+		// what it was and no connection alert fires. (issue #28)
+		if !transportClosed(err) {
+			hs.alerts = hs.alerter.Active()
+			hs.mu.Unlock()
+			return
+		}
+		hs.state = health.StateDisconnected
 		hs.fresh = hs.alerter.ConnectionLost(now, hs.source)
 		hs.alerts = hs.alerter.Active()
 		sh := hs.sh
 		hs.mu.Unlock()
-		if transportClosed(err) {
-			go sh.srv.stopHealthSampler(sh)
-		}
+		go sh.srv.stopHealthSampler(sh)
 		return
 	}
 	hs.state = health.StateConnected
@@ -518,7 +527,12 @@ func (s *Server) handleSample(ctx context.Context, req proto.Request) proto.Resp
 	state, status, reason := health.StateConnected, health.StatusOK, ""
 	switch {
 	case len(samples) == 0:
-		state = health.StateDisconnected
+		// Nothing came back. The dial went through, so a collection that
+		// timed out or failed is a sampling error, not a dropped connection:
+		// only a transport error says the SSH link is gone. (issue #28)
+		if lastErr != nil && transportClosed(lastErr) {
+			state = health.StateDisconnected
+		}
 		status = health.StatusError
 		if lastErr != nil {
 			reason = lastErr.Error()

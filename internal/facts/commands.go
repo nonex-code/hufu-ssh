@@ -48,7 +48,7 @@ printf '## hufu-facts:pkg\n'; for p in 'openssh-server'; do v=$(rpm -q --qf '%{V
 printf '## hufu-facts:reboot\n'; ls /var/run/reboot-required 2>/dev/null; (needs-restarting -r >/dev/null 2>&1; echo "rc=$?"); true
 printf '## hufu-facts:users\n'; if [ -r /etc/shadow ]; then awk -F: '$2==""{print "empty:"$1}' /etc/shadow 2>/dev/null | head -20; else echo 'UNSUPPORTED: /etc/shadow is not readable'; fi; if [ -r /etc/sudoers ]; then grep -hE '^[^#].*NOPASSWD' /etc/sudoers /etc/sudoers.d/* 2>/dev/null | head -20; else echo 'UNSUPPORTED: /etc/sudoers is not readable'; fi
 printf '## hufu-facts:keys\n'; for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do [ -f "$f" ] || continue; awk -v F="$f" 'NF>=2 && $1 !~ /^#/ {print F" "$1" "$2}' "$f"; done | head -50
-printf '## hufu-facts:audit\n'; for s in auditd rsyslog systemd-journald; do printf '%s=%s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || true)"; done; timedatectl show -p NTPSynchronized 2>/dev/null
+printf '## hufu-facts:audit\n'; for s in auditd rsyslog systemd-journald; do st=unknown; load=$(systemctl show -p LoadState "$s" 2>/dev/null); load=${load#LoadState=}; case "$load" in ""|not-found) ;; *) st=$(systemctl is-active "$s" 2>/dev/null); [ -n "$st" ] || st=unknown ;; esac; printf '%s=%s\n' "$s" "$st"; done; timedatectl show -p NTPSynchronized 2>/dev/null
 printf '## hufu-facts:listen\n'; ss -lntup 2>/dev/null | head -50
 printf '## hufu-facts:firewall\n'; (nft list ruleset 2>/dev/null || iptables -S 2>/dev/null || firewall-cmd --list-all 2>/dev/null) | head -50
 printf '## hufu-facts:end\n'

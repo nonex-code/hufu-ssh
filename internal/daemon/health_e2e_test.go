@@ -179,7 +179,12 @@ func TestHealthRingHonoursRetain(t *testing.T) {
 	}
 }
 
-func TestHealthSamplerTimeoutAndDisconnect(t *testing.T) {
+// #28: a collection round the host answered too slowly for is a sampling
+// failure (status=error with a reason), not a dropped SSH connection: the
+// session stays connected, no connection alert fires and the sampler keeps
+// running. Only a dead transport is a disconnect (see
+// TestHealthSamplerStopsWhenTransportDrops).
+func TestHealthSamplerTimeoutIsNotADisconnect(t *testing.T) {
 	fakeHealthDelay.Store(int64(time.Second))
 	t.Cleanup(func() { fakeHealthDelay.Store(0) })
 
@@ -198,23 +203,21 @@ func TestHealthSamplerTimeoutAndDisconnect(t *testing.T) {
 	defer sh.Close()
 
 	snap := pollSnapshot(t, sh, func(s proto.HealthSnapshot) bool {
-		return s.ConnectionState == health.StateDisconnected
+		return s.Status == health.StatusError
 	})
-	if snap.Status != health.StatusError {
-		t.Fatalf("status = %q", snap.Status)
+	if snap.ConnectionState == health.StateDisconnected {
+		t.Fatalf("a collection timeout was reported as a dropped connection: %+v", snap)
+	}
+	if snap.ConnectionState != health.StateConnected && snap.ConnectionState != health.StateSampling {
+		t.Fatalf("connection state = %q", snap.ConnectionState)
 	}
 	if snap.Reason == "" {
 		t.Fatal("a failed collection must say why")
 	}
-	// The broken connection is one of the four fixed checks.
-	found := false
 	for _, al := range snap.Alerts {
 		if al.Kind == health.AlertConnection {
-			found = true
+			t.Fatalf("a collection timeout raised the connection alert: %+v", snap.Alerts)
 		}
-	}
-	if !found {
-		t.Fatalf("connection alert missing: %+v", snap.Alerts)
 	}
 	if sh.HealthID() == "" {
 		t.Fatal("a failing sampler must stay registered until the session closes")
@@ -282,6 +285,10 @@ func TestSampleTimeout(t *testing.T) {
 	}
 	if resp.Health == nil || resp.Health.Status != health.StatusError {
 		t.Fatalf("health payload = %+v", resp.Health)
+	}
+	// The dial went through; a slow command is not a dropped connection.
+	if resp.Health.ConnectionState != health.StateConnected {
+		t.Fatalf("connection state = %q, want %q", resp.Health.ConnectionState, health.StateConnected)
 	}
 }
 
