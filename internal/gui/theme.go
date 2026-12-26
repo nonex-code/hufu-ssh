@@ -1,6 +1,7 @@
 package gui
 
 import (
+	_ "embed"
 	"sync"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -9,13 +10,20 @@ import (
 
 // themePrefs is what the user chose in the appearance sheet. It is stored next
 // to the window geometry in gui.json; the zero value means "system default".
+//
+// Theme is the single choice the gallery makes: one of the keys in themeSpecs
+// (system, light, dark, paper, mint, navy, charcoal, forest, night). Appearance
+// is kept in step with it (system / light / dark) for gui.json files written
+// before the gallery existed and for the window's native chrome.
 type themePrefs struct {
-	Appearance string `json:"appearance,omitempty"` // system | light | dark
+	Appearance string `json:"appearance,omitempty"` // system | light | dark, derived from Theme
+	Theme      string `json:"theme,omitempty"`      // system | light | dark | paper | mint | navy | charcoal | forest | night
 	Terminal   string `json:"terminal,omitempty"`   // window | catppuccin | tokyonight | onedark | solarized
 	Language   string `json:"language,omitempty"`   // system | zh | en
 }
 
-// Appearance modes, in the order the segmented control shows them.
+// Appearance modes, in the order the segmented control showed them (the menu
+// on the strip's quick switch still lists these three).
 var appearanceKeys = []string{"system", "light", "dark"}
 var appearanceLabels = []string{"跟随系统", "白", "黑"}
 
@@ -34,12 +42,240 @@ var terminalPresets = []terminalPreset{
 	{"solarized", "Solarized", "iTerm2 Solarized Light", "iTerm2 Solarized Dark"},
 }
 
-func (p themePrefs) normalized() themePrefs {
-	switch p.Appearance {
-	case "light", "dark", "system":
-	default:
-		p.Appearance = "system"
+// themePalette is every color a theme sets on ui.Theme. The six themes of
+// issue #34 give all of them, so nothing is inherited from mygo's stock
+// light/dark colors by accident; the original three keep the black-and-white
+// pair appTheme has always drawn.
+type themePalette struct {
+	Background     ui.Color
+	Surface        ui.Color
+	SurfaceHover   ui.Color
+	SurfacePressed ui.Color
+	Border         ui.Color
+	Text           ui.Color
+	TextMuted      ui.Color
+	Accent         ui.Color
+	AccentHover    ui.Color
+	AccentPressed  ui.Color
+	AccentText     ui.Color
+	Danger         ui.Color
+	Warning        ui.Color
+	Success        ui.Color
+	Selection      ui.Color
+	Focus          ui.Color
+	Inverse        ui.Color
+	InverseText    ui.Color
+	Scrollbar      ui.Color
+	// Scrim lies over the background picture; its alpha is what dims the
+	// photograph until text on the page stays readable.
+	Scrim ui.Color
+}
+
+// themeSpec is one entry of the theme table: the key stored in gui.json, the
+// Chinese name and hint translated on display, whether it is a dark theme, the
+// embedded picture it lays under the window ("" for none) and its palette.
+type themeSpec struct {
+	Key   string
+	Label string // Chinese source string, translated by tr
+	Hint  string // Chinese source string, translated by tr
+	Dark  bool
+	Image string // embedded picture key: "" | "forest" | "night"
+	// Palette is zero for system, light and dark: those keep the built-in
+	// black-and-white pair, which also follows the system when on "system".
+	Palette themePalette
+}
+
+var themeSpecs = []themeSpec{
+	{Key: "system", Label: "跟随系统", Hint: "跟随系统的浅色 / 深色"},
+	{Key: "light", Label: "白", Hint: "固定浅色"},
+	{Key: "dark", Label: "黑", Hint: "固定深色", Dark: true},
+
+	// Two light themes without a picture: warm paper and cool mint.
+	{Key: "paper", Label: "暖纸", Hint: "浅色", Palette: themePalette{
+		Background:     ui.Hex("#f5efe3"),
+		Surface:        ui.Hex("#fffaf0"),
+		SurfaceHover:   ui.Hex("#f2e9d8"),
+		SurfacePressed: ui.Hex("#e7dbc5"),
+		Border:         ui.Hex("#dfd3bb"),
+		Text:           ui.Hex("#2b241a"),
+		TextMuted:      ui.Hex("#6f604c"),
+		Accent:         ui.Hex("#8a4b1f"),
+		AccentHover:    ui.Hex("#7a411a"),
+		AccentPressed:  ui.Hex("#6a3715"),
+		AccentText:     ui.Hex("#fff8ec"),
+		Danger:         ui.Hex("#a4251d"),
+		Warning:        ui.Hex("#8a5a00"),
+		Success:        ui.Hex("#2f6f2c"),
+		Selection:      ui.RGBA(138, 75, 31, 0.20),
+		Focus:          ui.RGBA(138, 75, 31, 0.42),
+		Inverse:        ui.Hex("#2b241a"),
+		InverseText:    ui.Hex("#fbf5e9"),
+		Scrollbar:      ui.RGBA(70, 55, 35, 0.26),
+	}},
+	{Key: "mint", Label: "薄荷", Hint: "浅色", Palette: themePalette{
+		Background:     ui.Hex("#eaf4f1"),
+		Surface:        ui.Hex("#ffffff"),
+		SurfaceHover:   ui.Hex("#e0eeea"),
+		SurfacePressed: ui.Hex("#cfe4df"),
+		Border:         ui.Hex("#c9ddd8"),
+		Text:           ui.Hex("#12312c"),
+		TextMuted:      ui.Hex("#496962"),
+		Accent:         ui.Hex("#0f766e"),
+		AccentHover:    ui.Hex("#0c6560"),
+		AccentPressed:  ui.Hex("#0a5550"),
+		AccentText:     ui.Hex("#ffffff"),
+		Danger:         ui.Hex("#b3261e"),
+		Warning:        ui.Hex("#8a5a00"),
+		Success:        ui.Hex("#1a7a45"),
+		Selection:      ui.RGBA(15, 118, 110, 0.20),
+		Focus:          ui.RGBA(15, 118, 110, 0.42),
+		Inverse:        ui.Hex("#10322d"),
+		InverseText:    ui.Hex("#eef7f4"),
+		Scrollbar:      ui.RGBA(15, 60, 55, 0.24),
+	}},
+
+	// Two dark themes without a picture: ink navy and warm charcoal.
+	{Key: "navy", Label: "墨蓝", Hint: "深色", Dark: true, Palette: themePalette{
+		Background:     ui.Hex("#0d1526"),
+		Surface:        ui.Hex("#16213a"),
+		SurfaceHover:   ui.Hex("#1d2b49"),
+		SurfacePressed: ui.Hex("#25365a"),
+		Border:         ui.Hex("#2a3a5c"),
+		Text:           ui.Hex("#e8eefb"),
+		TextMuted:      ui.Hex("#9db0d2"),
+		Accent:         ui.Hex("#7cb2ff"),
+		AccentHover:    ui.Hex("#96c2ff"),
+		AccentPressed:  ui.Hex("#6aa2f0"),
+		AccentText:     ui.Hex("#071023"),
+		Danger:         ui.Hex("#ff7b72"),
+		Warning:        ui.Hex("#e3b341"),
+		Success:        ui.Hex("#4cc38a"),
+		Selection:      ui.RGBA(124, 178, 255, 0.28),
+		Focus:          ui.RGBA(124, 178, 255, 0.52),
+		Inverse:        ui.Hex("#e8eefb"),
+		InverseText:    ui.Hex("#0d1526"),
+		Scrollbar:      ui.RGBA(200, 220, 255, 0.24),
+	}},
+	{Key: "charcoal", Label: "暖炭", Hint: "深色", Dark: true, Palette: themePalette{
+		Background:     ui.Hex("#14110f"),
+		Surface:        ui.Hex("#201b16"),
+		SurfaceHover:   ui.Hex("#2a231d"),
+		SurfacePressed: ui.Hex("#352c24"),
+		Border:         ui.Hex("#3c322a"),
+		Text:           ui.Hex("#f2e9df"),
+		TextMuted:      ui.Hex("#b9ab9a"),
+		Accent:         ui.Hex("#e8a45c"),
+		AccentHover:    ui.Hex("#f2b574"),
+		AccentPressed:  ui.Hex("#d6924a"),
+		AccentText:     ui.Hex("#1a140f"),
+		Danger:         ui.Hex("#ff7b72"),
+		Warning:        ui.Hex("#e6b450"),
+		Success:        ui.Hex("#6fc47a"),
+		Selection:      ui.RGBA(232, 164, 92, 0.28),
+		Focus:          ui.RGBA(232, 164, 92, 0.52),
+		Inverse:        ui.Hex("#f2e9df"),
+		InverseText:    ui.Hex("#14110f"),
+		Scrollbar:      ui.RGBA(240, 225, 200, 0.22),
+	}},
+
+	// Two themes with a background picture: the green tree (light, accent
+	// taken from the leaves) and the night sky over the town (dark, accent
+	// taken from the warm lamp light).
+	{Key: "forest", Label: "树影", Hint: "浅色 · 背景图", Image: "forest", Palette: themePalette{
+		Background:     ui.Hex("#eef4ea"),
+		Surface:        ui.RGBA(255, 255, 255, 0.93),
+		SurfaceHover:   ui.RGBA(244, 250, 241, 0.96),
+		SurfacePressed: ui.RGBA(226, 240, 222, 0.97),
+		Border:         ui.Hex("#cfe0c9"),
+		Text:           ui.Hex("#12301f"),
+		TextMuted:      ui.Hex("#41604f"),
+		Accent:         ui.Hex("#1e7a4a"),
+		AccentHover:    ui.Hex("#176540"),
+		AccentPressed:  ui.Hex("#115234"),
+		AccentText:     ui.Hex("#ffffff"),
+		Danger:         ui.Hex("#b3261e"),
+		Warning:        ui.Hex("#8a5a00"),
+		Success:        ui.Hex("#1f7a45"),
+		Selection:      ui.RGBA(30, 122, 74, 0.22),
+		Focus:          ui.RGBA(30, 122, 74, 0.45),
+		Inverse:        ui.Hex("#14301f"),
+		InverseText:    ui.Hex("#f2f8f0"),
+		Scrollbar:      ui.RGBA(20, 60, 35, 0.28),
+		Scrim:          ui.RGBA(240, 247, 236, 0.70),
+	}},
+	{Key: "night", Label: "灯火", Hint: "深色 · 背景图", Dark: true, Image: "night", Palette: themePalette{
+		Background:     ui.Hex("#0a1020"),
+		Surface:        ui.RGBA(18, 26, 44, 0.90),
+		SurfaceHover:   ui.RGBA(27, 38, 60, 0.93),
+		SurfacePressed: ui.RGBA(36, 49, 76, 0.95),
+		Border:         ui.RGBA(130, 160, 210, 0.34),
+		Text:           ui.Hex("#eef2fb"),
+		TextMuted:      ui.Hex("#a9b8d4"),
+		Accent:         ui.Hex("#f4c26b"),
+		AccentHover:    ui.Hex("#ffd58a"),
+		AccentPressed:  ui.Hex("#e0ad57"),
+		AccentText:     ui.Hex("#1a1305"),
+		Danger:         ui.Hex("#ff8177"),
+		Warning:        ui.Hex("#f0c060"),
+		Success:        ui.Hex("#57c98e"),
+		Selection:      ui.RGBA(244, 194, 107, 0.28),
+		Focus:          ui.RGBA(244, 194, 107, 0.55),
+		Inverse:        ui.Hex("#eef2fb"),
+		InverseText:    ui.Hex("#0a1020"),
+		Scrollbar:      ui.RGBA(230, 236, 255, 0.26),
+		Scrim:          ui.RGBA(7, 11, 22, 0.66),
+	}},
+}
+
+// themeSpecFor returns the spec for a key; an unknown key falls back to
+// system, as normalized() does.
+func themeSpecFor(key string) themeSpec {
+	for _, s := range themeSpecs {
+		if s.Key == key {
+			return s
+		}
 	}
+	return themeSpecs[0]
+}
+
+// appearance is the system/light/dark value the window's native chrome and
+// gui.json's older field use for this theme.
+func (s themeSpec) appearance() string {
+	if s.Key == "system" {
+		return "system"
+	}
+	if s.Dark {
+		return "dark"
+	}
+	return "light"
+}
+
+func validTheme(key string) bool {
+	for _, s := range themeSpecs {
+		if s.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (p themePrefs) normalized() themePrefs {
+	// gui.json from before the gallery has only Appearance: it selects one of
+	// the first three themes.
+	if p.Theme == "" {
+		switch p.Appearance {
+		case "light":
+			p.Theme = "light"
+		case "dark":
+			p.Theme = "dark"
+		default:
+			p.Theme = "system"
+		}
+	}
+	if !validTheme(p.Theme) {
+		p.Theme = "system"
+	}
+	p.Appearance = themeSpecFor(p.Theme).appearance()
 	if _, ok := terminalPresetFor(p.Terminal); !ok {
 		p.Terminal = "window"
 	}
@@ -53,14 +289,7 @@ func (p themePrefs) normalized() themePrefs {
 
 // source maps the stored appearance to mygo's theme source.
 func (p themePrefs) source() string {
-	switch p.Appearance {
-	case "light":
-		return "light"
-	case "dark":
-		return "dark"
-	default:
-		return "system"
-	}
+	return p.normalized().Appearance
 }
 
 func terminalPresetFor(key string) (terminalPreset, bool) {
@@ -81,53 +310,115 @@ func indexOf(list []string, want string) int {
 	return 0
 }
 
-// appTheme turns mygo's light/dark base into the app's own look: a tinted page,
-// white cards, hairline borders, 10pt corners and Inter. Everything the
+// appTheme turns mygo's light/dark base into the app's own look: a tinted
+// page, white cards, hairline borders, 10pt corners and Inter. Everything the
 // widgets draw comes from here, so both the main window and the dialogs use it.
 func appTheme(base *ui.Theme) *ui.Theme {
+	return appThemeFor(base, "")
+}
 
-	// Plain black and white: the accent is the text color, so primary
-	// buttons and focus rings are ink, not a brand color.
-	t := *base
-	white := ui.Color{R: 255, G: 255, B: 255, A: 255}
-	black := ui.Color{A: 255}
-
-	if base.Dark {
-		t.Background = ui.Hex("#0d0d0d")
-		t.Surface = ui.Hex("#171717")
-		t.SurfaceHover = ui.Hex("#1f1f1f")
-		t.SurfacePressed = ui.Hex("#282828")
-		t.Border = ui.Hex("#2c2c2c")
-		t.Text = ui.Hex("#f2f2f2")
-		t.TextMuted = ui.Hex("#a0a0a0")
-		t.Accent = t.Text
-		t.AccentHover = t.Text.Mix(black, 0.15)
-		t.AccentPressed = t.Text.Mix(black, 0.30)
-		t.AccentText = ui.Hex("#101010")
-		t.Selection = t.Text.Alpha(0.22)
-		t.Focus = t.Text.Alpha(0.40)
-		t.Scrollbar = ui.RGBA(255, 255, 255, 0.24)
-		t.Inverse = t.Text
-		t.InverseText = t.Background
-	} else {
-		t.Background = ui.Hex("#f4f4f4")
-		t.Surface = ui.Hex("#ffffff")
-		t.SurfaceHover = ui.Hex("#efefef")
-		t.SurfacePressed = ui.Hex("#e4e4e4")
-		t.Border = ui.Hex("#e0e0e0")
-		t.Text = ui.Hex("#111111")
-		t.TextMuted = ui.Hex("#6b6b6b")
-		t.Accent = t.Text
-		t.AccentHover = t.Text.Mix(white, 0.18)
-		t.AccentPressed = t.Text.Mix(white, 0.32)
-		t.AccentText = white
-		t.Selection = t.Text.Alpha(0.16)
-		t.Focus = t.Text.Alpha(0.38)
-		t.Scrollbar = ui.RGBA(0, 0, 0, 0.22)
-		t.Inverse = ui.Hex("#1b1b1b")
-		t.InverseText = ui.Hex("#f7f7f7")
+// appThemeFor is appTheme for a chosen theme. system, light and dark keep the
+// original black-and-white pair (the accent is the text color, so primary
+// buttons and focus rings are ink); the six new themes come from themeSpecs,
+// each giving every color the widgets draw with.
+func appThemeFor(base *ui.Theme, key string) *ui.Theme {
+	spec := themeSpecFor(key)
+	dark := base.Dark
+	switch spec.Key {
+	case "light":
+		dark = false
+	case "dark":
+		dark = true
 	}
 
+	if spec.Palette == (themePalette{}) {
+		// The original pair: black and white, following the system on
+		// "system". Swap the base when the chosen side differs from the
+		// system's, so Danger/Warning/Success match the side drawn.
+		if dark != base.Dark {
+			src := ui.LightTheme()
+			if dark {
+				src = ui.DarkTheme()
+			}
+			base = src
+		}
+		t := *base
+		white := ui.Color{R: 255, G: 255, B: 255, A: 255}
+		black := ui.Color{A: 255}
+		if base.Dark {
+			t.Background = ui.Hex("#0d0d0d")
+			t.Surface = ui.Hex("#171717")
+			t.SurfaceHover = ui.Hex("#1f1f1f")
+			t.SurfacePressed = ui.Hex("#282828")
+			t.Border = ui.Hex("#2c2c2c")
+			t.Text = ui.Hex("#f2f2f2")
+			t.TextMuted = ui.Hex("#a0a0a0")
+			t.Accent = t.Text
+			t.AccentHover = t.Text.Mix(black, 0.15)
+			t.AccentPressed = t.Text.Mix(black, 0.30)
+			t.AccentText = ui.Hex("#101010")
+			t.Selection = t.Text.Alpha(0.22)
+			t.Focus = t.Text.Alpha(0.40)
+			t.Scrollbar = ui.RGBA(255, 255, 255, 0.24)
+			t.Inverse = t.Text
+			t.InverseText = t.Background
+			t.Danger = ui.Hex("#ff7b72")
+			t.Warning = ui.Hex("#e3b341")
+			t.Success = ui.Hex("#4cc38a")
+		} else {
+			t.Background = ui.Hex("#f4f4f4")
+			t.Surface = ui.Hex("#ffffff")
+			t.SurfaceHover = ui.Hex("#efefef")
+			t.SurfacePressed = ui.Hex("#e4e4e4")
+			t.Border = ui.Hex("#e0e0e0")
+			t.Text = ui.Hex("#111111")
+			t.TextMuted = ui.Hex("#6b6b6b")
+			t.Accent = t.Text
+			t.AccentHover = t.Text.Mix(white, 0.18)
+			t.AccentPressed = t.Text.Mix(white, 0.32)
+			t.AccentText = white
+			t.Selection = t.Text.Alpha(0.16)
+			t.Focus = t.Text.Alpha(0.38)
+			t.Scrollbar = ui.RGBA(0, 0, 0, 0.22)
+			t.Inverse = ui.Hex("#1b1b1b")
+			t.InverseText = ui.Hex("#f7f7f7")
+			t.Danger = ui.Hex("#c62828")
+			t.Warning = ui.Hex("#8a5a00")
+			t.Success = ui.Hex("#2e7d32")
+		}
+		t.Radius = 10
+		t.Spacing = 4
+		t.FontSize = 13
+		t.Font = uiFont
+		t.ScrollbarWidth = 8
+		t.FocusRingWidth = 2
+		t.FocusRingOffset = 1
+		return &t
+	}
+
+	t := *base
+	p := spec.Palette
+	t.Dark = spec.Dark
+	t.Background = p.Background
+	t.Surface = p.Surface
+	t.SurfaceHover = p.SurfaceHover
+	t.SurfacePressed = p.SurfacePressed
+	t.Border = p.Border
+	t.Text = p.Text
+	t.TextMuted = p.TextMuted
+	t.Accent = p.Accent
+	t.AccentHover = p.AccentHover
+	t.AccentPressed = p.AccentPressed
+	t.AccentText = p.AccentText
+	t.InactiveAccent = p.Accent
+	t.Danger = p.Danger
+	t.Warning = p.Warning
+	t.Success = p.Success
+	t.Selection = p.Selection
+	t.Focus = p.Focus
+	t.Inverse = p.Inverse
+	t.InverseText = p.InverseText
+	t.Scrollbar = p.Scrollbar
 	t.Radius = 10
 	t.Spacing = 4
 	t.FontSize = 13
@@ -136,6 +427,98 @@ func appTheme(base *ui.Theme) *ui.Theme {
 	t.FocusRingWidth = 2
 	t.FocusRingOffset = 1
 	return &t
+}
+
+// themePaletteOf is the palette a gallery card previews for a theme: the stock
+// three resolve through appThemeFor on a light base (the system card previews
+// the light side and draws the dark one beside it), and the six new ones are
+// their own table entry.
+func themePaletteOf(key string) themePalette {
+	th := appThemeFor(ui.LightTheme(), key)
+	return themePalette{
+		Background:     th.Background,
+		Surface:        th.Surface,
+		SurfaceHover:   th.SurfaceHover,
+		SurfacePressed: th.SurfacePressed,
+		Border:         th.Border,
+		Text:           th.Text,
+		TextMuted:      th.TextMuted,
+		Accent:         th.Accent,
+		AccentText:     th.AccentText,
+		Selection:      th.Selection,
+		Focus:          th.Focus,
+		Inverse:        th.Inverse,
+		InverseText:    th.InverseText,
+		Scrollbar:      th.Scrollbar,
+		Scrim:          themeSpecFor(key).Palette.Scrim,
+	}
+}
+
+// Background pictures for the two picture themes. The originals were 5.8 MB
+// (3840x2742) and 1.5 MB (4080x2160); they are stored resized to 1600 px and
+// 1920 px wide, JPEG quality 80, 362 KB and 180 KB together, and decoded once
+// on the first frame that shows one (themeImage).
+//
+//go:embed assets/themes/green-tree.jpg
+var bgGreenTree []byte
+
+//go:embed assets/themes/night-lights.jpg
+var bgNightLights []byte
+
+// themeImage is one embedded picture, decoded at most once. ui.DecodeImage
+// parses the JPEG into a bitmap; doing that every frame would cost tens of
+// milliseconds a frame.
+type themeImage struct {
+	data []byte
+	once sync.Once
+	src  ui.ImageSource
+	err  error
+}
+
+func (im *themeImage) source() ui.ImageSource {
+	im.once.Do(func() { im.src, im.err = ui.DecodeImage(im.data) })
+	if im.err != nil {
+		return nil
+	}
+	return im.src
+}
+
+var themeImages = map[string]*themeImage{
+	"forest": {data: bgGreenTree},
+	"night":  {data: bgNightLights},
+}
+
+// themeBackground returns the decoded background picture of a theme, nil for
+// a theme without one (or if the picture cannot be decoded, in which case the
+// theme keeps its plain page color).
+func themeBackground(key string) ui.ImageSource {
+	im, ok := themeImages[themeSpecFor(key).Image]
+	if !ok {
+		return nil
+	}
+	return im.source()
+}
+
+// themeBackdrop lays the theme's picture under the window content: the image
+// covers the window (cropped, not stretched) and a scrim of the theme's color
+// dims it so the tab strip, cards and text on the page stay readable. Both
+// layers are Absolute with ZIndex(-1): they sit above the page color and under
+// every sibling, and IgnoreInput leaves clicks to the controls over them.
+//
+// Only the main window shows the picture. The settings window, the panels and
+// the dialogs keep the same theme's plain colors: a photograph behind a form's
+// labels and small print is harder to read, and every dialog would carry the
+// two extra layers for no gain.
+func themeBackdrop(c *ui.Context, key string) bool {
+	src := themeBackground(key)
+	if src == nil {
+		return false
+	}
+	ui.Image(c, src).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		Fit(ui.Cover).ZIndex(-1).IgnoreInput(true)
+	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		Background(themeSpecFor(key).Palette.Scrim).ZIndex(-1).IgnoreInput(true)
+	return true
 }
 
 // shadow is the soft lift under cards and sheets.
@@ -150,7 +533,7 @@ func shadow(t *ui.Theme) ui.Color {
 // created before the main view ran (a dialog, say).
 func (a *App) applyTheme(c *ui.Context) *ui.Theme {
 	ensureFonts()
-	c.SetTheme(appTheme(c.Theme()))
+	c.SetTheme(appThemeFor(c.Theme(), a.prefs.normalized().Theme))
 	return c.Theme()
 }
 
