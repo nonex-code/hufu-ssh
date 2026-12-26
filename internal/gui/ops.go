@@ -80,10 +80,13 @@ type opsPane struct {
 	findingsCache bool
 
 	// 安全动作 safe
-	safeList     []safeops.Name
-	safeSel      string
-	fields       []opsField
-	plan         *safeops.Spec
+	safeList []safeops.Name
+	safeSel  string
+	fields   []opsField
+	plan     *safeops.Spec
+	// planArgs is the argument fingerprint the plan was built from, so a form
+	// edited afterwards cannot be executed against the old plan.
+	planArgs     string
 	planOut      string
 	planErr      string
 	awaitConfirm bool
@@ -126,9 +129,6 @@ type opsResult struct {
 	errMsg     string
 	durationMs int64
 }
-
-// ok reports whether the command ran and exited 0.
-func (r opsResult) ok() bool { return r.errCode == "" && r.exit == 0 }
 
 // opsHooks is the seam a headless test replaces: call sends one Request to the
 // daemon. Production leaves it nil and opsCall is used.
@@ -792,14 +792,17 @@ func opsRealScript(spec *safeops.Spec) string {
 	return safeops.LinuxGuard + spec.Real
 }
 
-// opsSelectSafe picks one safe wrapper and loads its schema fields.
+// opsSelectSafe picks one safe wrapper and loads its schema fields. A job in
+// flight (the guard of a plan) keeps running against the tool it started
+// with, so a second click while busy is ignored rather than racing it.
 func (a *App) opsSelectSafe(tb *terminalTab, name string) {
 	op := a.ensureOps(tb)
-	if op.safeSel == name {
+	if op.busy || op.safeSel == name {
 		return
 	}
 	op.safeSel = name
 	op.fields = nil
+	op.planArgs = ""
 	op.plan = nil
 	op.planOut = ""
 	op.planErr = ""
@@ -818,6 +821,35 @@ func (a *App) opsSelectSafe(tb *terminalTab, name string) {
 	a.invalidate()
 }
 
+// opsArgsKey fingerprints the arguments a plan was built from (the plan-first
+// intent, so a form edit is what changes it).
+func opsArgsKey(fields []opsField, host string, confirm, dryRun bool) string {
+	raw, err := opsPlanArgs(fields, host, confirm, dryRun)
+	if err != nil {
+		return "err:" + err.Error()
+	}
+	return string(raw)
+}
+
+// opsSafeDropStalePlan forgets a plan the form no longer matches: after an edit
+// the plan lines and the guard verdict describe arguments that are no longer
+// there, so the human plans again instead of running a different script than
+// the one they read. (review S1)
+func (a *App) opsSafeDropStalePlan(tb *terminalTab) {
+	op := tb.opsPane
+	if op == nil || op.plan == nil {
+		return
+	}
+	if opsArgsKey(op.fields, tb.host, false, true) == op.planArgs {
+		return
+	}
+	op.plan = nil
+	op.planArgs = ""
+	op.planOut = ""
+	op.planErr = ""
+	op.awaitConfirm = false
+}
+
 // opsSafePlan builds the plan locally and then runs the read-only guard on the
 // host, so the human sees what would change and that the guards pass before
 // anything is confirmed. Nothing here changes the host.
@@ -834,6 +866,7 @@ func (a *App) opsSafePlan(tb *terminalTab) {
 	spec, err := opsSafeSpec(op, tb.host, false, true)
 	if err != nil {
 		op.plan = nil
+		op.planArgs = ""
 		op.planOut = ""
 		op.planErr = ""
 		op.awaitConfirm = false
@@ -841,7 +874,11 @@ func (a *App) opsSafePlan(tb *terminalTab) {
 		a.invalidate()
 		return
 	}
+	// The tool and the argument fingerprint are taken here, on the main thread:
+	// the guard runs on a goroutine and must not read the pane (review B1).
+	tool, argsKey := op.safeSel, opsArgsKey(op.fields, tb.host, false, true)
 	op.plan = spec
+	op.planArgs = argsKey
 	op.planOut = ""
 	op.planErr = ""
 	op.awaitConfirm = false
@@ -862,7 +899,7 @@ func (a *App) opsSafePlan(tb *terminalTab) {
 	var out, fail string
 	work := func() {
 		res := hooks.call(context.Background(), proto.Request{
-			Op: proto.OpExec, Source: proto.SourceGUI, Tool: op.safeSel,
+			Op: proto.OpExec, Source: proto.SourceGUI, Tool: tool,
 			Host: host, Command: []string{script}, MaxBytes: opsExecMaxBytes,
 		})
 		switch {
@@ -910,6 +947,12 @@ func (a *App) opsSafeExecute(tb *terminalTab) {
 	op := a.ensureOps(tb)
 	op.awaitConfirm = false
 	if op.safeSel == "" {
+		return
+	}
+	// A plan built from other arguments is not a plan for this form any more.
+	if op.plan == nil || opsArgsKey(op.fields, tb.host, false, true) != op.planArgs {
+		op.err = tr("参数已改，请重新 Plan")
+		a.invalidate()
 		return
 	}
 	spec, err := opsSafeSpec(op, tb.host, true, false)
@@ -1322,6 +1365,8 @@ func (a *App) opsFactsView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 
 func (a *App) opsSafeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	op := tb.opsPane
+	// A form edited after Plan invalidates the plan it was built from.
+	a.opsSafeDropStalePlan(tb)
 	if len(op.safeList) == 0 {
 		ui.Text(c, tr("没有可用的安全动作")).FontSize(fontSmall).TextColor(t.TextMuted)
 		return

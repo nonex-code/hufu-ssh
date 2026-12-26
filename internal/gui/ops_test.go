@@ -465,6 +465,111 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 	}
 }
 
+// Review B1: with a guard in flight a second chip click is ignored, so the
+// pane's selection cannot change under a job that started with the old one (the
+// guard also takes tool/host from the main thread before it is spawned).
+func TestOpsSelectSafeIgnoresAClickWhileBusy(t *testing.T) {
+	opsHome(t)
+	tb := opsTab()
+	a := opsApp(tb)
+	stubOpsCall(tb, nil)
+	a.showOps(tb)
+	a.opsSelectSafe(tb, "ssh_safe_write")
+	op := tb.opsPane
+	op.busy = true
+	a.opsSelectSafe(tb, "ssh_safe_rm")
+	if op.safeSel != "ssh_safe_write" {
+		t.Fatalf("a click while busy switched the tool to %q", op.safeSel)
+	}
+	op.busy = false
+	a.opsSelectSafe(tb, "ssh_safe_rm")
+	if op.safeSel != "ssh_safe_rm" || len(op.fields) == 0 {
+		t.Fatalf("after busy: safeSel = %q, %d fields", op.safeSel, len(op.fields))
+	}
+}
+
+// opsSetField is the form edit a human makes: the TextInput binds &f.value, so
+// a test writes the same field the view renders.
+func opsSetField(tb *terminalTab, name, value string) bool {
+	for i := range tb.opsPane.fields {
+		if tb.opsPane.fields[i].name == name {
+			tb.opsPane.fields[i].value = value
+			return true
+		}
+	}
+	return false
+}
+
+// Review S1: a plan belongs to the arguments it was built from. Editing the
+// form drops the stale plan (the view forbids showing one) and 确认 refuses to
+// run the old plan until Plan is built again.
+func TestOpsSafePlanIsDroppedWhenTheFormChanges(t *testing.T) {
+	opsHome(t)
+	tb := opsTab()
+	a := opsApp(tb)
+	seen := stubOpsCall(tb, func(req proto.Request) opsResult {
+		if !req.RequireApproval {
+			return opsResult{stdout: "guard ok\n"}
+		}
+		return opsResult{stdout: "wrote\n", approval: "approved"}
+	})
+	a.showOps(tb)
+	tb.opsPane.tab = opsTabSafe
+	a.opsSelectSafe(tb, "ssh_safe_write")
+	op := tb.opsPane
+	if !opsSetField(tb, "path", "/etc/motd") || !opsSetField(tb, "content", "first") {
+		t.Fatalf("fields = %+v", op.fields)
+	}
+	a.opsSafePlan(tb)
+	if op.plan == nil || op.planArgs == "" {
+		t.Fatalf("plan = %v, args = %q", op.plan != nil, op.planArgs)
+	}
+	if len(*seen) != 1 {
+		t.Fatalf("plan sent %d requests, want 1", len(*seen))
+	}
+	a.opsSafeAskReal(tb)
+
+	// Edit the form: the old plan is no longer a plan for these arguments.
+	opsSetField(tb, "content", "second")
+	a.opsSafeExecute(tb)
+	if len(*seen) != 1 {
+		t.Fatalf("a changed form ran the old plan: %+v", *seen)
+	}
+	if !strings.Contains(op.err, "重新 Plan") {
+		t.Fatalf("err = %q, want a re-plan hint", op.err)
+	}
+
+	// Rendering the pane drops the stale plan and the armed confirmation.
+	opsSetField(tb, "content", "third")
+	tt := ui.NewTester(a.view, 1100, 700)
+	if op.plan != nil {
+		t.Fatal("the view kept a plan the form no longer matches")
+	}
+	if op.awaitConfirm || tt.HasText("确认执行：") {
+		t.Fatal("the view kept the armed confirmation")
+	}
+
+	// Planning again makes it executable, and the request carries the new
+	// arguments.
+	*seen = nil
+	a.opsSafePlan(tb)
+	if op.plan == nil || op.err != "" {
+		t.Fatalf("re-plan: plan = %v err = %q", op.plan != nil, op.err)
+	}
+	if len(*seen) == 1 {
+		if !strings.Contains((*seen)[0].Command[0], "/etc/motd") {
+			t.Fatalf("the guard did not carry the plan's path: %q", (*seen)[0].Command[0])
+		}
+	}
+	a.opsSafeExecute(tb)
+	if len(*seen) != 2 || !(*seen)[1].RequireApproval {
+		t.Fatalf("the re-planned run = %+v", *seen)
+	}
+	if op.safeApproval != "approved" {
+		t.Fatalf("approval = %q", op.safeApproval)
+	}
+}
+
 // The safe form accepts what the schema says: booleans, integers, arrays and
 // enumerations, and it always pins host/confirm/dry_run itself.
 func TestOpsPlanArgsTypesAndIntent(t *testing.T) {
@@ -855,6 +960,8 @@ func TestOpsSafeViewEnglishLabels(t *testing.T) {
 		Guard: "true", Real: "echo hi", Dry: "echo dry",
 	}
 	op.planOut = "guard ok"
+	// The plan belongs to the arguments in the form (review S1).
+	op.planArgs = opsArgsKey(op.fields, "prod", false, true)
 	op.safeOut = "wrote /etc/motd"
 	op.safeApproval = "approved"
 

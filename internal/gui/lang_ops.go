@@ -67,6 +67,7 @@ func init() {
 		"准备执行":           "Prepare to run",
 		"先生成 Plan":       "Build the plan first",
 		"这个动作没有可执行的脚本":   "This action has no script to run",
+		"参数已改，请重新 Plan":  "The arguments changed; build the plan again",
 		"计划":             "Plan",
 		"（没有计划说明）":       "(no plan lines)",
 		"备份":             "Backup",
