@@ -184,6 +184,7 @@ func buildSystemPrompt(_ config.AIConfig) string {
 - 通过 ssh_ping 验证连接
 - 通过 ssh_hosts 列出所有配置的主机
 - 通过 find / read / grep 在本机查找、读取和搜索文件（只读，路径可为绝对路径）
+- 通过 terminal_input 把命令填入用户当前终端（默认只填不执行，需要用户在终端里按回车）
 
 ## 规则
 1. 先解释你将执行什么操作，再调用工具。
@@ -197,6 +198,7 @@ func buildSystemPrompt(_ config.AIConfig) string {
 9. 使用工具时直接发起工具调用；不要在正文里输出 DSML、XML 或 JSON 形式的调用标记。
 10. 本机文件工具只能读取；不要尝试写入、修改或删除本机文件。
 11. 上传本机文件前，可以先用 find 找到路径、用 read 确认内容，再用 ssh_upload 上传。
+12. terminal_input 只是填入输入行，不要把它说成「已经执行」；execute=true 只在用户允许后使用。
 
 ## 输出格式
 - 代码和命令用 Markdown 代码块包裹，标注语言

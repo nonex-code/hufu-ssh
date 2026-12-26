@@ -74,7 +74,24 @@ func (c *AIConfig) MarshalJSON() ([]byte, error) {
 type AIPolicy struct {
 	Approval      string `json:"approval"` // auto | elevate | always
 	MaxConcurrent int    `json:"max_concurrent"`
+	// Terminal is what the AI may do with the terminal the human is looking
+	// at: fill the input line (default), fill and execute after one
+	// confirmation, or nothing at all. Bytes written into a live shell bypass
+	// the daemon's policy and approval gate, so the only way in is this
+	// setting, and its default never presses Enter.
+	Terminal string `json:"terminal"` // fill | execute | off
 }
+
+// AI cockpit terminal modes (ai.policy.terminal).
+const (
+	// TerminalFill puts the text on the terminal's input line and leaves the
+	// Enter key to the human.
+	TerminalFill = "fill"
+	// TerminalExecute may send the Enter as well, after one confirmation.
+	TerminalExecute = "execute"
+	// TerminalOff keeps the AI out of the terminal entirely.
+	TerminalOff = "off"
+)
 
 // AIContext controls what information the AI can see.
 type AIContext struct {
@@ -141,6 +158,9 @@ func (c *Config) prepareAI() error {
 	if ai.Policy.Approval == "" {
 		ai.Policy.Approval = ApprovalAuto
 	}
+	if ai.Policy.Terminal == "" {
+		ai.Policy.Terminal = TerminalFill
+	}
 	if ai.Policy.MaxConcurrent <= 0 {
 		ai.Policy.MaxConcurrent = 5
 	}
@@ -166,5 +186,14 @@ func (c *Config) prepareAI() error {
 	if err := validateApproval("ai.policy.approval", ai.Policy.Approval); err != nil {
 		return err
 	}
-	return nil
+	return validateTerminal("ai.policy.terminal", ai.Policy.Terminal)
+}
+
+// validateTerminal mirrors validateApproval for the cockpit's terminal mode.
+func validateTerminal(field, mode string) error {
+	switch mode {
+	case TerminalFill, TerminalExecute, TerminalOff:
+		return nil
+	}
+	return fmt.Errorf("%s must be fill, execute or off (got %q)", field, mode)
 }

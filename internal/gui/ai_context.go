@@ -8,21 +8,47 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 
 	"github.com/nonex-code/hufu-ssh/internal/ai"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
-// aiContextText is the dynamic context handed to the model on every turn. It
-// reads only what the user chose to expose in ai.context.*, then scrubs every
-// literal secret before the text leaves this process.
+// screenTailMax bounds the one line of the screen the terminal-state block
+// carries.
+const screenTailMax = 120
+
+// aiContextText is the dynamic context handed to the model on every turn. The
+// blocks come from aiContextFor; this only supplies the window's settings.
 func (a *App) aiContextText() string {
-	if a.ag == nil || a.aiEng == nil {
+	if a.aiEng == nil {
 		return ""
+	}
+	aiCfg, secrets, ok := a.aiContextSettings()
+	if !ok {
+		return ""
+	}
+	return a.aiContextFor(aiCfg, secrets)
+}
+
+// aiContextSettings is the AI settings and secret literals the context is
+// built from. A test window has no agent to ask, so it swaps this out.
+func (a *App) aiContextSettings() (*config.AIConfig, []string, bool) {
+	if a.aiConfigFn != nil {
+		return a.aiConfigFn()
+	}
+	if a.ag == nil {
+		return nil, nil, false
 	}
 	cfg := a.ag.Config()
-	if cfg.AI == nil {
-		return ""
+	if cfg == nil || cfg.AI == nil {
+		return nil, nil, false
 	}
-	aiCfg := cfg.AI
+	return cfg.AI, cfg.Secrets(), true
+}
 
+// aiContextFor renders the dynamic context for the given AI settings. It reads
+// only what the user chose to expose in ai.context.*, shares one turn's budget
+// between the blocks (ai.ContextBudget), and scrubs every literal secret
+// before the text leaves this process.
+func (a *App) aiContextFor(aiCfg *config.AIConfig, secrets []string) string {
 	var blocks []string
 	var tb *terminalTab
 	if a.activeTab >= 0 && a.activeTab < len(a.tabs) {
@@ -62,12 +88,21 @@ func (a *App) aiContextText() string {
 			}
 			fmt.Fprintf(&b, "connection: %s\n", state)
 			if tb.term != nil {
+				// cwd comes from OSC 7 and many shells never send it. Guessing
+				// one is worse than saying it is unknown: configured_workdir is
+				// the one that is known.
 				if dir := tb.term.Dir(); dir != "" {
 					fmt.Fprintf(&b, "cwd: %s\n", dir)
+				} else {
+					fmt.Fprintf(&b, "cwd: (unknown — shell 未上报 OSC 7)\n")
 				}
 			}
 		}
 		blocks = append(blocks, "## 活跃主机\n"+b.String())
+	}
+
+	if aiCfg.Context.IncludeServerInfo && tb != nil && tb.term != nil {
+		blocks = append(blocks, terminalStateBlock(tb))
 	}
 
 	if aiCfg.Context.IncludeRecentOutput && tb != nil && tb.term != nil {
@@ -90,8 +125,54 @@ func (a *App) aiContextText() string {
 		}
 	}
 
-	text := ai.JoinContext(blocks...)
-	return ai.TruncateContext(redactSecrets(text, cfg.Secrets()), ai.MaxContextBytes)
+	return redactSecrets(ai.ContextBudget(blocks...), secrets)
+}
+
+// terminalStateBlock is what the terminal is doing right now: whether the
+// command layer is busy, how big the screen is, and the last line on it.
+// alt_screen is reported as unknown: the screen handle cannot be asked, and a
+// guessed answer would invite the model to write into a full-screen program.
+func terminalStateBlock(tb *terminalTab) string {
+	cols, rows := tb.term.Size()
+	busy := "no"
+	if tb.cmds != nil && tb.cmds.Busy() {
+		busy = "yes"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "busy: %s\n", busy)
+	fmt.Fprintf(&b, "size: %dx%d\n", cols, rows)
+	if tail := screenTailText(tb.term.Text(), screenTailMax); tail != "" {
+		fmt.Fprintf(&b, "screen_tail: %s\n", tail)
+	}
+	fmt.Fprintf(&b, "alt_screen: unknown (全屏程序里这一行可能是它自己的界面，不是提示符)\n")
+	return "## 当前终端状态\n" + b.String()
+}
+
+// screenTailText is the last non-empty line the screen shows, bounded from
+// the end. It is deliberately not called prompt_tail: inside a full-screen
+// program the last line is that program's status line, not a shell prompt.
+func screenTailText(screen string, max int) string {
+	lines := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimRight(lines[i], " \t")
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		return tailBytes(l, max)
+	}
+	return ""
+}
+
+// tailBytes keeps the last max bytes of s, cut at a rune boundary and marked.
+func tailBytes(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	cut := len(s) - max
+	for cut < len(s) && s[cut]&0xC0 == 0x80 {
+		cut++
+	}
+	return "…" + s[cut:]
 }
 
 // terminalContextBlock renders what the active terminal shows as one prompt
