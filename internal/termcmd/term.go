@@ -149,6 +149,14 @@ var wrapperCommands = map[string]bool{
 // copy that can drift.
 func WrapperCommand(name string) bool { return wrapperCommands[name] }
 
+// ScreenPrompt is the prompt in front of a typed line, as screenPrompt reads
+// it: the last non-empty screen line must end with exactly the typed line —
+// the cross-check that keeps a mis-tracked line from being acted on — and
+// what stands before it is the prompt. Exported so an observer (the
+// completer's capture) checks a line against the screen by the same rule
+// Decide uses before intercepting it.
+func ScreenPrompt(screen, line string) (string, bool) { return screenPrompt(screen, line) }
+
 // Decide reads one line and says whether it is a call of a registered
 // handler. Anything it cannot read with certainty is passed to the shell.
 func (e *Engine) Decide(line string) Decision {

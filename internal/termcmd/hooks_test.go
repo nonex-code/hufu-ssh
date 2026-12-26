@@ -101,6 +101,17 @@ func TestSessionObserversStaySilentWhileBusy(t *testing.T) {
 	waitIdle(t, s)
 }
 
+// TestScreenPromptExport: the observer's cross-check is the engine's own.
+func TestScreenPromptExport(t *testing.T) {
+	prompt, ok := ScreenPrompt("banner\r\nuser@host:~$ ls -l\r\n", "ls -l")
+	if !ok || prompt != "user@host:~$ " {
+		t.Fatalf("ScreenPrompt = %q %v", prompt, ok)
+	}
+	if _, ok := ScreenPrompt("user@host:~$ ls", "rm -rf"); ok {
+		t.Fatal("a line the screen does not end with must not confirm")
+	}
+}
+
 // TestWrapperCommandMatchesTheEnginesList: the exported wrapper test is the
 // same list Decide uses.
 func TestWrapperCommandMatchesTheEnginesList(t *testing.T) {

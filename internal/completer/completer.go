@@ -195,7 +195,7 @@ func (c *Completer) onEnterLocked() {
 	if c.cfg.IsClient != nil && c.cfg.IsClient(firstWord(line)) {
 		return
 	}
-	if _, ok := screenPrompt(c.screenTextLocked(), line); !ok {
+	if _, ok := termcmd.ScreenPrompt(c.screenTextLocked(), line); !ok {
 		return
 	}
 	c.pending = &pendingCapture{line: line, at: c.cfg.Now().UnixMilli()}
@@ -538,26 +538,6 @@ func tailLinesOf(s string, n int) string {
 		i = j
 	}
 	return s[i+1:]
-}
-
-// screenPrompt is the prompt in front of the typed line: the last non-empty
-// screen line must end with exactly the typed line, and what stands before it
-// is the prompt. It mirrors internal/termcmd/term.go screenPrompt by hand
-// (that one is package-private and the plan chose not to widen it — §3
-// conflict 2); keep the two in step.
-func screenPrompt(screen, line string) (string, bool) {
-	lines := strings.Split(screen, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.TrimRight(lines[i], "\r")
-		if strings.TrimSpace(l) == "" {
-			continue
-		}
-		if !strings.HasSuffix(l, line) {
-			return "", false
-		}
-		return l[:len(l)-len(line)], true
-	}
-	return "", false
 }
 
 // Compile-time check that the file store satisfies the interface.
