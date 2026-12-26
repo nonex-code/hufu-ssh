@@ -32,7 +32,7 @@ const CollectCommand = `printf '## hufu-facts:os\n'; . /etc/os-release 2>/dev/nu
 printf '## hufu-facts:sshd-ver\n'; sshd -V 2>&1 | head -1
 printf '## hufu-facts:sshd-conf\n'; sshd -T 2>/dev/null | grep -Ev '^(hostkey|listenaddress)'
 printf '## hufu-facts:sshd-files\n'; stat -c '%a %U %n' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null; sshd -t >/dev/null 2>&1; echo "rc=$?"
-printf '## hufu-facts:pkg\n'; for p in 'openssh-server'; do printf '%s ' "$p"; (rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$p" 2>/dev/null || dpkg-query -W -f='${Version}\n' "$p" 2>/dev/null || echo unknown) | head -1; done
+printf '## hufu-facts:pkg\n'; for p in 'openssh-server'; do printf '%s ' "$p"; v=$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$p" 2>/dev/null) && [ -n "$v" ] || v=$(dpkg-query -W -f='${Version}\n' "$p" 2>/dev/null) || v=unknown; printf '%s\n' "${v:-unknown}"; done
 printf '## hufu-facts:reboot\n'; ls /var/run/reboot-required 2>/dev/null; (needs-restarting -r >/dev/null 2>&1; echo "rc=$?"); true
 printf '## hufu-facts:users\n'; if [ -r /etc/shadow ]; then awk -F: '$2==""{print "empty:"$1}' /etc/shadow 2>/dev/null | head -20; else echo 'UNSUPPORTED: /etc/shadow is not readable'; fi; grep -hE '^[^#].*NOPASSWD' /etc/sudoers /etc/sudoers.d/* 2>/dev/null | head -20
 printf '## hufu-facts:keys\n'; for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do [ -f "$f" ] || continue; awk -v F="$f" 'NF>=2 && $1 !~ /^#/ {print F" "$1" "$2}' "$f"; done | head -50
