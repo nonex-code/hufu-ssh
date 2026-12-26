@@ -13,7 +13,7 @@ import (
 
 	gocel "github.com/go-gocel/gocel/agent"
 	"github.com/go-gocel/gocel/model"
-	"github.com/go-gocel/gocel/session"
+	"github.com/go-gocel/gocel/window"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/mcpclient"
@@ -106,7 +106,7 @@ func (e *Engine) NewSession() *Session {
 // RestoreSession starts a conversation seeded with a saved transcript and its
 // compaction checkpoint. The next turn sees the old messages as context, so a
 // restored chat continues where it left off instead of starting from scratch.
-func (e *Engine) RestoreSession(msgs []*model.Message, cp *session.Compaction) *Session {
+func (e *Engine) RestoreSession(msgs []*model.Message, cp *window.Compaction) *Session {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := newSession(e.agent, e.cfg, e.systemPrompt, e.ctxProvider)
@@ -117,7 +117,7 @@ func (e *Engine) RestoreSession(msgs []*model.Message, cp *session.Compaction) *
 	// window refuses a boundary that names rounds this conversation does not
 	// hold, so a saved summary is restored only together with the messages it
 	// stands in for.
-	if w, ok := s.conv.(interface{ Restore(*session.Compaction) }); ok {
+	if w, ok := s.conv.(interface{ Restore(*window.Compaction) }); ok {
 		w.Restore(cp)
 	}
 	e.cur = s

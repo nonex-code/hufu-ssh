@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	gocelagent "github.com/go-gocel/gocel/agent"
 	"github.com/go-gocel/gocel/model"
-	"github.com/go-gocel/gocel/model/openai"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
@@ -22,7 +22,7 @@ import (
 // wrapper must only add options, never build a request by hand: a hand-rolled
 // adapter that forgot tools made the model reply with raw tool-call markup.
 type chatModel struct {
-	provider *openai.Provider
+	provider model.ChatModel
 	defaults []model.GenOption
 
 	endpoint string
@@ -35,7 +35,7 @@ func newChatModel(cfg config.AIConfig, modelCfg config.AIModel) (*chatModel, err
 	endpoint := strings.TrimRight(cfg.Endpoint, "/")
 	timeout := config.Duration(cfg.Timeout).Or(120 * time.Second)
 
-	provider, err := openai.New(openai.Config{
+	provider, err := gocelagent.OpenAI(gocelagent.OpenAIConfig{
 		BaseURL: endpoint,
 		Model:   modelCfg.ID,
 		APIKey:  cfg.APIKey,
@@ -81,7 +81,12 @@ func (m *chatModel) CountTokens(ctx context.Context, msgs []*model.Message, opts
 // Name forwards the provider's model identifier, the optional model.NamedModel
 // capability gocel uses to attribute a completion to the model that produced
 // it. Without it the loop records no name for this engine's calls.
-func (m *chatModel) Name() string { return m.provider.Name() }
+func (m *chatModel) Name() string {
+	if n, ok := m.provider.(model.NamedModel); ok {
+		return n.Name()
+	}
+	return ""
+}
 
 func (m *chatModel) Generate(ctx context.Context, messages []*model.Message, opts ...model.GenOption) (*model.Message, *model.TokenUsage, error) {
 	return m.provider.Generate(ctx, messages, m.options(opts)...)

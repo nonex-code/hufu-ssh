@@ -8,11 +8,10 @@ import (
 	"time"
 
 	gocel "github.com/go-gocel/gocel/agent"
+	"github.com/go-gocel/gocel/conversation"
 	"github.com/go-gocel/gocel/event"
-	"github.com/go-gocel/gocel/loop/conversation"
-	react "github.com/go-gocel/gocel/loop/react"
 	"github.com/go-gocel/gocel/model"
-	"github.com/go-gocel/gocel/session"
+	"github.com/go-gocel/gocel/window"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
 
@@ -138,7 +137,7 @@ func (s *Session) Send(ctx context.Context, userText string) error {
 	// subscribes once per turn. Frames at or below this watermark were
 	// published by earlier turns; without the cut-off the new answer would
 	// begin with the previous answers' text, rendering the conversation twice.
-	startSeq := s.agent.Seq()
+	startSeq := s.agent.Channel().Seq()
 
 	input := s.agent.TurnInput(userText)
 	input.StreamMode = true
@@ -169,7 +168,7 @@ func (s *Session) Send(ctx context.Context, userText string) error {
 // consumeFrames runs one turn and emits a FrameDelta for each of its frames.
 // It ignores frames up to startSeq, the channel's replay watermark when the
 // turn began.
-func (s *Session) consumeFrames(ctx context.Context, input react.AgentInput, startSeq uint64) {
+func (s *Session) consumeFrames(ctx context.Context, input gocel.Input, startSeq uint64) {
 	turnDone := make(chan struct{})
 	runErr := make(chan error, 1)
 	go func() {
@@ -373,8 +372,8 @@ func (s *Session) Snapshot() []*model.Message {
 // messages are kept verbatim. It is session state the host persists next to the
 // transcript — restoring the transcript alone would drop the summary and resend
 // every elided round.
-func (s *Session) Checkpoint() *session.Compaction {
-	c, ok := s.conv.(interface{ Compaction() *session.Compaction })
+func (s *Session) Checkpoint() *window.Compaction {
+	c, ok := s.conv.(interface{ Compaction() *window.Compaction })
 	if !ok {
 		return nil
 	}

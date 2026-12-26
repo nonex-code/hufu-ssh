@@ -5,9 +5,9 @@ import (
 	"sort"
 	"testing"
 
-	extcontract "github.com/go-gocel/gocel/extension/contract"
+	"github.com/go-gocel/gocel/extension"
 	"github.com/go-gocel/gocel/model"
-	"github.com/go-gocel/gocel/session"
+	"github.com/go-gocel/gocel/window"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
@@ -17,8 +17,8 @@ import (
 // alongside the five base SSH tools, not a hand-maintained subset.
 func TestSSHExtensionDescribesEveryProviderTool(t *testing.T) {
 	ext := newSSHExtension(ipc.Endpoint{})
-	info := extcontract.Describe(ext)
-	if info.Name != "ssh" || info.Kind != extcontract.ExtensionKindNative {
+	info := extension.Describe(ext)
+	if info.Name != "ssh" || info.Kind != extension.ExtensionKindNative {
 		t.Fatalf("info = %+v", info)
 	}
 	described := make(map[string]bool, len(info.Callables))
@@ -147,7 +147,7 @@ func TestRestoreSessionKeepsCompactionCheckpoint(t *testing.T) {
 		model.NewUserMessage("second"),
 		{Role: model.RoleAssistant, Content: "answer two"},
 	}
-	cp := &session.Compaction{Summary: "they talked about the first thing", FirstKept: 2}
+	cp := &window.Compaction{Summary: "they talked about the first thing", FirstKept: 2}
 
 	s := eng.RestoreSession(saved, cp)
 	got := s.Checkpoint()
@@ -169,7 +169,7 @@ func TestRestoreSessionKeepsCompactionCheckpoint(t *testing.T) {
 
 	// A checkpoint naming rounds this conversation does not hold is refused as
 	// a whole, so the restore never half-applies a summary.
-	bad := eng.RestoreSession(saved, &session.Compaction{Summary: "elsewhere", FirstKept: len(saved) + 1})
+	bad := eng.RestoreSession(saved, &window.Compaction{Summary: "elsewhere", FirstKept: len(saved) + 1})
 	if got := bad.Checkpoint(); got != nil {
 		t.Fatalf("checkpoint = %+v, want it refused", got)
 	}
