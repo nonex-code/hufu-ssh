@@ -2,19 +2,22 @@ package gui
 
 import (
 	"context"
+	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/container"
 )
 
-// The K8s tab (#340): read-only `kubectl get` for pods / deployments / services
-// (plus statefulsets and daemonsets), kubectl logs and kubectl describe, and
-// the three changing verbs scale / rollout restart / delete. The changing ones
-// go through the same confirmation strip as the container rows and then carry
-// RequireApproval. The resource allowlists and the DNS-1123 name checks live in
-// internal/container, and the kubeconfig is a path only — it is passed to the
-// remote kubectl, never read or stored here.
+// The K8s tab (#340, redone in #29): read-only `kubectl get` for pods /
+// deployments / services (plus statefulsets and daemonsets), kubectl logs and
+// kubectl describe, and the three changing verbs scale / rollout restart /
+// delete — all reached per object from the table row, not from a global form.
+// The changing ones go through the same confirmation strip as the container
+// rows and then carry RequireApproval. The resource allowlists and the DNS-1123
+// name checks live in internal/container, and the kubeconfig is a path only —
+// it is passed to the remote kubectl, never read or stored here.
 
 // k8sResourceChoices is the resource switch on the K8s tab.
 var k8sResourceChoices = []string{"pods", "deployments", "services", "statefulsets", "daemonsets"}
@@ -84,9 +87,60 @@ func (a *App) refreshK8s(tb *terminalTab) {
 	}()
 }
 
-// runK8sRead runs kubectl logs or describe for the name in the input and shows
-// the output in the detail area. Read-only.
-func (a *App) runK8sRead(tb *terminalTab, action string) {
+// k8sTable is `kubectl get` output parsed into rows: the header names in order
+// and one map per object keyed by header, so the table can show the columns
+// that mean something for the resource and a row action can name its object.
+type k8sTable struct {
+	Header []string
+	Rows   []map[string]string
+}
+
+// has reports whether the output carries a column: with -A every row has a
+// NAMESPACE, with -n it does not.
+func (k k8sTable) has(col string) bool {
+	for _, h := range k.Header {
+		if h == col {
+			return true
+		}
+	}
+	return false
+}
+
+// parseK8sGet reads `kubectl get <kind> [-A]` into a table. The header is
+// upper-cased; "NODE SELECTOR" (daemonsets) is glued into one column so the
+// fields of a row line up with the header. Rows without a NAME are dropped: an
+// object without a name cannot be acted on. Pure, so the headless tests can
+// pin the reading of every resource.
+func parseK8sGet(out string) k8sTable {
+	t := k8sTable{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(strings.ReplaceAll(line, "NODE SELECTOR", "NODESELECTOR"))
+		if len(fields) == 0 {
+			continue
+		}
+		if t.Header == nil {
+			for _, f := range fields {
+				t.Header = append(t.Header, strings.ToUpper(f))
+			}
+			continue
+		}
+		row := map[string]string{}
+		for i, name := range t.Header {
+			if i < len(fields) {
+				row[name] = fields[i]
+			}
+		}
+		if row["NAME"] == "" {
+			continue
+		}
+		t.Rows = append(t.Rows, row)
+	}
+	return t
+}
+
+// runK8sRead runs kubectl logs or describe for one object of the table and
+// shows the output in the detail card. Read-only.
+func (a *App) runK8sRead(tb *terminalTab, action, name, namespace string) {
 	cp := &tb.containerPane
 	ex := cp.extraState()
 	var (
@@ -95,9 +149,9 @@ func (a *App) runK8sRead(tb *terminalTab, action string) {
 	)
 	switch action {
 	case "logs":
-		cmd, err = container.K8sLogsCommand(ex.k8sName, ex.k8sNamespace, "", 0, ex.k8sKubeconfig)
+		cmd, err = container.K8sLogsCommand(name, namespace, "", 0, ex.k8sKubeconfig)
 	default:
-		cmd, err = container.K8sDescribeCommand(ex.k8sResource, ex.k8sName, ex.k8sNamespace, ex.k8sKubeconfig)
+		cmd, err = container.K8sDescribeCommand(ex.k8sResource, name, namespace, ex.k8sKubeconfig)
 	}
 	if err != nil {
 		cp.err = err.Error()
@@ -105,7 +159,7 @@ func (a *App) runK8sRead(tb *terminalTab, action string) {
 		return
 	}
 	ex.k8sDetail = ""
-	ex.k8sDetailFor = ex.k8sResource + " · " + ex.k8sName + " · " + action
+	ex.k8sDetailFor = ex.k8sResource + " · " + name + " · " + action
 	host := tb.host
 	hooks := a.containerHooks(tb)
 	tail := action == "logs"
@@ -146,7 +200,118 @@ func k8sWriteActions() []containerRowAction {
 	}
 }
 
-// containerK8sView renders the K8s tab.
+// k8sScalable reports whether a resource kind takes a replica count; only
+// those rows offer 扩缩容 and only they show the 副本数 field.
+func k8sScalable(resource string) bool {
+	switch resource {
+	case "deployments", "statefulsets":
+		return true
+	}
+	return false
+}
+
+// k8sRowActions is the per-object menu of a table row: the reads on every
+// kind, and the changing verbs only where they mean something (a pod is not
+// scaled and a service has no log), so no row offers a button that can only
+// fail.
+func k8sRowActions(resource string) []containerRowAction {
+	reads := []containerRowAction{{"logs", "日志"}, {"describe", "describe"}}
+	switch resource {
+	case "pods":
+		return []containerRowAction{{"logs", "日志"}, {"describe", "describe"}, {"delete", "删除"}}
+	case "services":
+		return []containerRowAction{{"describe", "describe"}, {"delete", "删除"}}
+	case "daemonsets":
+		return []containerRowAction{
+			{"logs", "日志"}, {"describe", "describe"},
+			{"rollout_restart", "滚动重启"}, {"delete", "删除"},
+		}
+	}
+	return append(reads, k8sWriteActions()...)
+}
+
+// k8sColumn is one column of the object table: the kubectl column it reads,
+// the header above it, its fixed width (0 with grow takes the rest) and
+// whether its value is drawn as a state pill.
+type k8sColumn struct {
+	field  string
+	header string
+	width  float32
+	grow   bool
+	badge  bool
+}
+
+// Column widths of the object table.
+const (
+	ctNsW         = 104
+	ctReadyW      = 62
+	ctK8sStateW   = 130
+	ctIPW         = 118
+	ctAgeW        = 62
+	ctK8sActionsW = 320
+)
+
+// k8sColumns is the table layout for one resource: only the columns that mean
+// something for that kind, so a pod does not show a service's columns and a
+// service does not show a pod's READY.
+func k8sColumns(resource string, hasNS bool) []k8sColumn {
+	cols := []k8sColumn{{field: "NAME", header: tr("名称"), grow: true}}
+	if hasNS {
+		cols = append(cols, k8sColumn{field: "NAMESPACE", header: tr("命名空间"), width: ctNsW})
+	}
+	switch resource {
+	case "pods":
+		cols = append(cols,
+			k8sColumn{field: "READY", header: tr("就绪"), width: ctReadyW},
+			k8sColumn{field: "STATUS", header: tr("状态"), width: ctK8sStateW, badge: true},
+		)
+	case "deployments":
+		cols = append(cols,
+			k8sColumn{field: "READY", header: tr("就绪"), width: ctReadyW},
+			k8sColumn{field: "AVAILABLE", header: tr("可用"), width: ctK8sStateW, badge: true},
+		)
+	case "statefulsets":
+		cols = append(cols, k8sColumn{field: "READY", header: tr("就绪"), width: ctReadyW})
+	case "daemonsets":
+		cols = append(cols,
+			k8sColumn{field: "DESIRED", header: tr("期望"), width: ctReadyW},
+			k8sColumn{field: "READY", header: tr("就绪"), width: ctK8sStateW, badge: true},
+		)
+	case "services":
+		cols = append(cols,
+			k8sColumn{field: "TYPE", header: tr("服务类型"), width: ctK8sStateW, badge: true},
+			k8sColumn{field: "CLUSTER-IP", header: tr("集群 IP"), width: ctIPW},
+		)
+	}
+	return append(cols, k8sColumn{field: "AGE", header: tr("年龄"), width: ctAgeW})
+}
+
+// k8sStatusColor colours a state pill: Running / Active / Completed green,
+// Pending / ContainerCreating / Terminating amber, CrashLoopBackOff / Error /
+// ImagePullBackOff red, anything else (a count, a type) in the muted colour.
+func k8sStatusColor(status string, t *ui.Theme) ui.Color {
+	s := strings.ToLower(strings.TrimSpace(status))
+	switch {
+	case s == "":
+		return t.TextMuted
+	case strings.Contains(s, "crashloop"), strings.Contains(s, "error"), strings.Contains(s, "fail"),
+		strings.Contains(s, "evicted"), strings.Contains(s, "oom"), strings.Contains(s, "imagepull"),
+		strings.Contains(s, "unknown"):
+		return t.Danger
+	case strings.Contains(s, "pending"), strings.Contains(s, "terminating"), strings.Contains(s, "creating"),
+		strings.Contains(s, "init"), strings.Contains(s, "notready"), strings.Contains(s, "unhealthy"),
+		strings.Contains(s, "progress"):
+		return t.Warning
+	case strings.Contains(s, "running"), strings.Contains(s, "completed"), s == "active",
+		s == "ready", s == "bound":
+		return t.Success
+	}
+	return t.TextMuted
+}
+
+// containerK8sView renders the K8s tab: the resource switch as segmented tabs,
+// the namespace and kubeconfig as a labelled form row, and the objects as a
+// table whose rows carry their own reads and writes.
 func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ex := cp.extraState()
@@ -154,86 +319,177 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ex.k8sResource = k8sResourceChoices[0]
 	}
 	if ex.k8sNote != "" {
-		ui.Text(c, ex.k8sNote).FontSize(fontSmall).TextColor(t.TextMuted)
-		a.containerConfirm(c, t, tb)
+		ctCard(c, t, 1).Children(func() {
+			ctEmptyState(c, t, "server", ex.k8sNote,
+				tr("在目标主机上装好 kubectl 后点右上『重新探测』"))
+		})
 		return
 	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		for _, res := range k8sResourceChoices {
-			res := res
-			el := ui.ButtonBase(c.Key("ct:k8s:res:"+res)).Label(res).Tooltip(res).
-				Height(controlH).Padding(8, 4).Radius(radiusTab)
-			color := t.TextMuted
-			if res == ex.k8sResource {
-				color = t.Text
-			}
-			buttonText(c, el, res, color)
-			if res == ex.k8sResource {
-				el.Background(t.SurfacePressed)
-			} else if el.Hovered() {
-				el.Background(t.SurfaceHover)
-			}
-			if el.Clicked() && res != ex.k8sResource {
-				ex.k8sResource = res
-				a.refreshK8s(tb)
-			}
-		}
-		ui.Spacer(c)
-		if ex.k8sBusy {
-			ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
-		}
-	})
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("命名空间")).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("ct:k8s:ns"), &ex.k8sNamespace).Placeholder(tr("留空 = 全部命名空间")).Width(150)
-		ui.Text(c, tr("kubeconfig 路径")).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("ct:k8s:kubeconfig"), &ex.k8sKubeconfig).Placeholder(tr("留空 = 远端默认")).Grow(1)
-	})
-	if ex.k8sErr != "" {
-		ui.Text(c, ex.k8sErr).FontSize(fontSmall).TextColor(t.Danger)
-	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("对象名")).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("ct:k8s:name"), &ex.k8sName).Placeholder(tr("例如 web-1")).Width(150)
-		ui.Text(c, tr("副本数")).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("ct:k8s:replicas"), &ex.k8sReplicas).Placeholder("3").Width(60)
-		for _, act := range append([]containerRowAction{{"logs", "日志"}, {"describe", "describe"}}, k8sWriteActions()...) {
-			act := act
-			el := ui.ButtonBase(c.Key("ct:k8s:do:"+act.action)).Label(tr(act.label)).Tooltip(tr(act.label)).
-				Height(controlH).Padding(8, 4).Radius(radiusTab)
-			buttonText(c, el, tr(act.label), t.Text)
-			if el.Hovered() {
-				el.Background(t.SurfaceHover)
-			}
-			if el.Clicked() {
-				switch act.action {
-				case "logs", "describe":
-					a.runK8sRead(tb, act.action)
-				default:
-					a.armPendingWrite(tb, &guiPendingWrite{
-						kind: "k8s", action: act.action, name: ex.k8sName, resource: ex.k8sResource,
-						ns: ex.k8sNamespace, kube: ex.k8sKubeconfig, replicas: ex.k8sReplicas,
-					})
-				}
-			}
-		}
-	})
-	a.containerConfirm(c, t, tb)
-	if ex.k8sOut == "" && ex.k8sErr == "" {
-		ui.Text(c, tr("这里还没有读取到对象；点上方资源名或页头『刷新』读取")).FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		for _, line := range containerTextLines(ex.k8sOut, containerLogLines) {
-			ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
-		}
-	})
+	grow := float32(1)
 	if ex.k8sDetailFor != "" {
-		section(c, t, tr("输出 · ")+ex.k8sDetailFor)
-		ui.Scroll(c).Grow(1).Children(func() {
-			for _, line := range containerTextLines(ex.k8sDetail, containerLogLines) {
-				ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
+		grow = 3
+	}
+	ctCard(c, t, grow).Gap(gapSmall).Children(func() {
+		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
+			ctSegmented(c, t, func() {
+				for _, res := range k8sResourceChoices {
+					res := res
+					active := res == ex.k8sResource
+					el := ctSegment(c, t, "ct:k8s:res:"+res, res, active)
+					if el.Clicked() && !active {
+						ex.k8sResource = res
+						a.refreshK8s(tb)
+					}
+				}
+			})
+			ui.Spacer(c)
+			if ex.k8sBusy {
+				ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
 			}
 		})
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("命名空间")).FontSize(fontMicro).TextColor(t.TextMuted)
+			ui.TextInput(c.Key("ct:k8s:ns"), &ex.k8sNamespace).
+				Placeholder(tr("留空 = 全部命名空间")).Width(ctNsW + 40)
+			ui.Text(c, tr("kubeconfig 路径")).FontSize(fontMicro).TextColor(t.TextMuted)
+			ui.TextInput(c.Key("ct:k8s:kubeconfig"), &ex.k8sKubeconfig).
+				Placeholder(tr("留空 = 远端默认")).Grow(1)
+			// The replicas target of 扩缩容 sits with the other two fields of
+			// the form, and only for a kind that can be scaled: a pod has no
+			// replica count to offer (internal/container refuses pods there).
+			if k8sScalable(ex.k8sResource) {
+				ui.Text(c, tr("副本数")).FontSize(fontMicro).TextColor(t.TextMuted)
+				ui.TextInput(c.Key("ct:k8s:replicas"), &ex.k8sReplicas).Placeholder("3").Width(60).
+					Tooltip(tr("点某一行的『扩缩容』按这里的副本数执行"))
+			}
+		})
+		if ex.k8sErr != "" {
+			ui.Text(c, ex.k8sErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
+		tab := parseK8sGet(ex.k8sOut)
+		ui.Divider(c)
+		if len(tab.Rows) == 0 {
+			ctEmptyState(c, t, "server", tr("这里还没有读取到对象"),
+				tr("点上方资源类型或页头『刷新』读取"))
+			return
+		}
+		cols := k8sColumns(ex.k8sResource, tab.has("NAMESPACE") || strings.TrimSpace(ex.k8sNamespace) != "")
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			for _, col := range cols {
+				ctColHeader(c, t, col.header, col.width, col.grow)
+			}
+			ctColHeader(c, t, tr("操作"), ctK8sActionsW, false)
+		})
+		ui.Scroll(c).Grow(1).Children(func() {
+			for i, row := range tab.Rows {
+				a.k8sRow(c, t, tb, ex, cols, row)
+				if i < len(tab.Rows)-1 {
+					ui.Divider(c)
+				}
+			}
+		})
+	})
+	if ex.k8sDetailFor != "" {
+		ctOutputCard(c, t, tr("输出 · ")+ex.k8sDetailFor, ex.k8sDetail)
 	}
+}
+
+// k8sRow is one object: the table's cells and the actions of that object. The
+// writes carry the row's own name and namespace, so a write always acts on the
+// row it was pressed on.
+func (a *App) k8sRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ex *containerExtra, cols []k8sColumn, row map[string]string) {
+	name := row["NAME"]
+	ns := k8sRowNamespace(row, ex.k8sNamespace)
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		for _, col := range cols {
+			val := row[col.field]
+			if col.badge {
+				color := k8sStatusColor(val, t)
+				if col.field == "AVAILABLE" {
+					color = k8sAvailableColor(row["READY"], val, t)
+				}
+				if col.grow {
+					ui.Row(c).Grow(1).AlignItems(ui.Center).Children(func() {
+						ctBadge(c, t, val, color, 0)
+					})
+				} else {
+					ctBadge(c, t, val, color, col.width)
+				}
+				continue
+			}
+			val = k8sCellText(val)
+			el := ui.Text(c, val).FontSize(fontSmall).SingleLine()
+			switch col.field {
+			case "NAME":
+				el = el.Font(mono).TextColor(t.Text)
+			case "AGE", "NAMESPACE", "CLUSTER-IP":
+				el = el.Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+			if col.grow {
+				el = el.Grow(1)
+			} else {
+				el = el.Width(col.width)
+			}
+		}
+		ui.Row(c).Width(ctK8sActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
+			for _, act := range k8sRowActions(ex.k8sResource) {
+				act := act
+				kind := ctButtonRow
+				if act.action == "delete" {
+					kind = ctButtonRowDanger
+				}
+				ctButton(c, t, "ct:k8s:"+ex.k8sResource+":"+name+":"+act.action, tr(act.label), kind, tr(act.label), func() {
+					ex.k8sName = name
+					switch act.action {
+					case "logs", "describe":
+						a.runK8sRead(tb, act.action, name, ns)
+					default:
+						a.armPendingWrite(tb, &guiPendingWrite{
+							kind: "k8s", action: act.action, name: name, resource: ex.k8sResource,
+							ns: ns, kube: ex.k8sKubeconfig, replicas: ex.k8sReplicas,
+						})
+					}
+				})
+			}
+		})
+	})
+}
+
+// k8sAvailableColor colors a deployment's AVAILABLE count against the READY
+// ratio beside it: every replica available is green, fewer is amber, and a
+// value that is not a count falls back to the plain state colour.
+func k8sAvailableColor(ready, available string, t *ui.Theme) ui.Color {
+	n, err := strconv.Atoi(strings.TrimSpace(available))
+	if err != nil {
+		return k8sStatusColor(available, t)
+	}
+	want := 0
+	if i := strings.Index(ready, "/"); i > 0 {
+		want, _ = strconv.Atoi(strings.TrimSpace(ready[i+1:]))
+	}
+	if want == 0 {
+		return k8sStatusColor(available, t)
+	}
+	if n >= want {
+		return t.Success
+	}
+	return t.Warning
+}
+
+// k8sRowNamespace is the namespace a row belongs to: the NAMESPACE column of
+// an -A listing, or the namespace the list was filtered to. Empty means the
+// command leaves -n out (kubectl's own default).
+func k8sRowNamespace(row map[string]string, fallback string) string {
+	if ns := strings.TrimSpace(row["NAMESPACE"]); ns != "" {
+		return ns
+	}
+	return strings.TrimSpace(fallback)
+}
+
+// k8sCellText is what a missing column reads as.
+func k8sCellText(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "—"
+	}
+	return v
 }
