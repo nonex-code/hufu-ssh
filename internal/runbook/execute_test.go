@@ -3,6 +3,8 @@ package runbook
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -388,6 +390,42 @@ func TestScrapeBackupPath(t *testing.T) {
 	for in, want := range cases {
 		if got := scrapeBackupPath(in); got != want {
 			t.Fatalf("scrapeBackupPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The report file name is a bare file name even when the run id is not: a
+// report must never land outside --report DIR.
+func TestWriteReportStaysInsideDir(t *testing.T) {
+	chdirTemp(t)
+	dir := t.TempDir()
+	m := &mockHost{answer: func(c execCall) StepOutput { return StepOutput{Stdout: "ok\n"} }}
+	r := Runbook{Schema: 1, ID: "ok", Steps: []Step{{Facts: []string{"os"}}}}
+	rep := m.executor("web1", `run-a\..\..\evil`).Run(context.Background(), r, Options{ReportDir: dir})
+	if rep.Result != ResultOK {
+		t.Fatalf("report = %+v", rep)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".json") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no report written inside %s: %v", dir, entries)
+	}
+	// Nothing may appear next to dir either.
+	parent, err := os.ReadDir(filepath.Dir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range parent {
+		if strings.Contains(e.Name(), "evil") {
+			t.Fatalf("report escaped the directory: %s", e.Name())
 		}
 	}
 }

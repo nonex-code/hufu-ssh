@@ -158,3 +158,19 @@ func TestLoadByNameRejectsPathLikeIDs(t *testing.T) {
 		}
 	}
 }
+
+// A local runbook's id ends up in the audit session id and the report file
+// name, so a path-like id is refused instead of being cleaned.
+func TestValidateRejectsPathLikeID(t *testing.T) {
+	for _, id := range []string{"..", "../x", `a\..\..\evil`, "a/b", "a:b"} {
+		r := Runbook{Schema: 1, ID: id, Steps: []Step{{Facts: []string{"os"}}}}
+		if err := Validate(r); err == nil {
+			t.Fatalf("id %q was accepted", id)
+		}
+	}
+	// An empty id is still fine for a directly constructed runbook (LoadFile
+	// fills it from the file name).
+	if err := Validate(Runbook{Schema: 1, Steps: []Step{{Facts: []string{"os"}}}}); err != nil {
+		t.Fatalf("empty id refused: %v", err)
+	}
+}
