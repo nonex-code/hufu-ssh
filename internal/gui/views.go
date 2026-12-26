@@ -180,6 +180,7 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			a.stripButton(c, t, "mcp", copyIcon, tr("复制 MCP 配置"), t.TextMuted, func() { a.copyMCPConfig() })
 			a.themeButton(c, t)
 			a.stripButton(c, t, "settings", "gear", tr("设置"), t.TextMuted, func() { a.openSettings() })
+			a.stripButton(c, t, "help", "help", tr("帮助"), t.TextMuted, func() { a.openHelp() })
 			if a.updateAvailable() {
 				a.stripButton(c, t, "update", "arrow-up", tr("有新版本 ")+a.upd.Version, t.Accent, func() {
 					a.settingsTab = "about"

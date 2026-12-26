@@ -535,4 +535,7 @@ var enCatalog = map[string]string{
 	"滚动重启":          "Rollout restart",
 	"没有发现 kubectl：无法读取集群（安装后点『重新探测』）": "No kubectl found: the cluster cannot be read (install it, then press Probe again)",
 	"这里还没有读取到对象；点上方资源名或页头『刷新』读取":      "No objects read yet; pick a resource above or press Refresh",
+	// Built-in help window (#24).
+	"帮助": "Help",
+	"（纯文本视图：这台机器没有可用的 WebView）": "(plain-text view: no usable web view on this machine)",
 }
