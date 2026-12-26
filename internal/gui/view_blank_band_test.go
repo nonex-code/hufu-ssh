@@ -99,4 +99,25 @@ func TestPaneLabelsAreDrawn(t *testing.T) {
 		}
 		check(t, tt, "compose", []string{"web", "日志", "up -d", "down"})
 	})
+
+	// The confirmation strip: 确认 / 取消, and the defensive branch where the
+	// command cannot be built and only 取消 is offered.
+	t.Run("container confirm strip", func(t *testing.T) {
+		tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+		run := containerFakeRun(t)
+		stubContainerHooks(tb, podmanProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
+			return run(cmd, tail, maxBytes)
+		})
+		a := containerTabApp(tb)
+		a.showContainer(tb)
+		tt := ui.NewTester(a.view, 1200, 900)
+
+		tb.containerPane.setPendingWrite(&guiPendingWrite{kind: "container", action: "stop", name: "redis"})
+		check(t, tt, "confirm strip", []string{"确认", "取消"})
+
+		// A scale whose replicas do not parse leaves the strip with the error
+		// and the one way out.
+		tb.containerPane.setPendingWrite(&guiPendingWrite{kind: "k8s", action: "scale", name: "web", replicas: "abc"})
+		check(t, tt, "confirm strip without a command", []string{"取消"})
+	})
 }

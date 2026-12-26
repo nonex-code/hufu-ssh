@@ -786,6 +786,7 @@ func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, err.Error()).FontSize(fontSmall).TextColor(t.Danger)
 			el := ui.ButtonBase(c.Key("ct:confirm:no")).Label(tr("取消")).Height(controlH).Padding(10, 4)
+			buttonText(c, el, tr("取消"), t.Text)
 			if el.Hovered() {
 				el.Background(t.SurfaceHover)
 			}
