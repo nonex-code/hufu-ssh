@@ -115,6 +115,10 @@ type App struct {
 	serversErr  string
 	hostKeyWin  *mygo.Window
 	hostKeyReq  *hostKeyRequest
+	// monRange and monCollapsed are the monitor panel's range and folded
+	// card groups; saved in gui.json with the geometry.
+	monRange     string
+	monCollapsed map[string]bool
 	// cmdEng is the registry of client-side commands (xup/xdn, later a
 	// Markdown viewer or a completer); cmdHandlers are the handlers registered
 	// before it is first built. Main thread only.
@@ -229,6 +233,8 @@ func Run(opts Options) error {
 	a.autoCheckUpdate = state.autoCheckUpdates()
 	a.autoInstallUpdate = state.AutoInstallUpdate
 	a.updLastCheck = state.LastUpdateCheck
+	a.monRange = state.MonitorRange
+	a.monCollapsed = state.MonitorCollapsed
 	// A saved appearance must be in effect before the first window exists.
 	mygo.Theme.SetSource(mygo.ThemeSource(a.prefs.source()))
 	wopts := mygo.WindowOptions{
@@ -310,6 +316,8 @@ func (a *App) saveGeometry() {
 	st.AutoCheckUpdate = &a.autoCheckUpdate
 	st.AutoInstallUpdate = a.autoInstallUpdate
 	st.LastUpdateCheck = a.updLastCheck
+	st.MonitorRange = a.monRange
+	st.MonitorCollapsed = a.monCollapsed
 	if st.Width < minWidth {
 		st.Width = defaultWidth
 	}
