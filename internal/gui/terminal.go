@@ -1092,7 +1092,13 @@ func (a *App) splitButton(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		Tooltip(withShortcut(label, "pane:split_right")).
 		Width(controlH).Height(controlH).Radius(radiusTab)
 	btn.Children(func() {
-		ui.Icon(c, icon("split")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+		// The split glyph with a small chevron beside it: the one hint that
+		// the button opens a menu (mygo's PopoverMenuButton draws no arrow of
+		// its own; review S3).
+		ui.Row(c).Gap(1).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icon("split")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+			ui.Icon(c, icon("chevron-down")).Size(7, 7).TextColor(t.TextMuted)
+		})
 	})
 	if btn.Hovered() {
 		btn.Background(t.SurfaceHover)
