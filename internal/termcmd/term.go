@@ -24,6 +24,14 @@ import (
 // round trip and Output ends the wait immediately.
 const defaultRedrawWait = 200 * time.Millisecond
 
+// defaultVerifyWait bounds how long a pressed Enter is held while the screen
+// catches up with the typed line (issue #18). On a real connection the shell's
+// echo of the last keys can still be on its way when Enter is pressed; the
+// echo comes back in one round trip, so this is only a safety net for a screen
+// that will never show the line (a shell with echo off, or another writer on
+// the line).
+const defaultVerifyWait = 300 * time.Millisecond
+
 // Key is the named key the terminal hands over. Only named keys arrive here:
 // the terminal widget does not see plain text on every platform, which is why
 // the line is followed from the bytes sent to the shell, not from keys.
@@ -219,6 +227,12 @@ const (
 	stIdle sessState = iota
 	stAwaiting
 	stRunning
+	// stVerifying: Enter was pressed on a line that looks like a handler's,
+	// but the screen does not end with it yet (the shell's echo is still in
+	// flight). The Enter is held until the screen agrees or the wait runs out
+	// (issue #18: on a real connection the echo lags the keys, and giving the
+	// line to the shell at once sent `xdn ...` to `command not found`).
+	stVerifying
 )
 
 // Session is one tab's view of the layer: it follows the line being typed,
@@ -234,6 +248,10 @@ type Session struct {
 	// RedrawWait bounds the wait for the shell's prompt after ^U; tests set it
 	// short. Zero means defaultRedrawWait.
 	RedrawWait time.Duration
+	// VerifyWait bounds the wait for the screen's echo of a typed line before
+	// Enter is given back to the shell; tests set it short. Zero means
+	// defaultVerifyWait.
+	VerifyWait time.Duration
 	// OnTyped, when set, is told the bytes that went to the remote shell while
 	// the session is idle, right after the line tracker saw them. It is a
 	// read-only side channel for observers (the completer's draft line): no
@@ -250,10 +268,14 @@ type Session struct {
 	state  sessState
 	dec    Decision
 	prompt string
-	cancel context.CancelFunc
-	timer  *time.Timer
-	typed  []byte // typeahead collected while a handler runs
-	askCh  chan byte
+	// verifyLine and verifyDec are the held Enter's line and decision while
+	// state is stVerifying.
+	verifyLine string
+	verifyDec  Decision
+	cancel     context.CancelFunc
+	timer      *time.Timer
+	typed      []byte // typeahead collected while a handler runs
+	askCh      chan byte
 }
 
 // NewSession binds an engine to one terminal.
@@ -307,11 +329,16 @@ func (s *Session) Typed(p []byte) []byte {
 
 // Output is called with each chunk the remote shell wrote, after the chunk
 // has been shown: the first chunk after ^U is the redrawn prompt, and its
-// arrival is what lets the handler start and wipe that line.
+// arrival is what lets the handler start and wipe that line. While an Enter
+// is held waiting for the screen to catch up, its arrival is what lets the
+// line be read and decided.
 func (s *Session) Output(p []byte) {
 	s.mu.Lock()
-	if s.state == stAwaiting {
+	switch s.state {
+	case stAwaiting:
 		s.beginLocked()
+	case stVerifying:
+		s.verifyLocked()
 	}
 	hook := s.OnOutput
 	s.mu.Unlock()
@@ -332,6 +359,15 @@ func (s *Session) OnKey(k Key) bool {
 			case s.askCh <- 0x03:
 			default:
 			}
+			return true
+		}
+		if s.state == stVerifying {
+			// The Enter is held and the shell still has the line: the ^C goes
+			// to it, and the held Enter is dropped.
+			s.dropVerifyLocked()
+			s.state = stIdle
+			s.tr.Reset()
+			s.term.Send([]byte{0x03})
 			return true
 		}
 		if s.state != stIdle {
@@ -380,6 +416,32 @@ func (s *Session) MarkExternalTyping() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tr.unknown = true
+}
+
+// Prompt is the prompt the running handler's line was typed at, as the screen
+// showed it (issue #18: the transfer commands ask it to erase their own probes
+// off the screen by the rows they took). Empty outside a handler.
+func (s *Session) Prompt() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.prompt
+}
+
+// Insert mirrors bytes that a client-side observer (the completer's candidate
+// or an abbreviation) put into the shell's line behind the tracker's back. They
+// reach the shell through Send, never through Typed, so the tracker would keep
+// the line as it was before the insertion and the next Enter's screen
+// cross-check would fail; feeding the same bytes here keeps the two in step.
+func (s *Session) Insert(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state != stIdle {
+		return
+	}
+	s.tr.Typed(p)
 }
 
 // Ask shows a prompt and waits for one printable key, or Ctrl-C / Escape
@@ -431,6 +493,8 @@ func (s *Session) Close() {
 		s.timer.Stop()
 		s.timer = nil
 	}
+	s.verifyLine = ""
+	s.verifyDec = Decision{}
 	s.state = stIdle
 }
 
@@ -463,10 +527,37 @@ func (s *Session) enterLocked() bool {
 		return false
 	}
 	prompt, ok := screenPrompt(s.term.Text(), line)
-	if !ok {
-		s.tr.Reset()
-		return false
+	if ok {
+		s.interceptLocked(prompt, dec)
+		return true
 	}
+	// The line reads as a handler's, but the screen does not end with it yet.
+	// On a real connection the shell's echo of the last keys can still be in
+	// flight when Enter is pressed (issue #18: the check read a screen a round
+	// trip behind the typing and sent the whole line to the shell). Hold the
+	// Enter and look again as the output reaches the screen; if the echo never
+	// agrees, the line is the shell's, as before.
+	s.verifyLine, s.verifyDec = line, dec
+	s.state = stVerifying
+	wait := s.VerifyWait
+	if wait <= 0 {
+		wait = defaultVerifyWait
+	}
+	s.timer = time.AfterFunc(wait, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.state == stVerifying {
+			s.releaseEnterLocked()
+		}
+	})
+	return true
+}
+
+// interceptLocked takes the line from the shell: the prompt it was typed at is
+// remembered for the redraw, ^U drops the shell's copy of the line, and the
+// handler starts once the shell's fresh prompt has reached the screen.
+func (s *Session) interceptLocked(prompt string, dec Decision) {
+	s.dropVerifyLocked()
 	s.tr.Reset()
 	s.dec = dec
 	s.prompt = prompt
@@ -484,7 +575,43 @@ func (s *Session) enterLocked() bool {
 			s.beginLocked()
 		}
 	})
-	return true
+}
+
+// verifyLocked re-reads the screen while an Enter is held; once the echo has
+// caught up the line is intercepted as if the screen had shown it at once.
+func (s *Session) verifyLocked() {
+	prompt, ok := screenPrompt(s.term.Text(), s.verifyLine)
+	if !ok {
+		return
+	}
+	dec := s.verifyDec
+	s.interceptLocked(prompt, dec)
+}
+
+// releaseEnterLocked gives up on a held Enter: the screen never showed the
+// line, so the line is the shell's. The Enter the widget did not send is sent
+// here, followed by anything typed while it was held.
+func (s *Session) releaseEnterLocked() {
+	s.dropVerifyLocked()
+	s.tr.Reset()
+	s.state = stIdle
+	s.term.Send([]byte("\r"))
+	if len(s.typed) > 0 {
+		replay := s.typed
+		s.typed = nil
+		s.tr.Typed(replay)
+		s.term.Send(replay)
+	}
+}
+
+// dropVerifyLocked forgets the held Enter and its timer.
+func (s *Session) dropVerifyLocked() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.verifyLine = ""
+	s.verifyDec = Decision{}
 }
 
 // beginLocked starts the handler: the prompt ^U produced is on screen, wipe

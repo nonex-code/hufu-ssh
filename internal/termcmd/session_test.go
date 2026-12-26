@@ -175,20 +175,147 @@ func TestSessionPassesUnknownLines(t *testing.T) {
 	}
 }
 
+// TestSessionPassesWhenTheScreenDisagrees: the tracker believes one thing, the
+// screen another. The Enter is held while the echo could still be on its way,
+// and when the screen never agrees the line is the shell's: the session sends
+// the Enter the widget did not send (issue #18).
 func TestSessionPassesWhenTheScreenDisagrees(t *testing.T) {
 	h := newFakeHandler("xup")
 	term := &fakeTerm{cols: 80}
 	s := NewSession(NewEngine(h), term)
+	s.VerifyWait = 20 * time.Millisecond
 
-	// The tracker believes one thing, the screen shows another: neither wins.
 	s.Typed([]byte("xup a.txt"))
 	term.screen = prompt0 + "ls -la"
-	if s.OnKey(KeyEnter) {
-		t.Fatal("a line the screen does not show must be passed")
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("the Enter must be held while the echo may still arrive")
 	}
-	if h.callCount() != 0 || term.sentText() != "" {
-		t.Fatalf("intercepted anyway: calls=%d sent=%q", h.callCount(), term.sentText())
+	if got := term.sentText(); got != "" {
+		t.Fatalf("nothing reached the shell before the wait ran out: %q", got)
 	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && term.sentText() != "\r" {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := term.sentText(); got != "\r" {
+		t.Fatalf("the held Enter was not given to the shell: %q", got)
+	}
+	if h.callCount() != 0 {
+		t.Fatal("the handler ran on a line the screen did not show")
+	}
+	waitIdle(t, s)
+}
+
+// TestSessionHoldsEnterUntilTheEchoArrives is issue #18's first symptom: on a
+// real connection the shell's echo of the last keys is still on its way when
+// Enter is pressed, so the screen's last line ends with only a prefix of the
+// typed line. The line is `xdn schema.json`; the screen shows `xdn sc` when
+// Enter arrives. The Enter is held, the echo lands (Output), and the line is
+// intercepted instead of being sent to the shell as `command not found`.
+func TestSessionHoldsEnterUntilTheEchoArrives(t *testing.T) {
+	h := newFakeHandler("xdn")
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h), term)
+	s.VerifyWait = time.Second // the echo is what decides, not the timer
+
+	// Typed keys reach the tracker at once; the screen's echo lags behind.
+	s.Typed([]byte("xdn schema.json"))
+	term.mu.Lock()
+	term.screen = prompt0 + "xdn sc"
+	term.mu.Unlock()
+
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter must be held, not given to the shell")
+	}
+	if got := term.sentText(); got != "" {
+		t.Fatalf("the held Enter reached the shell: %q", got)
+	}
+	if h.callCount() != 0 {
+		t.Fatal("the handler ran before the echo arrived")
+	}
+
+	// The rest of the echo reaches the screen: the next output ends the wait.
+	term.mu.Lock()
+	term.screen = prompt0 + "xdn schema.json"
+	term.mu.Unlock()
+	s.Output([]byte("n"))
+
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("after the echo the shell should get ^U, got %q", got)
+	}
+	term.mu.Lock()
+	term.screen = prompt0
+	term.mu.Unlock()
+	s.Output([]byte(prompt0))
+
+	select {
+	case inv := <-h.got:
+		if len(inv.Args) != 1 || inv.Args[0] != "schema.json" {
+			t.Fatalf("args = %q", inv.Args)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the handler never ran")
+	}
+	<-h.finish
+	waitIdle(t, s)
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("the line reached the shell: %q", got)
+	}
+}
+
+// TestSessionVerifyReleasesTypeahead: keys typed while the Enter is held are
+// replayed after it if the screen never agrees, and lost to the shell only
+// when the handler takes over.
+func TestSessionVerifyReleasesTypeahead(t *testing.T) {
+	h := newFakeHandler("xdn")
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h), term)
+	s.VerifyWait = 20 * time.Millisecond
+
+	s.Typed([]byte("xdn schema.json"))
+	term.screen = prompt0 + "ls"
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter must be held")
+	}
+	s.Typed([]byte("ls\r"))
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && term.sentText() != "\rls\r" {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := term.sentText(); got != "\rls\r" {
+		t.Fatalf("the held Enter and the keys after it = %q", got)
+	}
+	waitIdle(t, s)
+}
+
+// TestSessionCtrlCDropsAHeldEnter: while the Enter is held the line is still
+// the shell's, so ^C goes to the shell and the held Enter is dropped.
+func TestSessionCtrlCDropsAHeldEnter(t *testing.T) {
+	h := newFakeHandler("xdn")
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h), term)
+	s.VerifyWait = time.Second
+
+	s.Typed([]byte("xdn schema.json"))
+	term.screen = prompt0 + "xdn sc"
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter must be held")
+	}
+	if !s.OnKey(KeyCtrlC) {
+		t.Fatal("^C must be taken while the Enter is held")
+	}
+	if got := term.sentText(); got != "\x03" {
+		t.Fatalf("sent = %q, want the ^C", got)
+	}
+	if h.callCount() != 0 {
+		t.Fatal("the handler ran on a cancelled line")
+	}
+	// Nothing more arrives after the wait: the held Enter was dropped.
+	time.Sleep(40 * time.Millisecond)
+	if got := term.sentText(); got != "\x03" {
+		t.Fatalf("the dropped Enter was sent later: %q", got)
+	}
+	waitIdle(t, s)
 }
 
 func TestSessionPassesIncompleteAndSyntaxLines(t *testing.T) {
@@ -698,4 +825,71 @@ func TestSessionPasteBlockRefusedWhileBusy(t *testing.T) {
 	if got := term2.sentText(); got != "\x15ls\r" {
 		t.Fatalf("sent = %q, want the typed line only", got)
 	}
+}
+
+// TestSessionInsertKeepsTheTrackerInStep: a client-side observer (the
+// completer's Tab, an abbreviation) inserts bytes into the shell's line
+// through Send, off the write path. Without telling the tracker, its line is
+// the line before the insertion, and the next Enter's screen cross-check fails
+// — the line then goes to the remote shell (issue #18).
+func TestSessionInsertKeepsTheTrackerInStep(t *testing.T) {
+	h := newFakeHandler("xdn")
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h), term)
+
+	// Typed "xdn " then a completion inserted "schema.json" (as the completer
+	// does: Send, never Typed).
+	s.Typed([]byte("xdn "))
+	s.Insert([]byte("schema.json"))
+	term.mu.Lock()
+	term.screen = prompt0 + "xdn schema.json"
+	term.mu.Unlock()
+
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter after an insertion must be taken, not passed to the shell")
+	}
+	if h.callCount() != 0 {
+		t.Fatal("the handler ran before ^U was answered")
+	}
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("sent = %q, want the ^U", got)
+	}
+	term.mu.Lock()
+	term.screen = prompt0
+	term.mu.Unlock()
+	s.Output([]byte(prompt0))
+
+	inv := <-h.got
+	if len(inv.Args) != 1 || inv.Args[0] != "schema.json" {
+		t.Fatalf("args = %q, want the inserted operand", inv.Args)
+	}
+	<-h.finish
+	waitIdle(t, s)
+}
+
+// TestSessionPromptIsTheOneTheLineWasTypedAt: the transfer commands read it to
+// erase their own probes off the screen (issue #18). Empty while idle.
+func TestSessionPrompt(t *testing.T) {
+	h := newFakeHandler("xdn")
+	h.block = make(chan struct{})
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h), term)
+	if got := s.Prompt(); got != "" {
+		t.Fatalf("Prompt() while idle = %q", got)
+	}
+	typeLine(s, term, "dev@devbox:~$ ", "xdn schema.json")
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter should be taken")
+	}
+	term.mu.Lock()
+	term.screen = "dev@devbox:~$ "
+	term.mu.Unlock()
+	s.Output([]byte("dev@devbox:~$ "))
+	<-h.got
+	if got := s.Prompt(); got != "dev@devbox:~$ " {
+		t.Fatalf("Prompt() inside the handler = %q", got)
+	}
+	close(h.block)
+	<-h.finish
+	waitIdle(t, s)
 }

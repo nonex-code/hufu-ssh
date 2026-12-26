@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -292,5 +293,157 @@ func TestEngineDecideMdview(t *testing.T) {
 	}
 	if d := eng.Decide("mdviewer a.md"); d.Verdict != termcmd.VerdictPass {
 		t.Fatalf("mdviewer = %+v", d)
+	}
+}
+
+// The bytes a bash 5.2 login shell on the other end wrote, captured in a real
+// PTY: the prompt, the init line read with the PTY's echo off (so readline
+// neither echoes nor draws it), the init's own clear of the prompt row, and the
+// prompt again. Nothing of the init line is in the stream.
+const initTranscriptInvisible = "\x1b[?2004hdev@devbox:~$ \x1b[?2004l\r\r\n\x1b[1A\x1b[2K\x1b[?2004hdev@devbox:~$ "
+
+// The bytes the old init line produced (issue #18): written before the shell
+// was reading, so the kernel echoed it in canonical mode, readline echoed it
+// again after the prompt, and the single-row clear left the rest on screen.
+const initTranscriptResidue = " alias ls >/dev/null 2>&1 || alias ls='ls --color=auto'; printf '\r\033[1A\033[2K'\r\n" +
+	"\x1b[?2004hdev@devbox:~$  alias ls >/dev/null 2>&1 || alias ls='ls --color=auto'; printf '\r\033[1A\033[2K'\r\n" +
+	"\x1b[?2004l\r\r\x1b[1A\x1b[2K\x1b[?2004hdev@devbox:~$ "
+
+// TestInitLeavesACleanScreenAtAnyWidth is issue #18's third symptom, replayed
+// through the real terminal engine: the new init line leaves the screen exactly
+// as it was (the prompt alone) at 40, 80 and 200 columns, and the line typed
+// afterwards still passes the screen cross-check.
+func TestInitLeavesACleanScreenAtAnyWidth(t *testing.T) {
+	if _, err := terminal.LibraryPath(); err != nil {
+		t.Skipf("terminal library unavailable: %v", err)
+	}
+	for _, cols := range []int{40, 80, 200} {
+		term := newTestTerminal(t)
+		term.Resize(cols, 24)
+		term.Feed([]byte(initTranscriptInvisible))
+		if got := strings.TrimSpace(term.Text()); got != "dev@devbox:~$" {
+			t.Fatalf("cols=%d: screen after the init line = %q, want just the prompt", cols, got)
+		}
+		term.Feed([]byte("xdn schema.json"))
+		if _, ok := termcmd.ScreenPrompt(term.Text(), "xdn schema.json"); !ok {
+			t.Fatalf("cols=%d: the cross-check failed on a clean screen: %q", cols, term.Text())
+		}
+		term.Close()
+	}
+}
+
+// The old init line is the residue the issue pasted: the same bytes at 80
+// columns leave the echoed line on screen joined to the prompt row.
+func TestOldInitLeftResidue(t *testing.T) {
+	if _, err := terminal.LibraryPath(); err != nil {
+		t.Skipf("terminal library unavailable: %v", err)
+	}
+	term := newTestTerminal(t)
+	term.Resize(80, 24)
+	term.Feed([]byte(initTranscriptResidue))
+	if got := term.Text(); !strings.Contains(got, "alias ls") {
+		t.Fatalf("the old transcript no longer reproduces the residue: %q", got)
+	}
+	term.Close()
+}
+
+// TestShellConnTerminalRepliesAreNotTyping: the widget answers the remote's
+// terminal queries on the same Conn the user's keys go through — verified with
+// the real widget (ghostty-vt, mygo v0.8.3): DA1 -> "\x1b[?62;22c", DA2 ->
+// "\x1b[>1;10;0c", DSR -> "\x1b[1;1R", DECRQM -> "\x1b[?2026;2$y", colour
+// scheme -> "\x1b[?997;1n", XTVERSION -> "\x1bP>|libghostty\x1b\\", colour
+// reports as OSC. Those bytes are the shell's, not the user's: they have to
+// reach the shell, and the line tracker must not see them. Seen as typing they
+// set the line unknown, and every client-side command typed afterwards was
+// handed to the remote shell (issue #18). A key the tracker cannot mirror still
+// makes the line unknown.
+func TestShellConnTerminalRepliesAreNotTyping(t *testing.T) {
+	h := &fakeCmdHandler{name: "xdn"}
+	_, sh, scr, opts := wiredTab(t, h)
+
+	reports := []string{
+		"\x1b[?62;22c", "\x1b[>1;10;0c", "\x1b[1;1R", "\x1b[?2026;2$y",
+		"\x1b[?997;1n", "\x1bP>|libghostty\x1b\\", "\x1b]11;rgb:0000/0000/0000\x07",
+	}
+	for _, r := range reports {
+		if _, err := opts.Conn.Write([]byte(r)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := sh.writtenString(), strings.Join(reports, ""); got != want {
+		t.Fatalf("the shell got %q, want every report passed through: %q", got, want)
+	}
+	if _, err := opts.Conn.Write([]byte("xdn schema.json")); err != nil {
+		t.Fatal(err)
+	}
+	scr.setText("user@host:~$ xdn schema.json")
+	if !opts.OnKey(0, ui.KeyEnter) {
+		t.Fatal("a terminal report made the line unknown: the client command went to the shell")
+	}
+
+	// An arrow key is still the user's, and still makes the line unknown.
+	h2 := &fakeCmdHandler{name: "xdn"}
+	_, _, scr2, opts2 := wiredTab(t, h2)
+	opts2.Conn.Write([]byte("xdn "))
+	opts2.Conn.Write([]byte("\x1b[A"))
+	scr2.setText("user@host:~$ xdn schema.json")
+	if opts2.OnKey(0, ui.KeyEnter) {
+		t.Fatal("an arrow key must leave the line unknown, not be filtered as a report")
+	}
+}
+
+// TestCompleterInsertKeepsTheTrackerInStep is the same failure from the other
+// writer: a candidate accepted with Tab is put into the shell's line through
+// Send (off the write path), so the session's tracker has to be told the same
+// bytes or the Enter after it fails the screen cross-check and the line goes to
+// the remote shell (issue #18).
+func TestCompleterInsertKeepsTheTrackerInStep(t *testing.T) {
+	h := &fakeCmdHandler{name: "kubectl", done: make(chan struct{}, 1)}
+	a := completerTestApp(t)
+	a.cmdHandlers = []termcmd.Handler{h}
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	sh := &fakeShell{}
+	scr := &fakeScreen{}
+	var opts terminal.Options
+	a.wireCommands(tb, sh, &opts)
+	tb.cmdHost.w = scr
+	seedRecord(t, a, "prod", "kubectl get pods")
+
+	if _, err := opts.Conn.Write([]byte("kub")); err != nil {
+		t.Fatal(err)
+	}
+	tb.completer.Refresh()
+	if cands := tb.completer.Suggest(); len(cands) != 1 || cands[0].Insert != "ectl get pods" {
+		t.Fatalf("candidates = %+v", cands)
+	}
+	if !opts.OnKey(0, ui.KeyTab) {
+		t.Fatal("Tab did not reach the completer")
+	}
+	if got := sh.writtenString(); got != "kubectl get pods" {
+		t.Fatalf("the shell got %q, want the completed line", got)
+	}
+	scr.setText("user@host:~$ kubectl get pods")
+	if !opts.OnKey(0, ui.KeyEnter) {
+		t.Fatal("Enter after a completer insert was not taken (tracker out of step)")
+	}
+	sh.pushChunk("user@host:~$ ")
+	buf := make([]byte, 64)
+	if _, err := opts.Conn.Read(buf); err != nil {
+		t.Fatal(err)
+	}
+	scr.setText("user@host:~$ ")
+	if _, err := opts.Conn.Read(buf); err != io.EOF {
+		t.Fatalf("second Read = %v", err)
+	}
+	select {
+	case <-h.done:
+	case <-time.After(time.Second):
+		t.Fatal("the handler never ran")
+	}
+	h.mu.Lock()
+	args := h.args
+	h.mu.Unlock()
+	if len(args) != 2 || args[0] != "get" || args[1] != "pods" {
+		t.Fatalf("args = %q, want the completed line's operands", args)
 	}
 }
