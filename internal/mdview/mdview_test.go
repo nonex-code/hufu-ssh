@@ -702,8 +702,11 @@ func TestMdviewTildeExpandsButTildeUserDoesNot(t *testing.T) {
 	}
 }
 
+// TestMdviewAbsolutePathOnAdversarialWidths renders one long CJK paragraph at
+// several widths; cols <= 0 falls back to 80 and there is no floor above 1:
+// usable = max(1, cols-1) (plan §6 case 3, not §2.5's cols<20 rule).
 func TestMdviewAbsolutePathOnAdversarialWidths(t *testing.T) {
-	// cols below the floor of 20 uses 20 (usable 19); cols 0 uses 80.
+	// cols <= 0 uses 80 (usable 79).
 	deps, rem := newDeps()
 	rem.addFile("/home/ops/a.md", strings.Repeat("中", 20)+"\n")
 	for _, cols := range []int{0, 5, 20, 80} {
@@ -727,5 +730,110 @@ func TestMdviewAbsolutePathOnAdversarialWidths(t *testing.T) {
 				t.Fatalf("cols %d: line %d wide (want ≤ %d): %q", cols, w, want, plain(ln))
 			}
 		}
+	}
+}
+
+// TestRawWrapsToUsableWidth (review B1): a raw block is verbatim text, but its
+// lines still never exceed the usable width.
+func TestRawWrapsToUsableWidth(t *testing.T) {
+	long := "<div>" + strings.Repeat("x", 60) + "</div>"
+	lines := Render(long, 40) // usable 39
+	if len(lines) < 2 {
+		t.Fatalf("a 71 cell raw line did not wrap: %d line(s)", len(lines))
+	}
+	for _, ln := range lines {
+		if w := strWidth(ln); w > 39 {
+			t.Fatalf("raw line %d wide (usable 39): %q", w, plain(ln))
+		}
+		if !strings.HasSuffix(ln, "\x1b[0m") {
+			t.Fatalf("raw line does not end in reset: %q", ln)
+		}
+	}
+	if got := plain(strings.Join(lines, "")); got != long {
+		t.Fatalf("raw text changed while wrapping: %q", got)
+	}
+	// A short raw line stays exactly as written (§6 case 5).
+	if got := plain(Render("<div>x</div>", 40)[0]); got != "<div>x</div>" {
+		t.Fatalf("short raw = %q", got)
+	}
+}
+
+// TestControlBytesAreStripped (review B2): a document cannot smuggle escape
+// sequences to the terminal — the renderer's own six codes are the only ones
+// that may appear, so no screen clear, no OSC, no title change.
+func TestControlBytesAreStripped(t *testing.T) {
+	allowed := strings.NewReplacer(
+		"\x1b[0m", "", "\x1b[1m", "", "\x1b[2m", "",
+		"\x1b[3m", "", "\x1b[4m", "", "\x1b[36m", "",
+	)
+	docs := []string{
+		"\x1b[2Jhi " + strings.Repeat("a", 40),
+		"\x1b]0;title\x07hello",
+		"a\x00b\x08c\x7fd",
+		"- list \x1b[31mred\x1b[0m item",
+		"```\ncode \x1b[2J here\n```",
+	}
+	for _, doc := range docs {
+		lines := Render(doc, 20) // usable 19
+		if len(lines) == 0 {
+			t.Fatalf("no lines for %q", doc)
+		}
+		for _, ln := range lines {
+			if !strings.HasSuffix(ln, "\x1b[0m") {
+				t.Fatalf("no reset: %q", ln)
+			}
+			if w := strWidth(ln); w > 19 {
+				t.Fatalf("line %d wide (usable 19): %q", w, plain(ln))
+			}
+			rest := allowed.Replace(ln)
+			if strings.ContainsRune(rest, 0x1b) {
+				t.Fatalf("an escape leaked from %q: %q", doc, ln)
+			}
+			if strings.ContainsAny(rest, "\x00\x07\x08\x7f") {
+				t.Fatalf("a control byte leaked from %q: %q", doc, ln)
+			}
+		}
+	}
+	// The ESC byte is dropped, the visible remainder of the sequence is not.
+	if got := plain(Render("\x1b[2Jhi", 20)[0]); got != "[2Jhi" {
+		t.Fatalf("screen clear = %q, want the escape byte gone", got)
+	}
+	// A truncated CSI followed by a real one must not mis-count a cell.
+	if got := strWidth("\x1b[\x1b[0m"); got != 0 {
+		t.Fatalf("strWidth over two escapes = %d, want 0", got)
+	}
+}
+
+// TestMdviewTooLargeIsAnError (review S5): a remote file over the cap is one
+// error line, not a read into memory.
+func TestMdviewTooLargeIsAnError(t *testing.T) {
+	deps, rem := newDeps()
+	rem.addFile("/home/ops/big.md", strings.Repeat("x", maxDocBytes+1))
+	code, out := runMdviewFor(t, deps, "big.md")
+	if code != exitSFTP {
+		t.Fatalf("code = %d, want %d", code, exitSFTP)
+	}
+	if !strings.Contains(out, "文件过大") {
+		t.Fatalf("out = %q", out)
+	}
+}
+
+// TestMdviewCanceledContext (review S3): a cancelled run draws nothing and
+// returns 130.
+func TestMdviewCanceledContext(t *testing.T) {
+	deps, rem := newDeps()
+	rem.addFile("/home/ops/a.md", "# A\n")
+	term := &fakeTerm{cols: 80}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	inv := &termcmd.Invocation{Args: []string{"a.md"}, Term: term, Env: deps}
+	if code := (Mdview{}).Run(ctx, inv); code != exitCancel {
+		t.Fatalf("code = %d, want %d", code, exitCancel)
+	}
+	if term.text() != "" {
+		t.Fatalf("fed %q after cancel", term.text())
+	}
+	if len(rem.opened) != 0 {
+		t.Fatalf("opened %q after cancel", rem.opened)
 	}
 }

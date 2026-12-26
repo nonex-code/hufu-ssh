@@ -59,6 +59,19 @@ type raw struct{ lines []string }
 func Parse(doc string) []block {
 	doc = strings.ReplaceAll(doc, "\r\n", "\n")
 	doc = strings.ReplaceAll(doc, "\r", "\n")
+	// Drop C0 control bytes and DEL from the document: the renderer's six
+	// ANSI codes must be the only escape sequences that reach the terminal,
+	// so a remote .md cannot clear the screen or send OSC. Tabs and newlines
+	// are kept (newlines are already normalized above).
+	doc = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, doc)
 	lines := strings.Split(doc, "\n")
 
 	var out []block

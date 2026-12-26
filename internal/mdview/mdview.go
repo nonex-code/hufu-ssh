@@ -24,7 +24,7 @@ const (
 	exitPartial = 1 // several files, some failed
 	exitUsage   = 2
 	exitSFTP    = 3
-	exitCancel  = 130 // reserved: mdview never blocks on a question
+	exitCancel  = 130 // the context was cancelled between files
 )
 
 const mdviewUsage = `用法：mdview [文件...]
@@ -66,6 +66,7 @@ func parseOptions(args []string) (options, error) {
 }
 
 type mdJob struct {
+	ctx  context.Context
 	term termcmd.Terminal
 	deps xfer.Deps
 	rem  xfer.Remote
@@ -122,16 +123,23 @@ func runMdview(ctx context.Context, inv *termcmd.Invocation) int {
 	if inv.Term != nil {
 		cols = inv.Term.Cols()
 	}
-	j := &mdJob{term: inv.Term, deps: deps, rem: rem, say: say, cols: cols}
+	j := &mdJob{ctx: ctx, term: inv.Term, deps: deps, rem: rem, say: say, cols: cols}
 	return j.run(opts.Operands)
 }
 
+// maxDocBytes caps what mdview will read from the remote: a .md that is
+// bigger than this is a mistake or a binary, not a document to draw.
+const maxDocBytes = 8 << 20
+
 // run renders each operand in turn, separated by a blank line, and returns
 // ok when every file was drawn, partial when some were not, and the SFTP
-// code when none was.
+// code when none was. A cancelled context stops before the next file.
 func (j *mdJob) run(operands []string) int {
 	failed := 0
 	for i, op := range operands {
+		if j.ctx != nil && j.ctx.Err() != nil {
+			return exitCancel
+		}
 		if i > 0 {
 			j.feed("")
 		}
@@ -166,10 +174,14 @@ func (j *mdJob) renderOne(op string) bool {
 		j.say("mdview: %s: %v", op, err)
 		return false
 	}
-	b, err := io.ReadAll(rc)
+	b, err := io.ReadAll(io.LimitReader(rc, maxDocBytes+1))
 	_ = rc.Close()
 	if err != nil {
 		j.say("mdview: %s: %v", op, err)
+		return false
+	}
+	if len(b) > maxDocBytes {
+		j.say("mdview: %s: 文件过大（超过 %d MB），不渲染", op, maxDocBytes>>20)
 		return false
 	}
 	for _, line := range Render(string(b), j.cols) {
@@ -205,7 +217,7 @@ func (j *mdJob) resolve(p string) (string, error) {
 	}
 	cwd, err := j.remoteCwd()
 	if err != nil {
-		return "", fmt.Errorf("无法确定远程当前目录，请用绝对路径")
+		return "", fmt.Errorf("无法确定远程当前目录，请用绝对路径：%v", err)
 	}
 	return path.Clean(joinPosix(cwd, p)), nil
 }
@@ -235,7 +247,7 @@ func (j *mdJob) remoteCwd() (string, error) {
 		j.cwd = c
 	}
 	if j.cwd == "" {
-		return "", fmt.Errorf("no cwd")
+		return "", fmt.Errorf("远端当前目录为空")
 	}
 	return j.cwd, nil
 }

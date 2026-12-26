@@ -50,12 +50,17 @@ func strWidth(s string) int {
 	w := 0
 	for i := 0; i < len(s); {
 		if s[i] == 0x1b {
-			// Skip CSI: ESC [ params... final byte.
+			// Skip CSI: ESC [ params... final byte. A second ESC ends this
+			// scan so the outer loop reads it as the start of its own
+			// sequence (a truncated CSI must not swallow the next one).
 			i++
 			if i < len(s) && s[i] == '[' {
 				i++
 				for i < len(s) {
 					b := s[i]
+					if b == 0x1b {
+						break
+					}
 					i++
 					if b >= 0x40 && b <= 0x7e {
 						break

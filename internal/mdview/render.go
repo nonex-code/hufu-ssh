@@ -83,9 +83,11 @@ func renderBlock(b block, usable int) []string {
 		return renderCode(v, usable)
 
 	case quote:
+		// wrapLines subtracts the prefix width itself; the bar is not counted
+		// twice.
 		var out []string
 		for _, ql := range v.lines {
-			out = append(out, wrapLines(inline(ql), usable-2, "│ ", "│ ", ansiDim)...)
+			out = append(out, wrapLines(inline(ql), usable, "│ ", "│ ", ansiDim)...)
 		}
 		return out
 
@@ -100,9 +102,13 @@ func renderBlock(b block, usable int) []string {
 		return wrapLines([]span{{kind: sPlain, text: text}}, usable, "", "", "")
 
 	case raw:
+		// Verbatim text (HTML and the like): no inline parsing, but a line
+		// still never exceeds the usable width — a long <div> wraps hard.
 		out := make([]string, 0, len(v.lines))
 		for _, rl := range v.lines {
-			out = append(out, finish(rl))
+			for _, chunk := range wrapPlain(rl, usable) {
+				out = append(out, finish(chunk))
+			}
 		}
 		return out
 	}
