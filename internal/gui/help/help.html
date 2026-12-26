@@ -461,11 +461,12 @@
 
     <h3>分屏：一个标签里放多个会话</h3>
     <ul>
-      <li>在当前分屏旁开一个<strong>同主机</strong>（或同本地 shell）的新会话：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd> 左右分，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd> 上下分。</li>
-      <li>切换活动分屏：<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>方向键</kbd>，或直接点击某个分屏；活动分屏带边框高亮。</li>
-      <li>关闭当前分屏：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>（只剩一个分屏时不动；关整张标签用 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>）。</li>
-      <li>放大 / 还原当前分屏：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>。</li>
-      <li>每个分屏都是一个完整会话：自己的工具栏、文件 / 转发 / 详情 / 容器 / 运维面板与健康采样。</li>
+      <li><strong>入口</strong>：每个分屏工具栏上的「分屏」按钮打开菜单：左右分屏、上下分屏、放大 / 还原当前分屏、关闭当前分屏（只关这个分屏，不关标签），菜单里标出快捷键，最后一行提示怎么切换分屏。不知道快捷键也能用。</li>
+      <li><strong>快捷键</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd> 左右分，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd> 上下分；新分屏是<strong>同主机</strong>（或同本地 shell）的新会话。</li>
+      <li><strong>切换活动分屏</strong>：<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>方向键</kbd>，或点击某个分屏（包括它的标题栏）；活动分屏带边框高亮，标题栏也高亮。</li>
+      <li><strong>关闭当前分屏</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>（只剩一个分屏时不动；关整张标签用 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>）。</li>
+      <li><strong>放大 / 还原当前分屏</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>。</li>
+      <li>每个分屏都是一个完整会话：自己的细标题栏、工具栏、文件 / 转发 / 详情 / 容器 / 运维面板与健康采样。</li>
       <li>AI 面板与命令补全跟随<strong>活动分屏</strong>。</li>
     </ul>
     <div class="callout note">
@@ -497,7 +498,8 @@
     </ul>
 
     <h3>会话工具栏</h3>
-    <p>终端上方的模式条有<strong>六个</strong>按钮：终端 / 文件 / 转发 / 详情 / 容器 / 运维（本地 shell 只有终端）。随时切换，不丢终端内容。</p>
+    <p>终端上方的一行：六个模式按钮——终端 / 文件 / 转发 / 详情 / 容器 / 运维（本地 shell 只有终端）——旁边还有<strong>「分屏」菜单</strong>、「新会话（复制标签）」，远程会话还有「保存为配置」或「编辑连接」。模式按钮随时切换，不丢终端内容。</p>
+    <p>单分屏时行首显示主机名；分屏后每个分屏有自己的细标题栏（显示主机，或「本地 · 主机名」，右侧带关闭按钮），主机名改显示在那里。</p>
 
     <h3>粘贴与终端报告</h3>
     <ul>
