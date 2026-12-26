@@ -281,6 +281,9 @@ type Session struct {
 	verifyLine string
 	verifyDec  Decision
 	verifyAt   time.Time
+	// verifyTick is the catch-up look a coalesced chunk (one that arrived
+	// inside the gap) armed: it reads the screen when the gap is over.
+	verifyTick *time.Timer
 	cancel     context.CancelFunc
 	timer      *time.Timer
 	typed      []byte // typeahead collected while a handler runs
@@ -506,6 +509,10 @@ func (s *Session) Close() {
 	s.verifyLine = ""
 	s.verifyDec = Decision{}
 	s.verifyAt = time.Time{}
+	if s.verifyTick != nil {
+		s.verifyTick.Stop()
+		s.verifyTick = nil
+	}
 	s.state = stIdle
 }
 
@@ -597,10 +604,25 @@ func (s *Session) interceptLocked(prompt string, dec Decision) {
 // verifyLocked re-reads the screen while an Enter is held; once the echo has
 // caught up the line is intercepted as if the screen had shown it at once. It
 // reports whether the line was intercepted. Calls closer together than
-// defaultVerifyGap are skipped (the deadline still looks, see enterLocked).
+// defaultVerifyGap are coalesced: only the first reads the screen, and the ones
+// that follow arm one look for the moment the gap is over, so an echo arriving
+// in two chunks inside a gap is read then, not at the deadline.
 func (s *Session) verifyLocked() bool {
-	if !s.verifyAt.IsZero() && time.Since(s.verifyAt) < defaultVerifyGap {
-		return false
+	if !s.verifyAt.IsZero() {
+		if since := time.Since(s.verifyAt); since < defaultVerifyGap {
+			if s.verifyTick == nil {
+				s.verifyTick = time.AfterFunc(defaultVerifyGap-since, func() {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					s.verifyTick = nil
+					if s.state == stVerifying {
+						s.verifyAt = time.Time{}
+						s.verifyLocked()
+					}
+				})
+			}
+			return false
+		}
 	}
 	s.verifyAt = time.Now()
 	prompt, ok := screenPrompt(s.term.Text(), s.verifyLine)
@@ -628,11 +650,13 @@ func (s *Session) releaseEnterLocked() {
 	}
 }
 
-// dropVerifyLocked forgets the held Enter and its timer.
+// dropVerifyLocked forgets the held Enter and its timers.
 func (s *Session) dropVerifyLocked() {
-	if s.timer != nil {
-		s.timer.Stop()
-		s.timer = nil
+	for _, t := range []**time.Timer{&s.timer, &s.verifyTick} {
+		if *t != nil {
+			(*t).Stop()
+			*t = nil
+		}
 	}
 	s.verifyLine = ""
 	s.verifyDec = Decision{}
