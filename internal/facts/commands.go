@@ -1,0 +1,69 @@
+package facts
+
+import "strings"
+
+// Marker prefixes every section header the collection script prints. It is
+// deliberately different from internal/health's section prefix (health uses
+// the short plain form with no "-facts"): both collectors can run on the same
+// host and neither parser may ever read the other's output (plan-3 §3.4).
+const Marker = "## hufu-facts:"
+
+// Options selects the package names the collection script asks about. Every
+// name is single-quoted before it reaches the shell, so a name can never
+// inject a second command (the same rule internal/health/commands.go follows).
+type Options struct {
+	Packages []string
+}
+
+// defaultPackages is what a baseline host is asked about when the caller did
+// not name any package.
+var defaultPackages = []string{"openssh-server"}
+
+// CollectCommand is the one round trip the facts collector sends. Every
+// section starts with a marker line, so the parser never has to guess a
+// locale or a format beyond the block it asked for. Key=value lines are used
+// wherever a value could be empty, because blank lines are dropped by the
+// section splitter.
+//
+// The script never uses sudo: reading /etc/shadow is a privilege question the
+// daemon owns (proto.Request.Elevate), so an unreadable file is reported as
+// UNSUPPORTED and skipped instead of guessed.
+const CollectCommand = `printf '## hufu-facts:os\n'; . /etc/os-release 2>/dev/null; printf 'id=%s\n' "$ID"; printf 'version_id=%s\n' "$VERSION_ID"; printf 'kernel=%s\n' "$(uname -r 2>/dev/null)"; printf 'arch=%s\n' "$(uname -m 2>/dev/null)"
+printf '## hufu-facts:sshd-ver\n'; sshd -V 2>&1 | head -1
+printf '## hufu-facts:sshd-conf\n'; sshd -T 2>/dev/null | grep -Ev '^(hostkey|listenaddress)'
+printf '## hufu-facts:sshd-files\n'; stat -c '%a %U %n' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null; sshd -t >/dev/null 2>&1; echo "rc=$?"
+printf '## hufu-facts:pkg\n'; for p in 'openssh-server'; do printf '%s ' "$p"; v=$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$p" 2>/dev/null) && [ -n "$v" ] || v=$(dpkg-query -W -f='${Version}\n' "$p" 2>/dev/null) || v=unknown; printf '%s\n' "${v:-unknown}"; done
+printf '## hufu-facts:reboot\n'; ls /var/run/reboot-required 2>/dev/null; (needs-restarting -r >/dev/null 2>&1; echo "rc=$?"); true
+printf '## hufu-facts:users\n'; if [ -r /etc/shadow ]; then awk -F: '$2==""{print "empty:"$1}' /etc/shadow 2>/dev/null | head -20; else echo 'UNSUPPORTED: /etc/shadow is not readable'; fi; grep -hE '^[^#].*NOPASSWD' /etc/sudoers /etc/sudoers.d/* 2>/dev/null | head -20
+printf '## hufu-facts:keys\n'; for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do [ -f "$f" ] || continue; awk -v F="$f" 'NF>=2 && $1 !~ /^#/ {print F" "$1" "$2}' "$f"; done | head -50
+printf '## hufu-facts:audit\n'; for s in auditd rsyslog systemd-journald; do printf '%s=%s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || true)"; done; timedatectl show -p NTPSynchronized 2>/dev/null
+printf '## hufu-facts:listen\n'; ss -lntup 2>/dev/null | head -50
+printf '## hufu-facts:firewall\n'; (nft list ruleset 2>/dev/null || iptables -S 2>/dev/null || firewall-cmd --list-all 2>/dev/null) | head -50
+printf '## hufu-facts:end\n'
+`
+
+// CollectCommandFor returns the collection script asking about the caller's
+// packages instead of the default openssh-server. Package names are
+// single-quoted, so a name cannot inject a second command.
+func CollectCommandFor(opts Options) string {
+	names := make([]string, 0, len(opts.Packages))
+	for _, p := range opts.Packages {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		names = append(names, "'"+strings.ReplaceAll(p, "'", `'\''`)+"'")
+	}
+	if len(names) == 0 {
+		return CollectCommand
+	}
+	return strings.Replace(CollectCommand, "for p in "+quoteAll(defaultPackages)+"; do", "for p in "+strings.Join(names, " ")+"; do", 1)
+}
+
+func quoteAll(names []string) string {
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		out = append(out, "'"+strings.ReplaceAll(n, "'", `'\''`)+"'")
+	}
+	return strings.Join(out, " ")
+}

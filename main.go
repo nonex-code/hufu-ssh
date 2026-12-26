@@ -71,6 +71,14 @@ func run(args []string) int {
 		return cmdPing(rest)
 	case "monitor":
 		return cmdMonitor(rest)
+	case "facts":
+		return cmdFacts(rest)
+	case "check":
+		return cmdCheck(rest)
+	case "safe":
+		return cmdSafe(rest)
+	case "run":
+		return cmdRun(rest)
 	case "agent":
 		return cmdAgent(rest)
 	case "daemon":
@@ -142,6 +150,42 @@ func usage(w *os.File) {
   hufu-ssh monitor <host> [--endpoint ADDR]
         Print the host's health snapshot as JSON (CPU, load, memory, disk,
         network, TCP, processes; the same payload as the ssh_health tool).
+  hufu-ssh facts <host> [--refresh|--last] [--endpoint ADDR]
+        Collect one snapshot of operational facts (OS, sshd version and
+        effective configuration, package version, reboot state, accounts,
+        authorized keys, audit services, listening sockets, firewall) and
+        cache it under ~/.hufu-ssh/facts/<host>.json. The collection is an
+        ordinary exec, so policy, approval and audit still apply. --last
+        prints the cached snapshot without contacting the host.
+
+  hufu-ssh check <host> --pack NAME [--facts FILE] [--endpoint ADDR]
+  hufu-ssh check <host> --profile NAME [--facts FILE] [--endpoint ADDR]
+        Evaluate a policy pack against the host's facts and print one JSON
+        object with findings[] (PASS/FAIL/WARN/SKIP per check) and the counts.
+        A pack or a profile is found in ./.hufu/policies, then
+        ~/.hufu-ssh/policies, then the packs built into the binary, so adding a
+        check is a file, not a rebuild. --facts FILE evaluates a saved snapshot
+        offline and never dials the host. A failing finding is a result, not a
+        process error: the exit code is 0 once the check ran.
+
+  hufu-ssh safe list
+  hufu-ssh safe <name> --host H --args '{...}' [--confirm] [--dry-run] [--endpoint ADDR]
+        Plan (and, with --confirm, execute) one ssh_safe_* action. Without
+        --confirm the dry-run prints the plan and runs only the read-only guard
+        on the host; --confirm sends the real script with RequireApproval, so a
+        human still approves it and a policy block or a denied approval exits 5.
+
+  hufu-ssh run <host> <file|id> [--dry-run] [--report DIR] [--endpoint ADDR]
+  hufu-ssh run list
+        Run a multi-step runbook (steps of kind safe, check or facts). Every
+        step is an ordinary exec, so policy, approval and audit still apply
+        one step at a time; the session id is the run id. A runbook is found
+        by path, in ./.hufu/runbooks, ~/.hufu-ssh/runbooks or the built-in
+        runbooks. --dry-run prints each step's plan and runs only the
+        read-only guards. On a failure with on_failure=rollback, the executed
+        steps are undone in LIFO order only when their runtime backup path was
+        echoed; the rest is reported as manual and is not executed.
+
   hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge] [--endpoint ADDR]
         Read the monitoring history saved under ~/.hufu-ssh/monitor (off

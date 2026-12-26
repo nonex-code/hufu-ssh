@@ -1,0 +1,2 @@
+placeholder so the embedded content directory stays buildable when the
+content files are deleted (plan-3 §6 "内容层可删")

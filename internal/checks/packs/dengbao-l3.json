@@ -1,0 +1,143 @@
+{
+  "schema": 1,
+  "id": "dengbao-l3",
+  "title": "等保 2.0 三级 · 主机与 OpenSSH 基线",
+  "version": "1",
+  "checks": [
+    {
+      "id": "db.sshd.config-valid",
+      "title": "8.1.4.1 身份鉴别：sshd 配置语法有效",
+      "severity": "high",
+      "control": "8.1.4.1",
+      "path": "sshd.config_test_rc",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "id": "db.sshd.no-root-login",
+      "title": "8.1.4.1 身份鉴别：禁止 root 直接登录",
+      "severity": "high",
+      "control": "8.1.4.1",
+      "path": "sshd.effective.PermitRootLogin",
+      "op": "eq",
+      "value": "no"
+    },
+    {
+      "id": "db.sshd.password-auth-off",
+      "title": "8.1.4.1 身份鉴别：使用密钥认证，关闭口令认证",
+      "severity": "high",
+      "control": "8.1.4.1",
+      "path": "sshd.effective.PasswordAuthentication",
+      "op": "eq",
+      "value": "no"
+    },
+    {
+      "id": "db.sshd.max-auth-tries",
+      "title": "8.1.4.1 身份鉴别：登录失败次数限制（MaxAuthTries < 5）",
+      "severity": "medium",
+      "control": "8.1.4.1",
+      "path": "sshd.effective.MaxAuthenticationTries",
+      "op": "lt",
+      "value": 5
+    },
+    {
+      "id": "db.sshd.config-perms",
+      "title": "8.1.4.2 访问控制：sshd_config 权限收敛为 600",
+      "severity": "warn",
+      "control": "8.1.4.2",
+      "path": "sshd.files[?path=='/etc/ssh/sshd_config'][0].mode",
+      "op": "eq",
+      "value": "600"
+    },
+    {
+      "id": "db.account.no-empty-password",
+      "title": "8.1.4.1 身份鉴别：无空口令账户",
+      "severity": "high",
+      "control": "8.1.4.1",
+      "path": "users.empty_password.count",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "id": "db.account.sudo-nopasswd",
+      "title": "8.1.4.2 访问控制：sudoers 中无 NOPASSWD",
+      "severity": "warn",
+      "control": "8.1.4.2",
+      "path": "users.sudo_nopasswd.count",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "id": "db.audit.auditd-active",
+      "title": "8.1.4.3 安全审计：auditd 正在运行",
+      "severity": "high",
+      "control": "8.1.4.3",
+      "path": "audit.services.auditd",
+      "op": "eq",
+      "value": "active"
+    },
+    {
+      "id": "db.audit.rsyslog-active",
+      "title": "8.1.4.3 安全审计：rsyslog 正在运行",
+      "severity": "medium",
+      "control": "8.1.4.3",
+      "path": "audit.services.rsyslog",
+      "op": "eq",
+      "value": "active"
+    },
+    {
+      "id": "db.audit.journald-active",
+      "title": "8.1.4.3 安全审计：systemd-journald 正在运行",
+      "severity": "medium",
+      "control": "8.1.4.3",
+      "path": "audit.services.systemd-journald",
+      "op": "eq",
+      "value": "active"
+    },
+    {
+      "id": "db.audit.ntp",
+      "title": "8.1.4.3 安全审计：时钟已由 NTP 同步（审计时间准确）",
+      "severity": "medium",
+      "control": "8.1.4.3",
+      "path": "audit.ntp_synchronized",
+      "op": "eq",
+      "value": true
+    },
+    {
+      "id": "db.net.firewall-present",
+      "title": "8.1.4.2 访问控制：存在防火墙规则（nft/iptables/firewalld 至少其一）",
+      "severity": "medium",
+      "control": "8.1.4.2",
+      "path": "net.firewall.count",
+      "op": "gt",
+      "value": 0
+    },
+    {
+      "id": "db.patch.openssh-version",
+      "title": "8.1.4.5 入侵防范：openssh-server 版本可读（补丁基线）",
+      "severity": "medium",
+      "control": "8.1.4.5",
+      "path": "packages[?name=='openssh-server'][0].version",
+      "op": "matches",
+      "value": "^[0-9]"
+    },
+    {
+      "id": "db.host.reboot-not-pending",
+      "title": "8.1.4.5 入侵防范：没有待生效的补丁重启",
+      "severity": "warn",
+      "control": "8.1.4.5",
+      "path": "reboot.required",
+      "op": "eq",
+      "value": false
+    },
+    {
+      "id": "db.os.supported",
+      "title": "8.1.4.4 可信验证：受支持的 Linux 发行版",
+      "severity": "low",
+      "control": "8.1.4.4",
+      "path": "os.id",
+      "op": "matches",
+      "value": "^(ubuntu|debian|rocky|almalinux|centos|rhel|fedora|anolis|openeuler)$"
+    }
+  ]
+}

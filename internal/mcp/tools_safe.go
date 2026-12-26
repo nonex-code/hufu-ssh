@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
 
 // The MCP side of the safe wrappers. The tool list, descriptions, schemas and
@@ -14,14 +14,15 @@ import (
 // sees exactly what the built-in Copilot sees and the guards cannot drift.
 // Execution is an ordinary ssh_exec carrying proto.RequireApproval, so policy,
 // approval and audit stay on the daemon's single path. Dry-run executes the
-// plan's read-only guards (PlanSafe.Guard) on the host, so the caller sees the
-// actual verdicts, not a restatement of the plan.
+// plan's read-only guards (Spec.Guard) on the host, so the caller sees the
+// actual verdicts, not a restatement of the plan. The script is prefixed with
+// safeops.LinuxGuard on both paths, the same prefix the AI and CLI sides use.
 
 func safeToolDefs() []tool {
-	names := ai.SafeToolNames()
+	names := safeops.Names()
 	defs := make([]tool, 0, len(names))
 	for _, n := range names {
-		schema, err := ai.SafeToolSchema(n.Name)
+		schema, err := safeops.Schema(n.Name)
 		if err != nil {
 			continue
 		}
@@ -35,10 +36,10 @@ func safeToolDefs() []tool {
 }
 
 func callSafeTool(s *Server, ctx context.Context, name string, raw json.RawMessage) (any, *rpcError, bool) {
-	if !ai.SafeBuilder(name) {
+	if !safeops.Known(name) {
 		return nil, nil, false
 	}
-	plan, err := ai.PlanSafe(name, raw)
+	plan, err := safeops.Plan(name, raw)
 	if err != nil {
 		return textResult(marshal(map[string]any{
 			"ok":    false,
@@ -56,9 +57,11 @@ func callSafeTool(s *Server, ctx context.Context, name string, raw json.RawMessa
 	script := plan.Dry
 	switch {
 	case execute:
-		script = plan.Real
+		// The Linux guard is part of every real run, exactly as on the AI and
+		// CLI sides: a non-Linux host must refuse before anything changes.
+		script = safeops.LinuxGuard + plan.Real
 	case plan.Guard != "":
-		script = plan.Guard
+		script = safeops.LinuxGuard + plan.Guard
 	}
 
 	if s.cfg.Ensure != nil {

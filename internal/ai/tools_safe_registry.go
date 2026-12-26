@@ -2,9 +2,12 @@ package ai
 
 import (
 	"encoding/json"
-	"fmt"
-	"sort"
+
+	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
+
+// The registry lives in internal/safeops (which does not import gocel). This
+// file keeps the names the AI engine and the MCP server already call.
 
 // SafeToolName is one safe wrapper exposed to a caller (the AI engine and the
 // MCP server share the same list, so a client can never see a name one side
@@ -16,27 +19,22 @@ type SafeToolName struct {
 
 // SafeToolNames lists every safe wrapper with its description, in stable order.
 func SafeToolNames() []SafeToolName {
-	out := make([]SafeToolName, 0, len(safeBuilders))
-	for name, b := range safeBuilders {
-		out = append(out, SafeToolName{Name: name, Description: b.desc})
+	names := safeops.Names()
+	out := make([]SafeToolName, 0, len(names))
+	for _, n := range names {
+		out = append(out, SafeToolName{Name: n.Name, Description: n.Description})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
 // SafeToolSchema returns the JSON schema of one safe tool.
 func SafeToolSchema(name string) (map[string]any, error) {
-	b, ok := safeBuilders[name]
-	if !ok {
-		return nil, fmt.Errorf("unknown safe tool %q", name)
-	}
-	return b.schema, nil
+	return safeops.Schema(name)
 }
 
 // SafeBuilder reports whether name is one of the safe tools.
 func SafeBuilder(name string) bool {
-	_, ok := safeBuilders[name]
-	return ok
+	return safeops.Known(name)
 }
 
 // SafePlan is the caller-visible result of planning one safe operation. The
@@ -60,15 +58,10 @@ type SafePlan struct {
 // identical to the AI engine's tool arguments, so an MCP client can call the
 // same operation with the same payload.
 func PlanSafe(name string, argsJSON json.RawMessage) (*SafePlan, error) {
-	b, ok := safeBuilders[name]
-	if !ok {
-		return nil, fmt.Errorf("unknown safe tool %q", name)
-	}
-	spec, err := b.build(argsJSON)
+	spec, err := safeops.Plan(name, argsJSON)
 	if err != nil {
 		return nil, err
 	}
-	spec.Tool = name
 	return &SafePlan{
 		Tool:     spec.Tool,
 		Host:     spec.Host,
@@ -81,19 +74,4 @@ func PlanSafe(name string, argsJSON json.RawMessage) (*SafePlan, error) {
 		Backup:   spec.Backup,
 		Rollback: spec.Rollback,
 	}, nil
-}
-
-// safeBuilder bundles one tool's description, schema and argument builder.
-type safeBuilder struct {
-	desc   string
-	schema map[string]any
-	build  safeBuild
-}
-
-// safeBuilders is filled by registerSafeTools (tools_safe.go) at init.
-var safeBuilders = map[string]*safeBuilder{}
-
-// registerSafeTool adds one tool to the shared registry.
-func registerSafeTool(name, desc string, schema map[string]any, build safeBuild) {
-	safeBuilders[name] = &safeBuilder{desc: desc, schema: schema, build: build}
 }

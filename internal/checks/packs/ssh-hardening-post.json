@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "id": "ssh-hardening-post",
+  "title": "ssh-hardening 改后的收尾复检",
+  "checks": [
+    {
+      "id": "hardening.no-root-login",
+      "title": "PermitRootLogin 已为 no",
+      "severity": "high",
+      "control": "sshd",
+      "path": "sshd.effective.PermitRootLogin",
+      "op": "eq",
+      "value": "no"
+    },
+    {
+      "id": "hardening.password-auth-off",
+      "title": "PasswordAuthentication 已为 no",
+      "severity": "high",
+      "control": "sshd",
+      "path": "sshd.effective.PasswordAuthentication",
+      "op": "eq",
+      "value": "no"
+    },
+    {
+      "id": "hardening.max-auth-tries",
+      "title": "MaxAuthTries 小于 5",
+      "severity": "medium",
+      "control": "sshd",
+      "path": "sshd.effective.MaxAuthenticationTries",
+      "op": "lt",
+      "value": 5
+    },
+    {
+      "id": "hardening.config-valid",
+      "title": "sshd 配置语法仍然有效",
+      "severity": "high",
+      "control": "sshd",
+      "path": "sshd.config_test_rc",
+      "op": "eq",
+      "value": 0
+    }
+  ]
+}

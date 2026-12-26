@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": "ssh-hardening",
+  "title": "OpenSSH 加固（单机）",
+  "description": "采集事实 → 逐键修改 sshd_config（每步备份 + sshd -t 校验 + 失败回滚 + reload）→ 重采事实 → 收尾复检。每一步都是配置键级修改，改完由 sshd -t 校验，校验失败自动回到改前的备份。",
+  "on_failure": "rollback",
+  "steps": [
+    {
+      "name": "采集加固前事实",
+      "facts": ["os", "sshd-ver", "sshd-conf", "sshd-files"]
+    },
+    {
+      "name": "禁止 root 直接登录",
+      "safe": "ssh_safe_config_set",
+      "args": {"path": "/etc/ssh/sshd_config", "key": "PermitRootLogin", "value": "no"}
+    },
+    {
+      "name": "关闭口令认证",
+      "safe": "ssh_safe_config_set",
+      "args": {"path": "/etc/ssh/sshd_config", "key": "PasswordAuthentication", "value": "no"}
+    },
+    {
+      "name": "降低 MaxAuthTries 到 3",
+      "safe": "ssh_safe_config_set",
+      "args": {"path": "/etc/ssh/sshd_config", "key": "MaxAuthTries", "value": "3"}
+    },
+    {
+      "name": "采集加固后事实",
+      "facts": ["sshd-conf", "sshd-files"]
+    },
+    {
+      "name": "复检：禁止 root、关闭口令认证、MaxAuthTries、配置语法",
+      "check": "ssh-hardening-post"
+    }
+  ]
+}

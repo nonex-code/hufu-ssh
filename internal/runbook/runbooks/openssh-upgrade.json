@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "openssh-upgrade",
+  "title": "OpenSSH 升级与复检（单机）",
+  "description": "采集事实 → 升级 openssh-server → 重采事实 → reload sshd（不 restart）→ 复检配置语法与版本。默认 dry-run 只跑只读 guard；真正执行时每一步仍要人工审批。",
+  "on_failure": "rollback",
+  "steps": [
+    {
+      "name": "升级前采集事实",
+      "facts": ["os", "pkg", "sshd-ver", "sshd-conf"]
+    },
+    {
+      "name": "升级 openssh-server",
+      "safe": "ssh_safe_package",
+      "args": {"action": "upgrade", "package": "openssh-server"}
+    },
+    {
+      "name": "升级后采集事实",
+      "facts": ["pkg", "sshd-ver", "sshd-files"]
+    },
+    {
+      "name": "reload sshd（不 restart，避免断开当前会话）",
+      "safe": "ssh_safe_service",
+      "args": {"name": "sshd", "action": "reload"}
+    },
+    {
+      "name": "复检：sshd 配置语法、包版本、sshd 版本",
+      "check": "ssh-upgrade-post"
+    }
+  ]
+}
