@@ -937,13 +937,16 @@ func buildSafePackage(raw json.RawMessage) (Spec, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return Spec{}, err
 	}
-	if criticalPackage(s.Package) {
-		return Spec{}, fmt.Errorf("refusing critical package %s", s.Package)
-	}
 	switch s.Action {
 	case "remove", "downgrade", "install", "upgrade":
 	default:
 		return Spec{}, fmt.Errorf("unknown package action %q", s.Action)
+	}
+	// Upgrading a critical package is the remediation path (an OpenSSH or
+	// glibc CVE cannot be fixed without it), so the critical-name refusal
+	// covers the destructive actions only: remove, install and downgrade.
+	if criticalPackage(s.Package) && s.Action != "upgrade" {
+		return Spec{}, fmt.Errorf("refusing critical package %s for %s", s.Package, s.Action)
 	}
 	plan := []string{"检查依赖影响", s.Action + " " + s.Package, "记录可回滚版本"}
 	dry := planScript(plan...)

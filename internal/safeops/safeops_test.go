@@ -194,16 +194,22 @@ func TestSafeServiceReloadAndSchema(t *testing.T) {
 }
 
 func TestSafePackageUpgrade(t *testing.T) {
-	spec, err := buildSafePackage(json.RawMessage(`{"host":"h","action":"upgrade","package":"openssh-server"}`))
-	if err == nil {
-		// openssh-server is on the critical list; upgrade must be refused too,
-		// because the CLI never installs/upgrades critical packages either.
-		_ = spec
-	} else if !strings.Contains(err.Error(), "critical") {
-		// A critical package is refused for every action; that is the rule.
-		t.Fatalf("unexpected error for critical package: %v", err)
+	// Upgrading a critical package is allowed (it is the CVE remediation
+	// path); removing or installing one is still refused.
+	crit, err := buildSafePackage(json.RawMessage(`{"host":"h","action":"upgrade","package":"openssh-server"}`))
+	if err != nil {
+		t.Fatalf("upgrade of openssh-server was refused: %v", err)
 	}
-	spec, err = buildSafePackage(json.RawMessage(`{"host":"h","action":"upgrade","package":"nginx"}`))
+	if !strings.Contains(crit.Real, "--only-upgrade 'openssh-server'") {
+		t.Fatalf("critical upgrade real = %s", crit.Real)
+	}
+	if _, err := buildSafePackage(json.RawMessage(`{"host":"h","action":"remove","package":"openssh-server"}`)); err == nil {
+		t.Fatal("removing a critical package was accepted")
+	}
+	if _, err := buildSafePackage(json.RawMessage(`{"host":"h","action":"install","package":"openssh-server"}`)); err == nil {
+		t.Fatal("installing a critical package was accepted")
+	}
+	spec, err := buildSafePackage(json.RawMessage(`{"host":"h","action":"upgrade","package":"nginx"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
