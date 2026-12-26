@@ -79,6 +79,7 @@ func TestEngineOffersSSHAndReadOnlyLocalTools(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"find", "grep", "read",
+		"ssh_container_images", "ssh_container_list", "ssh_container_logs",
 		"ssh_disk", "ssh_download", "ssh_exec",
 		"ssh_health", "ssh_hosts", "ssh_ping",
 		"ssh_process", "ssh_read", "ssh_safe_account",
