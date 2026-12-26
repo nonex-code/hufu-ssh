@@ -108,10 +108,17 @@ func (a *App) openTerminalWith(alias string, temp *config.Host) {
 	// as you want, as a browser opens a page again.
 	tb := &terminalTab{id: a.nextTab, host: alias, label: alias, temp: temp, forwardPane: newForwardPane(), status: tabConnecting}
 	a.nextTab++
-	a.tabs = append(a.tabs, tb)
+	a.addTabGroup(tb)
 	a.activeTab = len(a.tabs) - 1
 	a.invalidate()
 
+	a.dialPane(tb)
+}
+
+// dialPane opens the SSH session for a pane that has none yet and wires the
+// terminal to it: a new tab and a split pane both start here. noteRecent stays
+// with openTerminalWith — a split does not open a host (issue #26).
+func (a *App) dialPane(tb *terminalTab) {
 	ag := a.agentRef()
 	if ag == nil {
 		tb.err = tr("agent 未就绪")
@@ -121,7 +128,7 @@ func (a *App) openTerminalWith(alias string, temp *config.Host) {
 
 	go func() {
 
-		shell, err := ag.OpenSession(context.Background(), alias, 80, 24)
+		shell, err := ag.OpenSession(context.Background(), tb.host, 80, 24)
 		if err != nil {
 			a.onMain(func() {
 				tb.status = tabFailed
@@ -236,46 +243,60 @@ func (a *App) noteRecent(alias string) {
 	a.saveGeometry()
 }
 
+// closeTabByID closes the whole tab that has this id: the group's own id or any
+// of its panes' ids (the strip's ✕ and the dial/auth failure paths pass a pane
+// id). Closing one pane inside a split is closePane, never this (issue #26).
 func (a *App) closeTabByID(id int) {
-	for i, tb := range a.tabs {
-		if tb.id == id {
-			a.closeTab(i)
-			return
-		}
+	if i := a.tabIndex(id); i >= 0 {
+		a.closeTab(i)
 	}
 }
 
-// closeTab closes one session. Safe to call twice.
+// closePaneResources frees one pane's session and side resources. It leaves the
+// tab lists alone: closePane and closeTab decide what leaves the tree.
+func (a *App) closePaneResources(tb *terminalTab) {
+	if tb == nil || tb.closed {
+		return
+	}
+	tb.closed = true
+	if tb.completer != nil {
+		_ = tb.completer.Close()
+		tb.completer = nil
+	}
+	if tb.cmds != nil {
+		tb.cmds.Close()
+	}
+	if tb.term != nil {
+		_ = tb.term.Close()
+	}
+	if tb.shell != nil {
+		_ = tb.shell.Close()
+	}
+	if tb.filesPane.files != nil {
+		_ = tb.filesPane.files.Close()
+		tb.filesPane.files = nil
+	}
+	a.stopHealthWatch(tb)
+	a.closeForwards(tb)
+	a.stopMonitor(tb)
+	a.forgetTempIfUnused(tb)
+}
+
+// closeTab closes one tab and every pane in it. Safe to call twice.
 func (a *App) closeTab(i int) {
 	if i < 0 || i >= len(a.tabs) {
 		return
 	}
-	tb := a.tabs[i]
-	if !tb.closed {
-		tb.closed = true
-		if tb.completer != nil {
-			_ = tb.completer.Close()
-			tb.completer = nil
-		}
-		if tb.cmds != nil {
-			tb.cmds.Close()
-		}
-		if tb.term != nil {
-			_ = tb.term.Close()
-		}
-		if tb.shell != nil {
-			_ = tb.shell.Close()
-		}
-		if tb.filesPane.files != nil {
-			_ = tb.filesPane.files.Close()
-			tb.filesPane.files = nil
-		}
-		a.stopHealthWatch(tb)
-		a.closeForwards(tb)
-		a.stopMonitor(tb)
+	g := a.groupAt(i)
+	a.syncGroups()
+	panes := g.panes()
+	if len(panes) == 0 {
+		panes = []*terminalTab{a.tabs[i]}
 	}
-	a.forgetTempIfUnused(tb)
+	// Both slices lose the tab first, so forgetTempIfUnused no longer counts
+	// the panes being closed.
 	a.tabs = append(a.tabs[:i], a.tabs[i+1:]...)
+	a.groups = append(a.groups[:i], a.groups[i+1:]...)
 	switch {
 	case a.activeTab == i:
 		a.activeTab = i - 1 // the tab before it, or the home page
@@ -285,9 +306,328 @@ func (a *App) closeTab(i int) {
 	if a.activeTab >= len(a.tabs) {
 		a.activeTab = len(a.tabs) - 1
 	}
+	for _, tb := range panes {
+		a.closePaneResources(tb)
+	}
 	// The tab that comes forward takes the keyboard.
 	a.askTerminalFocus()
 	a.invalidate()
+}
+
+// --- split panes (issue #26) ---
+//
+// A tab shows one or more panes: terminalTab is one pane, tabGroup is the tab's
+// binary split tree of them. State lives here (on the heap), never in
+// terminalTab, which stays inside its 1024-byte budget (perf_test.go).
+
+// splitDir is how a split lays its two children out.
+type splitDir int
+
+const (
+	splitLR splitDir = iota // left | right (ui.SplitPercent)
+	splitTB                 // top / bottom (ui.SplitVerticalPercent)
+)
+
+// splitNode is one node of a tab's split tree: a leaf holds one pane; an inner
+// node divides its area between first and second, share being first's
+// percentage (the shape mygo's SplitPercent drags).
+type splitNode struct {
+	leaf          *terminalTab // a leaf; nil on an inner node
+	dir           splitDir     // inner nodes only
+	share         float32      // inner nodes only: first child's percentage (0..100)
+	first, second *splitNode
+}
+
+// tabGroup is one tab in the strip: the panes it shows and which of them has
+// the keyboard. active is always a leaf of root; zoom, when set, is the pane
+// drawn over the whole tab (transient, never persisted).
+type tabGroup struct {
+	id     int // stable across active-pane changes: the strip keys and drag ids use it
+	root   *splitNode
+	active *terminalTab
+	zoom   *terminalTab
+}
+
+func newGroup(tb *terminalTab) *tabGroup {
+	return &tabGroup{id: tb.id, root: &splitNode{leaf: tb}, active: tb}
+}
+
+// panes returns the group's leaves in display order.
+func (g *tabGroup) panes() []*terminalTab {
+	if g == nil || g.root == nil {
+		return nil
+	}
+	var out []*terminalTab
+	var walk func(*splitNode)
+	walk = func(n *splitNode) {
+		if n == nil {
+			return
+		}
+		if n.leaf != nil {
+			out = append(out, n.leaf)
+			return
+		}
+		walk(n.first)
+		walk(n.second)
+	}
+	walk(g.root)
+	return out
+}
+
+// contains reports whether tb is a pane of g.
+func (g *tabGroup) contains(tb *terminalTab) bool {
+	if g == nil || tb == nil {
+		return false
+	}
+	for _, p := range g.panes() {
+		if p == tb {
+			return true
+		}
+	}
+	return false
+}
+
+// containsPaneID reports whether a pane with this id is in g.
+func (g *tabGroup) containsPaneID(id int) bool {
+	for _, p := range g.panes() {
+		if p.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+// locate finds tb's leaf and the inner nodes above it (root first, the leaf's
+// parent last).
+func (g *tabGroup) locate(tb *terminalTab) (leaf *splitNode, parents []*splitNode) {
+	if g == nil || g.root == nil || tb == nil {
+		return nil, nil
+	}
+	var walk func(n *splitNode, trail []*splitNode) bool
+	walk = func(n *splitNode, trail []*splitNode) bool {
+		if n == nil {
+			return false
+		}
+		if n.leaf != nil {
+			if n.leaf == tb {
+				leaf, parents = n, trail
+				return true
+			}
+			return false
+		}
+		trail = append(trail, n)
+		return walk(n.first, trail) || walk(n.second, trail)
+	}
+	if !walk(g.root, nil) {
+		return nil, nil
+	}
+	return leaf, parents
+}
+
+// split puts pane in a new leaf beside at, dividing at's area in half (dir says
+// which way). at must be a leaf of g.
+func (g *tabGroup) split(at *terminalTab, dir splitDir, pane *terminalTab) bool {
+	leaf, parents := g.locate(at)
+	if leaf == nil || pane == nil {
+		return false
+	}
+	inner := &splitNode{dir: dir, share: 50, first: leaf, second: &splitNode{leaf: pane}}
+	if len(parents) == 0 {
+		g.root = inner
+		return true
+	}
+	parent := parents[len(parents)-1]
+	if parent.first == leaf {
+		parent.first = inner
+	} else {
+		parent.second = inner
+	}
+	return true
+}
+
+// remove takes the leaf of tb out of the tree, collapsing its parent onto the
+// sibling (the sibling keeps the area the parent had). It reports false when tb
+// is the group's only pane.
+func (g *tabGroup) remove(tb *terminalTab) bool {
+	leaf, parents := g.locate(tb)
+	if leaf == nil || len(parents) == 0 {
+		return false // not here, or the only pane
+	}
+	parent := parents[len(parents)-1]
+	sibling := parent.first
+	if sibling == leaf {
+		sibling = parent.second
+	}
+	if len(parents) == 1 {
+		g.root = sibling
+	} else if grand := parents[len(parents)-2]; grand.first == parent {
+		grand.first = sibling
+	} else {
+		grand.second = sibling
+	}
+	if g.active == tb {
+		g.active = nil // the caller picks a neighbour (setActivePane)
+	}
+	if g.zoom == tb {
+		g.zoom = nil
+	}
+	return true
+}
+
+// neighbor is the leaf to move to from tb along dir: walk up to the first
+// ancestor split along dir with tb on the other side, then take that sibling's
+// first leaf (the top/left-most one, the order panes() lists them in).
+func (g *tabGroup) neighbor(tb *terminalTab, dir splitDir, forward bool) *terminalTab {
+	leaf, parents := g.locate(tb)
+	if leaf == nil {
+		return nil
+	}
+	child := leaf
+	for i := len(parents) - 1; i >= 0; i-- {
+		p := parents[i]
+		if p.dir == dir {
+			if p.first == child {
+				if forward {
+					return edgeLeaf(p.second)
+				}
+			} else if !forward {
+				return edgeLeaf(p.first)
+			}
+		}
+		child = p
+	}
+	return nil
+}
+
+// edgeLeaf is the first leaf of n (its top/left-most one).
+func edgeLeaf(n *splitNode) *terminalTab {
+	for n != nil {
+		if n.leaf != nil {
+			return n.leaf
+		}
+		n = n.first
+	}
+	return nil
+}
+
+// --- groups and the two parallel slices (issue #26) ---
+
+// syncGroups pads or trims a.groups to a.tabs' length, so the two slices stay
+// parallel. A hole is nil until groupAt fills it (a test that set a.tabs
+// alone leaves holes).
+func (a *App) syncGroups() {
+	for len(a.groups) < len(a.tabs) {
+		a.groups = append(a.groups, nil)
+	}
+	if len(a.groups) > len(a.tabs) {
+		a.groups = a.groups[:len(a.tabs)]
+	}
+}
+
+// addTabGroup appends tb as a new tab whose only pane it is: both slices grow
+// together.
+func (a *App) addTabGroup(tb *terminalTab) {
+	a.syncGroups()
+	a.tabs = append(a.tabs, tb)
+	a.groups = append(a.groups, newGroup(tb))
+}
+
+// groupAt returns tab i's group, making one from a.tabs[i] and writing it back
+// when the slot has none yet or no longer holds tabs[i]. A test that only set
+// a.tabs must not get a throwaway group per call: splitting it would vanish the
+// next frame.
+func (a *App) groupAt(i int) *tabGroup {
+	if i < 0 || i >= len(a.tabs) {
+		return nil
+	}
+	tb := a.tabs[i]
+	if i < len(a.groups) && a.groups[i] != nil && (tb == nil || a.groups[i].contains(tb)) {
+		return a.groups[i]
+	}
+	a.syncGroups()
+	g := newGroup(tb)
+	a.groups[i] = g
+	return g
+}
+
+// activeGroup is the group of the tab in front, or nil on the start page.
+func (a *App) activeGroup() *tabGroup {
+	if a.activeTab < 0 || a.activeTab >= len(a.tabs) {
+		return nil
+	}
+	return a.groupAt(a.activeTab)
+}
+
+// groupOf finds the group holding tb, as a pane (its active one or any other).
+func (a *App) groupOf(tb *terminalTab) *tabGroup {
+	if tb == nil {
+		return nil
+	}
+	for i := range a.tabs {
+		if a.tabs[i] == tb {
+			return a.groupAt(i)
+		}
+	}
+	for i := range a.tabs {
+		if g := a.groupAt(i); g.contains(tb) {
+			return g
+		}
+	}
+	return nil
+}
+
+// setActivePane makes tb the group's active pane and writes it into a.tabs, so
+// tabs[i] == groups[i].active holds after the switch. It reports whether the
+// active pane changed; the caller decides about the keyboard (a shortcut asks
+// for it, a click that focused the pane already has it).
+func (a *App) setActivePane(g *tabGroup, tb *terminalTab) bool {
+	if g == nil || tb == nil || g.active == tb || !g.contains(tb) {
+		return false
+	}
+	g.active = tb
+	for i := range a.tabs {
+		if i < len(a.groups) && a.groups[i] == g {
+			a.tabs[i] = tb
+			break
+		}
+	}
+	return true
+}
+
+// groupIndex finds a tab by its GROUP id.
+func (a *App) groupIndex(id int) int {
+	for i := range a.tabs {
+		if g := a.groupAt(i); g.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// tabIndex finds a tab by its group id or by any of its panes' ids.
+func (a *App) tabIndex(id int) int {
+	if i := a.groupIndex(id); i >= 0 {
+		return i
+	}
+	for i := range a.tabs {
+		if g := a.groupAt(i); g.containsPaneID(id) {
+			return i
+		}
+	}
+	return -1
+}
+
+// movePair moves entry from to index to in both parallel slices, so that
+// tabs[i] == groups[i].active survives every reorder.
+func (a *App) movePair(from, to int) {
+	if from < 0 || to < 0 || from == to || from >= len(a.tabs) || to >= len(a.tabs) {
+		return
+	}
+	a.syncGroups()
+	tb := a.tabs[from]
+	a.tabs = slices.Insert(slices.Concat(a.tabs[:from], a.tabs[from+1:]), to, tb)
+	g := a.groups[from]
+	a.groups = slices.Insert(slices.Concat(a.groups[:from], a.groups[from+1:]), to, g)
 }
 
 // tabDropTarget is where a dragged tab would land: before the tab id, or
@@ -297,34 +637,28 @@ type tabDropTarget struct {
 	after bool
 }
 
-// tabIndex finds an open tab by its stable id.
-func (a *App) tabIndex(id int) int {
-	return slices.IndexFunc(a.tabs, func(tb *terminalTab) bool { return tb.id == id })
-}
-
 // moveTab moves the dragged tab next to targetID: before it, or after it when
-// after is set. The active tab follows its id, so reordering never switches
-// which session is on screen.
+// after is set. The active tab follows its group's id, so reordering never
+// switches which session is on screen.
 func (a *App) moveTab(id, targetID int, after bool) {
 	from, to := a.tabIndex(id), a.tabIndex(targetID)
 	if from < 0 || to < 0 || from == to {
 		return
 	}
 	activeID := -1
-	if a.activeTab >= 0 && a.activeTab < len(a.tabs) {
-		activeID = a.tabs[a.activeTab].id
+	if g := a.activeGroup(); g != nil {
+		activeID = g.id
 	}
-	tab := a.tabs[from]
-	rest := slices.Concat(a.tabs[:from], a.tabs[from+1:])
 	if to > from {
 		to-- // the target shifted left when the dragged tab was taken out
 	}
 	if after {
 		to++
 	}
-	a.tabs = slices.Insert(rest, to, tab)
-	a.activeTab = a.tabIndex(activeID)
-	if activeID < 0 {
+	a.movePair(from, to)
+	if activeID >= 0 {
+		a.activeTab = a.groupIndex(activeID)
+	} else {
 		a.activeTab = -1
 	}
 	a.invalidate()
@@ -337,13 +671,13 @@ func (a *App) moveTabToEnd(id int) {
 		return
 	}
 	activeID := -1
-	if a.activeTab >= 0 && a.activeTab < len(a.tabs) {
-		activeID = a.tabs[a.activeTab].id
+	if g := a.activeGroup(); g != nil {
+		activeID = g.id
 	}
-	tab := a.tabs[from]
-	a.tabs = append(slices.Concat(a.tabs[:from], a.tabs[from+1:]), tab)
-	a.activeTab = a.tabIndex(activeID)
-	if activeID < 0 {
+	a.movePair(from, len(a.tabs)-1)
+	if activeID >= 0 {
+		a.activeTab = a.groupIndex(activeID)
+	} else {
 		a.activeTab = -1
 	}
 	a.invalidate()

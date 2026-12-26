@@ -818,9 +818,8 @@ func (a *App) aiContextTab(c *ui.Context, t *ui.Theme) {
 
 		// Active host.
 		section(c, t, tr("活跃主机"))
-		if a.activeTab >= 0 && a.activeTab < len(a.tabs) {
-			tb := a.tabs[a.activeTab]
-			if tb != nil && tb.host != "" {
+		if tb := a.activeTerminal(); tb != nil {
+			if tb.host != "" {
 				ui.Text(c, tb.host).FontSize(fontCard).Bold()
 				if h := a.hostInfoForTab(tb); h != nil {
 					ui.Text(c, h.User+"@"+h.Addr).FontSize(fontSmall).TextColor(t.TextMuted)
