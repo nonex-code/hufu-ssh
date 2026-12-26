@@ -191,6 +191,11 @@ func TestBaselineAuditCheckSkipsWithoutSystemd(t *testing.T) {
 	if g := container["audit.ntp-synchronized"]; g.Result != Skip {
 		t.Fatalf("container audit.ntp-synchronized = %s (%s)", g.Result, g.Evidence)
 	}
+	// systemctl's other way of saying it cannot tell: the literal "unknown".
+	unknown := runBaseline(t, facts.Parse("## hufu-facts:audit\nauditd=unknown\n## hufu-facts:end\n", time.Now()))
+	if g := unknown["audit.auditd-active"]; g.Result != Skip {
+		t.Fatalf("literal unknown: audit.auditd-active = %s (%s)", g.Result, g.Evidence)
+	}
 	// A host that answered "inactive" is a real failure, not a skip: the key
 	// stays in the snapshot and the check still fails on it.
 	host := runBaseline(t, facts.Parse(wslHostSnapshot, time.Now()))
