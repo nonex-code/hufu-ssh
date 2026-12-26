@@ -77,6 +77,8 @@ func run(args []string) int {
 		return cmdCheck(rest)
 	case "safe":
 		return cmdSafe(rest)
+	case "run":
+		return cmdRun(rest)
 	case "agent":
 		return cmdAgent(rest)
 	case "daemon":
@@ -172,6 +174,17 @@ func usage(w *os.File) {
         --confirm the dry-run prints the plan and runs only the read-only guard
         on the host; --confirm sends the real script with RequireApproval, so a
         human still approves it and a policy block or a denied approval exits 5.
+
+  hufu-ssh run <host> <file|id> [--dry-run] [--report DIR] [--endpoint ADDR]
+  hufu-ssh run list
+        Run a multi-step runbook (steps of kind safe, check or facts). Every
+        step is an ordinary exec, so policy, approval and audit still apply
+        one step at a time; the session id is the run id. A runbook is found
+        by path, in ./.hufu/runbooks, ~/.hufu-ssh/runbooks or the built-in
+        runbooks. --dry-run prints each step's plan and runs only the
+        read-only guards. On a failure with on_failure=rollback, the executed
+        steps are undone in LIFO order only when their runtime backup path was
+        echoed; the rest is reported as manual and is not executed.
 
   hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge] [--endpoint ADDR]

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "account-rotate",
+  "title": "账户轮换：停用默认/临时账户的口令（单机）",
+  "description": "采集事实 → 锁定指定账户口令（备份 passwd/shadow/group/sudoers/sshd_config 到 0700 目录并校验 sudo 用户仍存在）→ 重采事实确认空口令账户数。账户备份是一个目录，拿不到单文件回滚路径，因此回滚在报告里标 manual：按 StepReport.Rollback 文案人工还原。",
+  "on_failure": "rollback",
+  "steps": [
+    {
+      "name": "采集轮换前事实",
+      "facts": ["os", "users", "keys"]
+    },
+    {
+      "name": "锁定 guest 账户口令（passwd -l）",
+      "safe": "ssh_safe_account",
+      "args": {"action": "passwd", "user": "guest"}
+    },
+    {
+      "name": "采集轮换后事实",
+      "facts": ["users"]
+    }
+  ]
+}
