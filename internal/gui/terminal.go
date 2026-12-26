@@ -804,6 +804,9 @@ func (a *App) redialPane(tb *terminalTab) {
 	tb.errOpen = false
 	tb.status = tabConnecting
 	tb.label = tb.host
+	// A retried pane starts on its terminal again, as a fresh tab did before,
+	// instead of reopening whatever mode pane the failed session left showing.
+	a.showTerminal(tb)
 	if tb.isLocal() {
 		sh := *tb.localShell
 		a.onMain(func() {
@@ -820,10 +823,11 @@ func (a *App) redialPane(tb *terminalTab) {
 }
 
 // focusPane moves the keyboard to the neighbouring pane in direction dir
-// (issue #26). It reports whether the active pane changed.
+// (issue #26). It reports whether the active pane changed. While one pane is
+// enlarged there is no neighbouring pane on screen, so nothing moves.
 func (a *App) focusPane(dir splitDir, forward bool) bool {
 	g := a.activeGroup()
-	if g == nil || g.active == nil {
+	if g == nil || g.active == nil || g.zoom != nil {
 		return false
 	}
 	next := g.neighbor(g.active, dir, forward)

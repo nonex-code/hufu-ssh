@@ -568,3 +568,51 @@ func TestSplitStateOnTheHeap(t *testing.T) {
 		t.Fatalf("tabGroup is %d bytes, larger than it should be", got)
 	}
 }
+
+// TestWindowSplitKeysWorkOverATextInput: the split keys are window shortcuts, so
+// a focused text field does not eat them; and the table leaves the editor's own
+// keys alone (Ctrl+Shift+Z is redo, Ctrl+C/V are copy/paste) (issue #26, S4).
+func TestWindowSplitKeysWorkOverATextInput(t *testing.T) {
+	for _, sc := range guiShortcutList {
+		if sc.mods == ui.Ctrl|ui.Shift && (sc.key == ui.KeyZ || sc.key == ui.KeyC || sc.key == ui.KeyV) {
+			t.Fatalf("%s (%s) would steal an edit command key", sc.keys, sc.id)
+		}
+	}
+	a := readyApp(demoHosts...)
+	p1, p2 := splitPane(1, "prod"), splitPane(2, "prod")
+	g := newGroup(p1)
+	if !g.split(p1, splitLR, p2) {
+		t.Fatal("split failed")
+	}
+	a.tabs = []*terminalTab{p1}
+	a.groups = []*tabGroup{g}
+	a.activeTab = 0
+	if !a.setActivePane(g, p2) {
+		t.Fatal("setActivePane failed")
+	}
+	var input string
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.shortcuts(c)
+		ui.Column(c).Fill().Children(func() {
+			ui.TextInput(c, &input).AutoFocus()
+		})
+	}, 600, 400)
+	tt.Frame()
+	tt.Type("hi")
+	tt.Frame()
+	if input != "hi" {
+		t.Fatalf("the text input did not take the typing: %q", input)
+	}
+	press(tt, ui.Ctrl|ui.Shift, ui.KeyM)
+	if g.zoom == nil {
+		t.Fatal("Ctrl+Shift+M did not reach the window shortcut while a text input was focused")
+	}
+	if input != "hi" {
+		t.Fatalf("the input took the window key: %q", input)
+	}
+	// The toggle again puts the split back.
+	press(tt, ui.Ctrl|ui.Shift, ui.KeyM)
+	if g.zoom != nil {
+		t.Fatal("Ctrl+Shift+M did not restore the split")
+	}
+}

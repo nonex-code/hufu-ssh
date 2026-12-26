@@ -238,12 +238,18 @@ func (a *App) submitAuth() {
 				a.adoptTempSpec(alias, next)
 				a.openTerminalWith(alias, next)
 				if tb != nil {
-					a.closeTabByID(tb.id)
+					// One pane of a split, not its whole tab: the sibling
+					// sessions stay (issue #26).
+					if !a.closePane(tb) {
+						a.closeTabByID(tb.id)
+					}
 				}
 				return
 			}
 			if tb != nil {
-				a.closeTabByID(tb.id)
+				if !a.closePane(tb) {
+					a.closeTabByID(tb.id)
+				}
 			}
 			a.openTerminal(alias)
 		})

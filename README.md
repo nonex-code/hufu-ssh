@@ -108,6 +108,10 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 
 - **标签**：同一主机可以开多个会话；标签可拖动排序，拖到另一个标签左/右半边决定插入位置，
   拖到 `+` 移到末尾；右键可复制/断开。主页标签固定。
+- **分屏**：`Ctrl+Shift+\`（左右）/ `Ctrl+Shift+-`（上下）在当前分屏旁开一个同主机（或同本地 shell）的
+  新会话，`Ctrl+Alt+Shift+方向键` 或点击切换活动分屏，`Ctrl+Shift+X` 关闭当前分屏（只剩一个分屏时不动，
+  关标签用 `Ctrl+Shift+W`），`Ctrl+Shift+M` 放大/还原；每个分屏都是一个完整会话（自己的工具栏、
+  文件/转发/详情/容器/运维面板与健康采样），AI 与补全跟活动分屏走。
 - **本地终端**：首页和 `+` 菜单可以直接开本机 shell。Windows 探测 PowerShell 7、
   Windows PowerShell、cmd、Git Bash/MSYS 和已安装的 WSL 发行版；macOS/Linux 探测 `$SHELL`、
   zsh、bash、fish、nushell、elvish、xonsh 等。可用 `HUFU_LOCAL_SHELLS` 增加自定义项。

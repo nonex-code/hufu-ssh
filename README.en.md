@@ -121,6 +121,13 @@ diagnostics go to stderr.
 
 - **Tabs**: several sessions per host; drag to reorder, drop on the left/right
   half of another tab to insert before/after, drop on `+` to move to the end.
+- **Split panes**: `Ctrl+Shift+\` (left/right) and `Ctrl+Shift+-` (top/bottom)
+  open a new session of the same host (or the same local shell) beside the
+  current pane; `Ctrl+Alt+Shift+arrows` or a click moves between panes;
+  `Ctrl+Shift+X` closes the current pane (a lone pane is left alone: close the
+  tab with `Ctrl+Shift+W`); `Ctrl+Shift+M` enlarges or restores it. Every pane
+  is a full session with its own toolbar, panes and health sampler, and the AI
+  and completion follow the active pane.
 - **Local shells**: the home page and `+` menu open a local shell. Windows
   detects PowerShell 7, Windows PowerShell, cmd, Git Bash/MSYS and installed
   WSL distributions; macOS/Linux detect `$SHELL`, zsh, bash, fish, nushell,
