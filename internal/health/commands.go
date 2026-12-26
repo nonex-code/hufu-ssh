@@ -31,6 +31,21 @@ Linux)
   printf '## hufu:dfi\n'; df -iP -x tmpfs -x devtmpfs 2>/dev/null
   printf '## hufu:services\n'
   for s in sshd ssh; do printf '%s=%s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || echo unknown)"; done
+  printf '## hufu:netdev\n'
+  for d in /sys/class/net/*; do
+    [ -d "$d" ] || continue
+    n=${d##*/}
+    printf '%s %s %s %s %s %s %s\n' "$n" "$(cat "$d/statistics/rx_bytes" 2>/dev/null)" "$(cat "$d/statistics/tx_bytes" 2>/dev/null)" "$(cat "$d/statistics/rx_errors" 2>/dev/null)" "$(cat "$d/statistics/tx_errors" 2>/dev/null)" "$(cat "$d/statistics/rx_dropped" 2>/dev/null)" "$(cat "$d/statistics/tx_dropped" 2>/dev/null)"
+  done
+  printf '## hufu:tcp\n'
+  ss -s 2>/dev/null
+  cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
+  printf '## hufu:procs\n'
+  ls -d /proc/[0-9]* 2>/dev/null | wc -l
+  printf '## hufu:failedunits\n'
+  if command -v systemctl >/dev/null 2>&1; then systemctl --failed --no-legend --no-pager 2>/dev/null | wc -l; else printf 'unsupported\n'; fi
+  printf '## hufu:vmstat\n'
+  grep '^oom_kill ' /proc/vmstat 2>/dev/null
   ;;
 Darwin)
   printf '## hufu:uptime\n'; sysctl -n kern.boottime 2>/dev/null

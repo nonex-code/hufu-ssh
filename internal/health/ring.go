@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// DefaultRetain is the number of samples a session keeps: 120 points, five
+// DefaultRetain is the number of samples a session keeps: 120 points, thirty
 // minutes at the 15s interval.
 const DefaultRetain = 120
 
