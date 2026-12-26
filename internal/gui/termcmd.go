@@ -107,6 +107,24 @@ type shellConn struct {
 	// the chunk, so that next call is the moment the session can safely draw
 	// over it (the prompt the shell redrew after ^U).
 	shown bool
+	// resize hands the screen's size to the remote PTY (issue #19). The
+	// widget looks for Resize on its Conn by type assertion and calls it on
+	// every layout; with it the remote shell wraps its output at the width
+	// the window has, which is the width xferdeps counts a probe's rows at
+	// (cwdErase). nil when nothing behind the Conn can resize (a local
+	// shell, a test double, no session).
+	resize func(cols, rows int) error
+}
+
+// Resize tells the shell the size of the screen. The terminal widget finds this
+// method by type assertion (the optional interface mygo's plugins/terminal
+// calls sizedConn) and calls it from its own goroutine whenever the view is
+// laid out. A Conn with no remote PTY behind it ignores it.
+func (c *shellConn) Resize(cols, rows int) error {
+	if c.resize == nil || cols <= 0 || rows <= 0 {
+		return nil
+	}
+	return c.resize(cols, rows)
 }
 
 func (c *shellConn) Write(p []byte) (int, error) {
@@ -219,7 +237,21 @@ func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.
 			host.Send(b)
 		})
 	}
-	opts.Conn = &shellConn{rw: shell, sess: sess, comp: comp}
+	w := &shellConn{rw: shell, sess: sess, comp: comp}
+	// The remote PTY learns the screen's size from the widget through this
+	// Conn (issue #19): the daemon's shell knows how to resize the PTY, a
+	// local shell or a test double does not and keeps nil. The session is
+	// attached to the tab a moment after the widget is built, so the shell
+	// this Conn was wired with answers until tb.shell is set.
+	if r, ok := shell.(interface{ Resize(cols, rows int) error }); ok {
+		w.resize = func(cols, rows int) error {
+			if sh := tb.shell; sh != nil {
+				return sh.Resize(cols, rows)
+			}
+			return r.Resize(cols, rows)
+		}
+	}
+	opts.Conn = w
 	opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
 		if mods&ui.Super != 0 {
 			return false // the app's own shortcuts stay the app's

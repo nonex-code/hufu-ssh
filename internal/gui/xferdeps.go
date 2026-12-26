@@ -226,10 +226,16 @@ func cwdToken() string {
 // after it, each cleared from the bottom up, so the cursor ends at column zero
 // of the row the handler left it on.
 //
-// The rows are counted from the terminal's own width (host.Cols), not the
-// remote PTY's: the widget is what wraps the text. The echo starts on a fresh
-// row because the session wiped the prompt line with `\r\x1b[K` when the handler
-// started and every line a handler prints ends with \r\n.
+// The rows are counted from the terminal's own width (host.Cols): the widget
+// is what wraps the text. That only matches the rows the *remote* shell
+// wrapped at while it echoed the command when the widget's width is the PTY's
+// width — true at open (OpenShell asks for the widget's size) and kept true
+// since issue #19 by shellConn.Resize, which hands the widget's size to the
+// remote PTY on every layout. Without that forwarding a dragged window left
+// the two widths apart and the erase could take one row too few or too many.
+// The echo starts on a fresh row because the session wiped the prompt line with
+// `\r\x1b[K` when the handler started and every line a handler prints ends
+// with \r\n.
 func cwdErase(line, mark, cwd, prompt string, cols int) []byte {
 	if cols <= 0 {
 		cols = 80
