@@ -24,6 +24,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/completer"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -121,6 +122,13 @@ type App struct {
 	cmdOnce     sync.Once
 	cmdEng      *termcmd.Engine
 	cmdHandlers []termcmd.Handler
+	// complete is the history store behind the command completer, opened on
+	// first use (completeStore); completerWin and completerUI are its
+	// management window. Main thread only.
+	complete     *completer.FileStore
+	completeOnce sync.Once
+	completerWin *mygo.Window
+	completerUI  completerUI
 	// editFromTemp is the temporary alias the open connection form was
 	// prefilled from, so it can warn that the password is about to leave
 	// memory for the vault. Empty for every other way into the form.
@@ -261,6 +269,12 @@ func Run(opts Options) error {
 		setWindowIcon(win)
 		win.OnClose(func(e *mygo.CloseEvent) {
 			a.saveGeometry()
+			// The history store is flushed and tidied (expired rows dropped,
+			// the file rewritten when it pays off) as the window closes.
+			if a.complete != nil {
+				_ = a.complete.Close()
+				a.complete = nil
+			}
 			// Closing the main window is a lock: keys go, the agent stops.
 			a.lock()
 		})
