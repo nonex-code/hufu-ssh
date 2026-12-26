@@ -480,13 +480,50 @@ func (s *Session) finishLocked(code int) {
 	}
 }
 
+// pasteRefused is the one line shown when a paste block typed while a handler
+// ran is dropped: the block is not a command, so it is not run and not passed
+// on.
+const pasteRefused = "另一个命令正在运行，粘贴的输入未执行"
+
+// dropPasteBlocks takes every paste block out of buf and says so, once. What
+// stands between pasteStart and pasteEnd is the terminal speaking to the
+// program that asked for bracketed paste, not a line for the shell: replaying
+// it would put control sequences in the shell's line buffer. A block whose
+// pasteEnd never arrived is dropped to the end of the buffer. The session
+// keeps no paste state of its own — this reads only the bytes at hand.
+func (s *Session) dropPasteBlocks(buf []byte) []byte {
+	i := bytes.Index(buf, pasteStartSeq)
+	if i < 0 {
+		return buf
+	}
+	var keep []byte
+	for i >= 0 {
+		keep = append(keep, buf[:i]...)
+		rest := buf[i+len(pasteStartSeq):]
+		j := bytes.Index(rest, pasteEndSeq)
+		if j < 0 {
+			// Never closed: the rest of the buffer is paste as far as this
+			// buffer can tell.
+			buf = nil
+			break
+		}
+		buf = rest[j+len(pasteEndSeq):]
+		i = bytes.Index(buf, pasteStartSeq)
+	}
+	keep = append(keep, buf...)
+	s.term.Feed([]byte(s.eng.tr(pasteRefused) + "\r\n"))
+	return keep
+}
+
 // filterTypeahead takes the lines typed while a handler ran and drops the ones
 // that are client-side commands themselves: only one runs at a time, so the
 // second is answered here instead of being sent to the shell to come back as
-// "command not found". An unfinished line stays as typeahead.
+// "command not found". A paste block goes the same way (dropPasteBlocks). An
+// unfinished line stays as typeahead.
 func (s *Session) filterTypeahead() []byte {
 	buf := s.typed
 	s.typed = nil
+	buf = s.dropPasteBlocks(buf)
 	var out []byte
 	for len(buf) > 0 {
 		// Enter leaves a \r here, a paste may leave \n or \r\n: both end a line.
@@ -497,11 +534,13 @@ func (s *Session) filterTypeahead() []byte {
 		}
 		line := string(buf[:i])
 		buf = buf[i+1:]
-		if line == "" {
-			out = append(out, '\r')
-			continue
-		}
 		if strings.TrimSpace(line) == "" {
+			// A blank line has nothing to submit: another \r only makes the
+			// shell run an empty command, and a pasted run of newlines would
+			// do it again for every one of them.
+			if len(out) > 0 && out[len(out)-1] == '\r' {
+				continue
+			}
 			out = append(out, '\r')
 			continue
 		}
