@@ -185,6 +185,27 @@ func TestHelpDocCoversEverySection(t *testing.T) {
 	}
 }
 
+// TestHelpDocHasNoInternalIssueNumbers: the guide is written for users, so it
+// names no internal issue or plan and promises nothing that has not shipped.
+func TestHelpDocHasNoInternalIssueNumbers(t *testing.T) {
+	for _, banned := range []string{"issue #", "（#", "(#", "预留位", "合入后生效"} {
+		if strings.Contains(helpDocHTML, banned) {
+			t.Errorf("help document carries internal wording %q", banned)
+		}
+	}
+}
+
+// TestHelpDocStatesTheServiceAlertFamily: a service alert is judged per daemon
+// family, not per name: a name the host does not know is no evidence, and one
+// active member (a .socket included) silences the family.
+func TestHelpDocStatesTheServiceAlertFamily(t *testing.T) {
+	for _, want := range []string{"守护进程族", "不算证据", "没有任何成员处于", "unknown", ".socket"} {
+		if !strings.Contains(helpDocHTML, want) {
+			t.Errorf("help document does not state the service alert rule (%q missing)", want)
+		}
+	}
+}
+
 // TestHelpDocIsSelfContained: inline CSS only, no external resources, and
 // every table-of-contents link points at a section that exists.
 func TestHelpDocIsSelfContained(t *testing.T) {
