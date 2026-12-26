@@ -88,9 +88,8 @@ func buildGuiShortcuts() []guiShortcut {
 	}
 
 	// The panes of the session in front, in toolbar order. The sixth slot,
-	// Ctrl+Shift+6, is reserved for the ops pane (issue #14): its button's
-	// mode key is "mode:ops", so withShortcut picks the key up as soon as the
-	// pane and its table row land.
+	// Ctrl+Shift+6, is the ops pane (issue #14); its button's mode key is
+	// "mode:ops", so withShortcut puts the key in its tooltip too.
 	panes := []struct {
 		id, what, keys string
 		key            ui.Key
@@ -102,6 +101,7 @@ func buildGuiShortcuts() []guiShortcut {
 		{"mode:fw", "转发面板", "Ctrl+Shift+3", ui.Key3, modeForward, func(a *App, tb *terminalTab) { a.showForward(tb) }},
 		{"mode:mon", "详情面板", "Ctrl+Shift+4", ui.Key4, modeMonitor, func(a *App, tb *terminalTab) { a.showMonitor(tb) }},
 		{"mode:ct", "容器面板", "Ctrl+Shift+5", ui.Key5, modeContainer, func(a *App, tb *terminalTab) { a.showContainer(tb) }},
+		{"mode:ops", "运维面板", "Ctrl+Shift+6", ui.Key6, modeOps, func(a *App, tb *terminalTab) { a.showOps(tb) }},
 	}
 	for _, p := range panes {
 		p := p
@@ -236,6 +236,7 @@ var shortcutGroups = []struct {
 		{"转发面板", "Ctrl+Shift+3"},
 		{"详情面板", "Ctrl+Shift+4"},
 		{"容器面板", "Ctrl+Shift+5"},
+		{"运维面板", "Ctrl+Shift+6"},
 		{"刷新当前面板", "Ctrl+Shift+R"},
 	}},
 	{"全局", [][2]string{

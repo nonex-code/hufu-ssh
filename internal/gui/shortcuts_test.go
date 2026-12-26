@@ -79,6 +79,9 @@ func TestShortcutTabs(t *testing.T) {
 }
 
 func TestShortcutPanes(t *testing.T) {
+	// The ops pane reads the facts cache from the app directory on open, so
+	// point the home at a temp dir: the test must not read the real one.
+	opsHome(t)
 	a := readyApp(demoHosts...)
 	tb := &terminalTab{id: 1, host: "demo", forwardPane: newForwardPane()}
 	stubShortcutContainers(tb)
@@ -94,6 +97,7 @@ func TestShortcutPanes(t *testing.T) {
 		{ui.Key3, modeForward},
 		{ui.Key4, modeMonitor},
 		{ui.Key5, modeContainer},
+		{ui.Key6, modeOps},
 		{ui.Key1, modeTerminal},
 	}
 	for _, st := range steps {
@@ -119,7 +123,7 @@ func TestShortcutPanes(t *testing.T) {
 	a.tabs = append(a.tabs, lt)
 	a.activeTab = 1
 	tt.Frame()
-	for _, k := range []ui.Key{ui.Key2, ui.Key3, ui.Key4, ui.Key5} {
+	for _, k := range []ui.Key{ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6} {
 		press(tt, ui.Ctrl|ui.Shift, k)
 		if lt.mode() != modeTerminal {
 			t.Fatalf("local shell switched to %v on Ctrl+Shift+%v", lt.mode(), k)
@@ -305,6 +309,7 @@ func TestShortcutTooltips(t *testing.T) {
 	for _, want := range []struct{ label, tip string }{
 		{"详情", "详情 (Ctrl+Shift+4)"},
 		{"终端", "终端 (Ctrl+Shift+1)"},
+		{"运维", "运维 (Ctrl+Shift+6)"},
 		{"命令补全", "命令补全 (Ctrl+Shift+H)"},
 		{"活动日志", "活动日志 (Ctrl+Shift+L)"},
 		{"设置", "设置 (Ctrl+Shift+E)"},
@@ -365,15 +370,15 @@ func TestShortcutSettingsPageListsEveryBinding(t *testing.T) {
 	}
 }
 
-// TestWithShortcut covers the tooltip suffix and the reserved ops slot: the
-// ops pane (#14) has its mode key but no row in the table yet, so its tooltip
-// stays plain until the row lands.
+// TestWithShortcut covers the tooltip suffix: a bound action gets its key, an
+// unbound one stays plain.
 func TestWithShortcut(t *testing.T) {
 	if got := withShortcut("详情", "mode:mon"); got != "详情 (Ctrl+Shift+4)" {
 		t.Fatalf("withShortcut = %q", got)
 	}
-	if got := withShortcut("运维", "mode:ops"); got != "运维" {
-		t.Fatalf("the reserved ops key leaks a hint: %q", got)
+	// The ops pane took the reserved sixth slot (Ctrl+Shift+6).
+	if got := withShortcut("运维", "mode:ops"); got != "运维 (Ctrl+Shift+6)" {
+		t.Fatalf("the ops key is not in the tooltip: %q", got)
 	}
 	if got := withShortcut("锁定", "strip:lock"); got != "锁定" {
 		t.Fatalf("an unbound button got a hint: %q", got)
