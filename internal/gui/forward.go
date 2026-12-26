@@ -26,6 +26,7 @@ func newForwardPane() forwardPane {
 func (a *App) showForward(tb *terminalTab) {
 	tb.filesPane.open = false
 	tb.monitorPane.open = false
+	tb.containerPane.open = false
 	a.stopMonitor(tb)
 	tb.forwardPane.open = true
 	a.invalidate()
@@ -33,6 +34,7 @@ func (a *App) showForward(tb *terminalTab) {
 
 func (a *App) showFiles(tb *terminalTab) {
 	tb.forwardPane.open = false
+	tb.containerPane.open = false
 	a.stopMonitor(tb)
 	a.toggleFiles(tb)
 }
@@ -40,6 +42,7 @@ func (a *App) showFiles(tb *terminalTab) {
 func (a *App) showTerminal(tb *terminalTab) {
 	tb.filesPane.open = false
 	tb.forwardPane.open = false
+	tb.containerPane.open = false
 	// The monitor owns the pane while it samples: leave it, or the view
 	// keeps showing it (it is checked before the terminal).
 	a.stopMonitor(tb)
