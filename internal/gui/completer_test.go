@@ -95,9 +95,9 @@ func TestCompleterOnKeyTabInserts(t *testing.T) {
 	}
 }
 
-// TestCompleterOnKeyEnterGoesToTheShell: Enter is never the completer's key;
+// TestCompleterDoesNotEatEnter: Enter is never the completer's key;
 // on a plain line it reaches the shell as typed.
-func TestCompleterOnKeyEnterGoesToTheShell(t *testing.T) {
+func TestCompleterDoesNotEatEnter(t *testing.T) {
 	a, tb, _, scr, opts := wiredCompleterTab(t, &fakeCmdHandler{name: "xup"})
 	seedRecord(t, a, "prod", "kubectl get pods")
 	opts.Conn.Write([]byte("kub"))
@@ -115,9 +115,9 @@ func TestCompleterOnKeyEnterGoesToTheShell(t *testing.T) {
 	}
 }
 
-// TestCompleterNotWiredWhenSessionBusy: while a client-side command runs,
+// TestCompleterDoesNotEatEnterWhenBusy: while a client-side command runs,
 // neither Tab nor Enter is the completer's, and nothing is inserted.
-func TestCompleterNotWiredWhenSessionBusy(t *testing.T) {
+func TestCompleterDoesNotEatEnterWhenBusy(t *testing.T) {
 	h := &fakeCmdHandler{name: "xup", block: make(chan struct{}), done: make(chan struct{}, 1)}
 	a, tb, sh, scr, opts := wiredCompleterTab(t, h)
 	seedRecord(t, a, "prod", "kubectl get pods")

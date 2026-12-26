@@ -349,6 +349,48 @@ func TestStoreLoadsHundredThousandRows(t *testing.T) {
 	t.Logf("100k rows: load + TopKeys(10) in %v", elapsed)
 }
 
+// BenchmarkStoreLoadHundredThousandRows measures what TestStoreLoads... only
+// asserts: loading 100k rows and ranking TopKeys(10) (acceptance §6 #9:
+// load < 1s, TopKeys < 50ms when run by hand).
+func BenchmarkStoreLoadHundredThousandRows(b *testing.B) {
+	dir := filepath.Join(b.TempDir(), "complete")
+	st, err := Open(dir)
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now()
+	st.now = func() time.Time { return now }
+	path := st.historyPath("prod")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		b.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	w := bufio.NewWriterSize(f, 1<<20)
+	ts := now.UnixMilli()
+	for i := 0; i < 100000; i++ {
+		fmt.Fprintf(w, `{"id":"r%d","t":%d,"text":"kubectl get pods -n ns%d","k":"kubectl get","h":"prod"}`+"\n", i, ts, i%50)
+	}
+	w.Flush()
+	f.Close()
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		st2, err := Open(dir)
+		if err != nil {
+			b.Fatal(err)
+		}
+		st2.now = func() time.Time { return now }
+		top := st2.TopKeys("prod", 10)
+		if len(top) != 1 || top[0].Uses != 100000 {
+			b.Fatalf("TopKeys = %+v", top)
+		}
+		_ = st2.Close()
+	}
+}
+
 // TestFrecencyPrefersRecentCommands: an often-used old command loses to a
 // recent one of the same count.
 func TestFrecencyPrefersRecentCommands(t *testing.T) {
