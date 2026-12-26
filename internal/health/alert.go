@@ -2,6 +2,7 @@ package health
 
 import (
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -25,8 +26,18 @@ const (
 const DefaultCooldown = 5 * time.Minute
 
 // DefaultServices are the names worth checking on a server: distributions
-// call the SSH daemon either sshd (RHEL) or ssh (Debian/Ubuntu). A service the
-// host does not know reports "unknown" and is not an alert.
+// call the SSH daemon either sshd (RHEL/openEuler) or ssh (Debian/Ubuntu),
+// and modern systemd may run it behind ssh.socket.
+//
+// The names are aliases of ONE daemon, not independent checks. Evaluate
+// judges a family as a whole (see serviceFamily): any member reporting
+// active -- the .socket included -- means the daemon is up and nothing
+// alerts; a name the host does not know (unit not found, no systemd) is no
+// evidence either way and never alerts; only a member that exists and is
+// inactive/failed, with no active sibling in the family, fires AlertService.
+//
+// A host's own services list (HealthSettings.Services) is grouped the same
+// way: names that are not aliases of the SSH daemon keep one condition each.
 var DefaultServices = []string{"sshd", "ssh"}
 
 // Alert is one condition the four fixed checks found.
@@ -114,6 +125,14 @@ func (a *Alerter) WithThresholds(warn, crit float64) *Alerter {
 // Evaluate runs the checks on one sample. state is the connection state and
 // source says where the data came from; both are copied onto the alert so the
 // window can show provenance.
+//
+// Services are judged per daemon family, not per name: DefaultServices lists
+// sshd and ssh because two distributions ship the same daemon under two
+// names, so the question is "is the SSH daemon running under any of its
+// names?" -- one active alias (or its .socket) answers yes and nothing
+// alerts, an alias the host does not have (unknown) is not evidence, and
+// only a daemon whose existing units are all inactive/failed alerts. See
+// serviceAlerts.
 func (a *Alerter) Evaluate(s Sample, state, source string) []Alert {
 	found := map[string]Alert{}
 	for _, d := range s.Disks {
@@ -130,13 +149,8 @@ func (a *Alerter) Evaluate(s Sample, state, source string) []Alert {
 			Message: "memory usage is critical", SampleTime: s.Time,
 		}
 	}
-	for _, name := range a.Services {
-		if sv, ok := s.ServiceState(name); ok && (sv == "inactive" || sv == "failed") {
-			found[alertKey(AlertService, name)] = Alert{
-				Kind: AlertService, Severity: SeverityCritical, Target: name,
-				Message: "critical service is not running", SampleTime: s.Time,
-			}
-		}
+	for _, al := range a.serviceAlerts(s) {
+		found[alertKey(al.Kind, al.Target)] = al
 	}
 	if state == StateDisconnected {
 		found[alertKey(AlertConnection, "")] = Alert{
@@ -237,6 +251,94 @@ func (a *Alerter) apply(found map[string]Alert, state, source string) []Alert {
 		return out[i].Target < out[j].Target
 	})
 	return out
+}
+
+// serviceFamily maps a unit name to the daemon it runs, so one daemon is one
+// condition however many names the distribution gives it. sshd and ssh are
+// the same SSH daemon; a .service or .socket suffix names the same daemon
+// again. Every other name is its own family, so a custom list such as
+// {nginx, postgresql} still checks two independent services.
+func serviceFamily(name string) string {
+	n := strings.TrimSpace(name)
+	n = strings.TrimSuffix(n, ".service")
+	n = strings.TrimSuffix(n, ".socket")
+	if n == "ssh" || n == "sshd" {
+		return "ssh"
+	}
+	return n
+}
+
+// serviceAlerts judges the configured services family by family and returns
+// at most one AlertService per family.
+//
+// A family is in trouble only when both hold:
+//   - at least one of its units exists and reports inactive or failed, and
+//   - no member of the family reports active.
+//
+// A member the host does not know -- "unknown" because LoadState said
+// not-found, or because there is no systemd at all -- is not evidence and
+// never alerts (issue #21: is-active prints "inactive" for a unit that does
+// not exist, so openEuler hosts raised "ssh is not running" while sshd was
+// the daemon running them). A .socket unit is a member of its family, so
+// socket-activated ssh counts as the daemon being up.
+//
+// The alert Target is the first configured unit name that is actually down
+// (falling back to the first down unit the host reported), so the message
+// names a unit the host really has.
+func (a *Alerter) serviceAlerts(s Sample) []Alert {
+	var order []string
+	families := map[string][]string{}
+	for _, raw := range a.Services {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		fam := serviceFamily(name)
+		if _, seen := families[fam]; !seen {
+			order = append(order, fam)
+		}
+		families[fam] = append(families[fam], name)
+	}
+
+	var out []Alert
+	for _, fam := range order {
+		active := false
+		var down []string
+		for _, sv := range s.Services {
+			if serviceFamily(sv.Name) != fam {
+				continue
+			}
+			switch sv.State {
+			case "active":
+				active = true
+			case "inactive", "failed":
+				down = append(down, sv.Name)
+			}
+		}
+		if active || len(down) == 0 {
+			continue
+		}
+		out = append(out, Alert{
+			Kind: AlertService, Severity: SeverityCritical,
+			Target:  firstConfigured(down, families[fam]),
+			Message: "critical service is not running", SampleTime: s.Time,
+		})
+	}
+	return out
+}
+
+// firstConfigured returns the first name of down that the user configured,
+// or the first down name when the host answered with a name the configured
+// list did not spell out (ssh.socket, say).
+func firstConfigured(down, configured []string) string {
+	for _, name := range configured {
+		for _, d := range down {
+			if d == name {
+				return d
+			}
+		}
+	}
+	return down[0]
 }
 
 func (a *Alerter) crit() float64 {

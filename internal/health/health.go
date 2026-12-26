@@ -73,8 +73,12 @@ func (t Thresholds) Level(pct float64) string {
 
 // Service is one of the host's critical services.
 type Service struct {
-	Name  string `json:"name"`
-	State string `json:"state"` // active | inactive | failed | unknown
+	Name string `json:"name"`
+	// State is systemd's ActiveState (active, inactive, failed, activating,
+	// ...) or "unknown" when the unit does not exist (LoadState not-found) or
+	// the host could not answer (no systemd, no systemctl). "unknown" is not
+	// a failed service: it never raises an alert (issue #21).
+	State string `json:"state"` // active | inactive | failed | ... | unknown
 }
 
 // Disk is one mounted filesystem.

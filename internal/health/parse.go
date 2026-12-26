@@ -461,7 +461,9 @@ func parseUptimeText(line string) int64 {
 	return days*86400 + hours*3600 + mins*60
 }
 
-// parseServices reads the "name=state" block.
+// parseServices reads the "name=state" block. An empty state means the
+// collector could not ask systemd about the unit (no systemctl, no systemd),
+// which is unknown rather than a state of its own.
 func parseServices(lines []string) []Service {
 	out := make([]Service, 0, len(lines))
 	for _, line := range lines {
@@ -469,7 +471,11 @@ func parseServices(lines []string) []Service {
 		if !ok || name == "" {
 			continue
 		}
-		out = append(out, Service{Name: name, State: strings.TrimSpace(state)})
+		state = strings.TrimSpace(state)
+		if state == "" {
+			state = "unknown"
+		}
+		out = append(out, Service{Name: name, State: state})
 	}
 	return out
 }

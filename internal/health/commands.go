@@ -29,8 +29,27 @@ Linux)
   printf '## hufu:meminfo\n'; cat /proc/meminfo 2>/dev/null
   printf '## hufu:df\n'; df -kP -x tmpfs -x devtmpfs 2>/dev/null
   printf '## hufu:dfi\n'; df -iP -x tmpfs -x devtmpfs 2>/dev/null
+  # systemctl is-active prints "inactive" (exit 3) for a unit that does not
+  # exist at all, which is how a healthy openEuler host reported "ssh is not
+  # running" and a Debian host "sshd is not running" (issue #21). LoadState
+  # tells "no such unit" (not-found) from a real inactive, so an absent unit
+  # reports unknown instead. The "<name>.socket" unit is probed as well:
+  # systemd socket activation runs the SSH daemon without <name>.service ever
+  # being active. Without systemd (or without systemctl) both probes stay
+  # empty and every name reports unknown, exactly as before.
   printf '## hufu:services\n'
-  for s in sshd ssh; do st=$(systemctl is-active "$s" 2>/dev/null); printf '%s=%s\n' "$s" "${st:-unknown}"; done
+  for s in sshd ssh; do
+    found=0
+    for u in "$s" "$s.socket"; do
+      load=$(systemctl show -p LoadState "$u" 2>/dev/null)
+      load=${load#LoadState=}
+      case "$load" in ""|not-found) continue;; esac
+      found=1
+      st=$(systemctl is-active "$u" 2>/dev/null)
+      printf '%s=%s\n' "$u" "${st:-unknown}"
+    done
+    [ "$found" = 1 ] || printf '%s=unknown\n' "$s"
+  done
   printf '## hufu:netdev\n'
   for d in /sys/class/net/*; do
     [ -d "$d" ] || continue

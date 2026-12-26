@@ -174,15 +174,26 @@ func TestParseTCPHeaderOnlyIsZeroNotUnsupported(t *testing.T) {
 }
 
 // D-6: the services block must not grow a line that is not a name=state pair.
+// #21: the status must come from a probe that can tell "no such unit" from a
+// real inactive, so a name the host does not ship reports unknown.
 func TestCollectCommandServicesLineNoStrayUnknown(t *testing.T) {
-	if !strings.Contains(CollectCommand, `st=$(systemctl is-active "$s" 2>/dev/null)`) {
+	if !strings.Contains(CollectCommand, `load=$(systemctl show -p LoadState "$u" 2>/dev/null)`) {
+		t.Fatal("the collector must ask systemd for LoadState before trusting is-active (issue #21)")
+	}
+	if strings.Contains(CollectCommand, `st=$(systemctl is-active "$s"`) {
+		t.Fatal("a bare is-active reports \"inactive\" for a unit that does not exist")
+	}
+	if !strings.Contains(CollectCommand, `st=$(systemctl is-active "$u" 2>/dev/null)`) {
 		t.Fatal("the collector must capture is-active's status instead of chaining a second echo")
 	}
 	if strings.Contains(CollectCommand, "|| echo unknown") {
 		t.Fatal("`|| echo unknown` fires on exit 3 (inactive) and prints a stray unknown line")
 	}
-	if !strings.Contains(CollectCommand, `printf '%s=%s\n' "$s" "${st:-unknown}"`) {
+	if !strings.Contains(CollectCommand, `printf '%s=%s\n' "$u" "${st:-unknown}"`) {
 		t.Fatal("an empty status must still be reported as unknown")
+	}
+	if !strings.Contains(CollectCommand, `printf '%s=unknown\n' "$s"`) {
+		t.Fatal("a unit the host does not have must report unknown")
 	}
 	// Whatever the collector prints, a line without '=' is dropped rather than
 	// turned into a service (that is what hid the stray line).

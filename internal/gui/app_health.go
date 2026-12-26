@@ -167,6 +167,10 @@ func alertText(al health.Alert) string {
 	case health.AlertMemory:
 		text = fmt.Sprintf(tr("内存使用率 %.0f%%"), al.Value)
 	case health.AlertService:
+		// A service alert only fires for a unit that exists and is inactive or
+		// failed (health.Alerter judges sshd/ssh as one daemon family), so
+		// "not running" is the truth here; a unit the host does not have is
+		// "unknown" and never reaches this text (issue #21).
 		text = fmt.Sprintf(tr("关键服务 %s 未运行"), al.Target)
 	case health.AlertConnection:
 		text = tr("连接已中断")
