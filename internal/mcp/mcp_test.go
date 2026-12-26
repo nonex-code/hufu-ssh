@@ -182,8 +182,12 @@ func TestToolsList(t *testing.T) {
 		// Operations platform (issue #3).
 		"facts_get": false, "check_run": false,
 		"runbook_list": false, "runbook_show": false, "runbook_run": false,
-		// Containers, read-only (issue #12, M1).
+		// Containers (issue #12): M1 read-only trio, M2 write tools and the
+		// read-only cluster get.
 		"ssh_container_list": false, "ssh_container_logs": false, "ssh_container_images": false,
+		"ssh_container_start": false, "ssh_container_stop": false,
+		"ssh_container_restart": false, "ssh_container_rm": false,
+		"ssh_k8s_get": false,
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)

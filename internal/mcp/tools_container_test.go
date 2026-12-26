@@ -50,7 +50,11 @@ func TestContainerToolDefs(t *testing.T) {
 	for _, d := range defs {
 		byName[d.Name] = d
 	}
-	for _, want := range []string{"ssh_container_list", "ssh_container_logs", "ssh_container_images"} {
+	for _, want := range []string{
+		"ssh_container_list", "ssh_container_logs", "ssh_container_images",
+		"ssh_container_start", "ssh_container_stop", "ssh_container_restart", "ssh_container_rm",
+		"ssh_k8s_get",
+	} {
 		d, ok := byName[want]
 		if !ok {
 			t.Fatalf("missing tool %q", want)
@@ -63,7 +67,7 @@ func TestContainerToolDefs(t *testing.T) {
 			t.Fatalf("%s schema = %v", want, d.InputSchema)
 		}
 	}
-	if len(defs) != 3 {
+	if len(defs) != 8 {
 		t.Fatalf("containerToolDefs has %d tools", len(defs))
 	}
 }
