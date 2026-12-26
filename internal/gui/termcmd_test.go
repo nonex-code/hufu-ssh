@@ -246,3 +246,29 @@ func waitFed(t *testing.T, scr *fakeScreen, want string) {
 	}
 	t.Fatalf("screen fed %q, want %q", scr.fedString(), want)
 }
+
+// TestWireCommandsPasteThroughShellConn: with nothing running, a bracketed
+// paste is the user's bytes and reaches the shell untouched — dropping the
+// block is the busy path's business (Session.filterTypeahead). What the paste
+// must not do is read as a typed line: Enter is still the shell's.
+func TestWireCommandsPasteThroughShellConn(t *testing.T) {
+	h := &fakeCmdHandler{name: "xup"}
+	_, sh, _, opts := wiredTab(t, h)
+
+	const paste = "\x1b[200~a\rb\x1b[201~"
+	if _, err := opts.Conn.Write([]byte(paste)); err != nil {
+		t.Fatal(err)
+	}
+	if got := sh.writtenString(); got != paste {
+		t.Fatalf("shell got %q, want the paste untouched", got)
+	}
+	if opts.OnKey(0, ui.KeyEnter) {
+		t.Fatal("Enter after a paste block must pass to the shell")
+	}
+	if sh.writtenString() != paste {
+		t.Fatalf("the layer wrote to the shell: %q", sh.writtenString())
+	}
+	if h.callCount() != 0 {
+		t.Fatal("a pasted command was intercepted")
+	}
+}
