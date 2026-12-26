@@ -9,468 +9,1113 @@
     color-scheme: light dark;
     --bg: #fbfaf7;
     --panel: #ffffff;
+    --side: #f3f1ea;
+    --side-line: #e3e1dc;
     --text: #1d1f23;
-    --muted: #5d6370;
+    --muted: #5f6572;
     --line: #e3e1dc;
     --accent: #a6401f;
-    --code-bg: #f2f0ea;
-    --note-bg: #f6f1e7;
-    --warn-bg: #fbeee8;
+    --accent-soft: #f7e9e1;
+    --code-bg: #f1efe8;
+    --th-bg: #f3f1ec;
+    --zebra: #faf9f6;
     --kbd-bg: #efede7;
+    --note-bg: #f5f1e3;
+    --note-bar: #a67c1a;
+    --note-ink: #7a5a10;
+    --warn-bg: #fbece7;
+    --warn-bar: #c0392b;
+    --warn-ink: #9c2c20;
+    --tip-bg: #eaf1fb;
+    --tip-bar: #2f6fb3;
+    --tip-ink: #235387;
+    --radius: 8px;
+    --content: 800px;
+    --sidebar: 272px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #14161a;
       --panel: #1b1e24;
+      --side: #181b20;
+      --side-line: #2a2f38;
       --text: #e8e6e1;
-      --muted: #a3aab7;
+      --muted: #a4abb8;
       --line: #2c313a;
-      --accent: #f08a5d;
+      --accent: #f0915f;
+      --accent-soft: #33231b;
       --code-bg: #1f232b;
-      --note-bg: #22252c;
-      --warn-bg: #2c211c;
+      --th-bg: #21252d;
+      --zebra: #191c21;
       --kbd-bg: #262a33;
+      --note-bg: #27241a;
+      --note-bar: #d3a43a;
+      --note-ink: #e6c470;
+      --warn-bg: #2d201c;
+      --warn-bar: #e06552;
+      --warn-ink: #f0a493;
+      --tip-bg: #1b2634;
+      --tip-bar: #5b9de0;
+      --tip-ink: #a5c8ef;
     }
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  html, body { margin: 0; padding: 0; }
   body {
-    font: 15px/1.7 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-    padding: 32px 24px 96px;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.65 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 920px; margin: 0 auto; }
-  h1 { font-size: 30px; line-height: 1.25; margin: 0 0 6px; letter-spacing: .5px; }
-  .tagline { color: var(--muted); margin: 0 0 28px; }
+
+  /* ── layout: sticky table of contents on the left, the guide on the right ── */
+  .layout { display: flex; align-items: flex-start; min-height: 100vh; }
+  .sidebar {
+    position: sticky;
+    top: 0;
+    flex: 0 0 var(--sidebar);
+    width: var(--sidebar);
+    height: 100vh;
+    overflow-y: auto;
+    background: var(--side);
+    border-right: 1px solid var(--side-line);
+    padding: 20px 12px 28px;
+    scrollbar-width: thin;
+  }
+  .brand { padding: 0 10px 14px; border-bottom: 1px solid var(--side-line); margin-bottom: 6px; }
+  .brand-title { font-size: 15px; font-weight: 700; letter-spacing: .3px; }
+  .brand-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .toc-toggle {
+    display: none;
+    margin: 10px 8px 0;
+    padding: 6px 12px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--side-line);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .toc-toggle::before { content: "显示目录"; }
+  body.toc-open .toc-toggle::before { content: "收起目录"; }
+  .toc-group { margin: 12px 0 0; }
+  .toc-group-title {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .09em;
+    color: var(--muted);
+    padding: 0 10px 4px;
+    text-transform: uppercase;
+  }
+  .toc-group ul { list-style: none; margin: 0; padding: 0; }
+  .toc-group li { margin: 0; }
+  .toc a {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    padding: 5px 10px;
+    border-radius: 6px;
+    color: var(--text);
+    text-decoration: none;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .toc a .n {
+    flex: 0 0 1.5em;
+    text-align: right;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .toc a:hover { background: var(--panel); }
+  .toc a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .toc a.active .n { color: var(--accent); }
+  .sidebar-foot { margin: 18px 10px 0; padding-top: 12px; border-top: 1px solid var(--side-line); font-size: 11px; color: var(--muted); }
+
+  .content { flex: 1 1 auto; min-width: 0; padding: 26px 40px 110px; }
+  .inner { max-width: var(--content); margin: 0 auto; }
+
+  /* ── typography ── */
+  .doc-head { padding-bottom: 18px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; letter-spacing: .3px; }
+  .tagline { font-size: 15px; color: var(--muted); margin: 0; }
+  .doc-meta { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
   h2 {
-    font-size: 22px; margin: 44px 0 10px; padding-top: 8px;
-    border-top: 1px solid var(--line); scroll-margin-top: 16px;
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    font-size: 23px;
+    line-height: 1.3;
+    margin: 46px 0 10px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+    scroll-margin-top: 14px;
   }
-  h3 { font-size: 17px; margin: 26px 0 6px; scroll-margin-top: 16px; }
-  h4 { font-size: 15px; margin: 18px 0 4px; color: var(--muted); }
+  .doc-head + section h2 { margin-top: 26px; padding-top: 0; border-top: 0; }
+  .sec-num {
+    flex: 0 0 auto;
+    color: var(--accent);
+    font-size: 15px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  h3 {
+    font-size: 15.5px;
+    line-height: 1.4;
+    margin: 24px 0 6px;
+    scroll-margin-top: 14px;
+  }
+  h4 { font-size: 13px; margin: 16px 0 4px; color: var(--muted); }
   p { margin: 8px 0; }
+  .lead { font-size: 15.5px; margin: 4px 0 10px; }
+  ul, ol { margin: 6px 0 12px; padding-left: 22px; }
+  li { margin: 5px 0; }
+  li > ul, li > ol { margin: 4px 0 6px; }
   a { color: var(--accent); }
-  ul, ol { margin: 8px 0 12px; padding-left: 22px; }
-  li { margin: 4px 0; }
+  strong { font-weight: 650; }
+
   code {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
-    font-size: .9em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px;
+    font-size: .9em;
+    background: var(--code-bg);
+    padding: 1px 5px;
+    border-radius: 4px;
   }
   pre {
-    background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
-    padding: 12px 14px; overflow-x: auto; line-height: 1.55;
+    background: var(--code-bg);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    overflow-x: auto;
+    margin: 10px 0 14px;
+    line-height: 1.55;
   }
   pre code { background: none; padding: 0; white-space: pre; }
   kbd {
-    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-size: .85em;
-    background: var(--kbd-bg); border: 1px solid var(--line); border-bottom-width: 2px;
-    border-radius: 4px; padding: 0 5px; white-space: nowrap;
+    display: inline-block;
+    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-size: .84em;
+    line-height: 1.5;
+    background: var(--kbd-bg);
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: 0 5px;
+    white-space: nowrap;
   }
-  table { border-collapse: collapse; width: 100%; margin: 10px 0 16px; font-size: .94em; }
-  th, td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
-  th { background: var(--code-bg); font-weight: 600; }
-  nav.toc {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-    padding: 14px 18px 10px; margin: 18px 0 8px;
+
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 10px 0 16px;
+    font-size: 13.5px;
   }
-  nav.toc h2 { border: 0; margin: 0 0 6px; padding: 0; font-size: 15px; color: var(--muted); }
-  nav.toc ol { columns: 2; column-gap: 28px; margin: 0; padding-left: 20px; }
-  nav.toc a { text-decoration: none; }
-  nav.toc a:hover { text-decoration: underline; }
-  .note, .warn {
-    border-radius: 8px; padding: 10px 14px; margin: 12px 0;
-    border-left: 3px solid var(--accent);
+  th, td {
+    border: 1px solid var(--line);
+    padding: 7px 10px;
+    text-align: left;
+    vertical-align: top;
   }
-  .note { background: var(--note-bg); }
-  .warn { background: var(--warn-bg); border-left-color: #c0392b; }
-  .muted { color: var(--muted); }
-  .lead { font-size: 15.5px; }
-  footer { margin-top: 56px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-  @media (max-width: 620px) { nav.toc ol { columns: 1; } body { padding: 20px 14px 64px; } }
+  th { background: var(--th-bg); font-weight: 600; }
+  tbody tr:nth-child(even) td { background: var(--zebra); }
+  td code { white-space: nowrap; }
+  /* The shortcut table's first column holds a one-word group name. */
+  table.keys td:first-child { white-space: nowrap; }
+
+  /* ── callouts: note / limit / tip ── */
+  .callout {
+    border-left: 3px solid var(--note-bar);
+    background: var(--note-bg);
+    border-radius: 0 var(--radius) var(--radius) 0;
+    padding: 10px 14px 6px;
+    margin: 14px 0;
+  }
+  .callout p, .callout ul, .callout ol { margin: 4px 0 8px; }
+  .callout-title {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    color: var(--note-ink);
+    margin-bottom: 2px;
+  }
+  .callout.warn { border-left-color: var(--warn-bar); background: var(--warn-bg); }
+  .callout.warn .callout-title { color: var(--warn-ink); }
+  .callout.tip { border-left-color: var(--tip-bar); background: var(--tip-bg); }
+  .callout.tip .callout-title { color: var(--tip-ink); }
+  .callout-title::before { content: "? "; font-weight: 700; }
+  .callout.note .callout-title::before { content: "i "; }
+  .callout.warn .callout-title::before { content: "! "; }
+  .callout.tip .callout-title::before { content: "> "; }
+
+  .steps { counter-reset: false; }
+  footer.doc-foot {
+    margin-top: 56px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+
+  /* ── narrow window: the TOC folds to the top behind a button ── */
+  @media (max-width: 940px) {
+    .layout { display: block; }
+    .sidebar {
+      position: static;
+      width: auto;
+      height: auto;
+      overflow: visible;
+      border-right: 0;
+      border-bottom: 1px solid var(--side-line);
+      padding: 14px 12px 12px;
+    }
+    .brand { border-bottom: 0; padding-bottom: 4px; margin-bottom: 0; }
+    .toc-toggle { display: inline-flex; }
+    .toc { display: none; margin-top: 6px; }
+    body.toc-open .toc { display: block; }
+    .sidebar-foot { display: none; }
+    .content { padding: 18px 18px 72px; }
+    h2 { font-size: 21px; margin-top: 36px; }
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="layout">
 
-<h1>虎符 hufu-ssh 使用指南</h1>
-<p class="tagline">虎符合一，凭据不出本机。窗口、CLI、MCP 和持有凭据的 agent 是同一个二进制。</p>
+<aside class="sidebar" aria-label="目录">
+  <div class="brand">
+    <div class="brand-title">虎符 hufu-ssh</div>
+    <div class="brand-sub">使用指南</div>
+  </div>
+  <button class="toc-toggle" id="toc-toggle" type="button" aria-controls="toc" aria-expanded="false" aria-label="目录"></button>
+  <nav class="toc" id="toc" aria-label="目录">
+    <div class="toc-group">
+      <div class="toc-group-title">开始</div>
+      <ul>
+        <li><a href="#start"><span class="n">1.</span> 快速开始</a></li>
+        <li><a href="#window"><span class="n">2.</span> 标题栏与窗口</a></li>
+      </ul>
+    </div>
+    <div class="toc-group">
+      <div class="toc-group-title">会话与终端</div>
+      <ul>
+        <li><a href="#terminal"><span class="n">3.</span> 终端</a></li>
+        <li><a href="#xup-xdn"><span class="n">4.</span> xup / xdn 文件传输</a></li>
+        <li><a href="#mdview"><span class="n">5.</span> mdview 看远端 Markdown</a></li>
+      </ul>
+    </div>
+    <div class="toc-group">
+      <div class="toc-group-title">效率工具</div>
+      <ul>
+        <li><a href="#completer"><span class="n">6.</span> 命令补全</a></li>
+      </ul>
+    </div>
+    <div class="toc-group">
+      <div class="toc-group-title">监控与运维</div>
+      <ul>
+        <li><a href="#monitor"><span class="n">7.</span> 监控与告警</a></li>
+        <li><a href="#containers"><span class="n">8.</span> 容器与集群</a></li>
+        <li><a href="#ops"><span class="n">9.</span> 运维：事实、巡检、安全动作、Runbook</a></li>
+      </ul>
+    </div>
+    <div class="toc-group">
+      <div class="toc-group-title">AI</div>
+      <ul>
+        <li><a href="#ai"><span class="n">10.</span> AI Copilot 与终端 ai</a></li>
+      </ul>
+    </div>
+    <div class="toc-group">
+      <div class="toc-group-title">面板与设置</div>
+      <ul>
+        <li><a href="#forward"><span class="n">11.</span> 端口转发</a></li>
+        <li><a href="#files"><span class="n">12.</span> 文件面板</a></li>
+        <li><a href="#audit"><span class="n">13.</span> 活动日志</a></li>
+        <li><a href="#servers"><span class="n">14.</span> 服务器管理</a></li>
+        <li><a href="#mcp"><span class="n">15.</span> MCP</a></li>
+        <li><a href="#settings"><span class="n">16.</span> 设置</a></li>
+      </ul>
+    </div>
+    <div class="toc-group">
+      <div class="toc-group-title">参考</div>
+      <ul>
+        <li><a href="#keys"><span class="n">17.</span> 快捷键</a></li>
+        <li><a href="#limits"><span class="n">18.</span> 限制与已知边界</a></li>
+        <li><a href="#cli"><span class="n">19.</span> 附录：命令行与环境变量</a></li>
+      </ul>
+    </div>
+  </nav>
+  <div class="sidebar-foot">随程序内嵌 · 不联网 · 不依赖外部文件</div>
+</aside>
 
-<nav class="toc">
-  <h2>目录</h2>
-  <ol>
-    <li><a href="#start">快速开始</a></li>
-    <li><a href="#window">标题栏与窗口</a></li>
-    <li><a href="#terminal">终端</a></li>
-    <li><a href="#xup-xdn">终端命令 xup / xdn</a></li>
-    <li><a href="#mdview">终端命令 mdview</a></li>
-    <li><a href="#completer">命令补全</a></li>
-    <li><a href="#monitor">监控与告警</a></li>
-    <li><a href="#containers">容器与集群</a></li>
-    <li><a href="#ops">运维：事实、巡检、安全动作、Runbook</a></li>
-    <li><a href="#ai">AI Copilot 与终端 ai</a></li>
-    <li><a href="#forward">端口转发</a></li>
-    <li><a href="#files">文件面板</a></li>
-    <li><a href="#audit">活动日志</a></li>
-    <li><a href="#servers">服务器管理</a></li>
-    <li><a href="#mcp">MCP</a></li>
-    <li><a href="#settings">设置</a></li>
-    <li><a href="#keys">快捷键</a></li>
-    <li><a href="#limits">限制与已知边界</a></li>
-    <li><a href="#cli">附录：命令行与环境变量</a></li>
-  </ol>
-</nav>
+<main class="content">
+<div class="inner">
 
-<!-- ─────────────────────────────── 快速开始 ─────────────────────────────── -->
-<h2 id="start">1. 快速开始</h2>
+  <header class="doc-head">
+    <h1>虎符 hufu-ssh 使用指南</h1>
+    <p class="tagline">虎符合一，凭据不出本机。窗口、CLI、MCP 和持有凭据的 agent 是同一个二进制。</p>
+    <p class="doc-meta">按功能分 19 节：每节先一句话说明「这是什么」，再给操作步骤、字段表和限制。左侧目录跟随阅读位置高亮。</p>
+  </header>
 
-<h3>首次启动：创建或解锁 vault</h3>
-<ul>
-  <li>配置只有一个加密的 <strong>vault</strong>（默认 <code>~/.hufu-ssh/vault</code>；Windows 为 <code>C:\Users\&lt;你&gt;\.hufu-ssh\vault</code>）。它从创建的第一刻起就是密文，不存在明文配置阶段。</li>
-  <li>首次启动输入主密码即可：窗口会直接创建并解锁 vault，不会写出任何明文配置。之后每次启动先解锁。</li>
-  <li>主密码用 Argon2id（3 次、64 MiB、4 并行）派生密钥，AES-256-GCM 加密。主密码只进入本机 agent 内存，不发送给任何模型，也不写进配置。</li>
-  <li>默认 30 分钟空闲自动锁定（<code>defaults.idle_lock</code>）。标题栏的锁按钮立刻锁定；锁定后窗口回到解锁页。</li>
-  <li>改主密码：窗口里「设置 → 安全」用当前密码重新加密（不需要锁定、不需要重启）。命令行 <code>hufu-ssh passwd</code> 需要先锁定窗口或停掉 daemon。</li>
-</ul>
+  <!-- ─────────────────────────── 1. 快速开始 ─────────────────────────── -->
+  <section>
+    <h2 id="start"><span class="sec-num">1.</span> 快速开始</h2>
+    <p class="lead">第一次打开程序要做三件事：解锁 vault、连上一台主机、确认主机密钥。</p>
 
-<h3>添加主机 / 直连 / 临时连接</h3>
-<p>解锁后的主页：顶部是品牌、一个连接输入框（占位符 <code>user@host</code>）和它右侧的 <code>+</code>，下方依次是提示行、本地 shell 行与已保存连接的列表（最近用过的排在前面，带「刚刚 / N 分钟前 / N 小时前 / 日期」）。</p>
-<ul>
-  <li><strong>已保存的别名</strong>：直接输入别名回车，打开那条连接。</li>
-  <li><strong>已保存的机器</strong>：输入 <code>user@host:port</code> 若与某条已保存连接的登录名与地址一致，打开那条已保存的连接（不会被重复建成临时连接）。</li>
-  <li><strong>临时连接</strong>：其它能解析成 <code>user@host[:port]</code> 的文字（端口默认 22，用户默认本机登录名）直接拨号，<em>不写入 vault</em>。临时连接先在内存里登记为可读的名字 <code>user@host:port</code>，标签关闭后就丢弃；它默认先用本机密钥 <code>~/.ssh/id_ed25519</code> 尝试，认证失败时可输入密码并只保留在内存里。</li>
-  <li><strong>无法解析</strong>：含空白或路径分隔符的文字会收到明确的提示，不会去连一个不可能工作的地址。</li>
-  <li><code>+</code> 按钮：输入框为空时打开新建连接表单；里面有文字时是「保存为配置」，会把这段文字预填进表单（已经指向某条已保存连接时是「编辑连接」）。</li>
-</ul>
+    <h3>创建或解锁 vault</h3>
+    <ul>
+      <li>配置只有一个加密的 <strong>vault</strong>：默认 <code>~/.hufu-ssh/vault</code>（Windows 为 <code>C:\Users\&lt;你&gt;\.hufu-ssh\vault</code>）。</li>
+      <li>它从创建起就是密文，不存在明文配置阶段。</li>
+      <li>首次启动输入主密码即可：窗口直接创建并解锁，不写出任何明文配置；之后每次启动先解锁。</li>
+      <li>主密码用 Argon2id（3 次、64 MiB、4 并行）派生密钥，AES-256-GCM 加密。</li>
+      <li>主密码只进入本机 agent 内存，不发送给任何模型，也不写进配置。</li>
+      <li>默认 30 分钟空闲自动锁定（<code>defaults.idle_lock</code>）；标题栏的锁按钮立即锁定，锁定后回到解锁页。</li>
+      <li>改主密码：<strong>设置 → 安全</strong>用当前密码重新加密（不需要锁定、不需要重启）。命令行 <code>hufu-ssh passwd</code> 需要先锁定窗口或停掉 daemon。</li>
+    </ul>
 
-<h3>连接表单（新建 / 编辑连接）</h3>
-<p>表单里能编辑的字段：别名、地址（<code>host:port</code>）、用户、认证方式（<strong>密钥</strong> 或 <strong>密码</strong>）、私钥路径（带「选文件」按钮）、私钥口令、主密码（登录密码）、host key 策略、工作目录、分组、标签、备注、端口转发规则（local / remote / dynamic 行）、提权（sudo / su）、审批口径、超时与 keepalive、健康采样覆盖项等。</p>
-<ul>
-  <li>口令、私钥口令、sudo 密码可以写 <code>env:NAME</code> / <code>file:PATH</code>：保存时保留引用，不会烘焙明文。</li>
-  <li>表单里的「测试」按钮会用表单当前内容真实拨号一次，<em>不保存</em>任何东西；测试里的主机密钥确认与连接时走同一个弹窗。</li>
-  <li>保存走与 daemon 相同的解析与校验；读-改-写经 <code>UpdateConfig</code> 串行化，不会和删除操作互相覆盖。</li>
-</ul>
+    <h3>连接一台主机</h3>
+    <ol>
+      <li>在主页输入框敲 <code>user@host</code>（可带 <code>:port</code>），按回车。</li>
+      <li>输入的是已保存的<strong>别名</strong> → 打开那条连接。</li>
+      <li>输入的是 <code>user@host:port</code>，且与某条已保存连接的登录名和地址一致 → 打开那条已保存的连接，不重复建临时连接。</li>
+      <li>其它能解析成地址的文字 → <strong>临时连接</strong>：不写入 vault，在内存里登记为可读的名字 <code>user@host:port</code>，标签关掉即丢弃。端口默认 22，用户默认本机登录名；默认先用 <code>~/.ssh/id_ed25519</code>，认证失败时可输入只保留在内存里的密码。</li>
+      <li>无法解析的文字（含空白或路径分隔符）→ 收到明确提示，不会去连一个不可能工作的地址。</li>
+      <li>输入框右侧 <code>+</code>：为空时打开新建连接表单；有文字时是「保存为配置」，会把这段文字预填进表单（已指向已保存连接时是「编辑连接」）。</li>
+    </ol>
 
-<h3>认证与失败处理</h3>
-<ul>
-  <li><strong>密码</strong>：存在 vault 里；<strong>密钥</strong>：私钥路径（不在 vault 里复制私钥本身），可带口令。</li>
-  <li><strong>认证失败</strong>：已保存的主机若用的是字面量密码，会弹出输入密码窗口，写回 vault 后重新拨号（不会自动重试，避免把账号撞到锁定）；若用的是密钥或 <code>env:</code>/<code>file:</code> 引用，窗口提示去连接表单修改；临时连接可以把密钥换成只保留在内存里的密码继续。</li>
-  <li><strong>键盘交互 / MFA</strong>：守护进程弹出的 keyboard-interactive（通常是 OTP）会以弹窗询问；回答只在握手期间保留，不写日志、不落盘。</li>
-</ul>
+    <h3>连接表单字段</h3>
+    <table>
+      <thead><tr><th>字段</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>别名、地址、用户</td><td>地址写 <code>host:port</code>；别名就是主页与服务器管理里显示的名字。</td></tr>
+        <tr><td>认证方式</td><td><strong>密钥</strong>或<strong>密码</strong>；密钥填私钥路径（带「选文件」按钮），可带私钥口令。</td></tr>
+        <tr><td>口令的引用写法</td><td>登录密码、私钥口令、sudo 密码可写 <code>env:NAME</code> / <code>file:PATH</code>：保存时保留引用，不会烘焙明文。</td></tr>
+        <tr><td>host key</td><td><code>tofu</code>（默认）、<code>known_hosts</code>、known_hosts 文件路径、<code>SHA256:…</code> 固定指纹（多个用逗号分隔）、<code>insecure</code>（仅测试机）。</td></tr>
+        <tr><td>工作目录、分组、标签、备注</td><td>工作目录是新会话的起始目录；标签与备注用于服务器管理的搜索。</td></tr>
+        <tr><td>转发</td><td>local / remote / dynamic 规则行，会话建立时自动打开。</td></tr>
+        <tr><td>提权、审批、超时、健康采样</td><td>sudo / su 提权、审批口径、dial / handshake / auth 超时与 keepalive、健康采样的阈值与间隔。</td></tr>
+        <tr><td>「测试」按钮</td><td>用表单当前内容真实拨号一次，<em>不保存</em>任何东西；主机密钥确认与连接时走同一个弹窗。</td></tr>
+      </tbody>
+    </table>
 
-<h3>主机密钥（默认 TOFU）</h3>
-<ul>
-  <li>默认 <code>tofu</code>：不依赖 <code>~/.ssh/known_hosts</code>（该文件不存在也不影响连接）。第一次连一台主机时，窗口显示它的 SHA256 指纹，确认后把指纹钉进这条连接的 <code>host_key</code>。</li>
-  <li><strong>没有窗口时</strong>（AI、MCP、脚本）：首次连接由 daemon 直接信任一次并写进审计（<code>host_key_trust</code>，含指纹），同时钉住指纹，之后一律按指纹校验。</li>
-  <li><strong>密钥变化永远报错</strong>：弹窗并排显示旧指纹与新指纹，必须勾选「已通过可信渠道核对」才能更新并重连，不会自动信任。</li>
-  <li>其它 <code>host_key</code> 模式：<code>known_hosts</code>（对照 <code>~/.ssh/known_hosts</code>，只读不写；文件缺失按首次连接处理）、一个 known_hosts 文件路径、<code>SHA256:…</code> 固定指纹（多个用逗号分隔）、<code>insecure</code>（关闭校验，仅测试机）。</li>
-</ul>
+    <h3>认证失败与 MFA</h3>
+    <table>
+      <thead><tr><th>情况</th><th>会发生什么</th></tr></thead>
+      <tbody>
+        <tr><td>已保存主机用的是字面量密码</td><td>弹出输入密码窗口，写回 vault 后重新拨号。不会自动重试，避免把账号撞到锁定。</td></tr>
+        <tr><td>用的是密钥或 <code>env:</code> / <code>file:</code> 引用</td><td>提示去连接表单修改，不在窗口里覆盖你托管的密钥。</td></tr>
+        <tr><td>临时连接</td><td>可以把密钥换成只保留在内存里的密码继续。</td></tr>
+        <tr><td>键盘交互 / OTP</td><td>守护进程弹出的 keyboard-interactive 会以弹窗询问；回答只在握手期间保留，不写日志、不落盘。</td></tr>
+      </tbody>
+    </table>
 
-<h3>导入 OpenSSH 配置</h3>
-<p><code>+</code> 菜单里有「导入 ~/.ssh/config」：把 <code>~/.ssh/config</code> 里的主机导入为配置。</p>
+    <h3>主机密钥（默认 TOFU）</h3>
+    <ul>
+      <li>默认 <code>tofu</code>：<strong>不依赖</strong> <code>~/.ssh/known_hosts</code>（该文件不存在也不影响连接）。</li>
+      <li>首次连接一台主机时显示它的 SHA256 指纹，确认后把指纹钉进这条连接的 <code>host_key</code>。</li>
+      <li>没有窗口时（AI / MCP / 脚本）：首次连接由 daemon 直接信任一次并写进审计（<code>host_key_trust</code>，含指纹），同时钉住指纹，之后一律按指纹校验。</li>
+      <li>密钥变化<strong>永远报错</strong>：弹窗并排显示旧指纹与新指纹，必须勾选「已通过可信渠道核对」才能更新并重连，不会自动信任。</li>
+      <li><code>known_hosts</code> 只读不写（那是 OpenSSH 的文件）；文件缺失时按首次连接处理。</li>
+    </ul>
+    <div class="callout tip">
+      <div class="callout-title">提示</div>
+      <p>导入 OpenSSH 配置：标签行 <code>+</code> 菜单 →「导入 ~/.ssh/config」。</p>
+    </div>
+  </section>
 
-<!-- ─────────────────────────── 标题栏与窗口 ─────────────────────────── -->
-<h2 id="window">2. 标题栏与窗口</h2>
-<p>窗口的标题条是自绘的，分成两行：<strong>第一行是菜单行</strong>（同时兼任标题条：左端是 logo 与产品名「虎符 hufu-ssh」，中间空白处可拖动窗口，右侧是应用级按钮），<strong>第二行是标签行</strong>（主页标签与所有会话标签，占满整行；标签再多也只在这一行里横向滚动，不会挤走菜单）。</p>
+  <!-- ─────────────────────────── 2. 标题栏与窗口 ─────────────────────────── -->
+  <section>
+    <h2 id="window"><span class="sec-num">2.</span> 标题栏与窗口</h2>
+    <p class="lead">窗口的标题条是自绘的，分两行：上面是<strong>菜单行</strong>（同时兼任标题条），下面是<strong>标签行</strong>。标签再多也只在自己的行里横向滚动，不会挤走菜单。</p>
 
-<h3>菜单行（第一行）</h3>
-<p>菜单按钮按类别分组，组与组之间有一条竖线：</p>
-<table>
-  <tr><th>组</th><th>按钮与作用</th></tr>
-  <tr><td>连接 / 会话</td><td><strong>服务器管理</strong>：打开服务器管理窗口（分组、搜索、多选、批量操作）。</td></tr>
-  <tr><td>工具</td><td><strong>活动日志</strong>（审计过滤与导出，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>）、<strong>命令补全</strong>（补全管理窗口，全局常驻，没有打开会话也能开）、<strong>运维</strong>（打开独立的运维窗口：顶部主机下拉 + 场景 / 巡检 / 事实 / 安全动作 / Runbook，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>）、<strong>AI Copilot</strong>（显示/隐藏右侧面板，只在 AI 已配置时出现，打开时高亮）。</td></tr>
-  <tr><td>集成</td><td><strong>复制 MCP 配置</strong>：把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变成对勾）。</td></tr>
-  <tr><td>外观</td><td><strong>主题（太阳 / 月亮）</strong>：点击立刻切换浅/深色；右键可选「跟随系统」、白、黑或「打开设置…」。</td></tr>
-  <tr><td>系统</td><td><strong>设置</strong>（见 <a href="#settings">设置</a>）、<strong>帮助</strong>（打开本帮助窗口；重复点击只会聚焦同一个窗口）、<strong>更新提示</strong>（有新版本时高亮显示版本号，已下载就绪时显示「更新已就绪，重启生效」，点击跳到设置 → 关于）、<strong>锁定</strong>（立即锁定 vault）。</td></tr>
-</table>
+    <h3>菜单行（第一行）</h3>
+    <ul>
+      <li>左端是 logo 与产品名「虎符 hufu-ssh」；中间空白处可拖动窗口；右侧为原生窗口按钮留出位置。</li>
+      <li>菜单按钮按类别分组，组与组之间有一条竖线。</li>
+    </ul>
+    <table>
+      <thead><tr><th>组</th><th>按钮</th><th>作用</th></tr></thead>
+      <tbody>
+        <tr><td>连接 / 会话</td><td>服务器管理</td><td>打开服务器管理窗口：分组、搜索、多选、批量执行 / 传输。</td></tr>
+        <tr><td>工具</td><td>活动日志</td><td>审计活动窗口：过滤与导出。</td></tr>
+        <tr><td>工具</td><td>命令补全</td><td>补全管理窗口：Top 命令、缩写表、数据开关。全局常驻，没有打开会话也能点。</td></tr>
+        <tr><td>工具</td><td>运维</td><td>打开独立的运维窗口：顶部主机下拉 + 场景 / 巡检 / 事实 / 安全动作 / Runbook，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>。</td></tr>
+        <tr><td>工具</td><td>AI Copilot</td><td>显示 / 隐藏右侧 AI 面板；只在 AI 已配置时出现，打开时高亮。</td></tr>
+        <tr><td>集成</td><td>复制 MCP 配置</td><td>把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变为对勾）。</td></tr>
+        <tr><td>外观</td><td>主题（太阳 / 月亮）</td><td>点击立刻切换浅色 / 深色；右键可选跟随系统、白、黑或「打开设置…」。</td></tr>
+        <tr><td>系统</td><td>设置</td><td>打开设置窗口（见第 16 节）。</td></tr>
+        <tr><td>系统</td><td>帮助</td><td>打开本帮助窗口；重复点击只会聚焦同一个窗口。</td></tr>
+        <tr><td>系统</td><td>更新提示</td><td>有新版本时显示版本号；已下载就绪时显示「更新已就绪，重启生效」。点击跳到 设置 → 关于。</td></tr>
+        <tr><td>系统</td><td>锁定</td><td>立即锁定 vault。</td></tr>
+      </tbody>
+    </table>
 
-<h3>标签行（第二行）</h3>
-<ul>
-  <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）。</li>
-  <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开。状态点是灰（连接中）、绿（在线）、红（失败）。</li>
-  <li><strong>拖动排序</strong>：拖到另一个标签的左/右半边决定插在它前面还是后面，拖到 <code>+</code> 移到末尾。</li>
-  <li><strong>右键菜单</strong>：新会话（复制标签）、保存为配置（仅临时连接）、断开。活动标签右侧带 <code>×</code> 直接断开。</li>
-  <li><code>+</code> 菜单：已保存的服务器（按分组分子菜单）、本地 shell 列表、添加服务器…、管理服务器…、导入 ~/.ssh/config、设置…。</li>
-  <li>标签标题会跟着远端 shell 设置的标题变化（超长按列宽截断）。主页的连接列表按最近使用排序，并显示「刚刚 / N 分钟前 / N 小时前 / 日期」。</li>
-</ul>
+    <h3>标签行（第二行）</h3>
+    <ul>
+      <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）。</li>
+      <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开。状态点：灰=连接中，绿=在线，红=失败。</li>
+      <li><strong>拖动排序</strong>：拖到另一个标签的左 / 右半边，决定插在它前面还是后面；拖到 <code>+</code> 移到末尾。</li>
+      <li><strong>右键菜单</strong>：新会话（复制标签）、保存为配置（仅临时连接）、断开。活动标签右侧带 <code>×</code> 直接断开。</li>
+      <li><code>+</code> 菜单：已保存的服务器（按分组分子菜单）、本地 shell 列表、添加服务器…、管理服务器…、导入 ~/.ssh/config、设置…。</li>
+      <li>标签标题跟着远端 shell 设置的标题变化（超长按列宽截断）。</li>
+    </ul>
 
-<!-- ─────────────────────────────── 终端 ─────────────────────────────── -->
-<h2 id="terminal">3. 终端</h2>
-<ul>
-  <li><strong>真终端</strong>：窗口内嵌 Ghostty 的 libghostty-vt，支持备用屏、鼠标上报、括号粘贴、超链接、IME、缩放与滚动缓冲。终端库首次使用时释放到 <code>~/.hufu-ssh/lib/vt/&lt;sha256&gt;/</code>，可用 <code>MYGO_GHOSTTY_VT</code> 指定外部库。</li>
-  <li><strong>会话在窗口进程内</strong>：交互式 shell 只在 GUI 进程内通过 <code>agent.OpenSession</code> 打开，不在 AI 的协议里。</li>
-  <li><strong>本地 shell</strong>：主页的本地 shell 行和 <code>+</code> 菜单可直接开本机 shell。Windows 探测 PowerShell 7、Windows PowerShell、cmd、Git Bash/MSYS 和已安装的 WSL 发行版；macOS/Linux 探测 <code>$SHELL</code>、zsh、bash、fish、nushell、elvish、xonsh 等；<code>HUFU_LOCAL_SHELLS</code> 可加自定义项（<code>标签=命令 参数…</code>，多项用系统路径分隔符）。本地会话不需要 vault、不经过 agent、也不暴露给 AI；远端文件、转发、监控、容器这些页对它不适用。</li>
-  <li><strong>会话工具栏</strong>（终端上方）：终端 / 文件 / 转发 / 详情 / 容器 五个模式按钮（本地 shell 标签只有终端模式），随时切换，不丢终端内容。运维不在这里：它是标题栏菜单「运维」按钮打开的独立窗口。</li>
-  <li><strong>粘贴</strong>：括号粘贴由终端库处理——远端程序要求括号粘贴（DECSET 2004）时，多行粘贴作为一个块发送，块里的换行不会被当成回车；否则按普通文本发送。行跟踪器与补全不会把粘贴块当成键入的命令行。</li>
-  <li><strong>终端报告</strong>：终端应答远端查询的字节（DA、DSR、DECRQM、XTVERSION、颜色报告等）直接送给远端，但不视为键盘输入：行跟踪器与补全不会把它当成你敲的字，因此在它之后输入的客户端命令（xup / xdn / mdview / ai）仍能被识别。</li>
-  <li><strong>终端 resize</strong>：窗口布局变化时，新的行列数会发给远端 PTY（可选接口 <code>Resize</code>），远端 shell 按真实宽度换行；没有远端 PTY 的会话（本地 shell、测试替身）忽略它。</li>
-  <li><strong>终端内建命令</strong>：<code>xup</code>、<code>xdn</code>、<code>mdview</code>、<code>ai</code> 四行不会到达远端 shell，而是在本地执行并把输出画进终端，结束后把提示符放回去。只有远程会话有这一层，本地 shell 没有。</li>
-</ul>
+    <h3>分屏：一个标签里放多个会话</h3>
+    <ul>
+      <li><strong>入口</strong>：每个分屏工具栏上的「分屏」按钮打开菜单：左右分屏、上下分屏、放大 / 还原当前分屏、关闭当前分屏（只关这个分屏，不关标签），菜单里标出快捷键，最后一行提示怎么切换分屏。不知道快捷键也能用。</li>
+      <li><strong>快捷键</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd> 左右分，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd> 上下分；新分屏是<strong>同主机</strong>（或同本地 shell）的新会话。</li>
+      <li><strong>切换活动分屏</strong>：<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>方向键</kbd>，或点击某个分屏（包括它的标题栏）；活动分屏带边框高亮，标题栏也高亮。</li>
+      <li><strong>关闭当前分屏</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>（只剩一个分屏时不动；关整张标签用 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>）。</li>
+      <li><strong>放大 / 还原当前分屏</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>。</li>
+      <li>每个分屏都是一个完整会话：自己的细标题栏、工具栏、文件 / 转发 / 详情 / 容器面板与健康采样。</li>
+      <li>AI 面板与命令补全跟随<strong>活动分屏</strong>。</li>
+    </ul>
+    <div class="callout note">
+      <div class="callout-title">注意</div>
+      <p>分屏布局不持久化：重启后标签回到单分屏。也不支持把会话拖到另一个标签或另一块屏幕上。</p>
+    </div>
+  </section>
 
-<h3>终端内建命令的识别规则</h3>
-<ul>
-  <li>只认<strong>一个普通的命令行</strong>：行首命令词精确匹配，没有引号包裹、没有前缀命令（如 <code>sudo</code>）和 shell 语法（管道、重定向、分号等）。否则按普通 shell 命令交给远端，并给出一行说明（告诉你为什么没有本地处理）。</li>
-  <li>按回车后，会先核对屏幕上是否已经出现你输入的这一行（最多约 300 毫秒的安全网，通常一次往返就结束）：确认了才拦截，不能确定就交回远端 shell——宁可让远端处理，也不猜错行。</li>
-  <li>命令行里出现 <code>$VAR</code>、<code>${…}</code> 或花括号 <code>{a,b}</code> 时不展开：这些命令会直接拒绝并提示用绝对路径（远端 shell 看不到这一行，所以没人会替你展开）。</li>
-  <li>命令运行期间继续敲的字会被暂存，命令结束后回放；运行期间收到的粘贴块会被丢弃并提示「另一个命令正在运行，粘贴的输入未执行」。</li>
-</ul>
+  <!-- ─────────────────────────── 3. 终端 ─────────────────────────── -->
+  <section>
+    <h2 id="terminal"><span class="sec-num">3.</span> 终端</h2>
+    <p class="lead">真终端：内嵌 Ghostty 的 libghostty-vt。每个标签（或每个分屏）一个会话，交互式 shell 只在窗口进程内打开。</p>
 
-<!-- ─────────────────────────────── xup / xdn ─────────────────────────────── -->
-<h2 id="xup-xdn">4. 终端命令 xup / xdn（文件上传与下载）</h2>
-<pre><code>用法：xup [-f|-n|-b] [本地路径...] [远程目录]
+    <h3>终端能力</h3>
+    <ul>
+      <li>支持备用屏、鼠标上报、括号粘贴、超链接、IME、缩放与滚动缓冲。</li>
+      <li>终端库首次使用时释放到 <code>~/.hufu-ssh/lib/vt/&lt;sha256&gt;/</code>；<code>MYGO_GHOSTTY_VT</code> 可指定外部库。</li>
+      <li>会话通过 <code>agent.OpenSession</code> 打开，不在 AI 的协议里。</li>
+    </ul>
+
+    <h3>本地 shell</h3>
+    <ul>
+      <li>入口：主页的本地 shell 行、标签行 <code>+</code> 菜单、以及分屏（新分屏是同本地 shell 的新会话）。</li>
+      <li>Windows 探测 PowerShell 7、Windows PowerShell、cmd、Git Bash / MSYS 和已安装的 WSL 发行版。</li>
+      <li>macOS / Linux 探测 <code>$SHELL</code>、zsh、bash、fish、nushell、elvish、xonsh。</li>
+      <li>自定义：<code>HUFU_LOCAL_SHELLS</code>，写法 <code>标签=命令 参数…</code>，多项用系统路径分隔符。</li>
+      <li>本地会话不需要 vault、不经过 agent、也不暴露给 AI。</li>
+      <li>本地会话只有终端：没有文件 / 转发 / 详情 / 容器面板，也没有终端内建命令（标题栏的「运维」窗口仍然能开，默认用第一台已配置的主机）。</li>
+    </ul>
+
+    <h3>会话工具栏</h3>
+    <p>终端上方的一行：五个模式按钮——终端 / 文件 / 转发 / 详情 / 容器（本地 shell 只有终端）——旁边还有<strong>「分屏」菜单</strong>、「新会话（复制标签）」，远程会话还有「保存为配置」或「编辑连接」。模式按钮随时切换，不丢终端内容。运维不在这里：它是标题栏菜单行「运维」按钮打开的独立窗口（见第 9 节）。</p>
+    <p>单分屏时行首显示主机名；分屏后每个分屏有自己的细标题栏（显示主机，或「本地 · 主机名」，右侧带关闭按钮），主机名改显示在那里。</p>
+
+    <h3>粘贴与终端报告</h3>
+    <ul>
+      <li><strong>括号粘贴</strong>（DECSET 2004）：远端程序要求括号粘贴时，多行粘贴作为一个块发送，块里的换行不会被当成回车；否则按普通文本发送。</li>
+      <li>行跟踪器与补全不会把粘贴块当成键入的命令行。</li>
+      <li><strong>终端报告</strong>：终端应答远端查询的字节（DA、DSR、DECRQM、XTVERSION、颜色报告等）直接送给远端，但不算键盘输入；之后的客户端命令仍能被识别。</li>
+      <li><strong>resize</strong>：窗口布局变化时，新行列数发给远端 PTY（可选接口 <code>Resize</code>），远端 shell 按真实宽度换行；没有远端 PTY 的会话忽略它。</li>
+    </ul>
+
+    <h3>终端内建命令</h3>
+    <p><code>xup</code>、<code>xdn</code>、<code>mdview</code>、<code>ai</code> 四行不会到达远端 shell：在本地执行，输出画进终端，结束后把提示符放回去。仅远程会话有这一层。</p>
+    <table>
+      <thead><tr><th>规则</th><th>行为</th></tr></thead>
+      <tbody>
+        <tr><td>认什么行</td><td>只认普通命令行：行首命令词精确匹配，没有引号、没有前缀命令（如 <code>sudo</code>）和 shell 语法（管道、重定向、分号等）。</td></tr>
+        <tr><td>认不了的行</td><td>按普通 shell 命令交给远端，并给出一行说明（告诉你为什么没有本地处理）。</td></tr>
+        <tr><td>回车时的核对</td><td>先核对屏幕上是否已出现你输入的这一行（最多约 300 毫秒的安全网）：确认了才拦截，不能确定就交回远端 shell。</td></tr>
+        <tr><td>变量与花括号</td><td>行里有 <code>$VAR</code>、<code>${…}</code> 或 <code>{a,b}</code> 时不展开；这些命令会直接拒绝并提示用绝对路径。</td></tr>
+        <tr><td>命令运行期间</td><td>继续敲的字先暂存，命令结束后回放；运行期间的粘贴块被丢弃并提示「另一个命令正在运行，粘贴的输入未执行」。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ─────────────────────────── 4. xup / xdn ─────────────────────────── -->
+  <section>
+    <h2 id="xup-xdn"><span class="sec-num">4.</span> 终端命令 xup / xdn</h2>
+    <p class="lead">在远程终端里传文件：<code>xup</code> 上传、<code>xdn</code> 下载。两个命令都走会话自己的 SFTP 通道，输出直接画在终端里。</p>
+
+    <h3>用法</h3>
+    <pre><code>用法：xup [-f|-n|-b] [本地路径...] [远程目录]
        xdn [-f|-n|-b] [远程路径...] [本地目录]
   -f  目标已存在则覆盖
   -n  目标已存在则跳过
   -b  目标已存在则自动改名
   -h  打印这段用法</code></pre>
-<ul>
-  <li><strong>选项</strong>：只认行首位置、精确匹配、不可合并；<code>-f</code>/<code>-n</code>/<code>-b</code> 互斥，后写生效。</li>
-  <li><strong>操作数语义</strong>：
+
+    <h3>选项</h3>
     <ul>
-      <li>没有操作数：<code>xup</code> 弹本机文件选择器；<code>xdn</code> 弹远端列表选择，再弹本地目录选择。</li>
-      <li>一个操作数：它是源，目标通过对话框/当前目录决定（<code>xdn</code> 单个文件默认「另存为」，单个目录选目录；<code>xup</code> 目标默认远端 shell 当前目录）。</li>
-      <li>多个操作数：最后一个「看起来像目标」时作目标（<code>xdn</code> 的本地路径、<code>xup</code> 的远端路径），否则全是源（<code>xup a.txt b.log</code> 两个本地源进远端当前目录；<code>xdn</code> 多个源时必须给一个本地目录，否则报错「不是目录」）。</li>
-      <li><code>xdn</code> 单源 + 本地目标路径且目标不是目录：当作重命名目标（要求上级目录已存在）。</li>
-      <li>目标目录不存在时自动创建（<code>mkdir -p</code> 语义）。</li>
+      <li>选项只认行首位置、精确匹配、不可合并；<code>-f</code> / <code>-n</code> / <code>-b</code> 互斥，后写生效。</li>
+      <li>第一个操作数之后的内容都算路径，哪怕它以 <code>-</code> 开头。</li>
     </ul>
-  </li>
-  <li><strong>通配符</strong>：远端 shell 看不到这一行，所以通配符在本地展开：<code>*</code>、<code>?</code>、<code>[abc]</code>/<code>[a-z]</code>/<code>[^abc]</code>；以点开头的名字只匹配以点开头的模式；<code>**</code> 当 <code>*</code>；<code>~</code> 与 <code>~/</code> 是远端家目录，相对路径以远端 shell 的当前目录为基准（用一次 <code>pwd -P</code> 读）；<code>~user</code> 不展开。</li>
-  <li><strong>冲突</strong>：目标已存在时逐个询问，一个键作答（不用回车）：<code>o</code> 覆盖 / <code>s</code> 跳过 / <code>r</code> 重命名 / <code>O</code> 全部覆盖 / <code>S</code> 全部跳过 / <code>R</code> 全部重命名 / <code>c</code> 取消（<kbd>Ctrl+C</kbd> 也可）。大写答案记住到本次命令结束。</li>
-  <li>把整个 <code>/</code> 或远端家目录当源时会先问一次 y/N。</li>
-  <li><strong>进度与汇总</strong>：传输中一行进度原地刷新（文件名、百分比、速率、剩余时间、多久没收到字节）；结束总是打印汇总，例如 <code>xup: 已上传 3 项 (12.4 MiB, 1.3s)</code>，带跳过/失败数（以及已取消 / 连接已中断）。</li>
-  <li><strong>退出码</strong>：<code>0</code> 成功；<code>1</code> 部分失败；<code>2</code> 用法或操作数错误；<code>3</code> SFTP 打开失败或连接中断；<code>130</code> 你取消了（关掉对话框或按 <code>c</code>）。</li>
-  <li><strong>限制</strong>：目录递归深度上限 64 层；目录传输会创建空目录，树里的符号链接与特殊文件跳过并告警；<code>xdn</code> 从不删除本地已存在的文件；<code>xup</code>/<code>xdn</code> 走会话自己的 SFTP 通道，不经过 daemon 的 <code>OpExec</code> 策略与审批门；没有断点续传（<code>hufu-ssh upload/download</code> 才有校验与续传）。</li>
-</ul>
 
-<!-- ─────────────────────────────── mdview ─────────────────────────────── -->
-<h2 id="mdview">5. 终端命令 mdview（看远端 Markdown）</h2>
-<pre><code>用法：mdview [文件...]
+    <h3>操作数怎么解读</h3>
+    <table>
+      <thead><tr><th>写法</th><th>行为</th></tr></thead>
+      <tbody>
+        <tr><td>没有操作数</td><td><code>xup</code> 弹本机文件选择器；<code>xdn</code> 弹远端列表选择，再弹本地目录选择。</td></tr>
+        <tr><td>一个操作数</td><td>它是源，目标按对话框 / 当前目录决定：<code>xdn</code> 单文件默认「另存为」、单目录选目录；<code>xup</code> 目标默认远端当前目录。</td></tr>
+        <tr><td>多个操作数，最后一个像目标</td><td>最后一个作目标（<code>xdn</code> 的本地路径、<code>xup</code> 的远端路径），其余是源。</td></tr>
+        <tr><td>多个操作数，最后一个不像目标</td><td>全是源：<code>xup a.txt b.log</code> 进远端当前目录；<code>xdn</code> 多个源时必须给本地目录，否则报错「不是目录」。</td></tr>
+        <tr><td><code>xdn</code> 单源 + 本地目标不是目录</td><td>当作重命名目标（要求上级目录存在）。</td></tr>
+        <tr><td>目标目录不存在</td><td>自动创建（<code>mkdir -p</code> 语义）。</td></tr>
+        <tr><td>整个 <code>/</code> 或远端家目录</td><td>先问一次 y/N。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>通配符与路径</h3>
+    <ul>
+      <li>远端 shell 看不到这一行，所以通配符在本地展开：<code>*</code>、<code>?</code>、<code>[abc]</code> / <code>[a-z]</code> / <code>[^abc]</code>。</li>
+      <li>以点开头的名字只匹配以点开头的模式；<code>**</code> 当 <code>*</code>。</li>
+      <li><code>~</code> 与 <code>~/</code> 是远端家目录；相对路径以远端 shell 当前目录为基准（用一次 <code>pwd -P</code> 读）。</li>
+      <li><code>~user</code> 不展开。</li>
+    </ul>
+
+    <h3>目标已存在时：一个键作答（不用回车）</h3>
+    <table>
+      <thead><tr><th>键</th><th>动作</th><th>键</th><th>动作</th></tr></thead>
+      <tbody>
+        <tr><td><kbd>o</kbd></td><td>覆盖</td><td><kbd>O</kbd></td><td>全部覆盖</td></tr>
+        <tr><td><kbd>s</kbd></td><td>跳过</td><td><kbd>S</kbd></td><td>全部跳过</td></tr>
+        <tr><td><kbd>r</kbd></td><td>重命名</td><td><kbd>R</kbd></td><td>全部重命名</td></tr>
+        <tr><td><kbd>c</kbd></td><td>取消（<kbd>Ctrl</kbd>+<kbd>C</kbd> 也可）</td><td colspan="2">大写答案记住到本次命令结束</td></tr>
+      </tbody>
+    </table>
+
+    <h3>进度、汇总与退出码</h3>
+    <ul>
+      <li>传输中一行进度原地刷新：文件名、百分比、速率、剩余时间、多久没收到字节。</li>
+      <li>结束总是打印汇总，例如 <code>xup: 已上传 3 项 (12.4 MiB, 1.3s)</code>，带跳过 / 失败数，以及「已取消」或「连接已中断」。</li>
+    </ul>
+    <table>
+      <thead><tr><th>退出码</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td><code>0</code></td><td>成功</td></tr>
+        <tr><td><code>1</code></td><td>部分失败</td></tr>
+        <tr><td><code>2</code></td><td>用法或操作数错误</td></tr>
+        <tr><td><code>3</code></td><td>SFTP 打开失败或连接中断</td></tr>
+        <tr><td><code>130</code></td><td>你取消了（关掉对话框或按 <kbd>c</kbd>）</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout warn">
+      <div class="callout-title">限制</div>
+      <ul>
+        <li>目录递归上限 64 层；目录传输会创建空目录，树里的符号链接与特殊文件跳过并告警。</li>
+        <li><code>xdn</code> 从不删除本地已存在的文件。</li>
+        <li>走会话自己的 SFTP 通道，不经过 daemon 的 <code>OpExec</code> 策略与审批门。</li>
+        <li>没有断点续传（<code>hufu-ssh upload</code> / <code>download</code> 才有校验与续传）。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ─────────────────────────── 5. mdview ─────────────────────────── -->
+  <section>
+    <h2 id="mdview"><span class="sec-num">5.</span> 终端命令 mdview</h2>
+    <p class="lead">在终端里直接读远端的 Markdown 文件：通过会话自己的 SFTP 读取，把文档画成 ANSI 文本，一次画完。</p>
+
+    <h3>用法</h3>
+    <pre><code>用法：mdview [文件...]
   -h  打印这段用法</code></pre>
-<ul>
-  <li>在终端里直接 <code>mdview README.md</code>：通过会话自己的 SFTP 通道读取远端文件，把 Markdown 画成 ANSI 文本，一次画完——没有分页、不读 stdin、没有 JSON 契约（它就是给人看的）。</li>
-  <li>一次可给多个文件，按顺序渲染、空行分隔；路径解析与 <code>xdn</code> 相同（<code>~</code>/<code>~/</code> 为远端家目录，相对路径基于远端当前目录，<code>~user</code> 不展开）；参数里含 <code>$</code> 或 <code>{}</code> 会被拒绝。</li>
-  <li><strong>支持的 Markdown 子集</strong>：标题、段落、列表（两级，有序/无序）、围栏代码块、引用、表格、分隔线、行内强调与行内代码等；图片不画，按文字显示（alt 与地址）；HTML 块等原样输出。</li>
-  <li><strong>渲染规则</strong>：只用固定的 ANSI 词汇（粗体、斜体、下划线、暗色、青色、重置），不选主题、不发 OSC、不进备用屏，每行以重置结束（样式不会漏到提示符）；可见宽度 = 终端宽度 − 1（最小 1，宽度未知按 80）；代码块硬折行不重排；表格按列对齐，太宽就压缩最宽的列并以 <code>…</code> 截断；文档里的 C0 控制字符与 DEL 被丢弃，防止远端文档清屏或发控制序列。</li>
-  <li>单个文件读取上限 <strong>8 MiB</strong>，超过直接提示不渲染。</li>
-  <li><strong>退出码</strong>：<code>0</code> 全部渲染成功；<code>1</code> 部分失败；<code>2</code> 用法错误；<code>3</code> SFTP 不可用；<code>130</code> 取消（在多个文件之间）。</li>
-</ul>
+    <ul>
+      <li>一次可给多个文件，按顺序渲染、空行分隔。</li>
+      <li>没有分页、不读 stdin、没有 JSON 契约——它就是给人看的。</li>
+      <li>路径解析与 <code>xdn</code> 相同：<code>~</code> / <code>~/</code> 为远端家目录，相对路径基于远端当前目录，<code>~user</code> 不展开；参数含 <code>$</code> 或 <code>{}</code> 会被拒绝。</li>
+    </ul>
 
-<!-- ─────────────────────────────── 补全 ─────────────────────────────── -->
-<h2 id="completer">6. 命令补全</h2>
-<ul>
-  <li><strong>它是什么</strong>：远端 shell 的命令补全层。它只读地跟随你键入的行和远端输出（经 termcmd 的钩子），把你的命令记进本机历史，并在终端下方给出<strong>候选条</strong>：整条命令、下一个参数 token、以及自定义缩写。</li>
-  <li><strong>从不执行任何东西</strong>：接受候选只是把文本插入输入行，回车永远交给 shell。</li>
-  <li><strong>零预置</strong>：历史为空时什么都不弹，按键原样透传给 shell。</li>
-  <li><strong>候选条按键</strong>：<kbd>Tab</kbd> 接受 · <kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Esc</kbd> 关闭。候选条本身不抢键盘焦点（终端始终持有焦点）。</li>
-  <li><strong>记录什么</strong>：只有你自己敲的行到达 shell 时才记录；客户端命令（<code>xup</code>/<code>xdn</code>/<code>mdview</code>/<code>ai</code>）运行时输入的行不记录，AI 往终端写字也不算你的历史。</li>
-  <li><strong>聚合与排序</strong>：用前两个词聚合（去掉 <code>VAR=value</code> 赋值与 <code>sudo</code>/<code>env</code> 等包装前缀；第二个词是选项时不并入键，所以 <code>ls -la</code> 归到 <code>ls</code>，<code>vim a.txt</code> 归到 <code>vim a.txt</code>）；带 shell 语法、未闭合引号或客户端命令的行只保存不聚合。排序用 frecency：按最近使用加权，今天用一次算 1，两周前算 e<sup>−1</sup>。</li>
-  <li><strong>全屏程序</strong>：在备用屏里的程序（vi、less、htop…）中不弹候选（备用屏与 cwd 状态是从字节流尽力读出来的，读漏只会少弹一次，不会把命令记错）。</li>
-  <li><strong>缩写</strong>：在行首或空白后输入缩写键并敲<strong>空格</strong>时展开成设定的值（空格是触发边界：<code>kl</code> + 空格展开，<code>klg</code> + 空格不展开；发送退格删掉已敲的字符再写值和一个空格）。在「命令补全」窗口里增删；键不能为空或含空格。</li>
-  <li><strong>管理窗口（命令补全）</strong>：入口在顶部菜单行的「命令补全」按钮（全局常驻，没有打开会话也能用，只是最常用命令会提示先打开会话）。窗口里有：最常用命令（当前主机 Top 10，带使用次数）、缩写表、数据开关：暂停记录（新命令不再写盘）、落盘前脱敏、保留天数（默认 90 天，超过的在下次整理时删除，可设 1–3650）、清空当前主机的历史。</li>
-  <li><strong>存储位置</strong>：<code>~/.hufu-ssh/complete/</code>：<code>prefs.json</code>（全主机共用一份：缩写、暂停、脱敏、保留天数）和 <code>history/&lt;哈希&gt;.jsonl</code>（每主机一个文件）。只在本机；删除这个目录就清空全部记录。</li>
-  <li><strong>隐私（脱敏）</strong>：落盘前两层：① vault 里的字面量密钥一律替换成 <code>***</code>（永远生效，关不掉）；② 凭证样式——三种常见 token 形状，以及键名像凭证的 <code>key=value</code>——打码；这一层可以用「落盘前脱敏」关掉。</li>
-  <li><strong>限制</strong>：只对远程会话生效；行被编辑（翻历史、shell 自己补全、移动光标）或被粘贴之后，这一行会变成「未知」，直到下次回车；所以粘贴过的行不会进聚合。</li>
-</ul>
+    <h3>支持的 Markdown 子集</h3>
+    <table>
+      <thead><tr><th>元素</th><th>怎么画</th></tr></thead>
+      <tbody>
+        <tr><td>标题、段落、列表（两级，有序 / 无序）、引用、分隔线</td><td>按层级加粗 / 缩进 / 前缀符号。</td></tr>
+        <tr><td>围栏代码块</td><td>暗色显示，每行前缀 <code>│</code>，不重排、硬折行。</td></tr>
+        <tr><td>表格</td><td>按列对齐，表头带 <code>─┼─</code> 线；太宽时压缩最宽的列并以 <code>…</code> 截断。</td></tr>
+        <tr><td>行内代码、粗体、斜体、链接文本</td><td>用固定的 ANSI 样式。</td></tr>
+        <tr><td>图片</td><td>不画，按文字显示（alt 与地址）。</td></tr>
+        <tr><td>HTML 块等</td><td>原样输出。</td></tr>
+      </tbody>
+    </table>
 
-<!-- ─────────────────────────────── 监控 ─────────────────────────────── -->
-<h2 id="monitor">7. 监控与告警</h2>
+    <h3>渲染规则</h3>
+    <ul>
+      <li>只用固定 ANSI 词汇（粗体、斜体、下划线、暗色、青色、重置）；不选主题、不发 OSC、不进备用屏。</li>
+      <li>每行以重置结束，样式不会漏到提示符。</li>
+      <li>可见宽度 = 终端宽度 − 1（最小 1，宽度未知按 80）。</li>
+      <li>文档里的 C0 控制字符与 DEL 被丢弃，防止远端文档清屏或发控制序列。</li>
+    </ul>
 
-<h3>采样发生在客户端运行期间</h3>
-<p>采样器跟着<strong>会话</strong>走（在本地 agent 里），会话活着就有样本，会话/客户端关掉就没有新样本；面板显示的是采样器保留的样本。它不是守护进程级的后台监控。</p>
+    <div class="callout warn">
+      <div class="callout-title">限制</div>
+      <ul>
+        <li>单个文件读取上限 <strong>8 MiB</strong>，超过直接提示不渲染。</li>
+        <li>退出码：<code>0</code> 全部成功；<code>1</code> 部分失败；<code>2</code> 用法错误；<code>3</code> SFTP 不可用；<code>130</code> 取消（多个文件之间）。</li>
+      </ul>
+    </div>
+  </section>
 
-<h3>详情面板（终端工具栏「详情」）</h3>
-<ul>
-  <li><strong>标题行</strong>：<code>主机概览 · 主机名</code>、连接状态（采样中时加「采样中…」）、导出（JSON / CSV）与「立即刷新」按钮；下面一行是范围条；再下面的元信息行是状态、更新时间与「每 N 秒采样」。</li>
-  <li><strong>范围条</strong>：<code>实时 | 1h | 24h | 7d | 全部</code>，选择会被记住（存在 gui.json）。实时显示当前会话的环形样本；历史范围向 daemon 读回已保存的聚合结果。</li>
-  <li><strong>覆盖行</strong>（只在历史范围显示）：覆盖区间、三态、已存大小与清理按钮。三态是：<code>ok</code>（在记录且样本在到达）、<code>error</code>（在记录或刚记录过但样本没到）、<code>not_running</code>（那时客户端没在运行）。</li>
-  <li><strong>四组可折叠卡片</strong>（折叠状态记在配置里）：<strong>资源</strong>（CPU、负载、内存、swap）、<strong>存储</strong>（磁盘、inode）、<strong>网络</strong>（吞吐、TCP established / timewait / listen）、<strong>系统</strong>（进程数、failed units、OOM、打开文件数）。每张卡片有当前值、按阈值着色的百分比、两个增量，以及近期样本的 sparkline（历史范围用聚合点，在缺口处断线）。</li>
-  <li><strong>历史范围</strong>：只在切到历史范围或按刷新时才发请求（绝不轮询，所以审计不会因为面板开着而膨胀）；按步长分桶取均值。</li>
-  <li><strong>缺口不插值</strong>：没有样本的桶不产生点，缺口处曲线断开，绝不补零；第一份样本没有网络速率（显示 — 而不是 0 B/s）；计数器回退也保留空速率。</li>
-</ul>
+  <!-- ─────────────────────────── 6. 命令补全 ─────────────────────────── -->
+  <section>
+    <h2 id="completer"><span class="sec-num">6.</span> 命令补全</h2>
+    <p class="lead">远端 shell 的命令补全：只读地跟随你键入的行和远端输出，记进本机历史，并在终端下方给出候选条。<strong>它从不执行任何东西</strong>——接受候选只是插入文本，回车永远是 shell 的。</p>
 
-<h3>可选落盘、深度采样、清理</h3>
-<ul>
-  <li><strong>落盘默认关</strong>：<code>monitor.save: true</code>，或环境变量 <code>HUFU_MONITOR_SAVE=1</code>，或从窗口启动时。目录默认 <code>~/.hufu-ssh/monitor</code>，可用 <code>monitor.dir</code> 或 <code>HUFU_MONITOR_DIR</code> 覆盖。</li>
-  <li><strong>写入方式</strong>：每主机一个目录；每个进程写自己的分片（<code>raw-&lt;天&gt;.&lt;pid&gt;.jsonl.gz</code>，每次追加一个完整 gzip 成员），进程之间不会交错，无文件锁；<code>runs.jsonl</code> 记录客户端存活区间，用来区分「客户端没在跑」和「在跑但没样本」。</li>
-  <li><strong>深度采样</strong>：<code>monitor.deep_interval</code> 非 0 时，额外一轮采集 top 进程、内存、diskstats 与打开文件数（默认关闭，0 就是关）。</li>
-  <li><strong>保留与清理</strong>：<code>monitor.retain_days</code> 只用于手动修剪，0 表示不自动删。面板的「清理」按钮（或 <code>hufu-ssh monitor history --purge</code>）删除该主机的全部已存历史——它是独立操作（monitor_purge），要过审批门并进审计。</li>
-  <li><strong>导出</strong>：面板可导出 JSON 或 CSV。实时范围导出当前会话的环形样本；历史范围导出该范围聚合后的点。</li>
-</ul>
+    <h3>怎么用</h3>
+    <ul>
+      <li>零预置：历史为空时什么都不弹，按键原样透传给 shell。</li>
+      <li>候选条内容：整条命令、下一个参数 token、以及你自定义的缩写。</li>
+    </ul>
+    <table>
+      <thead><tr><th>候选条按键</th><th>作用</th></tr></thead>
+      <tbody>
+        <tr><td><kbd>Tab</kbd></td><td>接受当前候选（插入到输入行）</td></tr>
+        <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>在候选间移动</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>关闭候选条</td></tr>
+      </tbody>
+    </table>
+    <p>候选条本身不抢键盘焦点，终端始终持有焦点。</p>
 
-<h3>命令行与 MCP</h3>
-<ul>
-  <li><code>hufu-ssh monitor &lt;host&gt;</code>：当前的健康快照 JSON（与 <code>ssh_health</code> 工具同一份负载）。</li>
-  <li><code>hufu-ssh monitor history &lt;host&gt; [--since 6h] [--until 1h] [--step 1m] [--range 1h|24h|7d|all] [--purge]</code>：读已保存的历史；没有保存过时返回 ok=true、<code>coverage.state="not_running"</code>、没有 series。</li>
-  <li>MCP 工具：<code>ssh_health</code>、<code>ssh_sample</code>、<code>monitor_history</code>。</li>
-</ul>
+    <h3>记录与排序</h3>
+    <ul>
+      <li>只有你自己敲的行到达 shell 时才记录；客户端命令（<code>xup</code> / <code>xdn</code> / <code>mdview</code> / <code>ai</code>）运行时输入的不记。</li>
+      <li>聚合键 = 前两个词：去掉 <code>VAR=value</code> 赋值与 <code>sudo</code> / <code>env</code> 等包装前缀；第二个词是选项时不并入（<code>ls -la</code> 归到 <code>ls</code>，<code>vim a.txt</code> 归到 <code>vim a.txt</code>）。</li>
+      <li>带 shell 语法、未闭合引号或客户端命令的行只保存、不聚合。</li>
+      <li>排序用 frecency：今天用一次算 1，两周前算 e<sup>−1</sup>。</li>
+      <li>全屏程序（备用屏）里不弹候选；备用屏与 cwd 状态是从字节流尽力读的，读漏只会少弹一次，不会把命令记错。</li>
+    </ul>
 
-<h3>告警</h3>
-<ul>
-  <li>四种固定检查（从样本算出）：某个挂载点磁盘占用 ≥ crit%、内存占用 ≥ crit%、关键服务不在运行（<code>inactive</code> / <code>failed</code>）、SSH 连接断开。</li>
-  <li><strong>阈值</strong>：warn / crit 默认 80 / 90，可在 <code>defaults.health</code> 或主机的 <code>health</code> 块覆盖（只有 crit 触发告警）。</li>
-  <li><strong>冷却与恢复</strong>：同一告警目标在冷却期（默认 5 分钟）内不重复通知；条件消失时发一条已恢复记录。只有「新出现/刚恢复」的告警会通知；<code>health.notify</code> 可选桌面通知，应用内横幅总是显示。</li>
-  <li><strong>关键服务告警按「守护进程族」判定</strong>，不是按名字各自算：默认列表是 <code>sshd</code> 与 <code>ssh</code>（同一个 SSH 守护进程在两个发行版里的名字，<code>.service</code> / <code>.socket</code> 后缀也归同一族）；其它服务名各自成族（<code>health.services</code> 可自定义列表）。</li>
-  <li><strong>一族何时告警</strong>：只有「该族里至少有一个 unit 存在且处于 <code>inactive</code> / <code>failed</code>」<strong>且</strong>「族里没有任何成员处于 <code>active</code>（靠 <code>.socket</code> 激活也算 active）」时才告警；一族最多一条告警，告警目标写主机真实有的那个 unit（配置里先写的名字优先）。主机不认识的名字（<code>systemctl</code> 报 not-found，或主机根本没有 systemd）是 <code>unknown</code>，<strong>不算证据、永不告警</strong>——所以只有 <code>sshd</code> 的发行版不会误报「ssh 未运行」，只有 <code>ssh</code> 的发行版也不会误报「sshd 未运行」。</li>
-  <li><strong>限制</strong>：告警只在客户端采样期间评估；没有外部通知渠道（只做应用内横幅 + 可选桌面通知）。</li>
-</ul>
+    <h3>缩写</h3>
+    <ul>
+      <li>在行首或空白后输入缩写键并敲<strong>空格</strong>时展开成设定的值（<code>kl</code> + 空格展开；<code>klg</code> + 空格不展开）。</li>
+      <li>实现上发送退格删掉已敲的字符，再写值和一个空格。</li>
+      <li>在管理窗口里增删；键不能为空或含空格。</li>
+    </ul>
 
-<!-- ─────────────────────────────── 容器 ─────────────────────────────── -->
-<h2 id="containers">8. 容器与集群</h2>
-<p>终端工具栏的「容器」页有四个子页：<strong>容器 / 镜像 / Compose / K8s</strong>。</p>
-<ul>
-  <li><strong>后端探测</strong>：一次探测找 <code>docker</code>、<code>podman</code>、<code>kubectl</code>。容器/镜像的优先顺序是 docker → podman（kubectl 不在首选里：只装 kubectl 的主机上 <code>kubectl get pods -A</code> 需要 kubeconfig，直接跑只会得到令人困惑的报错）。探测失败按「没有」处理，可以点「重新探测」（例如刚装好 docker）。只装了 kubectl 的主机仍然能用 K8s 页。</li>
-  <li><strong>只读不给审批</strong>：容器列表（ID、名字、镜像、状态、端口、创建时间）、镜像列表、单个容器日志（最近 N 行，命中字节上限时保留最新行）；Compose 项目列表与 <code>ps</code>/<code>logs</code>；K8s 列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
-  <li><strong>写操作先计划后执行</strong>：容器 <code>start / stop / restart / rm</code>；Compose <code>up -d / down / restart</code>（<code>up</code> 需要目录，<code>down</code> 绝不带 <code>-v</code>）；K8s <code>scale / rollout restart / delete</code>。每一个都先在面板里的确认条由你确认，真正发送时命令还带 <code>RequireApproval</code>——daemon 的审批窗口会再问一次，并记入审计。<code>rm</code> 不带 <code>-f</code>。</li>
-  <li><strong>K8s 的边界</strong>：资源种类与对象名走允许列表 + DNS-1123 名称校验（secrets / configmaps 不在可操作或可 describe 的范围内）；kubeconfig 只是一个<strong>远端路径字符串</strong>，从不被读取或保存内容。</li>
-  <li><strong>容器 exec 不可行</strong>：交互式 <code>docker exec -it</code> 需要双向 stdin，本窗口不提供；容器页会明确写出这一点，不放一个假的「进入容器」按钮。一次性命令直接在终端里敲 <code>docker exec …</code>，或用 <code>hufu-ssh exec</code> / <code>ssh_exec</code>。</li>
-</ul>
+    <h3>管理窗口（菜单行「命令补全」）</h3>
+    <ul>
+      <li>最常用命令：当前主机 Top 10，带使用次数（没有打开会话时提示先打开会话）。</li>
+      <li>缩写表：增、删。</li>
+      <li>数据开关与清理：见下表。</li>
+    </ul>
+    <table>
+      <thead><tr><th>开关</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>暂停记录</td><td>新命令不再写入磁盘。</td></tr>
+        <tr><td>落盘前脱敏</td><td>打码凭证样式（见下）；默认开。</td></tr>
+        <tr><td>保留天数</td><td>默认 90 天，可设 1–3650；超过的在下次整理时删除。</td></tr>
+        <tr><td>清空当前主机历史</td><td>只清当前会话主机的那份历史文件。</td></tr>
+      </tbody>
+    </table>
 
-<!-- ─────────────────────────────── 运维 ─────────────────────────────── -->
-<h2 id="ops">9. 运维：事实、巡检、安全动作、Runbook</h2>
-<p>这四块能力共用一套内核（facts / checks / safeops / runbook），每一步都是一个普通的 <code>OpExec</code>：shell 命令策略、审批门、审计，以及无窗口调用都仍然走同一条路。三个入口都能用它们：<strong>窗口里的「运维」窗口</strong>（标题栏菜单行的「运维」按钮，或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>；它有自己的主机下拉，默认选当前会话的主机，没有会话时选第一台已配置的主机，一台都没有就提示先添加或连接主机）、<strong>命令行</strong>（<code>hufu-ssh facts / check / safe / run</code>）和 <strong>MCP 工具</strong>。</p>
-<p>「运维」窗口打开时先显示<strong>场景</strong>页：六张内置场景卡片——等保 2.0 三级巡检、SSH 安全基线巡检、SSH 安全加固、OpenSSH 升级、CVE 整改、账号口令轮换；每张写着中文名、一句说明、「内置」徽标和动作按钮，点一下切到对应的页并把策略包或 runbook 选好（不再拿策略包或 runbook 的 id 当标题）。其后的四张子页就是下面四节的图形版：<strong>巡检</strong>（选策略包或配置档 →「采集并巡检」或「用缓存事实评估」，结果表列出 结果 / 检查项 / 标题 / 证据 与 通过·失败·警告·跳过 计数）、<strong>事实</strong>（系统、内核、sshd 版本、配置检查、重启需求、空密码账号、免密 sudo、监听端口、防火墙、审计与 NTP 的表，带采集时间与「来自缓存」标记、「采集事实」按钮）、<strong>安全动作</strong>（选一个 <code>ssh_safe_*</code> → 参数表单 →「Plan（只读 guard）」→「准备执行」→ 确认条，表单改动会作废旧 Plan）、<strong>Runbook</strong>（选 runbook → 预览步骤 → dry-run 或确认后真跑，步骤卡片实时更新）。每个会改主机的动作仍带 <code>RequireApproval</code>，审计里记 <code>Source=gui</code>。</p>
+    <h3>存储与隐私</h3>
+    <ul>
+      <li>历史保存在 <code>~/.hufu-ssh/complete/</code>：<code>prefs.json</code>（全主机共用一份：缩写、暂停、脱敏、保留天数）和 <code>history/&lt;哈希&gt;.jsonl</code>（每主机一个文件）。删除该目录即清空全部记录。</li>
+      <li>落盘前两层脱敏：① vault 里的字面量密钥一律替换成 <code>***</code>（永远生效，关不掉）；② 凭证样式（三种常见 token 形状，以及键名像凭证的 <code>key=value</code>）打码，这一层可用「落盘前脱敏」关掉。</li>
+    </ul>
 
-<h3>事实（facts）</h3>
-<ul>
-  <li>一次往返把一台主机的事实拍成稳定快照：OS、sshd 版本与生效配置（<code>sshd -T</code>，去掉 hostkey / listenaddress）、sshd_config 的权限与 <code>sshd -t</code> 结果、包版本、是否需要重启、账户检查（空密码用户、sudoers NOPASSWD）、authorized_keys、审计/NTP 服务、监听端口、防火墙规则。</li>
-  <li>采集是普通的 exec，所以策略、审批、审计照常生效。结果缓存到 <code>~/.hufu-ssh/facts/&lt;host&gt;.json</code>。</li>
-  <li><code>hufu-ssh facts &lt;host&gt; [--refresh|--last]</code>：<code>--last</code> 只读缓存、不碰主机；<code>--refresh</code> 强制重采（两者互斥）。MCP 工具 <code>facts_get</code>。</li>
-  <li>采集脚本从不使用 <code>sudo</code>：读不了的文件（例如 <code>/etc/shadow</code>）记作 UNSUPPORTED 并跳过，不猜。</li>
-</ul>
+    <div class="callout warn">
+      <div class="callout-title">限制</div>
+      <ul>
+        <li>只对远程会话生效。</li>
+        <li>行被编辑（翻历史、shell 自己补全、移动光标）或被粘贴之后，这一行变成「未知」，直到下次回车；粘贴过的行不会进聚合。</li>
+        <li>AI 写进终端的输入不算你的历史。</li>
+      </ul>
+    </div>
+  </section>
 
-<h3>巡检（check）</h3>
-<ul>
-  <li>拿策略包（pack）或包组合（profile）对事实快照求值，产出 findings：每项 <code>PASS</code> / <code>FAIL</code> / <code>WARN</code> / <code>SKIP</code>，外加计数与结论。</li>
-  <li><strong>缺失的事实是 SKIP，永远不会变成 PASS</strong>：例如读不到 <code>/etc/shadow</code> 时账户检查是 SKIP；读到了且为空数组才是 PASS。</li>
-  <li>查找顺序：<code>./.hufu/policies</code> → <code>~/.hufu-ssh/policies</code> → 内置的包。所以新增一条检查是一个文件，不是重新编译。内置：<code>ssh-baseline</code>、<code>dengbao-l3</code>（带 profile <code>dengbao-l3</code>）、<code>ssh-hardening-post</code>、<code>ssh-upgrade-post</code>。</li>
-  <li><code>hufu-ssh check &lt;host&gt; --pack NAME | --profile NAME [--facts FILE]</code>：不带 <code>--facts</code> 会先采集事实（与 <code>facts</code> 同一条路径，并写缓存）；带 <code>--facts FILE</code> 则完全离线评估、不拨号。</li>
-  <li><strong>结论在负载里，不在退出码里</strong>：跑完就有结果，退出码 0；只有采集失败或策略阻止才用其它退出码。MCP 工具 <code>check_run</code>。</li>
-</ul>
+  <!-- ─────────────────────────── 7. 监控与告警 ─────────────────────────── -->
+  <section>
+    <h2 id="monitor"><span class="sec-num">7.</span> 监控与告警</h2>
+    <p class="lead">会话内的健康采样：四个指标组、可选的历史落盘与聚合，以及四种固定告警。</p>
 
-<h3>安全动作（ssh_safe_*）</h3>
-<p>16 个写操作封装，全部是「计划 → 确认 → 执行」：</p>
-<table>
-  <tr><th>工具</th><th>做什么 / 保护什么</th></tr>
-  <tr><td><code>ssh_safe_rm</code></td><td>安全删除：移到同文件系统的回收站，不跟随通配符。</td></tr>
-  <tr><td><code>ssh_safe_write</code></td><td>安全写文件：备份原文件、原子替换、保留权限。</td></tr>
-  <tr><td><code>ssh_safe_rsync</code></td><td>安全 rsync：<code>--delete</code> 前先 dry-run 并备份将被删的文件。</td></tr>
-  <tr><td><code>ssh_safe_dd</code></td><td>安全 dd：拒绝块设备，默认 dry-run。</td></tr>
-  <tr><td><code>ssh_safe_mkfs</code></td><td>安全 mkfs：确认未挂载、二次确认、记录设备。</td></tr>
-  <tr><td><code>ssh_safe_mount</code></td><td>安全 mount/umount：检查挂载点并记录回滚。</td></tr>
-  <tr><td><code>ssh_safe_chmod</code></td><td>安全 chmod：保护系统路径并记录原权限。</td></tr>
-  <tr><td><code>ssh_safe_chown</code></td><td>安全 chown：保护系统路径并记录原属主。</td></tr>
-  <tr><td><code>ssh_safe_kill</code></td><td>安全 kill：PID/进程名匹配，拒绝关键进程。</td></tr>
-  <tr><td><code>ssh_safe_service</code></td><td>安全服务操作：保护 sshd / systemd / network，并做健康检查。</td></tr>
-  <tr><td><code>ssh_safe_firewall</code></td><td>安全防火墙：先备份规则，再执行命令。</td></tr>
-  <tr><td><code>ssh_safe_system</code></td><td>安全系统操作：reboot / shutdown / sysctl，检查维护标记。</td></tr>
-  <tr><td><code>ssh_safe_account</code></td><td>安全账户操作：备份 passwd/shadow/sudoers/sshd_config 并校验。</td></tr>
-  <tr><td><code>ssh_safe_package</code></td><td>安全包操作：拒绝关键包，卸载前 dry-run 依赖。</td></tr>
-  <tr><td><code>ssh_safe_cron</code></td><td>安全 crontab：修改前备份并展示 diff。</td></tr>
-  <tr><td><code>ssh_safe_config_set</code></td><td>安全配置键修改：只改有校验器的配置（sshd_config / sudoers / sysctl），备份、校验、失败自动回滚。</td></tr>
-</table>
-<ul>
-  <li><code>hufu-ssh safe list</code> 列出全部名称；<code>hufu-ssh safe &lt;name&gt; --host H --args '{...}' [--dry-run] [--confirm]</code> 调一个。不带 <code>--confirm</code> 只打印计划并最多在主机上跑只读 guard；<code>--confirm</code>（等价于 <code>confirm=true</code> 且 <code>dry_run=false</code>）才发送真实脚本，且带 <code>RequireApproval</code>——人还要在审批窗口确认一次。策略阻止或拒绝审批退出码 <code>5</code>。</li>
-  <li>AI 引擎、MCP（同名 <code>ssh_safe_*</code> 工具）和 runbook 的 <code>safe</code> 步骤都用同一个构建器。</li>
-</ul>
+    <h3>采样时机</h3>
+    <ul>
+      <li>采样器跟着<strong>会话</strong>走（在本机 agent 里）：会话活着就有样本，会话 / 客户端关掉就没有新样本。</li>
+      <li>面板显示的是采样器保留的样本。它不是守护进程级的后台监控。</li>
+    </ul>
 
-<h3>Runbook</h3>
-<ul>
-  <li>一个 runbook 是 JSON 的步骤列表，步骤只有三种类型：<code>safe</code>（安全动作，可带 <code>args</code>）、<code>check</code>（巡检包）、<code>facts</code>（事实采集）。</li>
-  <li><strong>第一批只支持这三类</strong>：<code>exec</code> 与 <code>skip_if</code> 字段留在 schema 里以便将来兼容，但 Validate 会拒绝它们——第一批没有脚本化与条件分支，而且 runbook 文件不写主机名（主机是参数，文件可分享、可审阅）。</li>
-  <li><code>Step.Facts</code> 是<strong>声明性元数据</strong>：它列出这一步关心的段落（校验要求非空），而这一步实际执行的是同一条采集脚本，一次往返把全部段落都收齐。</li>
-  <li><code>hufu-ssh run list</code> / <code>hufu-ssh run &lt;host&gt; &lt;file|id&gt; [--dry-run] [--report DIR]</code>：每一步是一个普通的 exec，整次运行在审计里是一条轨迹（会话 id 就是运行 id）。<code>--dry-run</code> 只跑只读 guard，不改主机。</li>
-  <li>失败即停。<code>on_failure: rollback</code> 时按后进先出回滚已执行的步骤——<strong>只有步骤的运行时备份路径被回显时才会自动回滚</strong>，其余标记为「人工处理」，绝不自动执行。</li>
-  <li>查找顺序：给出路径，或 <code>./.hufu/runbooks</code>、<code>~/.hufu-ssh/runbooks</code>、内置。内置 4 个：<code>account-rotate</code>、<code>cve-remediate</code>、<code>openssh-upgrade</code>、<code>ssh-hardening</code>。</li>
-  <li>MCP 工具：<code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code>（<code>dry_run</code> 默认 true）。</li>
-  <li>窗口里的 runbook 面板只读地显示步骤卡片（失败的步骤自动展开）；<strong>没有「整本 runbook 一次批准」按钮</strong>：每个会改主机的步骤都是一次独立审批。</li>
-</ul>
+    <h3>详情面板（工具栏「详情」）</h3>
+    <ul>
+      <li>标题行：<code>主机概览 · 主机名</code>、连接状态（采样中时加「采样中…」）、导出 JSON / CSV、立即刷新；元信息行是状态、更新时间与「每 N 秒采样」。</li>
+      <li>范围条：<code>实时 | 1h | 24h | 7d | 全部</code>，选择会被记住（存在 gui.json）。实时显示当前会话的环形样本；历史范围向 daemon 读回已保存的聚合结果。</li>
+      <li>覆盖行（只在历史范围显示）：覆盖区间、三态、已存大小与清理按钮。</li>
+    </ul>
+    <table>
+      <thead><tr><th>覆盖三态</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td><code>ok</code></td><td>在记录且样本在到达</td></tr>
+        <tr><td><code>error</code></td><td>在记录或刚记录过，但样本没到</td></tr>
+        <tr><td><code>not_running</code></td><td>那时客户端没在运行</td></tr>
+      </tbody>
+    </table>
+    <table>
+      <thead><tr><th>卡片组（可折叠）</th><th>指标</th></tr></thead>
+      <tbody>
+        <tr><td>资源</td><td>CPU、负载、内存、swap</td></tr>
+        <tr><td>存储</td><td>磁盘、inode</td></tr>
+        <tr><td>网络</td><td>吞吐、TCP established / timewait / listen</td></tr>
+        <tr><td>系统</td><td>进程数、failed units、OOM、打开文件数</td></tr>
+      </tbody>
+    </table>
+    <p>每张卡片有当前值、按阈值着色的百分比、两个增量，以及近期样本的 sparkline（历史范围用聚合点，在缺口处断线）。折叠状态记在配置里。</p>
 
-<!-- ─────────────────────────────── AI ─────────────────────────────── -->
-<h2 id="ai">10. AI Copilot 与终端 ai</h2>
+    <h3>历史与缺口</h3>
+    <ul>
+      <li>只在切到历史范围或按刷新时才发请求（绝不轮询，所以审计不会因为面板开着而膨胀）；按步长分桶取均值。</li>
+      <li>缺口不插值、不补零：没有样本的桶不产生点，曲线在缺口处断开。</li>
+      <li>第一份样本没有网络速率（显示 — 而不是 0 B/s）；计数器回退也保留空速率。</li>
+    </ul>
 
-<h3>启用与配置（设置 → AI Copilot）</h3>
-<ul>
-  <li>字段：<code>endpoint</code>（API 地址）、<code>api_key</code>（同样支持 <code>env:</code> / <code>file:</code>）、<code>models</code>（可探测并保存模型列表）、<code>active_model</code>、<code>policy.approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>max_concurrent</code>、<code>policy.terminal</code>（见下）、<code>context</code>（是否注入近期输出及行数、主机信息、健康摘要）、<code>memory</code>（长期记忆文件的开关与路径）。</li>
-  <li>AI 未启用或没有 API Key 时，标题栏不显示 AI 按钮，终端里的 <code>ai</code> 提示去设置里配置。</li>
-</ul>
+    <h3>落盘、深度采样、清理</h3>
+    <table>
+      <thead><tr><th>项目</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>落盘（默认关）</td><td>开启方式：<code>monitor.save: true</code>、环境变量 <code>HUFU_MONITOR_SAVE=1</code>，或从窗口启动时。</td></tr>
+        <tr><td>目录</td><td>默认 <code>~/.hufu-ssh/monitor</code>；<code>monitor.dir</code> 或 <code>HUFU_MONITOR_DIR</code> 覆盖。</td></tr>
+        <tr><td>写入方式</td><td>每主机一个目录；每个进程写自己的分片 <code>raw-&lt;天&gt;.&lt;pid&gt;.jsonl.gz</code>（每次追加一个完整 gzip 成员），无文件锁；<code>runs.jsonl</code> 记录客户端存活区间。</td></tr>
+        <tr><td>深度采样</td><td><code>monitor.deep_interval</code> 非 0 时额外一轮：top 进程、内存、diskstats、打开文件数。默认关（0）。</td></tr>
+        <tr><td>保留与清理</td><td><code>monitor.retain_days</code> 只用于手动修剪（0 = 不自动删）。面板的「清理」按钮或 <code>hufu-ssh monitor history --purge</code> 删除该主机全部已存历史：独立操作 <code>monitor_purge</code>，过审批门并进审计。</td></tr>
+        <tr><td>导出</td><td>JSON 或 CSV；实时范围导出当前会话环形样本，历史范围导出该范围聚合后的点。</td></tr>
+      </tbody>
+    </table>
 
-<h3>面板（窗口右侧，可拖动分隔条，双击回到默认比例）</h3>
-<ul>
-  <li>用标题栏的 AI 按钮或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> 打开/关闭；也可以弹出为独立窗口。</li>
-  <li>四个页签：<strong>对话</strong>（流式输出、思考折叠成一行可展开、工具调用卡片、切换模型、发送/停止）、<strong>历史</strong>（已保存的会话，可恢复）、<strong>命令</strong>（模型实际通过 SSH 执行过或请求本地工具执行过的命令，与对话分开）、<strong>上下文</strong>（预览当前将要注入的内容）。</li>
-  <li>对话跨轮保留；每轮可以换模型。</li>
-  <li><strong>上下文注入</strong>：当前会话的近期终端输出（行数可配）、主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要，让模型看懂你在做什么。</li>
-</ul>
+    <h3>命令行与 MCP</h3>
+    <table>
+      <thead><tr><th>入口</th><th>用法</th></tr></thead>
+      <tbody>
+        <tr><td><code>hufu-ssh monitor &lt;host&gt;</code></td><td>当前的健康快照 JSON（与 <code>ssh_health</code> 同一份负载）。</td></tr>
+        <tr><td><code>hufu-ssh monitor history &lt;host&gt;</code></td><td><code>[--since 6h] [--until 1h] [--step 1m] [--range 1h|24h|7d|all] [--purge]</code>；没有保存过时返回 ok 与 <code>coverage.state="not_running"</code>、没有 series。</td></tr>
+        <tr><td>MCP 工具</td><td><code>ssh_health</code>、<code>ssh_sample</code>、<code>monitor_history</code>。</td></tr>
+      </tbody>
+    </table>
 
-<h3>约束</h3>
-<ul>
-  <li>AI 能发起的动作都受主机/全局 <code>policy</code>（<code>block</code> 直接拒绝、<code>review</code> 弹审批、其余放行）、<code>ai.policy.approval</code>、可选的 <code>upload_roots</code>/<code>download_roots</code> 本地路径白名单、<code>approval_timeout</code> 和 <code>max_concurrent</code> 约束。</li>
-  <li>审批弹窗、审计日志、host key 校验都不经过 AI。AI 进程不读主密码、私钥、登录口令。</li>
-  <li>命令策略基于 AST 解析：含变量或嵌套过深的命令无法静态分析，一律进入 review。</li>
-</ul>
+    <h3>告警：四种固定检查</h3>
+    <ul>
+      <li>某个挂载点磁盘占用 ≥ crit%、内存占用 ≥ crit%、关键服务不在运行（<code>inactive</code> / <code>failed</code>）、SSH 连接断开。</li>
+      <li>阈值 warn / crit 默认 80 / 90，可在 <code>defaults.health</code> 或主机的 <code>health</code> 块覆盖（只有 crit 触发告警）。</li>
+      <li>冷却默认 5 分钟：同一告警目标在冷却期内不重复通知；条件消失时发一条已恢复记录。</li>
+      <li>只有「新出现 / 刚恢复」的告警会通知；<code>health.notify</code> 可选桌面通知，应用内横幅总是显示。</li>
+    </ul>
 
-<h3>AI 写终端：<code>ai.policy.terminal</code></h3>
-<table>
-  <tr><th>值</th><th>行为</th></tr>
-  <tr><td><code>fill</code>（默认）</td><td>只把一条命令放到当前终端标签的输入行上，<strong>不按回车</strong>，由你决定是否执行。卡片上标明「已填入」。</td></tr>
-  <tr><td><code>execute</code></td><td>允许连同回车一起发送，但<strong>每次发送前都会弹窗确认</strong>（需显式开启）。</td></tr>
-  <tr><td><code>off</code></td><td>AI 完全不能碰终端。</td></tr>
-</table>
-<ul>
-  <li>写入前会拒绝含换行、回车、控制字符、<kbd>Esc</kbd> 或 <kbd>Tab</kbd> 的文本（防止「填行」变成「提交」或让 shell 在背后补全），并限制长度；规则很硬，不修补原文。</li>
-  <li>写进活动 shell 的字节不经过 daemon 的策略/审批门，所以这个开关是唯一的闸门。</li>
-</ul>
+    <h3>关键服务告警按「守护进程族」判定</h3>
+    <div class="callout note">
+      <div class="callout-title">注意</div>
+      <p>默认列表里的 <code>sshd</code> 与 <code>ssh</code> 是同一个 SSH 守护进程在两个发行版里的名字；<code>.service</code> / <code>.socket</code> 后缀也归到同一族。其它服务名各自成族。<code>health.services</code> 可自定义这个列表。</p>
+    </div>
+    <p>一个族只有在以下两条都成立时才告警：</p>
+    <ol>
+      <li>族里至少有一个 unit 存在，且处于 <code>inactive</code> / <code>failed</code>；</li>
+      <li>族里<strong>没有任何成员处于 <code>active</code></strong>（靠 <code>.socket</code> 激活也算 active）。</li>
+    </ol>
+    <ul>
+      <li>一族最多一条告警；告警目标写主机真实有的那个 unit（配置里先写的名字优先）。</li>
+      <li>主机不认识的名字（<code>systemctl</code> 报 not-found，或主机根本没有 systemd）是 <code>unknown</code>，<strong>不算证据、永不告警</strong>。</li>
+      <li>所以只有 <code>sshd</code> 的发行版不会误报「ssh 未运行」，只有 <code>ssh</code> 的发行版也不会误报「sshd 未运行」。</li>
+    </ul>
 
-<h3>终端里问 AI：<code>ai &lt;自然语言&gt;</code></h3>
-<ul>
-  <li>在远程终端敲 <code>ai 看看磁盘</code> 回车：这一行不会到远端 shell，文字送进与面板同一段 AI 会话，回答画在提示符上方。</li>
-  <li>多轮就是再敲一次 <code>ai</code>；<kbd>Ctrl+C</kbd> 中断当前回答；面板正在流式输出时会提示「AI 正在忙」。</li>
-  <li>只写 <code>ai</code> 不带内容会打印用法。本地 shell 没有这个命令。</li>
-</ul>
+    <div class="callout warn">
+      <div class="callout-title">限制</div>
+      <ul>
+        <li>告警只在客户端采样期间评估。</li>
+        <li>没有外部通知渠道（只做应用内横幅 + 可选桌面通知）。</li>
+        <li>一次采集失败不会被当成连接断开：只有链路真的断了才报「SSH 连接断开」。</li>
+      </ul>
+    </div>
+  </section>
 
-<h3>记忆</h3>
-<p><code>ai.memory.enabled</code> 与 <code>ai.memory.path</code>（默认 <code>~/.hufu-ssh/ai-memory.md</code>）；设置页里可以直接编辑，保存后重启引擎，下一轮生效。</p>
+  <!-- ─────────────────────────── 8. 容器与集群 ─────────────────────────── -->
+  <section>
+    <h2 id="containers"><span class="sec-num">8.</span> 容器与集群</h2>
+    <p class="lead">终端工具栏的「容器」页：容器 / 镜像 / Compose / K8s 四个子页。只读操作直接读；会改主机的操作先确认再审批。</p>
 
-<!-- ─────────────────────────────── 各面板 ─────────────────────────────── -->
-<h2 id="forward">11. 端口转发</h2>
-<ul>
-  <li>终端工具栏「转发」：三种隧道 <code>local</code> / <code>remote</code> / <code>dynamic</code>；表单填 listen 与 target（dynamic 只需 listen），每行都校验 <code>host:port</code>。</li>
-  <li>面板列出每条隧道的状态与错误；<kbd>F5</kbd> 重绘刷取状态。</li>
-  <li>主机配置里的 <code>forwards</code> 会在会话建立时自动打开（连接时自动建立）。</li>
-  <li>隧道绑在会话（本地 agent 的会话）上，用它自己的 SSH 连接；本地 shell 会话没有这一页。</li>
-</ul>
+    <h3>后端探测</h3>
+    <ul>
+      <li>一次探测找 <code>docker</code>、<code>podman</code>、<code>kubectl</code>。</li>
+      <li>容器 / 镜像的优先顺序是 docker → podman（<code>kubectl</code> 不在首选：只装 kubectl 的主机上 <code>kubectl get pods -A</code> 需要 kubeconfig，直接跑只会得到令人困惑的报错）。</li>
+      <li>探测失败按「没有」处理，可以点「重新探测」（例如刚装好 docker）。</li>
+      <li>只装了 kubectl 的主机仍然能用 K8s 页。</li>
+    </ul>
 
-<h2 id="files">12. 文件面板</h2>
-<ul>
-  <li>终端工具栏「文件」：SFTP 双栏（左本地、右远端），每栏有地址栏、前进/后退历史、可展开的目录树与文件列表（权限与大小）。</li>
-  <li>操作：上传（本地 → 远端）、下载（远端 → 本地）、新建目录、重命名、删除（删除会先确认，目录连同内容一起删）、<kbd>Ctrl</kbd> 加选多项、从系统拖文件到远端栏上传、在本地与远端栏之间拖拽、右键菜单。</li>
-  <li>传输进队列：一次一个，跨标签排队；顶部显示「正在传输 / 完成」状态。<kbd>F5</kbd> 重新读取两边的树。</li>
-  <li>路径白名单 <code>upload_roots</code> / <code>download_roots</code> 约束的是 AI 与 CLI 的本地文件访问（<code>~/.ssh</code>、vault 与审计日志对它们始终禁止）；留空表示 AI/CLI 可访问任意本地路径。</li>
-</ul>
+    <h3>只读（不给审批）</h3>
+    <ul>
+      <li>容器列表：ID、名字、镜像、状态、端口、创建时间；镜像列表。</li>
+      <li>单个容器的日志：最近 N 行；命中字节上限时保留最新行。</li>
+      <li>Compose：项目列表与 <code>ps</code> / <code>logs</code>。</li>
+      <li>K8s：列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
+    </ul>
 
-<h2 id="audit">13. 活动日志</h2>
-<ul>
-  <li>标题栏「活动日志」打开审计窗口：读取 daemon 写的追加式 JSONL 审计日志（默认 <code>~/.hufu-ssh/audit.log</code>，按大小与每日轮转，轮转文件按时间戳后缀命名）。</li>
-  <li>窗口<strong>只读</strong>：daemon 拥有文件，智能体不能改写历史。顶部显示日志路径与条数。</li>
-  <li>过滤条：actor（<code>human</code> / <code>ai</code>）、来源（<code>gui</code> / <code>ai</code> / <code>cli</code> / <code>mcp</code>）、主机、结果（全部 / 成功 / 失败 / 拒绝），空字段匹配全部；有筛选时可一键清除。</li>
-  <li>导出 JSONL（与 daemon 同一形状，可被再次阅读）或 CSV（稳定表头，便于表格与报告）；导出只读当前文件与轮转出的历史文件，总量有上限。</li>
-  <li>最新记录在最上面；失败与拒绝的记录以警示色显示。</li>
-</ul>
+    <h3>写操作：先计划后执行</h3>
+    <table>
+      <thead><tr><th>页面</th><th>动作</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>容器</td><td><code>start</code> / <code>stop</code> / <code>restart</code> / <code>rm</code></td><td><code>rm</code> 不带 <code>-f</code>。</td></tr>
+        <tr><td>Compose</td><td><code>up -d</code> / <code>down</code> / <code>restart</code></td><td><code>up</code> 需要目录；<code>down</code> 绝不带 <code>-v</code>。</td></tr>
+        <tr><td>K8s</td><td><code>scale</code> / <code>rollout restart</code> / <code>delete</code></td><td>资源与名字走允许列表 + DNS-1123 校验。</td></tr>
+      </tbody>
+    </table>
+    <ol>
+      <li>在面板里的确认条由你确认。</li>
+      <li>真正发送时命令带 <code>RequireApproval</code>：daemon 的审批窗口再问一次。</li>
+      <li>审批结果与执行结果都记入审计。</li>
+    </ol>
+    <ul>
+      <li>K8s 边界：<code>secrets</code> / <code>configmaps</code> 不在可操作或可 describe 的范围内。</li>
+      <li>kubeconfig 只是一个<strong>远端路径字符串</strong>，从不被读取或保存内容。</li>
+    </ul>
 
-<h2 id="servers">14. 服务器管理</h2>
-<ul>
-  <li>标题栏「服务器管理」：按分组显示所有已保存连接（分组可折叠，空分组也保留，方便之后往里放主机）。标题行显示条数与分组数、搜索框（别名 / 地址 / 分组）、以及「新建分组」和「添加服务器」按钮。</li>
-  <li>过滤与选择条：标签过滤（如 <code>env=prod</code>）、分组过滤、全选标签、全选分组、全选筛选结果、清空选择，右侧显示「已选 N」以及「批量执行」「批量传输」两个按钮。</li>
-  <li>分组标题行：全选分组、折叠/展开、在分组中添加服务器、重命名分组、解散分组（解散前会确认）。</li>
-  <li>每一行：选择框、别名（收藏的带 ★）、认证方式小标签、<code>user@addr</code>、标签、备注；右侧是「移到分组」（含新建分组…）、连接、编辑、删除（删除前确认：认证、提权口令和隧道配置会一起消失，且不会断开正在运行的会话）。</li>
-  <li>多选后可做<strong>批量执行</strong>与<strong>批量传输</strong>：结果以矩阵显示，可以导出报告；可中途取消，取消后仍能查看已完成的部分。</li>
-  <li>分组顺序存在 <code>defaults.groups</code>；锁定 vault 时会清掉管理窗口里的临时选择状态。</li>
-</ul>
+    <div class="callout warn">
+      <div class="callout-title">限制</div>
+      <p>容器 exec 不可行：交互式 <code>docker exec -it</code> 需要双向 stdin，本窗口不提供；容器页会明确写出这一点，不放一个假的「进入容器」按钮。一次性命令直接在终端里敲 <code>docker exec …</code>，或用 <code>hufu-ssh exec</code> / <code>ssh_exec</code>。</p>
+    </div>
+  </section>
 
-<h2 id="mcp">15. MCP</h2>
-<ul>
-  <li><code>hufu-ssh mcp</code> 在 stdin/stdout 上说 Model Context Protocol，把调用转给本地 agent；它本身不含凭据，适合让 AI host 直接拉起。没有 agent 时会自动拉起一个并询问主密码（stdout 只走协议，日志走 stderr）。</li>
-  <li>标题栏的 MCP 图标复制本机实际路径的配置：</li>
-</ul>
-<pre><code>{
+  <!-- ─────────────────────────── 9. 运维 ─────────────────────────── -->
+  <section>
+    <h2 id="ops"><span class="sec-num">9.</span> 运维：事实、巡检、安全动作、Runbook</h2>
+    <p class="lead">四块能力共用一套内核（facts / checks / safeops / runbook）。每一步都是一个普通的 <code>OpExec</code>：shell 命令策略、审批门、审计以及无窗口调用都走同一条路。</p>
+
+    <h3>三个入口</h3>
+    <ul>
+      <li>窗口的<strong>「运维」窗口</strong>：标题栏菜单行的「运维」按钮或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>；有<strong>主机下拉</strong>（默认当前会话的主机，没有会话时第一台已配置的主机，一台都没有就提示先添加或连接主机）；本地会话也能开。</li>
+      <li>命令行：<code>hufu-ssh facts</code> / <code>check</code> / <code>safe</code> / <code>run</code>。</li>
+      <li>MCP 工具：<code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code> / <code>show</code> / <code>run</code>、<code>ssh_safe_*</code>。</li>
+    </ul>
+
+    <h3>运维窗口的五张子页</h3>
+    <table>
+      <thead><tr><th>子页</th><th>能做什么</th></tr></thead>
+      <tbody>
+        <tr><td>场景</td><td>窗口打开时先到这里：六张内置场景卡片——等保 2.0 三级巡检、SSH 安全基线巡检、SSH 安全加固、OpenSSH 升级、CVE 整改、账号口令轮换。每张写着中文名、一句说明、「内置」徽标和动作按钮，点一张切到对应子页并把策略包或 runbook 选好（不拿策略包或 runbook 的 id 当标题）。</td></tr>
+        <tr><td>巡检</td><td>选策略包或配置档 →「采集并巡检」或「用缓存事实评估」；结果表列出 结果 / 检查项 / 标题 / 证据，以及 通过·失败·警告·跳过 计数。</td></tr>
+        <tr><td>事实</td><td>关键字段表（系统、内核、sshd 版本、配置检查、重启需求、空密码账号、免密 sudo、监听端口、防火墙、审计与 NTP），带采集时间与「来自缓存」标记；「采集事实」按钮。</td></tr>
+        <tr><td>安全动作</td><td>选一个 <code>ssh_safe_*</code> → 参数表单 →「Plan（只读 guard）」→「准备执行」→ 确认条。表单改动会作废旧 Plan。</td></tr>
+        <tr><td>Runbook</td><td>选 runbook → 预览步骤 → dry-run 或确认后真跑；步骤卡片实时更新，失败步骤自动展开。</td></tr>
+      </tbody>
+    </table>
+    <p>每个会改主机的动作仍带 <code>RequireApproval</code>，审计里记 <code>Source=gui</code>。</p>
+
+    <h3>事实 facts</h3>
+    <ul>
+      <li>一次往返采集：OS、sshd 版本与生效配置（<code>sshd -T</code>，去掉 hostkey / listenaddress）、sshd_config 权限与 <code>sshd -t</code>、包版本、是否需重启、账户检查（空密码用户、sudoers NOPASSWD）、authorized_keys、审计 / NTP 服务、监听端口、防火墙规则。</li>
+      <li>采集是普通 exec：策略、审批、审计照常生效；结果缓存到 <code>~/.hufu-ssh/facts/&lt;host&gt;.json</code>。</li>
+      <li>采集脚本从不使用 <code>sudo</code>：读不了的文件（例如 <code>/etc/shadow</code>）记作 UNSUPPORTED 并跳过，不猜。</li>
+      <li><code>hufu-ssh facts &lt;host&gt; [--refresh|--last]</code>：<code>--last</code> 只读缓存不碰主机；<code>--refresh</code> 强制重采（两者互斥）。MCP：<code>facts_get</code>。</li>
+    </ul>
+
+    <h3>巡检 check</h3>
+    <ul>
+      <li>拿策略包（pack）或包组合（profile）对事实快照求值，产出 findings：每项 <code>PASS</code> / <code>FAIL</code> / <code>WARN</code> / <code>SKIP</code>，外加计数与结论。</li>
+      <li>查找顺序：<code>./.hufu/policies</code> → <code>~/.hufu-ssh/policies</code> → 内置。新增一条检查是一个文件，不是重新编译。</li>
+      <li>内置：<code>ssh-baseline</code>、<code>dengbao-l3</code>（带 profile <code>dengbao-l3</code>）、<code>ssh-hardening-post</code>、<code>ssh-upgrade-post</code>。</li>
+      <li><code>hufu-ssh check &lt;host&gt; --pack NAME | --profile NAME [--facts FILE]</code>：不带 <code>--facts</code> 会先采集事实并写缓存；带 <code>--facts FILE</code> 则完全离线评估、不拨号。</li>
+      <li>结论在负载里，不在退出码里：跑完退出码 0；只有采集失败或策略阻止才用别的退出码。MCP：<code>check_run</code>。</li>
+    </ul>
+    <div class="callout note">
+      <div class="callout-title">注意</div>
+      <p>缺失的事实是 SKIP，永远不会变成 PASS。例如读不到 <code>/etc/shadow</code> 时账户检查是 SKIP；读到了且为空数组才是 PASS。</p>
+    </div>
+
+    <h3>安全动作：16 个 <code>ssh_safe_*</code></h3>
+    <table>
+      <thead><tr><th>工具</th><th>做什么 / 保护什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>ssh_safe_rm</code></td><td>安全删除：移到同文件系统的回收站，不跟随通配符。</td></tr>
+        <tr><td><code>ssh_safe_write</code></td><td>安全写文件：备份原文件、原子替换、保留权限。</td></tr>
+        <tr><td><code>ssh_safe_rsync</code></td><td>安全 rsync：<code>--delete</code> 前先 dry-run 并备份将被删的文件。</td></tr>
+        <tr><td><code>ssh_safe_dd</code></td><td>安全 dd：拒绝块设备，默认 dry-run。</td></tr>
+        <tr><td><code>ssh_safe_mkfs</code></td><td>安全 mkfs：确认未挂载、二次确认、记录设备。</td></tr>
+        <tr><td><code>ssh_safe_mount</code></td><td>安全 mount / umount：检查挂载点并记录回滚。</td></tr>
+        <tr><td><code>ssh_safe_chmod</code></td><td>安全 chmod：保护系统路径并记录原权限。</td></tr>
+        <tr><td><code>ssh_safe_chown</code></td><td>安全 chown：保护系统路径并记录原属主。</td></tr>
+        <tr><td><code>ssh_safe_kill</code></td><td>安全 kill：PID / 进程名匹配，拒绝关键进程。</td></tr>
+        <tr><td><code>ssh_safe_service</code></td><td>安全服务操作：保护 sshd / systemd / network，并做健康检查。</td></tr>
+        <tr><td><code>ssh_safe_firewall</code></td><td>安全防火墙：先备份规则，再执行命令。</td></tr>
+        <tr><td><code>ssh_safe_system</code></td><td>安全系统操作：reboot / shutdown / sysctl，检查维护标记。</td></tr>
+        <tr><td><code>ssh_safe_account</code></td><td>安全账户操作：备份 passwd / shadow / sudoers / sshd_config 并校验。</td></tr>
+        <tr><td><code>ssh_safe_package</code></td><td>安全包操作：拒绝关键包，卸载前 dry-run 依赖。</td></tr>
+        <tr><td><code>ssh_safe_cron</code></td><td>安全 crontab：修改前备份并展示 diff。</td></tr>
+        <tr><td><code>ssh_safe_config_set</code></td><td>安全配置键修改：只改有校验器的配置（sshd_config / sudoers / sysctl），备份、校验、失败自动回滚。</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li><code>hufu-ssh safe list</code> 列出全部名称。</li>
+      <li><code>hufu-ssh safe &lt;name&gt; --host H --args '{...}' [--dry-run] [--confirm]</code>：不带 <code>--confirm</code> 只打印计划并最多在主机上跑只读 guard。</li>
+      <li><code>--confirm</code>（等价于 <code>confirm=true</code> 且 <code>dry_run=false</code>）才发送真实脚本，且带 <code>RequireApproval</code>：人还要在审批窗口确认一次。策略阻止或拒绝审批退出码 <code>5</code>。</li>
+      <li>AI 引擎、MCP（同名 <code>ssh_safe_*</code> 工具）和 runbook 的 <code>safe</code> 步骤都用同一个构建器。</li>
+    </ul>
+
+    <h3>Runbook</h3>
+    <p>一个 runbook 是 JSON 的步骤列表，文件<strong>不写主机名</strong>（主机是参数，文件可分享、可审阅）。</p>
+    <table>
+      <thead><tr><th>步骤类型</th><th>做什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>safe</code></td><td>一个安全动作，可带 <code>args</code>。</td></tr>
+        <tr><td><code>check</code></td><td>一个巡检包。</td></tr>
+        <tr><td><code>facts</code></td><td>一次事实采集。</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>第一批只支持这三类：<code>exec</code> 与 <code>skip_if</code> 留在 schema 里以便将来兼容，但校验会拒绝它们——没有脚本化与条件分支；单主机。</li>
+      <li><code>Step.Facts</code> 是<strong>声明性元数据</strong>：列出这一步关心的段落（校验要求非空），实际执行的是同一条采集脚本，一次往返把全部段落收齐。</li>
+      <li><code>hufu-ssh run list</code> / <code>hufu-ssh run &lt;host&gt; &lt;file|id&gt; [--dry-run] [--report DIR]</code>：每一步是普通 exec，整次运行在审计里是一条轨迹（会话 id 就是运行 id）。<code>--dry-run</code> 只跑只读 guard，不改主机。</li>
+      <li>失败即停。<code>on_failure: rollback</code> 时按后进先出回滚已执行步骤——只有步骤的运行时备份路径被回显时才会自动回滚，其余标记为「人工处理」，绝不自动执行。</li>
+      <li>查找：给出路径，或 <code>./.hufu/runbooks</code>、<code>~/.hufu-ssh/runbooks</code>、内置。内置 4 个：<code>account-rotate</code>、<code>cve-remediate</code>、<code>openssh-upgrade</code>、<code>ssh-hardening</code>。</li>
+      <li>MCP：<code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code>（<code>dry_run</code> 默认 true）。</li>
+      <li>窗口里的 runbook 面板只读显示步骤卡片（失败自动展开）；<strong>没有「整本一次批准」按钮</strong>：每个会改主机的步骤都是一次独立审批。</li>
+    </ul>
+  </section>
+
+  <!-- ─────────────────────────── 10. AI ─────────────────────────── -->
+  <section>
+    <h2 id="ai"><span class="sec-num">10.</span> AI Copilot 与终端 ai</h2>
+    <p class="lead">窗口右侧的 AI 面板，加上终端里的 <code>ai</code> 命令。AI 能发起的操作仍受策略、审批与审计约束。</p>
+
+    <h3>启用与配置（设置 → AI Copilot）</h3>
+    <ul>
+      <li>字段：<code>endpoint</code>、<code>api_key</code>（支持 <code>env:</code> / <code>file:</code>）、<code>models</code>（可探测并保存模型列表）、<code>active_model</code>、<code>policy.approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>max_concurrent</code>、<code>policy.terminal</code>、<code>context</code>、<code>memory</code>。</li>
+      <li>未启用或没有 API Key 时：标题栏不显示 AI 按钮，终端里的 <code>ai</code> 提示去设置里配置。</li>
+    </ul>
+
+    <h3>面板</h3>
+    <ul>
+      <li>打开：标题栏的 AI 按钮或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>；可以弹出为独立窗口。</li>
+      <li>主区与面板的分隔条可拖动，双击回到默认比例。</li>
+    </ul>
+    <table>
+      <thead><tr><th>页签</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td>对话</td><td>流式输出、思考折叠成一行可展开、工具调用卡片、切换模型、发送 / 停止；对话跨轮保留。</td></tr>
+        <tr><td>历史</td><td>已保存的会话，可恢复。</td></tr>
+        <tr><td>命令</td><td>模型实际通过 SSH 执行过（或请求本地工具执行过）的命令，与对话分开。</td></tr>
+        <tr><td>上下文</td><td>预览当前将要注入的内容。</td></tr>
+      </tbody>
+    </table>
+    <p><strong>上下文注入</strong>：当前会话的近期终端输出（行数可配）、主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要。</p>
+
+    <h3>约束</h3>
+    <ul>
+      <li>主机 / 全局 <code>policy</code>：<code>block</code> 直接拒绝，<code>review</code> 弹审批，其余放行。</li>
+      <li>另有 <code>ai.policy.approval</code>、可选的 <code>upload_roots</code> / <code>download_roots</code> 本地路径白名单、<code>approval_timeout</code> 与 <code>max_concurrent</code>。</li>
+      <li>审批弹窗、审计日志、host key 校验都不经过 AI。AI 进程不读主密码、私钥、登录口令。</li>
+      <li>命令策略基于 AST 解析：含变量或嵌套过深的命令无法静态分析，一律进入 review。</li>
+    </ul>
+
+    <h3>AI 写终端：<code>ai.policy.terminal</code></h3>
+    <table>
+      <thead><tr><th>值</th><th>行为</th></tr></thead>
+      <tbody>
+        <tr><td><code>fill</code>（默认）</td><td>只把一条命令放到当前终端标签的输入行，<strong>不按回车</strong>，由你决定是否执行；卡片上标明「已填入」。</td></tr>
+        <tr><td><code>execute</code></td><td>允许连同回车一起发送，但<strong>每次发送前都会弹窗确认</strong>（需显式开启）。</td></tr>
+        <tr><td><code>off</code></td><td>AI 完全不能碰终端。</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>写入前会拒绝含换行、回车、控制字符、<kbd>Esc</kbd> 或 <kbd>Tab</kbd> 的文本（防止「填行」变成「提交」或让 shell 在背后补全），并限制长度；规则很硬，不修补原文。</li>
+      <li>写进活动 shell 的字节不经过 daemon 的策略 / 审批门，所以这个开关是唯一的闸门。</li>
+    </ul>
+
+    <h3>终端里问 AI：<code>ai &lt;自然语言&gt;</code></h3>
+    <ul>
+      <li>在远程终端敲 <code>ai 看看磁盘</code> 回车：这一行不会到远端 shell，文字送进与面板同一段 AI 会话，回答画在提示符上方。</li>
+      <li>多轮就是再敲一次 <code>ai</code>；<kbd>Ctrl</kbd>+<kbd>C</kbd> 中断当前回答。</li>
+      <li>面板正在流式输出时会提示「AI 正在忙」；只写 <code>ai</code> 不带内容会打印用法。</li>
+      <li>本地 shell 没有这个命令。</li>
+    </ul>
+
+    <h3>记忆</h3>
+    <p><code>ai.memory.enabled</code> 与 <code>ai.memory.path</code>（默认 <code>~/.hufu-ssh/ai-memory.md</code>）；设置页里可以直接编辑，保存后重启引擎，下一轮生效。</p>
+
+    <div class="callout warn">
+      <div class="callout-title">限制</div>
+      <ul>
+        <li>没有窗口时（AI / MCP / 脚本）首次连接一台未固定主机密钥的主机不会被拦住：否则无人值守的机器无法工作。这一次信任写入审计（<code>host_key_trust</code>，含指纹）并同时钉住指纹。</li>
+        <li>本地文件路径默认不设目录白名单（除 vault、审计日志和 <code>~/.ssh</code>）；要限制就配 <code>upload_roots</code> / <code>download_roots</code>。</li>
+        <li>模型的可用性取决于你配置的端点。</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ─────────────────────────── 11. 端口转发 ─────────────────────────── -->
+  <section>
+    <h2 id="forward"><span class="sec-num">11.</span> 端口转发</h2>
+    <p class="lead">会话内的三种 SSH 隧道，绑在该会话的 SSH 连接上。</p>
+    <ul>
+      <li>入口：终端工具栏「转发」。</li>
+      <li>类型以三张卡片选择：<code>-L</code> 本地转发（本机监听 → 服务器 → 目标）、<code>-R</code> 远程转发（服务器监听 → 本机 → 目标）、<code>-D</code> 动态（SOCKS5，本机监听 → 经服务器出站）；每张带一句说明、流向示意与例子，表单字段随所选类型变化（<code>-R</code> 填服务器监听地址，<code>-D</code> 只需填本机监听地址），都校验 <code>host:port</code>。</li>
+      <li>面板顶部横幅显示探测到的服务器转发策略（连上后向 sshd 询问 <code>AllowTcpForwarding</code>）：允许 / 仅本地转发（<code>-L</code>、<code>-D</code> 可用）/ 仅远程转发（<code>-R</code> 可用）/ 禁止 / 未能读取；被禁用的类型不能选，随时可点「重新检测」。</li>
+      <li>失败原因翻译成一句话（服务器禁止或拒绝了端口转发、本机或服务器端口已被占用、端口需要特权、目标不可达），点「显示原文」可展开原始错误。</li>
+      <li>已打开的隧道每条一行：类型徽标、监听与目标、状态；来自主机配置的标「来自配置」，正在运行的带「停止」。<kbd>F5</kbd> 刷新。</li>
+      <li>主机配置里的 <code>forwards</code> 会在会话建立时自动打开。</li>
+      <li>隧道绑在会话（本地 agent 的会话）上，用它自己的 SSH 连接；本地 shell 会话没有这一页。</li>
+    </ul>
+  </section>
+
+  <!-- ─────────────────────────── 12. 文件面板 ─────────────────────────── -->
+  <section>
+    <h2 id="files"><span class="sec-num">12.</span> 文件面板</h2>
+    <p class="lead">SFTP 双栏：左本地、右远端。</p>
+    <ul>
+      <li>每栏有地址栏、前进 / 后退历史、可展开的目录树与文件列表（权限与大小）。</li>
+      <li>操作：上传（本地 → 远端）、下载（远端 → 本地）、新建目录、重命名、删除（删除前确认，目录连同内容一起删）。</li>
+      <li>多选：<kbd>Ctrl</kbd> 加选多项；右键菜单；从系统拖文件到远端栏上传；在本地与远端栏之间拖拽。</li>
+      <li>传输进队列：一次一个，跨标签排队；顶部显示「正在传输 / 完成」状态。</li>
+      <li><kbd>F5</kbd> 重新读取两边的树。</li>
+    </ul>
+    <div class="callout note">
+      <div class="callout-title">注意</div>
+      <p>路径白名单 <code>upload_roots</code> / <code>download_roots</code> 约束的是 AI 与 CLI 的本地文件访问（<code>~/.ssh</code>、vault 与审计日志对它们始终禁止）；留空表示 AI / CLI 可访问任意本地路径。</p>
+    </div>
+  </section>
+
+  <!-- ─────────────────────────── 13. 活动日志 ─────────────────────────── -->
+  <section>
+    <h2 id="audit"><span class="sec-num">13.</span> 活动日志</h2>
+    <p class="lead">审计窗口：只读地读 daemon 写的追加式 JSONL 审计日志。</p>
+    <ul>
+      <li>默认路径 <code>~/.hufu-ssh/audit.log</code>；按大小与每日轮转，轮转文件带时间戳后缀。</li>
+      <li>窗口<strong>只读</strong>：daemon 拥有文件，智能体不能改写历史。顶部显示日志路径与条数。</li>
+      <li>最新记录在最上面；失败与拒绝的记录用警示色显示。</li>
+    </ul>
+    <table>
+      <thead><tr><th>过滤条</th><th>取值</th></tr></thead>
+      <tbody>
+        <tr><td>actor</td><td><code>human</code> / <code>ai</code></td></tr>
+        <tr><td>来源</td><td><code>gui</code> / <code>ai</code> / <code>cli</code> / <code>mcp</code></td></tr>
+        <tr><td>主机</td><td>别名</td></tr>
+        <tr><td>结果</td><td>全部 / 成功 / 失败 / 拒绝</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>空字段匹配全部；有筛选时可一键清除。</li>
+      <li>导出 JSONL（与 daemon 同一形状，可被再次阅读）或 CSV（稳定表头，便于表格与报告）。</li>
+      <li>导出只读当前文件与轮转出的历史文件，总量有上限。</li>
+    </ul>
+  </section>
+
+  <!-- ─────────────────────────── 14. 服务器管理 ─────────────────────────── -->
+  <section>
+    <h2 id="servers"><span class="sec-num">14.</span> 服务器管理</h2>
+    <p class="lead">已保存连接的管理窗口：分组、过滤、多选与批量操作。</p>
+    <ul>
+      <li>标题行：条数与分组数、搜索框（别名 / 地址 / 分组）、新建分组、添加服务器。</li>
+      <li>过滤与选择条：标签过滤（如 <code>env=prod</code>）、分组过滤、全选标签 / 全选分组 / 全选筛选结果、清空选择、已选 N、批量执行、批量传输。</li>
+      <li>分组标题行：全选分组、折叠 / 展开、在分组中添加服务器、重命名分组、解散分组（解散前会确认）。</li>
+      <li>每一行：选择框、别名（收藏的带 ★）、认证方式小标签、<code>user@addr</code>、标签、备注。</li>
+      <li>每行右侧：移到分组（含「新建分组…」）、连接、编辑、删除。</li>
+    </ul>
+    <div class="callout note">
+      <div class="callout-title">注意</div>
+      <p>删除连接前会确认：认证、提权口令和隧道配置会一起消失，且不会断开正在运行的会话。</p>
+    </div>
+    <ul>
+      <li>批量执行与批量传输：结果以矩阵显示，可以导出报告；可中途取消，取消后仍能查看已完成的部分。</li>
+      <li>分组顺序存在 <code>defaults.groups</code>；空分组也保留，方便之后往里放主机。</li>
+      <li>锁定 vault 时会清掉管理窗口里的临时选择状态。</li>
+    </ul>
+  </section>
+
+  <!-- ─────────────────────────── 15. MCP ─────────────────────────── -->
+  <section>
+    <h2 id="mcp"><span class="sec-num">15.</span> MCP</h2>
+    <p class="lead">把 hufu-ssh 的工具交给支持 Model Context Protocol 的 AI host。</p>
+    <ul>
+      <li><code>hufu-ssh mcp</code> 在 stdin/stdout 上说 MCP，把调用转给本地 agent；它本身不含凭据。</li>
+      <li>没有 agent 时会自动拉起一个并询问主密码；stdout 只走协议，日志走 stderr。</li>
+      <li>标题栏的 MCP 图标复制本机实际路径的配置：</li>
+    </ul>
+    <pre><code>{
   "mcpServers": {
     "ssh": {
       "command": "C:\\path\\to\\hufu-ssh.exe",
@@ -478,89 +1123,109 @@
     }
   }
 }</code></pre>
-<ul>
-  <li><strong>工具一览</strong>：
+
+    <h3>工具一览</h3>
+    <table>
+      <thead><tr><th>组</th><th>工具</th></tr></thead>
+      <tbody>
+        <tr><td>核心</td><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code>、<code>ssh_upload</code>、<code>ssh_download</code></td></tr>
+        <tr><td>状态</td><td><code>ssh_health</code>、<code>ssh_sample</code>、<code>monitor_history</code></td></tr>
+        <tr><td>容器 / Compose</td><td><code>ssh_container_list</code>、<code>ssh_container_images</code>、<code>ssh_container_logs</code>、<code>ssh_container_start</code>、<code>ssh_container_stop</code>、<code>ssh_container_restart</code>、<code>ssh_container_rm</code>、<code>ssh_compose_ls</code>、<code>ssh_compose_ps</code>、<code>ssh_compose_logs</code>、<code>ssh_compose_up</code>、<code>ssh_compose_down</code>、<code>ssh_compose_restart</code></td></tr>
+        <tr><td>K8s</td><td><code>ssh_k8s_get</code>、<code>ssh_k8s_logs</code>、<code>ssh_k8s_describe</code>、<code>ssh_k8s_scale</code>、<code>ssh_k8s_rollout_restart</code>、<code>ssh_k8s_delete</code></td></tr>
+        <tr><td>运维</td><td><code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code></td></tr>
+        <tr><td>安全封装</td><td><code>ssh_safe_rm</code>、<code>ssh_safe_write</code>、<code>ssh_safe_rsync</code>、<code>ssh_safe_dd</code>、<code>ssh_safe_mkfs</code>、<code>ssh_safe_mount</code>、<code>ssh_safe_chmod</code>、<code>ssh_safe_chown</code>、<code>ssh_safe_kill</code>、<code>ssh_safe_service</code>、<code>ssh_safe_firewall</code>、<code>ssh_safe_system</code>、<code>ssh_safe_account</code>、<code>ssh_safe_package</code>、<code>ssh_safe_cron</code>、<code>ssh_safe_config_set</code></td></tr>
+      </tbody>
+    </table>
     <ul>
-      <li>核心：<code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code>、<code>ssh_upload</code>、<code>ssh_download</code></li>
-      <li>状态：<code>ssh_health</code>、<code>ssh_sample</code>、<code>monitor_history</code></li>
-      <li>容器 / Compose：<code>ssh_container_list</code>、<code>ssh_container_images</code>、<code>ssh_container_logs</code>、<code>ssh_container_start</code>、<code>ssh_container_stop</code>、<code>ssh_container_restart</code>、<code>ssh_container_rm</code>、<code>ssh_compose_ls</code>、<code>ssh_compose_ps</code>、<code>ssh_compose_logs</code>、<code>ssh_compose_up</code>、<code>ssh_compose_down</code>、<code>ssh_compose_restart</code></li>
-      <li>K8s：<code>ssh_k8s_get</code>、<code>ssh_k8s_logs</code>、<code>ssh_k8s_describe</code>、<code>ssh_k8s_scale</code>、<code>ssh_k8s_rollout_restart</code>、<code>ssh_k8s_delete</code></li>
-      <li>运维：<code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code></li>
-      <li>安全封装：<code>ssh_safe_rm</code>、<code>ssh_safe_write</code>、<code>ssh_safe_rsync</code>、<code>ssh_safe_dd</code>、<code>ssh_safe_mkfs</code>、<code>ssh_safe_mount</code>、<code>ssh_safe_chmod</code>、<code>ssh_safe_chown</code>、<code>ssh_safe_kill</code>、<code>ssh_safe_service</code>、<code>ssh_safe_firewall</code>、<code>ssh_safe_system</code>、<code>ssh_safe_account</code>、<code>ssh_safe_package</code>、<code>ssh_safe_cron</code>、<code>ssh_safe_config_set</code></li>
+      <li><strong>写操作计划先行</strong>：容器 / Compose / K8s / 安全封装 / runbook 的写操作在 <code>confirm=true</code> 且 <code>dry_run=false</code> 时才真正执行；真执行都带 <code>RequireApproval</code>，由审批窗口里的人确认，并进审计。</li>
+      <li>所有动作仍受主机的 <code>policy</code>（<code>block</code> / <code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
+      <li><strong>外部工具服务器</strong>：设置 → MCP 管理 AI 可用的外部 MCP 服务器，可逐个测试启动、导入 / 导出常见的 <code>{"mcpServers":{...}}</code> JSON。</li>
+      <li>权限 <code>mcp.permissions</code>：键可以是 <code>server</code>、<code>server.tool</code> 或 <code>*</code>，值是 <code>allow</code> / <code>approval</code> / <code>deny</code>。</li>
     </ul>
-  </li>
-  <li><strong>写操作计划先行</strong>：容器/Compose/K8s/安全封装/runbook 的写操作在 <code>confirm=true</code> 且 <code>dry_run=false</code> 时才真正执行；真执行都带 <code>RequireApproval</code>，由审批窗口里的人确认，并进审计。</li>
-  <li>所有动作仍受主机的 <code>policy</code>（<code>block</code>/<code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
-  <li><strong>外部工具服务器</strong>：设置 → MCP 管理 AI 可用的外部 MCP 服务器列表，可逐个测试启动、导入/导出常见的 <code>{"mcpServers":{...}}</code> JSON。权限按 <code>mcp.permissions</code> 配置：键可以是 <code>server</code>、<code>server.tool</code> 或 <code>*</code>，值是 <code>allow</code> / <code>approval</code> / <code>deny</code>。</li>
-</ul>
+  </section>
 
-<h2 id="settings">16. 设置</h2>
-<p>标题栏菜单行的齿轮打开设置窗口：左侧导航、右侧内容，用 <kbd>Esc</kbd> 关闭。共 9 页（也可以用 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> 打开）：</p>
-<table>
-  <tr><th>页面</th><th>内容</th></tr>
-  <tr><td>语言</td><td>跟随系统 / 中文 / English，立即应用到窗口、菜单和对话框。</td></tr>
-  <tr><td>外观</td><td>跟随系统 / 白 / 黑；跟随系统会随系统浅色/深色切换，原生标题栏按钮也跟着变。标签条右侧的太阳/月亮按钮点一下就切换浅色/深色。</td></tr>
-  <tr><td>终端</td><td>终端配色预设与 16 色预览；字体说明（界面 Inter，中文回落系统 UI 字体；终端 JetBrains Mono；两者均以 SIL OFL 随程序分发）。</td></tr>
-  <tr><td>快捷键</td><td>当前全部窗口级快捷键的一览（分组列出），与各按钮 tooltip 上显示的键名一致。</td></tr>
-  <tr><td>命令策略</td><td>只读展示阻止列表与审阅列表，以及「未列出的命令直接放行」。窗口里<strong>不能编辑</strong>：用 <code>hufu-ssh config edit</code> 在 <code>defaults</code> 下改 <code>policy.block</code> / <code>policy.review</code>，保存后 vault 重新加密。</td></tr>
-  <tr><td>安全</td><td>用当前密码重新加密 vault（主密码只进入本机 agent）。</td></tr>
-  <tr><td>AI Copilot</td><td>LLM 连接与策略（端点、密钥、模型、审批口径、终端策略、上下文、记忆），见 <a href="#ai">AI</a>。</td></tr>
-  <tr><td>MCP</td><td>外部 MCP 服务器列表：增删、测试、导入/导出。</td></tr>
-  <tr><td>关于</td><td>版本、检查更新（<code>hufu-ssh</code> 的 GitHub Releases；默认启动时每天检查一次，可关）、自动检查/自动下载安装开关、更新状态与「下载并安装」「重启并应用更新」、开源项目列表。</td></tr>
-</table>
+  <!-- ─────────────────────────── 16. 设置 ─────────────────────────── -->
+  <section>
+    <h2 id="settings"><span class="sec-num">16.</span> 设置</h2>
+    <p class="lead">标题栏菜单行的齿轮打开设置窗口：左侧导航、右侧内容，<kbd>Esc</kbd> 关闭（也可用 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> 打开）。共 9 页。</p>
+    <table>
+      <thead><tr><th>页面</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td>语言</td><td>跟随系统 / 中文 / English，立即应用到窗口、菜单和对话框。</td></tr>
+        <tr><td>外观</td><td><strong>主题画廊</strong>：跟随系统 / 白 / 黑，以及六个主题——暖纸、薄荷、墨蓝、暖炭为纯色，树影、灯火带背景图；点一张卡片立即应用，当前主题带强调色边框。跟随系统会随系统浅色 / 深色切换，原生标题栏按钮也跟着变；带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色。</td></tr>
+        <tr><td>终端</td><td>终端配色预设与 16 色预览；字体说明（界面 Inter，中文回落系统 UI 字体；终端 JetBrains Mono；两者均以 SIL OFL 随程序分发）。</td></tr>
+        <tr><td>快捷键</td><td>当前全部窗口级快捷键的一览（分组列出），与按钮 tooltip 上显示的键名一致。</td></tr>
+        <tr><td>命令策略</td><td>只读展示阻止列表与审阅列表，以及「未列出的命令直接放行」。窗口里<strong>不能编辑</strong>：用 <code>hufu-ssh config edit</code> 在 <code>defaults</code> 下改 <code>policy.block</code> / <code>policy.review</code>，保存后 vault 重新加密。</td></tr>
+        <tr><td>安全</td><td>用当前密码重新加密 vault（主密码只进入本机 agent）。</td></tr>
+        <tr><td>AI Copilot</td><td>LLM 连接与策略（端点、密钥、模型、审批口径、终端策略、上下文、记忆）。</td></tr>
+        <tr><td>MCP</td><td>外部 MCP 服务器列表：增删、测试、导入 / 导出。</td></tr>
+        <tr><td>关于</td><td>版本、检查更新（默认启动时每天检查一次，可关）、自动检查 / 自动下载安装开关、更新状态与「下载并安装」「重启并应用更新」、开源项目列表。</td></tr>
+      </tbody>
+    </table>
+  </section>
 
-<!-- ─────────────────────────────── 快捷键 ─────────────────────────────── -->
-<h2 id="keys">17. 快捷键</h2>
-<table>
-  <tr><th>按键</th><th>作用</th></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd></td><td>下一个标签（主页与所有会话循环）。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>上一个标签。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td><td>新建标签页（回首页：选服务器或输入 <code>user@host</code>）。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd></td><td>关闭当前标签。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td><td>按序号切换标签。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>…<kbd>5</kbd></td><td>切到会话面板：终端 / 文件 / 转发 / 详情 / 容器（与工具栏顺序一一对应）。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd></td><td>打开运维窗口（与标题栏菜单的「运维」按钮同一入口）。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd></td><td>刷新当前面板（文件 / 详情 / 转发 / 容器）；F5 保留为同一入口，两者仍只在非终端模式生效。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd></td><td>左右分屏 / 上下分屏：在当前分屏旁边开一个新会话（同一主机，或同一本地 shell），新分屏拿到键盘。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+方向键</td><td>把焦点移到该方向的分屏；也可以直接点某个分屏的终端。活动分屏带强调色边框，标签显示它对应当前会话的标题。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td><td>关闭当前分屏（只剩一个分屏时不做任何事，关标签用 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>）/ 放大或还原当前分屏。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></td><td>打开设置。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td><td>打开服务器管理。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></td><td>打开活动日志。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd></td><td>打开命令补全管理窗口。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd></td><td>显示/隐藏 AI Copilot 面板（仅 AI 已配置时）。</td></tr>
-  <tr><td><kbd>Esc</kbd></td><td>关闭当前对话框或子窗口（设置、服务器管理、活动日志、命令补全、帮助、审批、确认、主机密钥、认证、MFA、选择器等）；在终端非终端模式（文件/转发/详情/容器）回到终端。<strong>终端正处于终端模式时 Esc 交给 shell</strong>（给 vi/less 等用）。</td></tr>
-  <tr><td><kbd>F5</kbd></td><td>刷新当前面板：文件（重读本地与远端树）；详情（立即采样）；转发（重绘）；容器（重新读取）。终端模式下不占用 F5。</td></tr>
-  <tr><td><kbd>Tab</kbd> / <kbd>↑</kbd><kbd>↓</kbd> / <kbd>Esc</kbd></td><td>补全候选条：接受 / 选择 / 关闭。</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td><td>中断正在运行的客户端命令（xup / xdn / mdview / ai），否则交给远端进程。</td></tr>
-  <tr><td>鼠标</td><td>拖菜单行空白处移动窗口；拖标签排序；双击 AI 分隔条回到默认比例；Ctrl 点击多选文件。</td></tr>
-</table>
-<p class="muted">窗口级快捷键全部在 <kbd>Ctrl</kbd>+<kbd>Shift</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd> 家族里，不占 shell 的控制字符；终端聚焦时它们照样生效（切面板、切标签必须能用）。按钮的 tooltip 会带上对应的快捷键，设置里的「快捷键」页也列出当前全部绑定。</p>
+  <!-- ─────────────────────────── 17. 快捷键 ─────────────────────────── -->
+  <section>
+    <h2 id="keys"><span class="sec-num">17.</span> 快捷键</h2>
+    <p class="lead">窗口级快捷键全部落在 <kbd>Ctrl</kbd>+<kbd>Shift</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd> 家族里，不占 shell 的控制字符；终端聚焦时它们照样生效。按钮的 tooltip 会带上对应的键，设置里的「快捷键」页也列出全部绑定。</p>
+    <table class="keys">
+      <thead><tr><th>分组</th><th>动作</th><th>键</th></tr></thead>
+      <tbody>
+        <tr><td rowspan="4">标签</td><td>下一个 / 上一个标签</td><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td></tr>
+        <tr><td>新建标签页（回首页）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td></tr>
+        <tr><td>关闭当前标签</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd></td></tr>
+        <tr><td>按序号切换标签</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td></tr>
+        <tr><td rowspan="5">分屏</td><td>左右分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd></td></tr>
+        <tr><td>上下分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd></td></tr>
+        <tr><td>焦点移到相邻分屏</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>方向键</kbd></td></tr>
+        <tr><td>关闭当前分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd></td></tr>
+        <tr><td>放大 / 还原当前分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td></tr>
+        <tr><td rowspan="2">面板</td><td>终端 / 文件 / 转发 / 详情 / 容器</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>…<kbd>5</kbd>（与工具栏顺序一一对应）</td></tr>
+        <tr><td>刷新当前面板</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>（<kbd>F5</kbd> 是同一入口）</td></tr>
+        <tr><td rowspan="6">窗口</td><td>设置</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></td></tr>
+        <tr><td>服务器管理</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td></tr>
+        <tr><td>活动日志</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></td></tr>
+        <tr><td>命令补全</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd></td></tr>
+        <tr><td>运维窗口（与标题栏菜单的「运维」按钮同一入口）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd></td></tr>
+        <tr><td>AI Copilot 面板</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>（仅 AI 已配置时）</td></tr>
+        <tr><td rowspan="5">其它</td><td>关闭对话框 / 子窗口；非终端模式回终端</td><td><kbd>Esc</kbd>（终端正处于终端模式时交给 shell）</td></tr>
+        <tr><td>刷新当前面板（非终端模式）</td><td><kbd>F5</kbd></td></tr>
+        <tr><td>补全候选条：接受 / 选择 / 关闭</td><td><kbd>Tab</kbd> / <kbd>↑</kbd><kbd>↓</kbd> / <kbd>Esc</kbd></td></tr>
+        <tr><td>中断正在运行的客户端命令（xup / xdn / mdview / ai），否则交给远端进程</td><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td></tr>
+        <tr><td>鼠标</td><td>拖菜单行空白处移动窗口；拖标签排序；双击 AI 分隔条回到默认比例；<kbd>Ctrl</kbd> 点击多选文件；点击切换活动分屏</td></tr>
+      </tbody>
+    </table>
+  </section>
 
-<!-- ─────────────────────────────── 限制 ─────────────────────────────── -->
-<h2 id="limits">18. 限制与已知边界</h2>
-<p>下面这些是当前版本真实做不到、或者有明确边界的地方，写出来是为了让你知道该在哪里停手：</p>
-<ol>
-  <li><strong>监控只在客户端运行时采样</strong>：客户端或会话关掉就没有数据；历史必须显式开启落盘（<code>monitor.save</code> 或 <code>HUFU_MONITOR_SAVE=1</code>）；深度采样默认关；历史缺口不插值、不补零。</li>
-  <li><strong>容器 exec 交互不可行</strong>：没有双向 stdin，容器页只显示这条说明，不放假的「进入容器」按钮。一次性命令请直接在终端敲 <code>docker exec …</code> 或用 <code>ssh_exec</code>。</li>
-  <li><strong>Runbook 第一批只认 safe / check / facts 步</strong>：<code>exec</code> 与 <code>skip_if</code> 会被校验拒绝（没有脚本化、没有条件分支），单主机（主机是参数）；<code>Step.Facts</code> 是声明性元数据，不是过滤条件；<code>rollback</code> 只在运行时备份路径被回显时自动回滚，其余报告为人工处理，绝不自动执行。</li>
-  <li><strong>终端内建命令的边界</strong>：只识别普通命令行；带 <code>$</code> 或 <code>{}</code> 的会被直接拒绝（不展开）；带引号、前缀命令或 shell 语法的行交给远端 shell 并说明；<code>**</code> 当 <code>*</code>；<code>~user</code> 不展开；xup/xdn 目录递归上限 64 层；mdview 单文件上限 8 MiB、行宽 = 终端宽度 − 1、只用固定 ANSI 词汇。</li>
-  <li><strong>补全的边界</strong>：只对远程会话生效；零预置；全屏程序（备用屏）里不弹；行被编辑（翻历史、shell 补全、移动光标）或粘贴过之后，当前行变成「未知」直到下次回车；AI 写进终端的输入不算你的历史。</li>
-  <li><strong>SSH 服务告警按守护进程族判定</strong>：<code>sshd</code> 与 <code>ssh</code>（含 <code>.service</code> / <code>.socket</code>）是同一族，任一成员 active（含靠 socket 激活）就不告警；主机不认识的名字（<code>unknown</code>）不算证据；只有一个族里既有存在的 unit 报了 inactive/failed、又没有 active 成员时才告警，一族最多一条。</li>
-  <li><strong>告警只在采样时评估</strong>：阈值是百分比（默认 warn 80 / crit 90），冷却默认 5 分钟；只有应用内横幅与可选的桌面通知，没有邮件/webhook 等外部渠道。</li>
-  <li><strong>没有窗口时首次连接会被信任一次</strong>（AI / MCP / 脚本）：否则无人值守的机器无法工作；这一次信任记入审计（含指纹）并同时钉住指纹，之后的密钥变化永远报错。拥有窗口时首次连接由人核对指纹。</li>
-  <li><strong>安全边界</strong>：没有硬件根签名 / TPM / Secure Enclave；运行中的进程与已解锁的 agent 内存仍可能被同用户权限的恶意程序读取；本地文件路径默认不设白名单（除 vault、审计日志和 <code>~/.ssh</code>），需要时配 <code>upload_roots</code>/<code>download_roots</code>。</li>
-  <li><strong>命令策略</strong>：窗口内只读，编辑用 <code>hufu-ssh config edit</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。</li>
-  <li><strong>本地会话</strong>：不经过 agent、不暴露给 AI，也没有远端文件 / 转发 / 监控 / 容器面板与终端内建命令（标题栏的「运维」窗口仍然能开，默认用第一台已配置的主机）。</li>
-  <li><strong>发布与更新</strong>：发布包尚未做代码签名与 macOS notarization（系统可能提示未知开发者）；更新依赖 GitHub Releases 且受匿名 API 速率限制；安装后下次启动生效，需要对可执行文件目录有写权限。Windows 的 <code>windowsgui</code> 二进制在 PowerShell 里不会阻塞，脚本请用 <code>cmd /c</code> 或 <code>Start-Process -Wait</code>。</li>
-  <li><strong>帮助页本身</strong>：这台机器没有可用的系统 WebView（或创建失败）时，帮助会降级为原生滚动纯文本窗口——内容相同，只是没有排版。</li>
-</ol>
+  <!-- ─────────────────────────── 18. 限制 ─────────────────────────── -->
+  <section>
+    <h2 id="limits"><span class="sec-num">18.</span> 限制与已知边界</h2>
+    <p class="lead">下面这些是当前版本真实做不到、或者有明确边界的地方，写出来是为了让你知道该在哪里停手。</p>
+    <ol>
+      <li><strong>监控只在客户端运行时采样</strong>：客户端或会话关掉就没有数据；历史必须显式开启落盘（<code>monitor.save</code> 或 <code>HUFU_MONITOR_SAVE=1</code>）；深度采样默认关；历史缺口不插值、不补零。</li>
+      <li><strong>容器 exec 交互不可行</strong>：没有双向 stdin，容器页只显示这条说明，不放假的「进入容器」按钮。一次性命令请直接在终端敲 <code>docker exec …</code> 或用 <code>ssh_exec</code>。</li>
+      <li><strong>Runbook 第一批只认 safe / check / facts 步</strong>：<code>exec</code> 与 <code>skip_if</code> 会被校验拒绝（没有脚本化、没有条件分支），单主机（主机是参数）；<code>Step.Facts</code> 是声明性元数据，不是过滤条件；<code>rollback</code> 只在运行时备份路径被回显时自动回滚，其余报告为人工处理，绝不自动执行。</li>
+      <li><strong>终端内建命令的边界</strong>：只识别普通命令行；带 <code>$</code> 或 <code>{}</code> 的会被直接拒绝（不展开）；带引号、前缀命令或 shell 语法的行交给远端 shell 并说明；<code>**</code> 当 <code>*</code>；<code>~user</code> 不展开；xup / xdn 目录递归上限 64 层；mdview 单文件上限 8 MiB、行宽 = 终端宽度 − 1、只用固定 ANSI 词汇。</li>
+      <li><strong>补全的边界</strong>：只对远程会话生效；零预置；全屏程序（备用屏）里不弹；行被编辑（翻历史、shell 补全、移动光标）或粘贴过之后，当前行变成「未知」直到下次回车；AI 写进终端的输入不算你的历史。</li>
+      <li><strong>SSH 服务告警按守护进程族判定</strong>：<code>sshd</code> 与 <code>ssh</code>（含 <code>.service</code> / <code>.socket</code>）是同一族，任一成员 active（含靠 socket 激活）就不告警；主机不认识的名字（<code>unknown</code>）不算证据；只有一个族里既有存在的 unit 报了 inactive/failed、又没有 active 成员时才告警，一族最多一条。</li>
+      <li><strong>告警只在采样时评估</strong>：阈值是百分比（默认 warn 80 / crit 90），冷却默认 5 分钟；只有应用内横幅与可选的桌面通知，没有邮件 / webhook 等外部渠道；一次采集失败不会被当成连接断开。</li>
+      <li><strong>没有窗口时首次连接会被信任一次</strong>（AI / MCP / 脚本）：否则无人值守的机器无法工作；这一次信任记入审计（含指纹）并同时钉住指纹，之后的密钥变化永远报错。拥有窗口时首次连接由人核对指纹。</li>
+      <li><strong>安全边界</strong>：没有硬件根签名 / TPM / Secure Enclave；运行中的进程与已解锁的 agent 内存仍可能被同用户权限的恶意程序读取；本地文件路径默认不设白名单（除 vault、审计日志和 <code>~/.ssh</code>），需要时配 <code>upload_roots</code> / <code>download_roots</code>。</li>
+      <li><strong>命令策略</strong>：窗口内只读，编辑用 <code>hufu-ssh config edit</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。</li>
+      <li><strong>分屏</strong>：布局不持久化（重启回到单分屏）；不支持把会话拖到另一个标签 / 分屏；新分屏是同主机（或同本地 shell）的新会话。</li>
+      <li><strong>本地会话</strong>：不经过 agent、不暴露给 AI，也没有远端文件 / 转发 / 监控 / 容器面板与终端内建命令（标题栏的「运维」窗口仍然能开，默认用第一台已配置的主机）。</li>
+      <li><strong>发布与更新</strong>：发布包尚未做代码签名与 macOS notarization（系统可能提示未知开发者）；更新依赖 GitHub Releases 且受匿名 API 速率限制；安装后下次启动生效，需要对可执行文件目录有写权限。Windows 的 <code>windowsgui</code> 二进制在 PowerShell 里不会阻塞，脚本请用 <code>cmd /c</code> 或 <code>Start-Process -Wait</code>。</li>
+      <li><strong>帮助页本身</strong>：这台机器没有可用的系统 WebView（或创建失败）时，帮助会降级为原生滚动纯文本窗口——内容相同，只是没有排版。</li>
+    </ol>
+  </section>
 
-<!-- ─────────────────────────────── 附录 ─────────────────────────────── -->
-<h2 id="cli">19. 附录：命令行与环境变量</h2>
+  <!-- ─────────────────────────── 19. 附录 ─────────────────────────── -->
+  <section>
+    <h2 id="cli"><span class="sec-num">19.</span> 附录：命令行与环境变量</h2>
+    <p class="lead">同一个二进制带参数时是 CLI：除 <code>version</code> / <code>help</code> 外，每次输出一个 JSON 对象（诊断信息走 stderr）。</p>
 
-<h3>常用命令</h3>
-<pre><code>hufu-ssh                                   # 打开桌面窗口（同 gui）
+    <h3>常用命令</h3>
+    <pre><code>hufu-ssh                                   # 打开桌面窗口（同 gui）
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp [--endpoint ADDR]             # 在 stdin/stdout 上说 MCP，无凭据
 hufu-ssh init [--vault PATH] [--force]
@@ -589,48 +1254,124 @@ hufu-ssh doctor [--json]                   # 别名：diag；不解锁 vault
 hufu-ssh replay &lt;recording.cast&gt;           # 需要本机装了 asciinema
 hufu-ssh rollback                          # 恢复上次更新留下的 .old 可执行文件
 hufu-ssh version</code></pre>
-<p>除 <code>version</code>/<code>help</code> 外，每次输出一个 JSON 对象（诊断信息走 stderr）。退出码：</p>
-<table>
-  <tr><th>code</th><th>含义</th></tr>
-  <tr><td>0</td><td>成功</td></tr>
-  <tr><td>1</td><td>用法 / 配置错误</td></tr>
-  <tr><td>2</td><td>未解锁、连接、认证、host key 失败（含锁定的 vault）</td></tr>
-  <tr><td>3</td><td>远端命令返回非 0</td></tr>
-  <tr><td>4</td><td>传输失败（含校验失败）</td></tr>
-  <tr><td>5</td><td>被策略阻止（含拒绝审批）</td></tr>
-  <tr><td>6</td><td>agent 不可用</td></tr>
-  <tr><td>124</td><td>超时</td></tr>
-</table>
 
-<h3>环境变量</h3>
-<table>
-  <tr><th>变量</th><th>用途</th></tr>
-  <tr><td><code>HUFU_VAULT</code></td><td>覆盖 vault 路径</td></tr>
-  <tr><td><code>HUFU_ENDPOINT</code></td><td>覆盖 IPC 端点（named pipe / unix socket）</td></tr>
-  <tr><td><code>HUFU_MASTER_PASSWORD</code></td><td>无人值守时提供主密码（显式降级）</td></tr>
-  <tr><td><code>HUFU_ASKPASS</code> / <code>SSH_ASKPASS</code></td><td>没有 TTY 时的外部取密码程序</td></tr>
-  <tr><td><code>HUFU_NO_AUTOSTART</code></td><td>禁止 CLI / MCP 自动拉起 agent</td></tr>
-  <tr><td><code>HUFU_LOCAL_SHELLS</code></td><td>本地 shell 自定义项：<code>标签=命令 参数…</code>，多项用系统路径分隔符</td></tr>
-  <tr><td><code>HUFU_MONITOR_DIR</code></td><td>覆盖监控历史目录（默认 <code>~/.hufu-ssh/monitor</code>）</td></tr>
-  <tr><td><code>HUFU_MONITOR_SAVE</code></td><td><code>1</code> 时开启监控历史落盘</td></tr>
-  <tr><td><code>HUFU_AUDIT_MAX_BYTES</code> / <code>HUFU_AUDIT_ROTATE_HOURS</code> / <code>HUFU_AUDIT_RETENTION_DAYS</code></td><td>审计日志轮转与保留</td></tr>
-  <tr><td><code>MYGO_GHOSTTY_VT</code></td><td>指定 libghostty-vt 路径（覆盖内嵌库）</td></tr>
-  <tr><td><code>MYGO_MIRROR</code></td><td><code>make native</code> 的终端库下载镜像前缀</td></tr>
-</table>
+    <h3>退出码</h3>
+    <table>
+      <thead><tr><th>code</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>成功</td></tr>
+        <tr><td>1</td><td>用法 / 配置错误</td></tr>
+        <tr><td>2</td><td>未解锁、连接、认证、host key 失败（含锁定的 vault）</td></tr>
+        <tr><td>3</td><td>远端命令返回非 0</td></tr>
+        <tr><td>4</td><td>传输失败（含校验失败）</td></tr>
+        <tr><td>5</td><td>被策略阻止（含拒绝审批）</td></tr>
+        <tr><td>6</td><td>agent 不可用</td></tr>
+        <tr><td>124</td><td>超时</td></tr>
+      </tbody>
+    </table>
 
-<h3>配置速查（vault 内的 JSON 结构）</h3>
-<ul>
-  <li><code>defaults</code>：<code>timeout</code>、<code>connect_timeout</code>、<code>max_output</code>、<code>idle_lock</code>、<code>known_hosts</code>、<code>approval</code>（<code>auto</code>/<code>elevate</code>/<code>always</code>）、<code>approval_timeout</code>、<code>upload_roots</code>、<code>download_roots</code>、<code>audit_log</code>、<code>groups</code>、<code>bookmarks</code>、<code>policy</code>（<code>block</code>/<code>review</code>）、<code>health</code>（<code>interval</code>、<code>timeout</code>、<code>retries</code>、<code>retain</code>、<code>warn</code>、<code>crit</code>、<code>cooldown</code>、<code>services</code>、<code>notify</code>、<code>monitor</code>…）。</li>
-  <li><code>hosts.&lt;别名&gt;</code>：<code>addr</code>、<code>user</code>、<code>group</code>、<code>tags</code>、<code>notes</code>、<code>auth</code>（<code>type</code> 为 <code>key</code> 或 <code>password</code>，<code>key</code>、<code>passphrase</code>、<code>password</code>）、<code>host_key</code>、<code>workdir</code>、<code>forwards</code>、<code>elevate</code>、<code>approval</code>、<code>health</code>、超时覆盖等。</li>
-  <li><code>ai</code>：<code>enabled</code>、<code>endpoint</code>、<code>api_key</code>、<code>timeout</code>、<code>models</code>、<code>active_model</code>、<code>policy</code>（<code>approval</code>、<code>max_concurrent</code>、<code>terminal</code>）、<code>context</code>、<code>memory</code>。</li>
-  <li><code>mcp</code>：外部 MCP 服务器列表与 <code>permissions</code>（<code>allow</code> / <code>approval</code> / <code>deny</code>，键可为 <code>server</code>、<code>server.tool</code>、<code>*</code>）。</li>
-  <li>规则字段：<code>cmd</code>（命令名）、<code>arg</code>（参数包含匹配）、<code>path</code>（路径前缀匹配），为空即不限制。</li>
-</ul>
+    <h3>环境变量</h3>
+    <table>
+      <thead><tr><th>变量</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><code>HUFU_VAULT</code></td><td>覆盖 vault 路径</td></tr>
+        <tr><td><code>HUFU_ENDPOINT</code></td><td>覆盖 IPC 端点（named pipe / unix socket）</td></tr>
+        <tr><td><code>HUFU_MASTER_PASSWORD</code></td><td>无人值守时提供主密码（显式降级）</td></tr>
+        <tr><td><code>HUFU_ASKPASS</code> / <code>SSH_ASKPASS</code></td><td>没有 TTY 时的外部取密码程序</td></tr>
+        <tr><td><code>HUFU_NO_AUTOSTART</code></td><td>禁止 CLI / MCP 自动拉起 agent</td></tr>
+        <tr><td><code>HUFU_LOCAL_SHELLS</code></td><td>本地 shell 自定义项：<code>标签=命令 参数…</code>，多项用系统路径分隔符</td></tr>
+        <tr><td><code>HUFU_MONITOR_DIR</code></td><td>覆盖监控历史目录（默认 <code>~/.hufu-ssh/monitor</code>）</td></tr>
+        <tr><td><code>HUFU_MONITOR_SAVE</code></td><td><code>1</code> 时开启监控历史落盘</td></tr>
+        <tr><td><code>HUFU_AUDIT_MAX_BYTES</code> / <code>HUFU_AUDIT_ROTATE_HOURS</code> / <code>HUFU_AUDIT_RETENTION_DAYS</code></td><td>审计日志轮转与保留</td></tr>
+        <tr><td><code>MYGO_GHOSTTY_VT</code></td><td>指定 libghostty-vt 路径（覆盖内嵌库）</td></tr>
+        <tr><td><code>MYGO_MIRROR</code></td><td><code>make native</code> 的终端库下载镜像前缀</td></tr>
+      </tbody>
+    </table>
 
-<footer>
-  这份帮助随程序二进制内嵌（<code>go:embed</code>），不联网、不依赖外部文件。内容按当前实现校对；版本与开源项目许可见「设置 → 关于」。
-</footer>
+    <h3>配置速查（vault 内的 JSON 结构）</h3>
+    <ul>
+      <li><code>defaults</code>：<code>timeout</code>、<code>connect_timeout</code>、<code>max_output</code>、<code>idle_lock</code>、<code>known_hosts</code>、<code>approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>approval_timeout</code>、<code>upload_roots</code>、<code>download_roots</code>、<code>audit_log</code>、<code>groups</code>、<code>bookmarks</code>、<code>policy</code>（<code>block</code> / <code>review</code>）、<code>health</code>（<code>interval</code>、<code>timeout</code>、<code>retries</code>、<code>retain</code>、<code>warn</code>、<code>crit</code>、<code>cooldown</code>、<code>services</code>、<code>notify</code>、<code>monitor</code>…）。</li>
+      <li><code>hosts.&lt;别名&gt;</code>：<code>addr</code>、<code>user</code>、<code>group</code>、<code>tags</code>、<code>notes</code>、<code>auth</code>（<code>type</code> 为 <code>key</code> 或 <code>password</code>，<code>key</code>、<code>passphrase</code>、<code>password</code>）、<code>host_key</code>、<code>workdir</code>、<code>forwards</code>、<code>elevate</code>、<code>approval</code>、<code>health</code>、超时覆盖等。</li>
+      <li><code>ai</code>：<code>enabled</code>、<code>endpoint</code>、<code>api_key</code>、<code>timeout</code>、<code>models</code>、<code>active_model</code>、<code>policy</code>（<code>approval</code>、<code>max_concurrent</code>、<code>terminal</code>）、<code>context</code>、<code>memory</code>。</li>
+      <li><code>mcp</code>：外部 MCP 服务器列表与 <code>permissions</code>（<code>allow</code> / <code>approval</code> / <code>deny</code>，键可为 <code>server</code>、<code>server.tool</code>、<code>*</code>）。</li>
+      <li>规则字段：<code>cmd</code>（命令名）、<code>arg</code>（参数包含匹配）、<code>path</code>（路径前缀匹配），为空即不限制。</li>
+    </ul>
+  </section>
 
+  <footer class="doc-foot">
+    这份帮助随程序二进制内嵌（<code>go:embed</code>），不联网、不依赖外部文件。内容按当前实现校对；版本与开源项目许可见「设置 → 关于」。
+  </footer>
 </div>
+</main>
+</div>
+
+<script>
+(function () {
+  // Mark the table-of-contents entry of the section on screen. Progressive
+  // enhancement: without this the page still reads and every link still works.
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
+  var byId = {};
+  links.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
+  var heads = Array.prototype.slice.call(document.querySelectorAll('main h2[id]'));
+
+  function setActive(id) {
+    var changed = false;
+    links.forEach(function (a) {
+      var on = a === byId[id];
+      if (a.classList.contains('active') !== on) changed = true;
+      a.classList.toggle('active', on);
+    });
+    if (changed && byId[id] && byId[id].scrollIntoView) {
+      byId[id].scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function current() {
+    var best = null;
+    for (var i = 0; i < heads.length; i++) {
+      if (heads[i].getBoundingClientRect().top <= 96) best = heads[i].id;
+    }
+    if (!best && heads.length) best = heads[0].id;
+    return best;
+  }
+
+  var ticking = false;
+  function onScroll() {
+    if (ticking) return;
+    ticking = true;
+    window.requestAnimationFrame(function () {
+      ticking = false;
+      var id = current();
+      if (id) setActive(id);
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll);
+  links.forEach(function (a) {
+    a.addEventListener('click', function () {
+      var id = a.getAttribute('href').slice(1);
+      if (byId[id]) setActive(id);
+      if (window.matchMedia && window.matchMedia('(max-width: 940px)').matches) {
+        document.body.classList.remove('toc-open');
+        var b = document.getElementById('toc-toggle');
+        if (b) b.setAttribute('aria-expanded', 'false');
+      }
+    });
+  });
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function () { onScroll(); }, { rootMargin: '-80px 0px -70% 0px' });
+    heads.forEach(function (h) { io.observe(h); });
+  }
+  var btn = document.getElementById('toc-toggle');
+  if (btn) {
+    btn.addEventListener('click', function () {
+      var open = document.body.classList.toggle('toc-open');
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+  }
+  var first = current();
+  if (first) setActive(first);
+})();
+</script>
 </body>
 </html>
