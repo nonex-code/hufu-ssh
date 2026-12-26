@@ -1,0 +1,135 @@
+package gui
+
+import (
+	"fmt"
+	"log"
+	"path/filepath"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/completer"
+	"github.com/nonex-code/hufu-ssh/internal/termcmd"
+)
+
+// completeStore is the window's one history store: ~/.hufu-ssh/complete,
+// shared by every tab (plan §2.7). It is opened on first use and is never
+// created until there is a line to record, so a fresh install leaves no file
+// behind. A store that cannot be opened leaves completion switched off —
+// never the session.
+func (a *App) completeStore() *completer.FileStore {
+	a.completeOnce.Do(func() {
+		if a.complete != nil {
+			return // a test pinned its own store in a temp directory
+		}
+		dir, err := appdir.Dir()
+		if err != nil {
+			log.Printf("completer: %v", err)
+			return
+		}
+		st, err := completer.Open(filepath.Join(dir, "complete"))
+		if err != nil {
+			log.Printf("completer: open store: %v", err)
+			return
+		}
+		a.complete = st
+	})
+	return a.complete
+}
+
+// completerScreen is the part of the terminal widget the completer reads: the
+// screen text for the prompt cross-check.
+type completerScreen struct{ h *termHost }
+
+func (s completerScreen) Text() string {
+	if s.h == nil {
+		return ""
+	}
+	return s.h.Text()
+}
+
+func (s completerScreen) Size() (int, int) {
+	if s.h == nil || s.h.w == nil {
+		return 80, 24
+	}
+	return s.h.w.Size()
+}
+
+// wireCompleter builds a remote tab's completer and hooks it to the termcmd
+// session: OnTyped sees the idle bytes that went to the shell, OnOutput says
+// a chunk of the shell's output reached the screen. It returns nil when there
+// is no store — the tab then behaves exactly as before.
+func (a *App) wireCompleter(tb *terminalTab, host *termHost, sess *termcmd.Session) *completer.Completer {
+	st := a.completeStore()
+	if st == nil {
+		return nil
+	}
+	comp := completer.New(completer.Config{
+		Host:     tb.host,
+		Store:    st,
+		Screen:   completerScreen{h: host},
+		Send:     host.Send,
+		Secrets:  a.completerSecrets,
+		Busy:     sess.Busy,
+		IsClient: a.isClientCommand,
+		Session:  fmt.Sprintf("%s#%d", tb.host, tb.id),
+		OnChange: a.invalidate,
+	})
+	sess.OnTyped = comp.Typed
+	sess.OnOutput = comp.OutputArrived
+	tb.completer = comp
+	return comp
+}
+
+// completerSecrets is the vault's literal secret list, read fresh on every
+// capture: Config.Secrets() only grows when the config is parsed again, so
+// caching the slice would keep a password saved a minute ago out of the scrub list
+// (plan §3 R2).
+func (a *App) completerSecrets() []string {
+	ag := a.agentRef()
+	if ag == nil {
+		return nil
+	}
+	cfg := ag.Config()
+	if cfg == nil {
+		return nil
+	}
+	return cfg.Secrets()
+}
+
+// isClientCommand reports whether a word names a client-side command (xup,
+// xdn, anything else registered on the engine): such a line never enters the
+// history, and no abbreviation is expanded inside one.
+func (a *App) isClientCommand(word string) bool {
+	if word == "" {
+		return false
+	}
+	return a.cmdEngine().Decide(word).Verdict == termcmd.VerdictRun
+}
+
+// completerBar is the candidate strip under the terminal. It is plain text:
+// no element in it takes the keyboard, so the terminal keeps the focus and
+// the keys still arrive through Options.OnKey (Tab accepts, Up/Down move,
+// Escape closes — plan §2.4, candidate strip instead of an overlay since the
+// widget exposes no cursor position).
+func (a *App) completerBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	if tb.completer == nil {
+		return
+	}
+	cands := tb.completer.Suggest()
+	if len(cands) == 0 {
+		return
+	}
+	sel := tb.completer.Selected()
+	ui.Row(c).FillWidth().Height(controlH+4).Padding(10, 0).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		for i, cd := range cands {
+			color := t.TextMuted
+			if i == sel {
+				color = t.Accent
+			}
+			ui.Text(c, cd.Text).FontSize(fontMicro).TextColor(color)
+		}
+		ui.Spacer(c)
+		ui.Text(c, tr("Tab 接受 · ↑↓ 选择 · Esc 关闭")).FontSize(fontMicro).TextColor(t.TextMuted)
+	})
+}

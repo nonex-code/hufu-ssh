@@ -113,7 +113,13 @@ func (t *Tracker) feedByte(c byte) {
 		// longer something this tracker can know.
 		t.unknown = true
 	case c >= 0x20 && c != 0x7f:
-		t.buf = append(t.buf, c)
+		// Once the line is unknown nothing printed on it can be trusted to be
+		// where the cursor is: appending would assemble a line out of keys
+		// typed after an arrow key or a paste block, and the next Enter would
+		// hand that made-up line to whoever reads Line() (plan §1 #9, §5 T1).
+		if !t.unknown {
+			t.buf = append(t.buf, c)
+		}
 	default:
 		t.unknown = true
 	}
