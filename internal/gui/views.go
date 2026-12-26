@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"context"
 	"fmt"
 	"sort"
 	"strconv"
@@ -73,8 +72,9 @@ func (a *App) syncTitle() {
 }
 
 // shortcuts are registered every frame, at window level, so they work whatever
-// has the focus. They avoid keys a shell needs: no Ctrl+W, and no plain Esc or
-// F5 while the terminal is showing.
+// has the focus. The table lives in shortcuts.go; the keys in it stay out of a
+// shell's way: no Ctrl+W or Ctrl+R, no Ctrl+C/D/Z/\, nothing the terminal
+// widget binds itself, and no plain Esc or F5 while the terminal is showing.
 //
 // A window shortcut claims its key before the focused element sees it (mygo
 // checks claimed before delivering to the focus handler). Binding Esc while a
@@ -83,9 +83,10 @@ func (a *App) syncTitle() {
 // them while another pane, whose own controls use them, is showing.
 func (a *App) shortcuts(c *ui.Context) {
 	if a.curPhase() == phaseReady {
-		c.OnWindowShortcut(ui.Ctrl, ui.KeyTab, func() { a.cycleTab(1) })
-		c.OnWindowShortcut(ui.Ctrl|ui.Shift, ui.KeyTab, func() { a.cycleTab(-1) })
-		c.OnWindowShortcut(ui.Ctrl|ui.Shift, ui.KeyA, func() { a.aiPanel.open = !a.aiPanel.open })
+		for _, sc := range guiShortcutList {
+			run := sc.run
+			c.OnWindowShortcut(sc.mods, sc.key, func() { run(a) })
+		}
 	}
 
 	// The terminal gets these keys itself; a shell or a TUI needs them.
@@ -99,19 +100,7 @@ func (a *App) shortcuts(c *ui.Context) {
 		}
 	})
 	c.OnWindowShortcut(0, ui.KeyF5, func() {
-		tb := a.activeTerminal()
-		if tb == nil {
-			return
-		}
-		switch tb.mode() {
-		case modeFiles:
-			a.refreshTree(tb, sideLocal)
-			a.refreshTree(tb, sideRemote)
-		case modeMonitor:
-			a.refreshMonitor(context.Background(), tb)
-		case modeForward:
-			a.invalidate()
-		}
+		a.shortcutRefresh()
 	})
 }
 
@@ -313,9 +302,10 @@ func (a *App) stripGroup(c *ui.Context, t *ui.Theme, build func()) {
 }
 
 // stripButton is a flat icon control: no plate, no border, just the glyph.
-// The label carries the meaning for assistive technology and tests.
+// The label carries the meaning for assistive technology and tests; the tooltip
+// adds the key when the action has a shortcut.
 func (a *App) stripButton(c *ui.Context, t *ui.Theme, id, name, label string, color ui.Color, on func()) {
-	el := ui.ButtonBase(c.Key("strip:" + id)).Label(label).Tooltip(label).
+	el := ui.ButtonBase(c.Key("strip:" + id)).Label(label).Tooltip(withShortcut(label, "strip:"+id)).
 		Width(controlH).Height(controlH).Radius(radiusTab)
 	el.Children(func() {
 		ui.Icon(c, icon(name)).Size(iconSize, iconSize).TextColor(color)
@@ -335,7 +325,7 @@ func (a *App) homeTab(c *ui.Context, t *ui.Theme) {
 	if a.activeTab < 0 {
 		color = t.Text
 	}
-	row := ui.Row(c.Key("tab:home")).Label(tr("主页")).Tooltip(tr("主页")).Gap(4).
+	row := ui.Row(c.Key("tab:home")).Label(tr("主页")).Tooltip(withShortcut(tr("主页"), "tab:home")).Gap(4).
 		Height(controlH).Padding(9, 0).Radius(3).
 		BorderWidth(0, 0, 2, 0).BorderColor(ui.Transparent)
 	row.Children(func() {
@@ -406,7 +396,7 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tb *terminalTab) {
 		// narrow, and an inactive one closes from its right-click menu.
 		if a.activeTab == idx {
 			closeBtn := ui.ButtonBase(c.Key("close")).Label(tr("断开 ") + tb.host).
-				Tooltip(tr("断开 ") + tb.host).Width(14).Height(14).Radius(3)
+				Tooltip(withShortcut(tr("断开 ")+tb.host, "tab:close")).Width(14).Height(14).Radius(3)
 			closeBtn.Children(func() {
 				ui.Icon(c, icon("x")).Size(9, 9).TextColor(t.TextMuted)
 			})
