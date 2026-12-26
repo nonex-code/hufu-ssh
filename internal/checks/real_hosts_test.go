@@ -208,6 +208,64 @@ func TestBaselineAuditCheckSkipsWithoutSystemd(t *testing.T) {
 	}
 }
 
+// #28: a host that runs systemd but does not install a service reports
+// unknown for it (LoadState not-found), so the audit checks on it SKIP
+// instead of failing the host for a daemon it never had. A unit that exists
+// and is stopped is still a real finding.
+func TestAuditChecksSkipUnitsTheHostDoesNotHave(t *testing.T) {
+	// openEuler-like: systemd answers, rsyslog is not installed.
+	snap := facts.Parse(`## hufu-facts:os
+id=openEuler
+version_id=24.03
+## hufu-facts:audit
+auditd=active
+rsyslog=unknown
+systemd-journald=active
+NTPSynchronized=yes
+## hufu-facts:end
+`, time.Now())
+	if g := runBaseline(t, snap)["audit.auditd-active"]; g.Result != Pass {
+		t.Fatalf("audit.auditd-active = %s (%s)", g.Result, g.Evidence)
+	}
+
+	chdirTemp(t)
+	p, err := LoadPack("dengbao-l3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, finding := range RunPack(p, snap) {
+		switch finding.ID {
+		case "db.audit.auditd-active", "db.audit.journald-active":
+			seen[finding.ID] = true
+			if finding.Result != Pass {
+				t.Fatalf("%s = %s (%s)", finding.ID, finding.Result, finding.Evidence)
+			}
+		case "db.audit.rsyslog-active":
+			seen[finding.ID] = true
+			if finding.Result != Skip {
+				t.Fatalf("db.audit.rsyslog-active = %s (%s), want Skip: the host has no rsyslog unit", finding.Result, finding.Evidence)
+			}
+		}
+	}
+	for _, id := range []string{"db.audit.auditd-active", "db.audit.journald-active", "db.audit.rsyslog-active"} {
+		if !seen[id] {
+			t.Fatalf("%s missing from dengbao-l3", id)
+		}
+	}
+
+	// The same host with auditd installed but stopped is a real failure.
+	down := facts.Parse(`## hufu-facts:audit
+auditd=inactive
+rsyslog=unknown
+systemd-journald=active
+## hufu-facts:end
+`, time.Now())
+	if g := runBaseline(t, down)["audit.auditd-active"]; g.Result != Fail {
+		t.Fatalf("audit.auditd-active = %s (%s), want Fail", g.Result, g.Evidence)
+	}
+}
+
 // The whole pack on the two recorded hosts: the fixes must not lose a verdict.
 func TestBaselineOnRecordedHosts(t *testing.T) {
 	host := Count(findingsOf(runBaseline(t, facts.Parse(wslHostSnapshot, time.Now()))))
