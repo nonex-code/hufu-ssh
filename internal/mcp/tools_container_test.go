@@ -79,7 +79,7 @@ func TestCallContainerToolDeclinesOtherTools(t *testing.T) {
 	}
 }
 
-const mcpContainerFixture = "3f8a1b2c9d0e\tweb-app\tnginx:1.25\trunning\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
+const mcpContainerFixture = "3f8a1b2c9d0e\tweb-app\tnginx:1.25\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
 
 func TestContainerListMCP(t *testing.T) {
 	ep, requests := startHealthAgent(t, func(req proto.Request) proto.Response {

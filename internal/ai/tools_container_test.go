@@ -77,7 +77,7 @@ func execOK(stdout string) proto.Response {
 	return proto.Response{OK: true, Action: proto.OpExec, Stdout: stdout, ExitCode: &code}
 }
 
-const aiContainerFixture = "3f8a1b2c9d0e\tweb-app\tnginx:1.25\trunning\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
+const aiContainerFixture = "3f8a1b2c9d0e\tweb-app\tnginx:1.25\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
 
 func TestContainerToolsAreRegistered(t *testing.T) {
 	names := map[string]bool{}

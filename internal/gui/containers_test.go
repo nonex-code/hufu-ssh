@@ -47,8 +47,8 @@ func containerTabApp(tb *terminalTab) *App {
 }
 
 const (
-	guiContainerFixture = "a1b2c3d4e5f6a7b8\tredis\tredis:7\trunning\tUp 5 minutes\t0.0.0.0:6379->6379/tcp\t2024-05-02 09:00:00 +0800 CST\n" +
-		"9a8b7c6d5e4f3a2b\tdb\tpostgres:16\texited\tExited (0) 3 hours ago\t\t2024-04-30 08:00:00 +0000 UTC\n"
+	guiContainerFixture = "a1b2c3d4e5f6a7b8\tredis\tredis:7\tUp 5 minutes\t0.0.0.0:6379->6379/tcp\t2024-05-02 09:00:00 +0800 CST\n" +
+		"9a8b7c6d5e4f3a2b\tdb\tpostgres:16\tExited (0) 3 hours ago\t\t2024-04-30 08:00:00 +0000 UTC\n"
 	guiImageFixture = "3f8a1b2c9d0e\tnginx:1.25\t187MB\n"
 )
 
@@ -444,5 +444,34 @@ func TestContainerLangCoversEveryTrInSource(t *testing.T) {
 		if enCatalog[m[1]] == "" {
 			t.Errorf("missing English text for tr(%q)", m[1])
 		}
+	}
+}
+
+// Images now list --no-trunc ids (sha256:...); the pane shows the familiar
+// 12 character form without the algorithm prefix.
+func TestShortID(t *testing.T) {
+	if got := shortID("sha256:3f8a1b2c9d0e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a"); got != "3f8a1b2c9d0e" {
+		t.Fatalf("shortID(sha256) = %q", got)
+	}
+	if got := shortID("3f8a1b2c9d0e"); got != "3f8a1b2c9d0e" {
+		t.Fatalf("shortID(short) = %q", got)
+	}
+	if got := shortID("abc"); got != "abc" {
+		t.Fatalf("shortID(3) = %q", got)
+	}
+}
+
+// #264 item 5: the 容器 mode button uses a container icon of its own, not the
+// server one it shared before.
+func TestContainerModeButtonUsesOwnIcon(t *testing.T) {
+	if _, ok := iconSet["cube"]; !ok {
+		t.Fatal("the cube icon is missing from icons.go")
+	}
+	src, err := os.ReadFile("terminal.go")
+	if err != nil {
+		t.Fatalf("read terminal.go: %v", err)
+	}
+	if !strings.Contains(string(src), `modeButton(c, t, "cube", tr("容器")`) {
+		t.Fatal("the container modeButton must use the cube icon")
 	}
 }

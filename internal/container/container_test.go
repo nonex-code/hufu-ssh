@@ -36,14 +36,20 @@ func TestListCommand(t *testing.T) {
 	if !strings.HasPrefix(all, "docker ps -a ") {
 		t.Fatalf("docker ps -a = %q", all)
 	}
-	for _, want := range []string{"--format", "{{.ID}}", "{{.Names}}", "{{.Image}}", "{{.State}}", "{{.Status}}", "{{.Ports}}", "{{.CreatedAt}}"} {
+	for _, want := range []string{"--format", "{{.ID}}", "{{.Names}}", "{{.Image}}", "{{.Status}}", "{{.Ports}}", "{{.CreatedAt}}"} {
 		if !strings.Contains(all, want) {
 			t.Fatalf("list command %q misses %q", all, want)
 		}
 	}
-	// The template is one tab separated field list: 7 placeholders, 6 \t.
-	if got := strings.Count(all, `\t`); got != 6 {
-		t.Fatalf("template has %d separators, want 6: %q", got, all)
+	// D-1: docker 18.09 has no {{.State}} on the ps formatter and fails the
+	// whole command with a template error, so the template must not ask for
+	// it. The state is derived from Status by ParseList.
+	if strings.Contains(all, "{{.State}}") {
+		t.Fatalf("the list template must not ask for {{.State}} (#17 D-1): %q", all)
+	}
+	// The template is one tab separated field list: 6 placeholders, 5 \t.
+	if got := strings.Count(all, `\t`); got != 5 {
+		t.Fatalf("template has %d separators, want 5: %q", got, all)
 	}
 	only := mustCmd(t, func() (string, error) { return container.ListCommand(container.BackendDocker, false) })
 	if strings.Contains(only, " -a ") || !strings.HasPrefix(only, "docker ps ") {
@@ -63,8 +69,12 @@ func TestListCommand(t *testing.T) {
 
 func TestImagesCommand(t *testing.T) {
 	docker := mustCmd(t, func() (string, error) { return container.ImagesCommand(container.BackendDocker) })
-	if docker != `docker images --format '{{.ID}}\t{{.Repository}}:{{.Tag}}\t{{.Size}}'` {
+	if docker != `docker images --no-trunc --format '{{.ID}}\t{{.Repository}}:{{.Tag}}\t{{.Size}}'` {
 		t.Fatalf("docker images = %q", docker)
+	}
+	// D-10: --no-trunc keeps the full id, matching the container list.
+	if !strings.Contains(docker, " --no-trunc ") {
+		t.Fatalf("images must not truncate ids (#17 D-10): %q", docker)
 	}
 	podman := mustCmd(t, func() (string, error) { return container.ImagesCommand(container.BackendPodman) })
 	if !strings.HasPrefix(podman, "podman images ") {

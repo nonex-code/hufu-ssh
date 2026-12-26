@@ -216,7 +216,7 @@ func TestContainerKubectlBackendUnsupported(t *testing.T) {
 	}
 }
 
-const cliWriteListFixture = "3f8a1b2c9d0e\tweb\tdocker.io/nginx:1.25\trunning\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
+const cliWriteListFixture = "3f8a1b2c9d0e\tweb\tdocker.io/nginx:1.25\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
 
 // Without --confirm a write action is a plan: one read-only guard list, no
 // approval asked and the changing command never sent.

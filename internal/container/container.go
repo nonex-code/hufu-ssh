@@ -51,8 +51,15 @@ type Image struct {
 // The --format templates. Fields are tab separated so a value that contains a
 // space (Status, Ports) stays one field. Single quotes keep the braces away
 // from the shell: {{.ID}} is a docker template placeholder, not a variable.
+//
+// The list template deliberately has no {{.State}}: docker 18.09 (and older)
+// has no State field on the ps formatter and fails the whole command with
+// "Template parsing error: ... can't evaluate field State in type
+// *formatter.containerContext" (#17 D-1, verified on a real 18.09 host).
+// Every version has Status, so the state is derived from its first word by
+// ParseList instead of asking docker for a field some versions do not have.
 const (
-	listFormat  = `{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}\t{{.CreatedAt}}`
+	listFormat  = `{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}\t{{.CreatedAt}}`
 	imageFormat = `{{.ID}}\t{{.Repository}}:{{.Tag}}\t{{.Size}}`
 )
 
@@ -141,13 +148,16 @@ func LogsCommand(b Backend, ref string, lines int) (string, error) {
 	return exe + " logs --tail " + strconv.Itoa(NormalizeTail(lines)) + " -- " + Quote(ref), nil
 }
 
-// ImagesCommand builds the local image list of the host.
+// ImagesCommand builds the local image list of the host. --no-trunc keeps the
+// full id (sha256:...) the way ListCommand keeps the full container id; the
+// short 12 character id is only a display choice docker makes on its own
+// (#17 D-10).
 func ImagesCommand(b Backend) (string, error) {
 	exe, err := commandExe(b)
 	if err != nil {
 		return "", err
 	}
-	return exe + " images --format '" + imageFormat + "'", nil
+	return exe + " images --no-trunc --format '" + imageFormat + "'", nil
 }
 
 // ProbeCommand is the one static script that tells which backend exists. It

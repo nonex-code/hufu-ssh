@@ -574,9 +574,11 @@ func (a *App) containerImagesTable(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 	})
 }
 
-// shortID keeps the 12 character id docker prints short, and never shortens a
-// value further than the string it was given.
+// shortID shows the 12 character id a docker user is used to. Images now ask
+// for --no-trunc (full sha256:...), so the algorithm prefix is dropped first;
+// a value without it is shortened as it is.
 func shortID(id string) string {
+	id = strings.TrimPrefix(id, "sha256:")
 	if len(id) > 12 {
 		return id[:12]
 	}

@@ -13,8 +13,8 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-const writeListFixture = "3f8a1b2c9d0e\tweb\tdocker.io/nginx:1.25\trunning\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n" +
-	"9a8b7c6d5e4f\tdb\tpostgres:16\texited\tExited (0) 3 hours ago\t\t2024-04-30 08:00:00 +0000 UTC\n"
+const writeListFixture = "3f8a1b2c9d0e\tweb\tdocker.io/nginx:1.25\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n" +
+	"9a8b7c6d5e4f\tdb\tpostgres:16\tExited (0) 3 hours ago\t\t2024-04-30 08:00:00 +0000 UTC\n"
 
 // containerWriteTool returns the write callable the provider registers.
 func containerWriteTool(t *testing.T, ep ipc.Endpoint, name string) *containerWriteCallable {
