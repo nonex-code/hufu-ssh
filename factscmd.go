@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/facts"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -21,6 +22,30 @@ func writeJSONLine(v any) int {
 		return proto.ExitUsage
 	}
 	return proto.ExitOK
+}
+
+// collectFacts runs one facts.CollectCommand over an ordinary OpExec. A
+// policy block, a denied approval or a remote failure is not a collection, so
+// ok is false and the caller emits the daemon's response (which keeps the
+// exit code, e.g. 5 for blocked).
+func collectFacts(ctx context.Context, ep ipc.Endpoint, host, tool string) (facts.Facts, proto.Response, bool) {
+	resp := callAgent(ctx, ep, proto.Request{
+		Op:      proto.OpExec,
+		Host:    host,
+		Source:  proto.SourceCLI,
+		Tool:    tool,
+		Command: []string{facts.CollectCommand},
+		Timeout: 60,
+	})
+	if resp.Error != nil {
+		return facts.Facts{}, resp, false
+	}
+	if resp.ExitCode != nil && *resp.ExitCode != 0 {
+		return facts.Facts{}, resp, false
+	}
+	snap := facts.Parse(resp.Stdout, time.Now())
+	snap.Host = host
+	return snap, resp, true
 }
 
 // cmdFacts is `hufu-ssh facts <host> [--refresh|--last] [--endpoint ADDR]`.
@@ -59,22 +84,10 @@ func cmdFacts(args []string) int {
 	if err != nil {
 		return failResp(proto.OpExec, proto.ErrConfig, err.Error())
 	}
-	resp := callAgent(context.Background(), ep, proto.Request{
-		Op:      proto.OpExec,
-		Host:    host,
-		Source:  proto.SourceCLI,
-		Tool:    "facts",
-		Command: []string{facts.CollectCommand},
-		Timeout: 60,
-	})
-	if resp.Error != nil {
+	snap, resp, ok := collectFacts(context.Background(), ep, host, "facts")
+	if !ok {
 		return emit(resp)
 	}
-	if resp.ExitCode != nil && *resp.ExitCode != 0 {
-		return emit(resp)
-	}
-	snap := facts.Parse(resp.Stdout, time.Now())
-	snap.Host = host
 	out := map[string]any{
 		"ok":           true,
 		"host":         host,

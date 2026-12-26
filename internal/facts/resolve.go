@@ -204,6 +204,11 @@ func parseLiteral(s string) any {
 	return s
 }
 
+// Equal compares a resolved facts value with a literal (a JSON value or a
+// string a pack author wrote): numbers compare numerically, booleans by value,
+// everything else by its string form.
+func Equal(got, want any) bool { return looseEqual(got, want) }
+
 // looseEqual compares a JSON value with a filter literal or an expected
 // value: numbers compare numerically, booleans by value, everything else by
 // its string form so a pack author can write "yes" without re-encoding it.
@@ -225,6 +230,10 @@ func looseEqual(got, want any) bool {
 		switch w := want.(type) {
 		case float64:
 			return g == w
+		case int:
+			return g == float64(w)
+		case int64:
+			return g == float64(w)
 		case string:
 			f, err := strconv.ParseFloat(w, 64)
 			return err == nil && g == f

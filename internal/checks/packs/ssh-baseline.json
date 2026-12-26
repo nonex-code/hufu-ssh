@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "id": "ssh-baseline",
+  "title": "OpenSSH 与基础主机基线",
+  "version": "1",
+  "checks": [
+    {
+      "id": "ssh.no-root-login",
+      "title": "禁止 root 直接登录",
+      "severity": "high",
+      "control": "sshd",
+      "path": "sshd.effective.PermitRootLogin",
+      "op": "eq",
+      "value": "no"
+    },
+    {
+      "id": "ssh.password-authentication-off",
+      "title": "禁止口令认证",
+      "severity": "high",
+      "control": "sshd",
+      "path": "sshd.effective.PasswordAuthentication",
+      "op": "eq",
+      "value": "no"
+    },
+    {
+      "id": "ssh.config-valid",
+      "title": "sshd 配置语法校验通过",
+      "severity": "high",
+      "control": "sshd",
+      "path": "sshd.config_test_rc",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "id": "ssh.max-auth-tries",
+      "title": "MaxAuthTries 小于 5",
+      "severity": "medium",
+      "control": "sshd",
+      "path": "sshd.effective.MaxAuthTries",
+      "op": "lt",
+      "value": 5
+    },
+    {
+      "id": "ssh.config-present",
+      "title": "sshd_config 文件存在且可被 stat",
+      "severity": "low",
+      "control": "sshd",
+      "path": "sshd.files[?path=='/etc/ssh/sshd_config'].count",
+      "op": "eq",
+      "value": 1
+    },
+    {
+      "id": "ssh.config-perms",
+      "title": "sshd_config 权限为 600",
+      "severity": "warn",
+      "control": "sshd",
+      "path": "sshd.files[?path=='/etc/ssh/sshd_config'][0].mode",
+      "op": "eq",
+      "value": "600"
+    },
+    {
+      "id": "account.no-empty-password",
+      "title": "没有空口令账户",
+      "severity": "high",
+      "control": "account",
+      "path": "users.empty_password.count",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "id": "account.no-sudo-nopasswd",
+      "title": "sudoers 中没有 NOPASSWD",
+      "severity": "warn",
+      "control": "account",
+      "path": "users.sudo_nopasswd.count",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "id": "host.reboot-not-pending",
+      "title": "没有待生效的重启",
+      "severity": "warn",
+      "control": "host",
+      "path": "reboot.required",
+      "op": "eq",
+      "value": false
+    },
+    {
+      "id": "audit.auditd-active",
+      "title": "auditd 正在运行",
+      "severity": "medium",
+      "control": "audit",
+      "path": "audit.services.auditd",
+      "op": "eq",
+      "value": "active"
+    },
+    {
+      "id": "audit.ntp-synchronized",
+      "title": "时钟已同步（NTP）",
+      "severity": "medium",
+      "control": "audit",
+      "path": "audit.ntp_synchronized",
+      "op": "eq",
+      "value": true
+    },
+    {
+      "id": "pkg.openssh-server-installed",
+      "title": "openssh-server 已安装且有版本号",
+      "severity": "medium",
+      "control": "patch",
+      "path": "packages[?name=='openssh-server'].count",
+      "op": "eq",
+      "value": 1
+    },
+    {
+      "id": "host.linux-like",
+      "title": "主机为受支持的 Linux 发行版",
+      "severity": "low",
+      "control": "host",
+      "path": "os.id",
+      "op": "matches",
+      "value": "^(ubuntu|debian|rocky|almalinux|centos|rhel|fedora|anolis|openeuler)$"
+    }
+  ]
+}

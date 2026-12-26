@@ -73,6 +73,8 @@ func run(args []string) int {
 		return cmdMonitor(rest)
 	case "facts":
 		return cmdFacts(rest)
+	case "check":
+		return cmdCheck(rest)
 	case "agent":
 		return cmdAgent(rest)
 	case "daemon":
@@ -151,6 +153,16 @@ func usage(w *os.File) {
         cache it under ~/.hufu-ssh/facts/<host>.json. The collection is an
         ordinary exec, so policy, approval and audit still apply. --last
         prints the cached snapshot without contacting the host.
+
+  hufu-ssh check <host> --pack NAME [--facts FILE] [--endpoint ADDR]
+  hufu-ssh check <host> --profile NAME [--facts FILE] [--endpoint ADDR]
+        Evaluate a policy pack against the host's facts and print one JSON
+        object with findings[] (PASS/FAIL/WARN/SKIP per check) and the counts.
+        A pack or a profile is found in ./.hufu/policies, then
+        ~/.hufu-ssh/policies, then the packs built into the binary, so adding a
+        check is a file, not a rebuild. --facts FILE evaluates a saved snapshot
+        offline and never dials the host. A failing finding is a result, not a
+        process error: the exit code is 0 once the check ran.
 
   hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge] [--endpoint ADDR]
