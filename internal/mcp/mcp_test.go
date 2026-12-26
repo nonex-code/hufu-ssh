@@ -192,7 +192,8 @@ func TestToolsList(t *testing.T) {
 		"ssh_container_list": false, "ssh_container_logs": false, "ssh_container_images": false,
 		"ssh_container_start": false, "ssh_container_stop": false,
 		"ssh_container_restart": false, "ssh_container_rm": false,
-		"ssh_k8s_get": false,
+		"ssh_k8s_get": false, "ssh_k8s_logs": false, "ssh_k8s_describe": false,
+		"ssh_k8s_scale": false, "ssh_k8s_rollout_restart": false, "ssh_k8s_delete": false,
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)

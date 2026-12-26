@@ -396,3 +396,127 @@ func TestContainerK8sGetCLIRefusesSecretsAndContent(t *testing.T) {
 		t.Fatalf("requests = %+v", reqs)
 	}
 }
+
+func TestContainerK8sLogsCLI(t *testing.T) {
+	ep, requests := safeCLIDaemon(t, okHandler("line one\nline two\n"))
+	code, out := captureStdout(t, func() int {
+		return run([]string{"container", "k8s", "logs", "prod", "web-1", "--namespace", "default", "--container", "app", "--tail", "50", "--endpoint", ep.Addr})
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, out = %s", code, out)
+	}
+	resp := containerCLIResp(t, out)
+	if !resp.OK || resp.Stdout != "line one\nline two\n" {
+		t.Fatalf("response = %+v", resp)
+	}
+	reqs := requests()
+	if len(reqs) != 1 {
+		t.Fatalf("requests = %+v", reqs)
+	}
+	if reqs[0].Command[0] != "kubectl logs 'web-1' -c 'app' --tail 50 -n 'default'" {
+		t.Fatalf("command = %q", reqs[0].Command[0])
+	}
+	if !reqs[0].Tail || reqs[0].RequireApproval {
+		t.Fatalf("request = %+v", reqs[0])
+	}
+}
+
+func TestContainerK8sDescribeCLI(t *testing.T) {
+	ep, requests := safeCLIDaemon(t, okHandler("Name: web-1\n"))
+	code, out := captureStdout(t, func() int {
+		return run([]string{"container", "k8s", "describe", "prod", "pods", "web-1", "--endpoint", ep.Addr})
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, out = %s", code, out)
+	}
+	if resp := containerCLIResp(t, out); !resp.OK || !strings.Contains(resp.Stdout, "web-1") {
+		t.Fatalf("response = %+v", resp)
+	}
+	reqs := requests()
+	if len(reqs) != 1 || reqs[0].Command[0] != "kubectl describe pods 'web-1'" {
+		t.Fatalf("requests = %+v", reqs)
+	}
+}
+
+// Without --confirm a cluster verb is a plan: one read-only guard get, no
+// approval, the verb never sent.
+func TestContainerK8sScaleCLIDryRun(t *testing.T) {
+	ep, requests := safeCLIDaemon(t, okHandler("NAME   READY\nweb    2/2\n"))
+	code, out := captureStdout(t, func() int {
+		return run([]string{"container", "k8s", "scale", "prod", "deployments", "web", "--replicas", "3", "--namespace", "default", "--endpoint", ep.Addr})
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, out = %s", code, out)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+	}
+	if got["dry_run"] != true || got["found"] != true || got["command"] != "kubectl scale deployments/web --replicas=3 -n 'default'" {
+		t.Fatalf("result = %v", got)
+	}
+	reqs := requests()
+	if len(reqs) != 1 || reqs[0].RequireApproval {
+		t.Fatalf("requests = %+v (the guard only)", reqs)
+	}
+	if reqs[0].Command[0] != "kubectl get deployments -n 'default' 'web'" {
+		t.Fatalf("guard command = %q", reqs[0].Command[0])
+	}
+}
+
+func TestContainerK8sRolloutRestartCLIConfirm(t *testing.T) {
+	ep, requests := safeCLIDaemon(t, func(req proto.Request) proto.Response {
+		code := 0
+		return proto.Response{OK: true, Action: req.Op, Host: req.Host, Stdout: "deployment.apps/web restarted\n", ExitCode: &code, Approval: "approved"}
+	})
+	code, out := captureStdout(t, func() int {
+		return run([]string{"container", "k8s", "rollout", "restart", "prod", "deployments", "web", "--confirm", "--endpoint", ep.Addr})
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, out = %s", code, out)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+	}
+	if got["dry_run"] != false || got["approval"] != "approved" {
+		t.Fatalf("result = %v", got)
+	}
+	reqs := requests()
+	if len(reqs) != 1 {
+		t.Fatalf("requests = %+v", reqs)
+	}
+	if !reqs[0].RequireApproval {
+		t.Fatal("--confirm must send RequireApproval so a human approves it")
+	}
+	if reqs[0].Command[0] != "kubectl rollout restart deployments/web" {
+		t.Fatalf("command = %q", reqs[0].Command[0])
+	}
+}
+
+func TestContainerK8sDeleteRefusesDangerousTargets(t *testing.T) {
+	ep, requests := safeCLIDaemon(t, func(req proto.Request) proto.Response {
+		t.Fatalf("no request may be sent: %+v", req)
+		return okHandler("")(req)
+	})
+	for _, args := range [][]string{
+		{"container", "k8s", "delete", "prod", "namespaces", "prod", "--confirm"},
+		{"container", "k8s", "delete", "prod", "nodes", "node-1", "--confirm"},
+		{"container", "k8s", "delete", "prod", "secrets", "s", "--confirm"},
+		{"container", "k8s", "delete", "prod", "pods", "web;id", "--confirm"},
+		{"container", "k8s", "scale", "prod", "deployments", "web", "--confirm"},
+		{"container", "k8s", "scale", "prod", "pods", "web", "--replicas", "2", "--confirm"},
+		{"container", "k8s", "logs", "prod", "web", "--confirm"},
+	} {
+		code, out := captureStdout(t, func() int {
+			return run(append(args, "--endpoint", ep.Addr))
+		})
+		resp := containerCLIResp(t, out)
+		if code == 0 || resp.Error == nil || resp.Error.Code != proto.ErrUsage {
+			t.Fatalf("%v: exit=%d response=%+v", args, code, resp)
+		}
+	}
+	if reqs := requests(); len(reqs) != 0 {
+		t.Fatalf("requests = %+v", reqs)
+	}
+}

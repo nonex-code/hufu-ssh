@@ -53,7 +53,8 @@ func TestContainerToolDefs(t *testing.T) {
 	for _, want := range []string{
 		"ssh_container_list", "ssh_container_logs", "ssh_container_images",
 		"ssh_container_start", "ssh_container_stop", "ssh_container_restart", "ssh_container_rm",
-		"ssh_k8s_get",
+		"ssh_k8s_get", "ssh_k8s_logs", "ssh_k8s_describe",
+		"ssh_k8s_scale", "ssh_k8s_rollout_restart", "ssh_k8s_delete",
 	} {
 		d, ok := byName[want]
 		if !ok {
@@ -67,7 +68,7 @@ func TestContainerToolDefs(t *testing.T) {
 			t.Fatalf("%s schema = %v", want, d.InputSchema)
 		}
 	}
-	if len(defs) != 8 {
+	if len(defs) != 13 {
 		t.Fatalf("containerToolDefs has %d tools", len(defs))
 	}
 }

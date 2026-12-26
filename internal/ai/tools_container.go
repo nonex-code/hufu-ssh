@@ -34,6 +34,11 @@ func containerToolProvider(ep ipc.Endpoint) []extension.Callable {
 		&containerWriteCallable{ep: ep, name: "ssh_container_restart", action: "restart"},
 		&containerWriteCallable{ep: ep, name: "ssh_container_rm", action: "rm"},
 		&sshK8sGetCallable{ep: ep},
+		&sshK8sLogsCallable{ep: ep},
+		&sshK8sDescribeCallable{ep: ep},
+		&k8sWriteCallable{ep: ep, name: "ssh_k8s_scale", action: "scale"},
+		&k8sWriteCallable{ep: ep, name: "ssh_k8s_rollout_restart", action: "rollout_restart"},
+		&k8sWriteCallable{ep: ep, name: "ssh_k8s_delete", action: "delete"},
 	}
 }
 
@@ -122,6 +127,10 @@ type containerRunOpts struct {
 	Tail            bool
 	MaxBytes        int64
 	RequireApproval bool
+	// AllowNonZero returns a non-zero exit as a result instead of an error: a
+	// read-only guard asking "does this object exist" treats exit 1 as the
+	// answer "no", not as a tool failure.
+	AllowNonZero bool
 }
 
 // runContainerCommand sends one built command as an ordinary OpExec with the
@@ -163,7 +172,7 @@ func runContainerCommand(ctx context.Context, ep ipc.Endpoint, tool, host, comma
 	if resp.Stderr != "" {
 		run.Out = strings.TrimRight(run.Out, "\n") + "\n" + resp.Stderr
 	}
-	if run.ExitCode != 0 {
+	if run.ExitCode != 0 && !opts.AllowNonZero {
 		return run, fmt.Errorf("%s: %s exited %d: %s", tool, firstWord(command), run.ExitCode, strings.TrimSpace(run.Out))
 	}
 	return run, nil

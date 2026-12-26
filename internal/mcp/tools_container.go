@@ -53,7 +53,7 @@ func containerToolDefs() []tool {
 				"backend": str("Container backend: docker | podman | auto (default auto)."),
 			}, "host"),
 		},
-	}, containerWriteToolDefs()...)
+	}, append(containerWriteToolDefs(), k8sToolDefs()...)...)
 }
 
 // callContainerTool handles the container tools. handled is false for every
@@ -61,7 +61,8 @@ func containerToolDefs() []tool {
 func (s *Server) callContainerTool(ctx context.Context, name string, raw json.RawMessage) (any, *rpcError, bool) {
 	var action string
 	switch name {
-	case "ssh_container_list", "ssh_container_logs", "ssh_container_images", "ssh_k8s_get":
+	case "ssh_container_list", "ssh_container_logs", "ssh_container_images", "ssh_k8s_get",
+		"ssh_k8s_logs", "ssh_k8s_describe", "ssh_k8s_scale", "ssh_k8s_rollout_restart", "ssh_k8s_delete":
 	case "ssh_container_start":
 		action = "start"
 	case "ssh_container_stop":
@@ -81,6 +82,8 @@ func (s *Server) callContainerTool(ctx context.Context, name string, raw json.Ra
 		return s.containerWrite(ctx, name, action, raw), nil, true
 	case name == "ssh_k8s_get":
 		return s.k8sGet(ctx, raw), nil, true
+	case strings.HasPrefix(name, "ssh_k8s_"):
+		return s.k8sTool(ctx, name, raw), nil, true
 	case name == "ssh_container_list":
 		return s.containerList(ctx, raw), nil, true
 	case name == "ssh_container_logs":

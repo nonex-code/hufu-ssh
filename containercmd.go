@@ -217,37 +217,217 @@ func cmdContainerWrite(ctx context.Context, ep ipc.Endpoint, f *flags, action, h
 	return proto.ExitOK
 }
 
-// cmdContainerK8s serves `hufu-ssh container k8s get <host> <resource>`: one
-// read-only kubectl get. The kubeconfig is a path only; the remote kubectl
-// opens its own file.
+// cmdContainerK8s serves the cluster subcommands (#264 item 4):
+//
+//	hufu-ssh container k8s get <host> <resource> [--namespace NS] [--name N] [--kubeconfig PATH]
+//	hufu-ssh container k8s logs <host> <pod> [--namespace NS] [--container C] [--tail 200] [--kubeconfig PATH]
+//	hufu-ssh container k8s describe <host> <resource> <name> [--namespace NS] [--kubeconfig PATH]
+//	hufu-ssh container k8s scale <host> <resource> <name> --replicas N [--namespace NS] [--kubeconfig PATH] [--confirm] [--dry-run]
+//	hufu-ssh container k8s rollout restart <host> <resource> <name> [--namespace NS] [--kubeconfig PATH] [--confirm] [--dry-run]
+//	hufu-ssh container k8s delete <host> <resource> <name> [--namespace NS] [--kubeconfig PATH] [--confirm] [--dry-run]
+//
+// get/logs/describe are read-only; scale/rollout restart/delete are plan-first
+// like `safe` and `container start`: without --confirm they print the plan and
+// a read-only kubectl get guard, with --confirm they send the verb carrying
+// RequireApproval. The kubeconfig is a path only.
 func cmdContainerK8s(args []string) int {
-	const usage = "usage: hufu-ssh container k8s get <host> <resource> [--namespace NS] [--name N] [--kubeconfig PATH] [--endpoint ADDR]"
-	if len(args) == 0 || args[0] != "get" {
+	const usage = "usage: hufu-ssh container k8s get|logs|describe|scale|rollout restart|delete <host> ... [--endpoint ADDR]"
+	if len(args) == 0 {
 		return failResp(proto.OpExec, proto.ErrUsage, usage)
 	}
-	f, err := parseFlags(args[1:], map[string]bool{
-		"endpoint": true, "namespace": true, "name": true, "kubeconfig": true,
-	})
-	if err != nil {
-		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+	sub, rest := args[0], args[1:]
+	if sub == "rollout" {
+		if len(rest) == 0 || rest[0] != "restart" {
+			return failResp(proto.OpExec, proto.ErrUsage,
+				"usage: hufu-ssh container k8s rollout restart <host> <resource> <name> [--namespace NS] [--kubeconfig PATH] [--confirm] [--dry-run] [--endpoint ADDR]")
+		}
+		sub, rest = "rollout_restart", rest[1:]
 	}
-	if len(f.pos) != 2 {
+	parse := func(extra map[string]bool) (*flags, bool) {
+		spec := map[string]bool{"endpoint": true, "namespace": true, "kubeconfig": true}
+		for k, v := range extra {
+			spec[k] = v
+		}
+		f, err := parseFlags(rest, spec)
+		if err != nil {
+			failResp(proto.OpExec, proto.ErrUsage, err.Error())
+			return nil, false
+		}
+		return f, true
+	}
+	writeFlags := map[string]bool{"confirm": false, "dry-run": false}
+	need := func(f *flags, n int, what string) bool {
+		if len(f.pos) != n {
+			failResp(proto.OpExec, proto.ErrUsage,
+				"usage: hufu-ssh container k8s "+what+" <host> ... [--endpoint ADDR]")
+			return false
+		}
+		return true
+	}
+	var (
+		f        *flags
+		cmd      string
+		guardCmd string
+		tool     string
+		action   string
+		tail     bool
+	)
+	switch sub {
+	case "get":
+		var ok bool
+		if f, ok = parse(map[string]bool{"name": true}); !ok {
+			return proto.ExitUsage
+		}
+		if !need(f, 2, "get <resource>") {
+			return proto.ExitUsage
+		}
+		var err error
+		if cmd, err = container.K8sGetCommand(f.pos[1], f.str("namespace", ""), f.str("name", ""), f.str("kubeconfig", "")); err != nil {
+			return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+		}
+	case "logs":
+		var ok bool
+		if f, ok = parse(map[string]bool{"container": true, "tail": true}); !ok {
+			return proto.ExitUsage
+		}
+		if !need(f, 2, "logs <pod>") {
+			return proto.ExitUsage
+		}
+		var err error
+		if cmd, err = container.K8sLogsCommand(f.pos[1], f.str("namespace", ""), f.str("container", ""), f.int("tail", 0), f.str("kubeconfig", "")); err != nil {
+			return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+		}
+		tail = true
+	case "describe":
+		var ok bool
+		if f, ok = parse(nil); !ok {
+			return proto.ExitUsage
+		}
+		if !need(f, 3, "describe <resource> <name>") {
+			return proto.ExitUsage
+		}
+		var err error
+		if cmd, err = container.K8sDescribeCommand(f.pos[1], f.pos[2], f.str("namespace", ""), f.str("kubeconfig", "")); err != nil {
+			return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+		}
+	case "scale", "rollout_restart", "delete":
+		extra := map[string]bool{}
+		for k, v := range writeFlags {
+			extra[k] = v
+		}
+		if sub == "scale" {
+			extra["replicas"] = true
+		}
+		var ok bool
+		if f, ok = parse(extra); !ok {
+			return proto.ExitUsage
+		}
+		if !need(f, 3, sub+" <resource> <name>") {
+			return proto.ExitUsage
+		}
+		tool = "ssh_k8s_" + sub
+		action = sub
+		ns, kc, res, name := f.str("namespace", ""), f.str("kubeconfig", ""), f.pos[1], f.pos[2]
+		var err error
+		switch sub {
+		case "scale":
+			replicas := f.int("replicas", -1)
+			if replicas < 0 {
+				return failResp(proto.OpExec, proto.ErrUsage, "scale needs --replicas N (0..1000)")
+			}
+			cmd, err = container.K8sScaleCommand(res, name, ns, replicas, kc)
+		case "rollout_restart":
+			cmd, err = container.K8sRolloutRestartCommand(res, name, ns, kc)
+		default:
+			cmd, err = container.K8sDeleteCommand(res, name, ns, kc)
+		}
+		if err != nil {
+			return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+		}
+		if guardCmd, err = container.K8sGetCommand(res, ns, name, kc); err != nil {
+			return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+		}
+	default:
 		return failResp(proto.OpExec, proto.ErrUsage, usage)
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
 		return failResp(proto.OpExec, proto.ErrConfig, err.Error())
 	}
-	cmd, err := container.K8sGetCommand(f.pos[1], f.str("namespace", ""), f.str("name", ""), f.str("kubeconfig", ""))
-	if err != nil {
-		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+	host := f.pos[0]
+	ctx := context.Background()
+	if action != "" {
+		return cmdK8sWrite(ctx, ep, f, tool, action, host, cmd, guardCmd)
 	}
-	return emit(callAgent(context.Background(), ep, proto.Request{
-		Op:      proto.OpExec,
-		Host:    f.pos[0],
-		Source:  proto.SourceCLI,
-		Command: []string{cmd},
-	}))
+	req := proto.Request{Op: proto.OpExec, Host: host, Source: proto.SourceCLI, Command: []string{cmd}, Tail: tail}
+	return emit(callAgent(ctx, ep, req))
+}
+
+// cmdK8sWrite is the plan-first CLI path of scale / rollout restart / delete.
+func cmdK8sWrite(ctx context.Context, ep ipc.Endpoint, f *flags, tool, action, host, cmd, guardCmd string) int {
+	execute := f.bool("confirm") && !f.bool("dry-run")
+	if !execute {
+		guard := callAgent(ctx, ep, proto.Request{
+			Op: proto.OpExec, Host: host, Source: proto.SourceCLI, Tool: tool,
+			Command: []string{guardCmd},
+		})
+		if guard.Error != nil {
+			return emit(guard)
+		}
+		exitCode := 0
+		if guard.ExitCode != nil {
+			exitCode = *guard.ExitCode
+		}
+		found := exitCode == 0
+		return writeJSONLine(map[string]any{
+			"ok":                true,
+			"tool":              tool,
+			"host":              host,
+			"dry_run":           true,
+			"plan":              container.K8sWritePlan(action, cmd, true, found),
+			"command":           cmd,
+			"guard_command":     guardCmd,
+			"found":             found,
+			"guard_output":      guard.Stdout + guard.Stderr,
+			"approval_required": true,
+			"note":              "未执行：加 --confirm 才会真正执行；届时会先弹出人工审批。",
+		})
+	}
+	resp := callAgent(ctx, ep, proto.Request{
+		Op:              proto.OpExec,
+		Host:            host,
+		Source:          proto.SourceCLI,
+		Tool:            tool,
+		Command:         []string{cmd},
+		RequireApproval: true,
+	})
+	if resp.Error != nil {
+		return emit(resp)
+	}
+	exitCode := 0
+	if resp.ExitCode != nil {
+		exitCode = *resp.ExitCode
+	}
+	if code := writeJSONLine(map[string]any{
+		"ok":                true,
+		"tool":              tool,
+		"host":              host,
+		"dry_run":           false,
+		"plan":              container.K8sWritePlan(action, cmd, false, false),
+		"command":           cmd,
+		"approval":          resp.Approval,
+		"approval_required": true,
+		"exit_code":         exitCode,
+		"output":            resp.Stdout,
+		"stderr":            resp.Stderr,
+		"duration_ms":       resp.DurationMs,
+	}); code != proto.ExitOK {
+		return code
+	}
+	if exitCode != 0 {
+		return proto.ExitRemote
+	}
+	return proto.ExitOK
 }
 
 // containerResolveBackend returns the backend to use: --backend when given,

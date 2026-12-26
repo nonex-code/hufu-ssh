@@ -120,7 +120,7 @@ func K8sGetCommand(resource, namespace, name, kubeconfig string) (string, error)
 	case allNS && name == "":
 		cmd += " -A"
 	case !allNS:
-		if err := validateK8sName("namespace", ns, 63); err != nil {
+		if err := validateK8sLabel("namespace", ns, 63); err != nil {
 			return "", err
 		}
 		cmd += " -n " + Quote(ns)
