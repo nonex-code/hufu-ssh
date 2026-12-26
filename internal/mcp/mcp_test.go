@@ -178,6 +178,10 @@ func TestToolsList(t *testing.T) {
 		"ssh_safe_chmod": false, "ssh_safe_chown": false, "ssh_safe_kill": false,
 		"ssh_safe_service": false, "ssh_safe_firewall": false, "ssh_safe_system": false,
 		"ssh_safe_account": false, "ssh_safe_package": false, "ssh_safe_cron": false,
+		"ssh_safe_config_set": false,
+		// Operations platform (issue #3).
+		"facts_get": false, "check_run": false,
+		"runbook_list": false, "runbook_show": false, "runbook_run": false,
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)
