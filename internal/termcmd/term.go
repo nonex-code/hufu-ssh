@@ -32,6 +32,14 @@ const defaultRedrawWait = 200 * time.Millisecond
 // the line).
 const defaultVerifyWait = 300 * time.Millisecond
 
+// defaultVerifyGap is the least time between two looks at the screen while an
+// Enter is held. Reading the screen text and scanning it costs a couple of
+// milliseconds on a long scrollback, and a remote that is printing a lot (a
+// build log, tail -f) delivers a chunk per line: the screen is looked at a few
+// times in the hold, not once per chunk. The hold's last look (the deadline)
+// is never skipped, so a chunk folded into the gap still decides the line.
+const defaultVerifyGap = 25 * time.Millisecond
+
 // Key is the named key the terminal hands over. Only named keys arrive here:
 // the terminal widget does not see plain text on every platform, which is why
 // the line is followed from the bytes sent to the shell, not from keys.
@@ -269,9 +277,10 @@ type Session struct {
 	dec    Decision
 	prompt string
 	// verifyLine and verifyDec are the held Enter's line and decision while
-	// state is stVerifying.
+	// state is stVerifying; verifyAt is when the screen was last read for it.
 	verifyLine string
 	verifyDec  Decision
+	verifyAt   time.Time
 	cancel     context.CancelFunc
 	timer      *time.Timer
 	typed      []byte // typeahead collected while a handler runs
@@ -363,9 +372,10 @@ func (s *Session) OnKey(k Key) bool {
 		}
 		if s.state == stVerifying {
 			// The Enter is held and the shell still has the line: the ^C goes
-			// to it, and the held Enter is dropped.
+			// to it, and the held Enter and anything typed since are dropped.
 			s.dropVerifyLocked()
 			s.state = stIdle
+			s.typed = nil
 			s.tr.Reset()
 			s.term.Send([]byte{0x03})
 			return true
@@ -495,6 +505,7 @@ func (s *Session) Close() {
 	}
 	s.verifyLine = ""
 	s.verifyDec = Decision{}
+	s.verifyAt = time.Time{}
 	s.state = stIdle
 }
 
@@ -546,7 +557,13 @@ func (s *Session) enterLocked() bool {
 	s.timer = time.AfterFunc(wait, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.state == stVerifying {
+		if s.state != stVerifying {
+			return
+		}
+		// The deadline looks once more without the gap: the chunk that carried
+		// the echo may have been folded into it.
+		s.verifyAt = time.Time{}
+		if !s.verifyLocked() {
 			s.releaseEnterLocked()
 		}
 	})
@@ -578,14 +595,21 @@ func (s *Session) interceptLocked(prompt string, dec Decision) {
 }
 
 // verifyLocked re-reads the screen while an Enter is held; once the echo has
-// caught up the line is intercepted as if the screen had shown it at once.
-func (s *Session) verifyLocked() {
+// caught up the line is intercepted as if the screen had shown it at once. It
+// reports whether the line was intercepted. Calls closer together than
+// defaultVerifyGap are skipped (the deadline still looks, see enterLocked).
+func (s *Session) verifyLocked() bool {
+	if !s.verifyAt.IsZero() && time.Since(s.verifyAt) < defaultVerifyGap {
+		return false
+	}
+	s.verifyAt = time.Now()
 	prompt, ok := screenPrompt(s.term.Text(), s.verifyLine)
 	if !ok {
-		return
+		return false
 	}
 	dec := s.verifyDec
 	s.interceptLocked(prompt, dec)
+	return true
 }
 
 // releaseEnterLocked gives up on a held Enter: the screen never showed the
@@ -612,6 +636,7 @@ func (s *Session) dropVerifyLocked() {
 	}
 	s.verifyLine = ""
 	s.verifyDec = Decision{}
+	s.verifyAt = time.Time{}
 }
 
 // beginLocked starts the handler: the prompt ^U produced is on screen, wipe
