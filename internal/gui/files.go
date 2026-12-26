@@ -176,6 +176,7 @@ func (a *App) toggleFiles(tb *terminalTab) {
 		// Leaving the file panel: the container pane goes with it, or mode()
 		// would keep reporting container (it is checked before the files).
 		tb.containerPane.open = false
+		tb.closeOps()
 		fp.open = false
 		a.invalidate()
 		return

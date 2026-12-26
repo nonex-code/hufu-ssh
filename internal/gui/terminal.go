@@ -39,6 +39,7 @@ const (
 	modeForward
 	modeMonitor
 	modeContainer
+	modeOps
 )
 
 type terminalTab struct {
@@ -77,6 +78,10 @@ type terminalTab struct {
 	forwardPane   forwardPane
 	monitorPane   monitorPane
 	containerPane containerPane
+	// opsPane is the 运维 pane (issue #14). A pointer: the tab stays inside
+	// its size budget (perf_test.go), and a tab that never opened 运维 carries
+	// nothing.
+	opsPane *opsPane
 
 	// health is the session sampler's last snapshot, refreshed by the watcher
 	// in app_health.go; healthStop ends that watcher with the tab.
@@ -337,13 +342,19 @@ func (a *App) moveTabToEnd(id int) {
 	a.invalidate()
 }
 
-// mode reports which pane the tab shows.
+// mode reports which pane the tab shows. A pane the human opened last wins,
+// so the order is the priority: monitor, container, ops, forward, files. ops
+// sits below container because the container pane's switch cannot close it yet
+// (containers.go belongs to another issue), while every other switch calls
+// closeOps.
 func (tb *terminalTab) mode() tabMode {
 	switch {
 	case tb.monitorPane.open:
 		return modeMonitor
 	case tb.containerPane.open:
 		return modeContainer
+	case tb.opsOpen():
+		return modeOps
 	case tb.forwardPane.open:
 		return modeForward
 	case tb.filesPane.open:
@@ -373,6 +384,8 @@ func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			a.monitorView(c, t, tb)
 		case tb.containerPane.open:
 			a.containerView(c, t, tb)
+		case tb.opsOpen():
+			a.opsView(c, t, tb)
 		case tb.forwardPane.open:
 			a.forwardView(c, t, tb)
 		case tb.filesPane.open:
@@ -395,6 +408,7 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			a.modeButton(c, t, "forward", tr("转发"), "mode:fw", tb.mode() == modeForward, func() { a.showForward(tb) })
 			a.modeButton(c, t, "gauge", tr("详情"), "mode:mon", tb.mode() == modeMonitor, func() { a.showMonitor(tb) })
 			a.modeButton(c, t, "cube", tr("容器"), "mode:ct", tb.mode() == modeContainer, func() { a.showContainer(tb) })
+			a.modeButton(c, t, "audit", tr("运维"), "mode:ops", tb.mode() == modeOps, func() { a.showOps(tb) })
 		}
 		a.stripButton(c, t, "duplicate", "duplicate", tr("新会话（复制标签）"), t.TextMuted, func() {
 			a.duplicateTab(tb)

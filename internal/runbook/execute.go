@@ -45,6 +45,9 @@ const (
 	StateOK     = "ok"
 	StateDryRun = "dry_run"
 	StateFailed = "failed"
+	// StateRunning is not a report state: it is what Options.OnStep passes
+	// for the step that is executing right now.
+	StateRunning = "running"
 )
 
 // StepReport.RollbackState values ("" means there was nothing to undo).
@@ -81,6 +84,12 @@ type Options struct {
 	ReportDir string
 	// Now is a test seam.
 	Now func() time.Time
+	// OnStep, when set, is called as each step starts (StateRunning) and as
+	// it finishes (its StepReport.State), so a front end can show progress
+	// while Run is still going. It is called on the goroutine that called
+	// Run and never for steps that did not run; a front end with a UI thread
+	// must hop to it itself. Nil is the old behaviour: report only.
+	OnStep func(index int, state string)
 }
 
 // Executor runs runbooks for one host.
@@ -176,7 +185,13 @@ func (e *Executor) Run(ctx context.Context, r Runbook, opts Options) Report {
 		blocked bool
 	)
 	for i, step := range r.Steps {
+		if opts.OnStep != nil {
+			opts.OnStep(i, StateRunning)
+		}
 		sr, fr, stop, blk := e.runStep(ctx, step, i, opts.DryRun)
+		if opts.OnStep != nil {
+			opts.OnStep(i, sr.State)
+		}
 		rep.Steps = append(rep.Steps, sr)
 		if blk {
 			blocked = true

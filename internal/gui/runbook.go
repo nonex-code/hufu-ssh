@@ -22,9 +22,8 @@ import (
 //
 // Wiring the panel into a tab needs a line in app.go; the model, the card and
 // the step text below are complete on their own and covered by
-// runbook_test.go. The tr() keys used here still need their enCatalog entries
-// in lang_ai.go when that wiring happens: that file belongs to another issue's
-// face, so this change cannot add them.
+// runbook_test.go. The English of these tr() keys lives in lang_ops.go with the
+// rest of the ops pane (issue #14), which is where the panel is wired in.
 
 // runbookCard is the open/closed state of one step card.
 type runbookCard struct {
@@ -101,7 +100,7 @@ func runbookStepStatus(state string) (status, iconName string) {
 		return "dry", "pencil"
 	case runbook.StateOK:
 		return "done", "check"
-	case "running":
+	case runbook.StateRunning:
 		return "running", "refresh"
 	}
 	return "idle", "server"
@@ -171,7 +170,12 @@ func runbookStepResult(sr runbook.StepReport) string {
 // status and the audit label. Rollback is one of none|partial|failed|manual,
 // so the window never has to guess whether something is still left to undo.
 func runbookFooter(rep runbook.Report) string {
-	parts := []string{tr("结果") + ": " + rep.Result}
+	result := rep.Result
+	if result == "" {
+		// The skeleton a run starts from has no result yet.
+		result = tr("运行中")
+	}
+	parts := []string{tr("结果") + ": " + result}
 	if rep.DryRun {
 		parts = append(parts, tr("dry-run"))
 	}

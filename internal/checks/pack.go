@@ -153,6 +153,40 @@ func ListPacks() []string {
 	return out
 }
 
+// ListProfiles returns the profile names visible on this machine, embedded
+// and filesystem levels together, sorted and de-duplicated. It is the profile
+// half of ListPacks: the GUI's ops pane lists both, so an operator picks what
+// to run without typing a name.
+func ListProfiles() []string {
+	seen := map[string]bool{}
+	for _, name := range embeddedProfileNames() {
+		seen[name] = true
+	}
+	for _, dir := range PolicyDirs() {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			n := e.Name()
+			switch {
+			case e.IsDir():
+				if _, err := os.Stat(filepath.Join(dir, n, "profile.json")); err == nil {
+					seen[n] = true
+				}
+			case strings.HasSuffix(n, ".profile.json"):
+				seen[strings.TrimSuffix(n, ".profile.json")] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for n := range seen {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func findPack(name string) ([]byte, string, error) {
 	var cands []string
 	for _, dir := range PolicyDirs() {

@@ -166,6 +166,39 @@ func TestListPacksIncludesEmbeddedAndFilesystem(t *testing.T) {
 	}
 }
 
+// ListProfiles is the profile half of ListPacks: the embedded dengbao-l3
+// profile plus a profile dropped in at either filesystem shape (a directory
+// with profile.json, or a <name>.profile.json file). A plain pack is not a
+// profile and must not be offered as one.
+func TestListProfilesIncludesEmbeddedAndFilesystem(t *testing.T) {
+	dir := chdirTemp(t)
+	pol := filepath.Join(dir, ".hufu", "policies")
+	writeFile(t, filepath.Join(pol, "dir-profile", "profile.json"),
+		`{"schema":1,"packs":["ssh-baseline"]}`)
+	writeFile(t, filepath.Join(pol, "flat-profile.profile.json"),
+		`{"schema":1,"packs":["ssh-baseline"]}`)
+	writeFile(t, filepath.Join(pol, "just-a-pack.json"),
+		`{"schema":1,"checks":[{"id":"a","path":"os.id"}]}`)
+
+	names := ListProfiles()
+	list := strings.Join(names, ",")
+	for _, want := range []string{"dengbao-l3", "dir-profile", "flat-profile"} {
+		if !strings.Contains(list, want) {
+			t.Fatalf("profiles = %s, missing %q", list, want)
+		}
+	}
+	if strings.Contains(list, "just-a-pack") {
+		t.Fatalf("a plain pack leaked into the profile list: %s", list)
+	}
+	// A listed profile the GUI offers must load, otherwise picking it can only
+	// fail.
+	for _, name := range names {
+		if _, err := LoadProfile(name); err != nil {
+			t.Fatalf("profile %s does not load: %v", name, err)
+		}
+	}
+}
+
 // T6 content: the 等保 pack and the profile that runs several packs at once.
 func TestLoadDengbaoPackAndProfile(t *testing.T) {
 	chdirTemp(t)
