@@ -171,6 +171,7 @@ func TestToolsList(t *testing.T) {
 		"ssh_hosts": false, "ssh_exec": false, "ssh_upload": false,
 		"ssh_download": false, "ssh_ping": false,
 		"ssh_health": false, "ssh_sample": false,
+		"monitor_history": false,
 		// Safe wrappers share the AI engine's registry (15 tools).
 		"ssh_safe_rm": false, "ssh_safe_write": false, "ssh_safe_rsync": false,
 		"ssh_safe_dd": false, "ssh_safe_mkfs": false, "ssh_safe_mount": false,

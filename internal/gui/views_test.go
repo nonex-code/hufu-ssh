@@ -1251,7 +1251,8 @@ func TestLeavingMonitorShowsTerminal(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
 	tb.monitorPane.open = true
-	tb.monitorPane.text = monitorSample
+	snap := healthTestSnapshot()
+	tb.health = &snap
 	a.tabs = []*terminalTab{tb}
 	a.activeTab = 0
 

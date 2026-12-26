@@ -232,7 +232,9 @@ func monitorShotApp() *App {
 	a := readyApp(demoHosts...)
 	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
 	tb.monitorPane.open = true
-	tb.monitorPane.text = monitorSample
+	snap := healthTestSnapshot()
+	tb.health = &snap
+	tb.monitorPane.snap = &snap
 	tb.monitorPane.at = time.Now()
 	a.tabs = []*terminalTab{tb}
 	a.activeTab = 0

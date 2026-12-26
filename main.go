@@ -69,6 +69,8 @@ func run(args []string) int {
 		return cmdHosts(rest)
 	case "ping":
 		return cmdPing(rest)
+	case "monitor":
+		return cmdMonitor(rest)
 	case "agent":
 		return cmdAgent(rest)
 	case "daemon":
@@ -136,6 +138,19 @@ func usage(w *os.File) {
 
   hufu-ssh ping <host> [--timeout SECONDS]
         Verify connectivity, authentication and host key.
+
+  hufu-ssh monitor <host> [--endpoint ADDR]
+        Print the host's health snapshot as JSON (CPU, load, memory, disk,
+        network, TCP, processes; the same payload as the ssh_health tool).
+  hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
+                             [--range 1h|24h|7d|all] [--purge] [--endpoint ADDR]
+        Read the monitoring history saved under ~/.hufu-ssh/monitor (off
+        unless monitor.save is on, HUFU_MONITOR_SAVE=1 or it was started from
+        the window). With no saved history the answer is ok with
+        coverage.state="not_running" and no series. --purge deletes the host's
+        saved history: it is its own operation (monitor_purge) and goes
+        through the approval gate and the audit trail, unlike the read-only
+        history query. The panel's clear button does the same.
 
   hufu-ssh exec <host> [--workdir DIR] [--timeout SECONDS] [--max-bytes N]
                           [--tail] [--sudo] [--pty] [--endpoint ADDR]

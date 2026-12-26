@@ -84,6 +84,10 @@ hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import
 hufu-ssh hosts
 hufu-ssh ping <host>
+hufu-ssh monitor <host>       # health snapshot (same JSON as ssh_health)
+hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
+                             [--range 1h|24h|7d|all] [--purge]
+                              # read the history saved under ~/.hufu-ssh/monitor; --purge deletes it (approval-gated)
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]
@@ -192,7 +196,7 @@ Tools, grouped by purpose:
 
 - **Core transport**: `ssh_hosts`, `ssh_ping`, `ssh_exec`, `ssh_upload`,
   `ssh_download`
-- **State reading**: `ssh_health`, `ssh_sample`
+- **State reading**: `ssh_health`, `ssh_sample`, `monitor_history`
 - **Safe wrappers**: `ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
   — write operations go through validated wrappers that check arguments before
   running
