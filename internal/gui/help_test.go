@@ -206,11 +206,12 @@ func TestHelpDocStatesTheServiceAlertFamily(t *testing.T) {
 	}
 }
 
-// TestHelpDocIsSelfContained: inline CSS only, no external resources, and
-// every table-of-contents link points at a section that exists.
+// TestHelpDocIsSelfContained: inline CSS and at most one inline script (the
+// table-of-contents highlight), no external resources, and every
+// table-of-contents link points at a section that exists.
 func TestHelpDocIsSelfContained(t *testing.T) {
 	low := strings.ToLower(helpDocHTML)
-	for _, banned := range []string{"http://", "https://", "<link", "<script", "src=", "@import", "url("} {
+	for _, banned := range []string{"http://", "https://", "<link", "src=", "@import", "url("} {
 		if strings.Contains(low, banned) {
 			t.Errorf("help document must be self-contained, found %q", banned)
 		}
@@ -227,13 +228,59 @@ func TestHelpDocIsSelfContained(t *testing.T) {
 		ids[m[1]] = true
 	}
 	links := regexp.MustCompile(`href="#([^"]+)"`).FindAllStringSubmatch(helpDocHTML, -1)
-	if len(links) < len(helpSectionTitles) {
-		t.Fatalf("table of contents has only %d links", len(links))
-	}
+	linked := map[string]bool{}
 	for _, m := range links {
+		linked[m[1]] = true
 		if !ids[m[1]] {
 			t.Errorf("anchor #%s has no matching id", m[1])
 		}
+	}
+	// Every section is reachable from the table of contents.
+	sections := regexp.MustCompile(`<h2 id="([^"]+)"`).FindAllStringSubmatch(helpDocHTML, -1)
+	if len(sections) == 0 {
+		t.Fatal("help document has no section headings")
+	}
+	for _, m := range sections {
+		if !linked[m[1]] {
+			t.Errorf("section #%s has no table-of-contents link", m[1])
+		}
+	}
+}
+
+// TestHelpDocHasSidebarLayout: the guide is a two-column page — a sticky
+// table of contents on the left in seven groups, the prose on the right at a
+// readable measure — that folds the contents behind a button on a narrow
+// window, with callouts for the notes and limits and one inline script that
+// marks the section on screen.
+func TestHelpDocHasSidebarLayout(t *testing.T) {
+	for _, want := range []string{
+		`class="sidebar"`,
+		`class="content"`,
+		"position: sticky",
+		"@media (max-width: 940px)",
+		"IntersectionObserver",
+		`class="callout`,
+		"--content: 800px",
+		"<kbd>",
+	} {
+		if !strings.Contains(helpDocHTML, want) {
+			t.Errorf("help document is missing layout piece %q", want)
+		}
+	}
+	if got := strings.Count(helpDocHTML, `class="toc-group"`); got != 7 {
+		t.Errorf("table of contents has %d groups, want 7", got)
+	}
+	// One inline script, and it loads nothing (the self-contained test bans
+	// src= and URLs).
+	if got := strings.Count(helpDocHTML, "<script>"); got != 1 {
+		t.Errorf("help document has %d inline scripts, want 1", got)
+	}
+	// Every section heading carries its number in a .sec-num span, so the
+	// numbered table of contents and the headings cannot drift apart: the
+	// guide has 19 numbered sections (xup and xdn share one).
+	h2 := regexp.MustCompile(`<h2 id="[^"]+"><span class="sec-num">[0-9]+\.</span> `).FindAllString(helpDocHTML, -1)
+	if len(h2) != 19 {
+		t.Errorf("help document has %d numbered section headings, want 19", len(h2))
 	}
 }
 
