@@ -602,7 +602,8 @@ func TestSessionAskCtrlCCancelsTheQuestion(t *testing.T) {
 // TestSessionEmptyLineInTypeahead: a run of newlines typed (or pasted) while a
 // handler runs replays as one line break, not a blank command per newline.
 // "a\n\nb" and "a\n\n\nb" both replay "a\rb"; newlines at the end add nothing,
-// so "a\n\n" replays "a\r" exactly as "a\n" does.
+// so "a\n\n" replays "a\r" exactly as "a\n" does. The \r\n pairs a Windows
+// clipboard carries count as one line break too.
 func TestSessionEmptyLineInTypeahead(t *testing.T) {
 	cases := []struct {
 		typed string
@@ -610,6 +611,8 @@ func TestSessionEmptyLineInTypeahead(t *testing.T) {
 	}{
 		{"a\n\nb", "\x15a\rb"},
 		{"a\n\n\nb", "\x15a\rb"},
+		{"a\r\nb", "\x15a\rb"},
+		{"a\r\n\r\nb", "\x15a\rb"},
 		{"a\n", "\x15a\r"},
 		{"a\n\n", "\x15a\r"},
 	}
