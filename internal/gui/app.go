@@ -84,6 +84,12 @@ type App struct {
 	tabs      []*terminalTab
 	activeTab int // -1 shows the start page
 	nextTab   int
+	// refocusTerm asks the frame being built to give the active tab's
+	// terminal the keyboard (issue #20): a click on a toolbar button or a
+	// tab, or the terminal coming back into view, moves or replaces the
+	// element mygo's focus was on. terminalBody consumes it and view()
+	// clears it at the end of the frame, so it never lingers.
+	refocusTerm bool
 	// tabDrop is the insertion point while an open tab is being dragged.
 	tabDrop tabDropTarget
 

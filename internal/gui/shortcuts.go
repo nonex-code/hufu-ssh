@@ -124,7 +124,14 @@ func buildGuiShortcuts() []guiShortcut {
 	add(guiShortcut{id: "strip:complete", what: "命令补全", keys: "Ctrl+Shift+H",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyH, run: func(a *App) { shortcutOpenCompleter(a) }})
 	add(guiShortcut{id: "strip:copilot", what: "AI Copilot 面板", keys: "Ctrl+Shift+A",
-		mods: ui.Ctrl | ui.Shift, key: ui.KeyA, run: func(a *App) { a.aiPanel.open = !a.aiPanel.open }})
+		mods: ui.Ctrl | ui.Shift, key: ui.KeyA, run: func(a *App) {
+			a.aiPanel.open = !a.aiPanel.open
+			if !a.aiPanel.open {
+				// The panel's field took the keyboard: the terminal takes it back
+				// (issue #20).
+				a.askTerminalFocus()
+			}
+		}})
 	return out
 }
 
