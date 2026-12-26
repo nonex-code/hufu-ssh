@@ -93,6 +93,13 @@ type App struct {
 	// element mygo's focus was on. terminalBody consumes it and view()
 	// clears it at the end of the frame, so it never lingers.
 	refocusTerm bool
+	// Tab row overflow (issue #33): where the row is scrolled to, what the last
+	// frame showed there (to bring the active tab into view when the tab or the
+	// width changes, without fighting the user's own scrolling), and the last
+	// frame's layout.
+	tabScroll ui.ScrollState
+	tabShown  tabRowShown
+	tabRow    tabRowLayout
 	// tabDrop is the insertion point while an open tab is being dragged.
 	tabDrop tabDropTarget
 
