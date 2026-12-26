@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -109,6 +110,18 @@ type shellConn struct {
 }
 
 func (c *shellConn) Write(p []byte) (int, error) {
+	if isTerminalReport(p) {
+		// The widget answering a query the remote program made (DA, DSR,
+		// DECRQM, XTVERSION, a colour report): the shell gets its answer, but
+		// no keystroke of the user's did this, so the line tracker and the
+		// completer must not see it. Seen as typing it set `unknown` on the
+		// line, and every client-side command typed afterwards was handed to
+		// the remote shell (issue #18).
+		if _, err := c.rw.Write(p); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
 	fwd := c.sess.Typed(p)
 	if len(fwd) == 0 {
 		// Held as typeahead: report it written so the widget does not retry.
@@ -118,6 +131,48 @@ func (c *shellConn) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// isTerminalReport reports whether p is one whole reply of the terminal widget
+// to a query: a CSI ending in c/R/y/n, a DCS, an OSC or an APC. Keys are CSI
+// sequences ending in A/B/C/D/H/F or ~ (arrows, Home/End, F-keys) or ESC and a
+// character (Alt), never these; an incomplete sequence is not a report either.
+func isTerminalReport(p []byte) bool {
+	if len(p) < 3 || p[0] != 0x1b {
+		return false
+	}
+	switch p[1] {
+	case '[':
+		// CSI: parameters and intermediates, then one final byte.
+		i := 2
+		for i < len(p) && (p[i] >= 0x20 && p[i] <= 0x3f) {
+			i++
+		}
+		if i != len(p)-1 {
+			return false // more than one sequence, or nothing final
+		}
+		switch p[i] {
+		case 'c', 'y', 'n': // DA1/DA2, DECRQM, mode 997 (colour scheme)
+			return true
+		case 'R': // DSR: ESC [ row ; col R
+			for _, b := range p[2:i] {
+				if !(b >= '0' && b <= '9') && b != ';' {
+					return false
+				}
+			}
+			return strings.Count(string(p[2:i]), ";") == 1
+		}
+		return false
+	case 'P', '_': // DCS, APC: ends with ST
+		return len(p) >= 4 && p[len(p)-2] == 0x1b && p[len(p)-1] == '\\'
+	case ']': // OSC: ends with BEL or ST
+		last := p[len(p)-1]
+		if last == 0x07 {
+			return true
+		}
+		return len(p) >= 4 && p[len(p)-2] == 0x1b && last == '\\'
+	}
+	return false
 }
 
 func (c *shellConn) Read(p []byte) (int, error) {
@@ -155,6 +210,15 @@ func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.
 	tb.cmds = sess
 	tb.cmdHost = host
 	comp := a.wireCompleter(tb, host, sess)
+	if comp != nil {
+		// A candidate or an abbreviation goes to the shell through Send, off
+		// the write path: the session's tracker has to be told the same bytes
+		// or its line stays as it was before the insertion (issue #18).
+		comp.SetSend(func(b []byte) {
+			sess.Insert(b)
+			host.Send(b)
+		})
+	}
 	opts.Conn = &shellConn{rw: shell, sess: sess, comp: comp}
 	opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
 		if mods&ui.Super != 0 {

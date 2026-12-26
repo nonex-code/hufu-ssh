@@ -387,6 +387,20 @@ func (c *Completer) ResetLine() {
 	}
 }
 
+// SetSend replaces the function a candidate or an abbreviation is inserted
+// with. The window calls it once the tab is wired so the insertion is mirrored
+// to the session's line tracker too (issue #18: Send bypasses Typed, so after
+// an insertion the tracker kept the line as it was before it and the next
+// Enter's screen cross-check failed); a nil f keeps the current one.
+func (c *Completer) SetSend(f func([]byte)) {
+	if f == nil {
+		return
+	}
+	c.mu.Lock()
+	c.cfg.Send = f
+	c.mu.Unlock()
+}
+
 // Suggest is the candidate list under the bar, in order.
 func (c *Completer) Suggest() []Candidate {
 	c.mu.Lock()

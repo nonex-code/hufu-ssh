@@ -2,11 +2,14 @@ package gui
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo"
 
@@ -148,57 +151,191 @@ func (d *xferDeps) PickLocalFiles() ([]string, error) {
 }
 
 // RemoteCwd is the remote shell's working directory (issue #2 §8.3): one
-// pwd -P on the existing shell, wrapped in a sentinel so the answer can be
+// printf on the existing shell, wrapped in a sentinel so the answer can be
 // read off the screen, and nothing else is ever sent to that shell.
+//
+// The probe is a command line typed at the prompt like any other, so it is
+// built to leave nothing behind (issue #18):
+//   - it prints only the sentinel answer, which is read off the screen and
+//     then erased together with the command's echo and the prompt that follows
+//     it, by the rows they took at the terminal's width;
+//   - it removes its own entry from the shell's history, guarded by a check
+//     that `history 1` really shows the probe, so a shell whose history is off
+//     never loses a command of the user's.
 func (d *xferDeps) RemoteCwd() (string, error) {
 	host := d.tb.cmdHost
 	if host == nil {
 		return "", errors.New(tr("会话尚未就绪"))
 	}
-	token := fmt.Sprintf("%d", time.Now().UnixNano())
-	mark := "__HUFU_CWD_" + token + "_"
-	host.Send([]byte("printf '" + mark + "%s__\\n' \"$PWD\"\r"))
+	mark := "__HUFU_CWD_" + cwdToken() + "_"
+	line := cwdProbeLine(mark)
+	cols := host.Cols()
+	if cols <= 0 {
+		cols = 80
+	}
+	prompt := ""
+	if d.tb.cmds != nil {
+		prompt = d.tb.cmds.Prompt()
+	}
+	host.Send([]byte(line + "\r"))
 	deadline := time.Now().Add(5 * time.Second)
+	seen, lastText := time.Time{}, ""
 	for time.Now().Before(deadline) {
-		if cwd, ok := cwdFromScreen(host.Text(), mark); ok {
-			// Take the probe's echo and output off the screen: the progress line
-			// is redrawn by the transfer that asked for this.
-			host.Feed([]byte("\x1b[K\x1b[1A\x1b[K\x1b[1A\x1b[K\r"))
-			return cwd, nil
+		text := host.Text()
+		if cwd, rest, ok := cwdAnswer(text, mark); ok {
+			// The shell prints its next prompt right after the answer; the
+			// rows to erase include it, so wait for it to reach the screen
+			// (or, if the prompt is not the one the handler's line was typed
+			// at, for a moment of silence on the screen).
+			if promptSeen(rest, prompt) {
+				host.Feed(cwdErase(line, mark, cwd, prompt, cols))
+				return cwd, nil
+			}
+			if lastText != text || seen.IsZero() {
+				lastText, seen = text, time.Now()
+			} else if time.Since(seen) > 200*time.Millisecond {
+				host.Feed(cwdErase(line, mark, cwd, prompt, cols))
+				return cwd, nil
+			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	return "", errors.New(tr("取远程当前目录超时"))
 }
 
-// cwdFromScreen reads the sentinel's answer off the screen text. The echoed
-// command line carries the same marker, so every occurrence is tried and the
-// first real value wins: the echo's literal "%s" (or an empty value) is not an
-// answer.
+// cwdProbeLine is the one line RemoteCwd types into the shell. The answer is
+// the only thing it prints (`<mark><path>__`); the rest of the line takes the
+// probe out of bash's history again (issue #18), and does nothing at all in a
+// shell that has no `history 1` or did not record the line.
+func cwdProbeLine(mark string) string {
+	return "printf '" + mark + "%s__\\n' \"$PWD\"; [ -z \"$BASH_VERSION\" ] || case \"$(history 1)\" in *HUFU_CWD*) history -d $HISTCMD 2>/dev/null;; esac"
+}
+
+// cwdToken is the per-probe nonce in the sentinel: a different token every
+// time, so an answer from an earlier probe can never be read as this one's.
+func cwdToken() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%08x", uint32(time.Now().UnixNano()))
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// cwdErase is what takes the probe off the screen again: the rows its echo
+// took, the rows its answer took, and the rows of the prompt the shell printed
+// after it, each cleared from the bottom up, so the cursor ends at column zero
+// of the row the handler left it on.
+//
+// The rows are counted from the terminal's own width (host.Cols), not the
+// remote PTY's: the widget is what wraps the text. The echo starts on a fresh
+// row because the session wiped the prompt line with `\r\x1b[K` when the handler
+// started and every line a handler prints ends with \r\n.
+func cwdErase(line, mark, cwd, prompt string, cols int) []byte {
+	if cols <= 0 {
+		cols = 80
+	}
+	rows := rowsFor(displayWidth(line), cols) + rowsFor(displayWidth(mark+cwd+"__"), cols)
+	promptRows := rowsFor(displayWidth(prompt), cols)
+	if promptRows < 1 {
+		// The shell always prints a prompt after the command, known or not.
+		promptRows = 1
+	}
+	rows += promptRows
+	var b strings.Builder
+	b.WriteString("\r\x1b[K")
+	for i := 1; i < rows; i++ {
+		b.WriteString("\x1b[1A\x1b[K")
+	}
+	return []byte(b.String())
+}
+
+// rowsFor is how many rows width columns take at the terminal's width.
+func rowsFor(width, cols int) int {
+	if width <= 0 {
+		return 0
+	}
+	if cols <= 0 {
+		cols = 80
+	}
+	return (width + cols - 1) / cols
+}
+
+// displayWidth is the number of terminal columns s takes: wide (CJK) runes are
+// two, combining marks and zero-width runes none, the rest one. A prompt or a
+// path with wide characters wraps earlier than its length in runes says.
+func displayWidth(s string) int {
+	w := 0
+	for _, r := range s {
+		switch {
+		case r < 0x20 || r == 0x7f:
+		case unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r):
+		case r >= 0x200b && r <= 0x200f, r == 0xfeff, r == 0x2060:
+		case isWideRune(r):
+			w += 2
+		default:
+			w++
+		}
+	}
+	return w
+}
+
+// isWideRune reports the East Asian Wide and Fullwidth blocks.
+func isWideRune(r rune) bool {
+	switch {
+	case r >= 0x1100 && r <= 0x115f, r >= 0x2e80 && r <= 0xa4cf, r >= 0xac00 && r <= 0xd7a3,
+		r >= 0xf900 && r <= 0xfaff, r >= 0xfe30 && r <= 0xfe6f, r >= 0xff00 && r <= 0xff60,
+		r >= 0xffe0 && r <= 0xffe6, r >= 0x1f300 && r <= 0x1faff, r >= 0x20000 && r <= 0x3fffd:
+		return true
+	}
+	return false
+}
+
+// promptSeen reports whether the text after the answer line ends with the
+// prompt the handler's line was typed at. The screen text trims trailing
+// spaces of each line, so the comparison trims them too.
+func promptSeen(rest, prompt string) bool {
+	want := strings.TrimRight(prompt, " \t")
+	if want == "" {
+		return true
+	}
+	got := strings.TrimRight(strings.TrimLeft(rest, "\r\n"), " \t")
+	return got == want
+}
+
+// cwdAnswer reads the sentinel's answer off the screen text and returns it
+// with the text that follows its line. The echoed command line carries the
+// same marker, so every occurrence is tried and the first real value wins: the
+// echo's literal "%s" (or an empty value) is not an answer.
 //
 // The answer is a whole line: <mark><path>__ — the path itself may contain
 // "__", so the terminator only counts at the end of the line, and a line that
 // is not on screen in full yet is not an answer either.
-func cwdFromScreen(text, mark string) (string, bool) {
-	rest := text
+func cwdAnswer(text, mark string) (string, string, bool) {
 	for {
-		i := strings.Index(rest, mark)
+		i := strings.Index(text, mark)
 		if i < 0 {
-			return "", false
+			return "", "", false
 		}
-		rest = rest[i+len(mark):]
-		nl := strings.IndexAny(rest, "\r\n")
+		text = text[i+len(mark):]
+		nl := strings.IndexAny(text, "\r\n")
 		if nl < 0 {
-			return "", false // the answer line has not finished arriving
+			return "", "", false // the answer line has not finished arriving
 		}
-		line := rest[:nl]
-		rest = rest[nl:]
+		line := text[:nl]
+		rest := text[nl:]
+		text = rest
 		if !strings.HasSuffix(line, "__") {
 			continue
 		}
 		val := strings.TrimSuffix(line, "__")
 		if val != "" && val != "%s" {
-			return val, true
+			return val, rest, true
 		}
 	}
+}
+
+// cwdFromScreen reads the sentinel's answer off the screen text.
+func cwdFromScreen(text, mark string) (string, bool) {
+	cwd, _, ok := cwdAnswer(text, mark)
+	return cwd, ok
 }
