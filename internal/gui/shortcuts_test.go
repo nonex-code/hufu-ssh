@@ -79,9 +79,6 @@ func TestShortcutTabs(t *testing.T) {
 }
 
 func TestShortcutPanes(t *testing.T) {
-	// The ops pane reads the facts cache from the app directory on open, so
-	// point the home at a temp dir: the test must not read the real one.
-	opsHome(t)
 	a := readyApp(demoHosts...)
 	tb := &terminalTab{id: 1, host: "demo", forwardPane: newForwardPane()}
 	stubShortcutContainers(tb)
@@ -97,7 +94,6 @@ func TestShortcutPanes(t *testing.T) {
 		{ui.Key3, modeForward},
 		{ui.Key4, modeMonitor},
 		{ui.Key5, modeContainer},
-		{ui.Key6, modeOps},
 		{ui.Key1, modeTerminal},
 	}
 	for _, st := range steps {
@@ -123,7 +119,7 @@ func TestShortcutPanes(t *testing.T) {
 	a.tabs = append(a.tabs, lt)
 	a.activeTab = 1
 	tt.Frame()
-	for _, k := range []ui.Key{ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6} {
+	for _, k := range []ui.Key{ui.Key2, ui.Key3, ui.Key4, ui.Key5} {
 		press(tt, ui.Ctrl|ui.Shift, k)
 		if lt.mode() != modeTerminal {
 			t.Fatalf("local shell switched to %v on Ctrl+Shift+%v", lt.mode(), k)
@@ -174,14 +170,17 @@ func TestShortcutGlobalActions(t *testing.T) {
 	var got []string
 	saveSettings, saveServers := shortcutOpenSettings, shortcutOpenServers
 	saveActivity, saveCompleter := shortcutOpenActivity, shortcutOpenCompleter
+	saveOps := shortcutOpenOps
 	t.Cleanup(func() {
 		shortcutOpenSettings, shortcutOpenServers = saveSettings, saveServers
 		shortcutOpenActivity, shortcutOpenCompleter = saveActivity, saveCompleter
+		shortcutOpenOps = saveOps
 	})
 	shortcutOpenSettings = func(*App) { got = append(got, "settings") }
 	shortcutOpenServers = func(*App) { got = append(got, "servers") }
 	shortcutOpenActivity = func(*App) { got = append(got, "activity") }
 	shortcutOpenCompleter = func(*App) { got = append(got, "completer") }
+	shortcutOpenOps = func(*App) { got = append(got, "ops") }
 
 	for _, c := range []struct {
 		key  ui.Key
@@ -191,6 +190,7 @@ func TestShortcutGlobalActions(t *testing.T) {
 		{ui.KeyS, "servers"},
 		{ui.KeyL, "activity"},
 		{ui.KeyH, "completer"},
+		{ui.Key6, "ops"},
 	} {
 		got = nil
 		press(tt, ui.Ctrl|ui.Shift, c.key)
@@ -376,8 +376,9 @@ func TestWithShortcut(t *testing.T) {
 	if got := withShortcut("详情", "mode:mon"); got != "详情 (Ctrl+Shift+4)" {
 		t.Fatalf("withShortcut = %q", got)
 	}
-	// The ops pane took the reserved sixth slot (Ctrl+Shift+6).
-	if got := withShortcut("运维", "mode:ops"); got != "运维 (Ctrl+Shift+6)" {
+	// The 运维 window took the reserved sixth slot (Ctrl+Shift+6), under its
+	// title bar button (#37).
+	if got := withShortcut("运维", "strip:ops"); got != "运维 (Ctrl+Shift+6)" {
 		t.Fatalf("the ops key is not in the tooltip: %q", got)
 	}
 	if got := withShortcut("锁定", "strip:lock"); got != "锁定" {

@@ -13,8 +13,11 @@ func opsUxApp(t *testing.T, build func(a *App, tb *terminalTab)) (*App, *termina
 	opsHome(t)
 	tb := opsTab()
 	a := opsApp(tb)
-	stubOpsCall(tb, opsAnswerFacts)
-	a.showOps(tb)
+	stubOpsCall(a, opsAnswerFacts)
+	a.openOps()
+	// The window opens on 场景 (issue #37); these tests are about the four
+	// kernel tabs beneath it.
+	a.ops.tab = opsTabChecks
 	if build != nil {
 		build(a, tb)
 	}
@@ -74,11 +77,11 @@ func chromatic(img *image.RGBA, r ui.Rect) bool {
 // sub tab of the ops pane used to be an invisible box that still took clicks.
 func TestOpsControlsAreDrawn(t *testing.T) {
 	t.Run("checks", func(t *testing.T) {
-		a, tb := opsUxApp(t, func(a *App, tb *terminalTab) {
-			a.opsSelectTarget(tb, "ssh-baseline", false)
-			a.runChecks(tb, true)
+		a, _ := opsUxApp(t, func(a *App, tb *terminalTab) {
+			a.opsSelectTarget("ssh-baseline", false)
+			a.runChecks(true)
 		})
-		tt := ui.NewTester(a.view, 1200, 900)
+		tt := ui.NewTester(a.opsWindowView, 1200, 900)
 		opsInk(t, tt, "checks", []string{
 			// the sub tab strip
 			"巡检", "事实", "安全动作", "Runbook",
@@ -89,30 +92,30 @@ func TestOpsControlsAreDrawn(t *testing.T) {
 			// a verdict pill and a fact of the summary
 			"FAIL", "PASS",
 		})
-		if got := tb.opsPane.target; got != "ssh-baseline" {
+		if got := a.ops.target; got != "ssh-baseline" {
 			t.Fatalf("target = %q", got)
 		}
 	})
 
 	t.Run("facts", func(t *testing.T) {
 		a, _ := opsUxApp(t, func(a *App, tb *terminalTab) {
-			tb.opsPane.tab = opsTabFacts
-			a.collectFacts(tb)
+			a.ops.tab = opsTabFacts
+			a.collectFacts()
 		})
-		tt := ui.NewTester(a.view, 1200, 900)
+		tt := ui.NewTester(a.opsWindowView, 1200, 900)
 		opsInk(t, tt, "facts", []string{"巡检", "采集事实", "ubuntu 24.04", "系统"})
 	})
 
 	t.Run("safe", func(t *testing.T) {
 		a, _ := opsUxApp(t, func(a *App, tb *terminalTab) {
-			tb.opsPane.tab = opsTabSafe
-			a.opsSelectSafe(tb, "ssh_safe_write")
-			opsSetField(tb, "path", "/etc/motd")
-			opsSetField(tb, "content", "welcome")
-			a.opsSafePlan(tb)
-			a.opsSafeAskReal(tb)
+			a.ops.tab = opsTabSafe
+			a.opsSelectSafe("ssh_safe_write")
+			opsSetField(a, "path", "/etc/motd")
+			opsSetField(a, "content", "welcome")
+			a.opsSafePlan()
+			a.opsSafeAskReal()
 		})
-		tt := ui.NewTester(a.view, 1200, 900)
+		tt := ui.NewTester(a.opsWindowView, 1200, 900)
 		opsInk(t, tt, "safe", []string{
 			// the sixteen wrappers as chips, one picked
 			"ssh_safe_write", "ssh_safe_rm", "ssh_safe_service",
@@ -123,10 +126,10 @@ func TestOpsControlsAreDrawn(t *testing.T) {
 
 	t.Run("runbook", func(t *testing.T) {
 		a, _ := opsUxApp(t, func(a *App, tb *terminalTab) {
-			tb.opsPane.tab = opsTabRunbook
-			a.opsSelectRunbook(tb, "ssh-hardening")
+			a.ops.tab = opsTabRunbook
+			a.opsSelectRunbook("ssh-hardening")
 		})
-		tt := ui.NewTester(a.view, 1200, 900)
+		tt := ui.NewTester(a.opsWindowView, 1200, 900)
 		opsInk(t, tt, "runbook", []string{
 			"ssh-hardening · OpenSSH 加固（单机）", "dry-run", "真实运行",
 		})
@@ -137,10 +140,10 @@ func TestOpsControlsAreDrawn(t *testing.T) {
 // wash of its own colour, not plain grey text.
 func TestOpsFindingBadgesAreTinted(t *testing.T) {
 	a, _ := opsUxApp(t, func(a *App, tb *terminalTab) {
-		a.opsSelectTarget(tb, "ssh-baseline", false)
-		a.runChecks(tb, true)
+		a.opsSelectTarget("ssh-baseline", false)
+		a.runChecks(true)
 	})
-	tt := ui.NewTester(a.view, 1200, 900)
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
 	tt.Frame()
 	r, ok := tt.Find("FAIL")
 	if !ok {
@@ -158,69 +161,69 @@ func TestOpsFindingBadgesAreTinted(t *testing.T) {
 // The sub tabs and the chips are controls, not decoration: a click switches the
 // tab and picks the pack or the safe wrapper.
 func TestOpsTabsAndChipsAreClickable(t *testing.T) {
-	a, tb := opsUxApp(t, nil)
-	tt := ui.NewTester(a.view, 1200, 900)
+	a, _ := opsUxApp(t, nil)
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
 	tt.Frame()
 
 	if err := tt.Click("事实"); err != nil {
 		t.Fatalf("click the 事实 sub tab: %v", err)
 	}
 	tt.Frame()
-	if tb.opsPane.tab != opsTabFacts {
-		t.Fatalf("tab = %q after clicking 事实", tb.opsPane.tab)
+	if a.ops.tab != opsTabFacts {
+		t.Fatalf("tab = %q after clicking 事实", a.ops.tab)
 	}
 
 	if err := tt.Click("安全动作"); err != nil {
 		t.Fatalf("click the 安全动作 sub tab: %v", err)
 	}
 	tt.Frame()
-	if tb.opsPane.tab != opsTabSafe {
-		t.Fatalf("tab = %q after clicking 安全动作", tb.opsPane.tab)
+	if a.ops.tab != opsTabSafe {
+		t.Fatalf("tab = %q after clicking 安全动作", a.ops.tab)
 	}
 	// Clicking a wrapper chip selects it; a second wrapper replaces the first.
 	if err := tt.Click("ssh_safe_service"); err != nil {
 		t.Fatalf("click ssh_safe_service: %v", err)
 	}
 	tt.Frame()
-	if tb.opsPane.safeSel != "ssh_safe_service" {
-		t.Fatalf("safeSel = %q after clicking the chip", tb.opsPane.safeSel)
+	if a.ops.safeSel != "ssh_safe_service" {
+		t.Fatalf("safeSel = %q after clicking the chip", a.ops.safeSel)
 	}
 	if err := tt.Click("ssh_safe_rm"); err != nil {
 		t.Fatalf("click ssh_safe_rm: %v", err)
 	}
 	tt.Frame()
-	if tb.opsPane.safeSel != "ssh_safe_rm" {
-		t.Fatalf("safeSel = %q after clicking another chip", tb.opsPane.safeSel)
+	if a.ops.safeSel != "ssh_safe_rm" {
+		t.Fatalf("safeSel = %q after clicking another chip", a.ops.safeSel)
 	}
 
 	if err := tt.Click("Runbook"); err != nil {
 		t.Fatalf("click the Runbook sub tab: %v", err)
 	}
 	tt.Frame()
-	if tb.opsPane.tab != opsTabRunbook {
-		t.Fatalf("tab = %q after clicking Runbook", tb.opsPane.tab)
+	if a.ops.tab != opsTabRunbook {
+		t.Fatalf("tab = %q after clicking Runbook", a.ops.tab)
 	}
 
 	if err := tt.Click("巡检"); err != nil {
 		t.Fatalf("click the 巡检 sub tab: %v", err)
 	}
 	tt.Frame()
-	if tb.opsPane.tab != opsTabChecks {
-		t.Fatalf("tab = %q after clicking 巡检", tb.opsPane.tab)
+	if a.ops.tab != opsTabChecks {
+		t.Fatalf("tab = %q after clicking 巡检", a.ops.tab)
 	}
 	if err := tt.Click("ssh-baseline"); err != nil {
 		t.Fatalf("click the ssh-baseline chip: %v", err)
 	}
 	tt.Frame()
-	if tb.opsPane.target != "ssh-baseline" || tb.opsPane.targetProfile {
-		t.Fatalf("target = %q profile = %v after clicking the pack", tb.opsPane.target, tb.opsPane.targetProfile)
+	if a.ops.target != "ssh-baseline" || a.ops.targetProfile {
+		t.Fatalf("target = %q profile = %v after clicking the pack", a.ops.target, a.ops.targetProfile)
 	}
 	if err := tt.Click("配置档 dengbao-l3"); err != nil {
 		t.Fatalf("click the profile chip: %v", err)
 	}
 	tt.Frame()
-	if tb.opsPane.target != "dengbao-l3" || !tb.opsPane.targetProfile {
-		t.Fatalf("target = %q profile = %v after clicking the profile", tb.opsPane.target, tb.opsPane.targetProfile)
+	if a.ops.target != "dengbao-l3" || !a.ops.targetProfile {
+		t.Fatalf("target = %q profile = %v after clicking the profile", a.ops.target, a.ops.targetProfile)
 	}
 }
 
@@ -229,10 +232,10 @@ func TestOpsTabsAndChipsAreClickable(t *testing.T) {
 func TestOpsLayoutFitsTheWindow(t *testing.T) {
 	for _, size := range []struct{ w, h int }{{1200, 900}, {900, 600}} {
 		a, _ := opsUxApp(t, func(a *App, tb *terminalTab) {
-			a.opsSelectTarget(tb, "ssh-baseline", false)
-			a.runChecks(tb, true)
+			a.opsSelectTarget("ssh-baseline", false)
+			a.runChecks(true)
 		})
-		tt := ui.NewTester(a.view, size.w, size.h)
+		tt := ui.NewTester(a.opsWindowView, size.w, size.h)
 		tt.Frame()
 		labels := []string{
 			"巡检", "事实", "安全动作", "Runbook",
@@ -267,13 +270,49 @@ func TestOpsLayoutFitsTheWindow(t *testing.T) {
 // Empty states are drawn too: a tab with nothing in it still shows its words,
 // not a blank card.
 func TestOpsEmptyStatesAreDrawn(t *testing.T) {
-	a, tb := opsUxApp(t, nil)
-	tt := ui.NewTester(a.view, 1200, 900)
+	a, _ := opsUxApp(t, nil)
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
 	opsInk(t, tt, "checks empty", []string{"选择策略包或配置档，然后运行巡检；用缓存事实评估不连接主机。"})
 
-	tb.opsPane.tab = opsTabFacts
+	a.ops.tab = opsTabFacts
 	opsInk(t, tt, "facts empty", []string{"还没有这台主机的事实快照"})
 
-	tb.opsPane.tab = opsTabRunbook
+	a.ops.tab = opsTabRunbook
 	opsInk(t, tt, "runbook empty", []string{"选一个 runbook 预览它的步骤，先跑 dry-run（只跑只读 guard）再决定是否真跑。"})
+}
+
+// The scenes tab of the #37 window paints every card: its name, its 「内置」
+// badge, its one sentence and its button, at both window sizes, and no card
+// leaves the window.
+func TestOpsScenesArePainted(t *testing.T) {
+	sceneLabels := []string{
+		"等保 2.0 三级巡检", "SSH 安全基线巡检", "SSH 安全加固",
+		"OpenSSH 升级", "CVE 整改", "账号口令轮换",
+		"开始巡检", "打开 Runbook",
+	}
+	for _, size := range []struct{ w, h int }{{1200, 900}, {900, 600}} {
+		a, _ := opsUxApp(t, func(a *App, tb *terminalTab) { a.ops.tab = opsTabScenes })
+		tt := ui.NewTester(a.opsWindowView, size.w, size.h)
+		opsInk(t, tt, "scenes", append([]string{"场景", "内置场景", "内置"}, sceneLabels...))
+		for _, label := range sceneLabels {
+			r, ok := tt.Find(label)
+			if !ok {
+				t.Fatalf("%dx%d: %q is not in the tree", size.w, size.h, label)
+			}
+			if r.W < 10 || r.H < 8 {
+				t.Errorf("%dx%d: %q is squeezed to %.0fx%.0f", size.w, size.h, label, r.W, r.H)
+			}
+			if r.X < 0 || r.Y < 0 || r.X+r.W > float32(size.w) || r.Y+r.H > float32(size.h) {
+				t.Errorf("%dx%d: %q leaves the window: (%.0f,%.0f) %.0fx%.0f",
+					size.w, size.h, label, r.X, r.Y, r.W, r.H)
+			}
+		}
+		// The five sub tabs stay on one row with 场景 in front.
+		first, _ := tt.Find("场景")
+		last, _ := tt.Find("Runbook")
+		if dy := last.Y - first.Y; last.X <= first.X || dy > 4 || dy < -4 {
+			t.Errorf("%dx%d: the sub tabs wrapped: 场景 at (%.0f,%.0f), Runbook at (%.0f,%.0f)",
+				size.w, size.h, first.X, first.Y, last.X, last.Y)
+		}
+	}
 }
