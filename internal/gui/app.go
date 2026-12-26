@@ -80,10 +80,13 @@ type App struct {
 	password string
 	confirm  string
 
-	// Terminal tabs. Main thread only.
+	// Terminal tabs. Main thread only. tabs holds one entry per tab: that
+	// tab's ACTIVE pane (issue #26); groups holds the same tabs' split trees,
+	// same length and order, so groups[i].active == tabs[i] always holds.
 	tabs      []*terminalTab
+	groups    []*tabGroup
 	activeTab int // -1 shows the start page
-	nextTab   int
+	nextTab   int // id allocator for panes (and tabs: a new tab's group id is its first pane's)
 	// refocusTerm asks the frame being built to give the active tab's
 	// terminal the keyboard (issue #20): a click on a toolbar button or a
 	// tab, or the terminal coming back into view, moves or replaces the

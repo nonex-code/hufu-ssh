@@ -251,23 +251,27 @@ func (a *App) adoptTempSpec(alias string, spec *config.Host) {
 	if spec == nil {
 		return
 	}
-	for _, tb := range a.tabs {
-		if tb.temp != nil && tb.host == alias {
-			tb.temp = spec
+	for i := range a.tabs {
+		for _, tb := range a.groupAt(i).panes() {
+			if tb.temp != nil && tb.host == alias {
+				tb.temp = spec
+			}
 		}
 	}
 }
 
 // forgetTempIfUnused drops a temporary connection from the daemon once no open
-// tab uses it. While any tab still holds the alias the record has to stay: its
-// files pane, forwards and health watcher are keyed by that name.
+// pane uses it. While any pane still holds the alias the record has to stay:
+// its files pane, forwards and health watcher are keyed by that name.
 func (a *App) forgetTempIfUnused(tb *terminalTab) {
 	if tb == nil || tb.temp == nil {
 		return
 	}
-	for _, other := range a.tabs {
-		if other != tb && other.host == tb.host {
-			return
+	for i := range a.tabs {
+		for _, other := range a.groupAt(i).panes() {
+			if other != tb && other.host == tb.host {
+				return
+			}
 		}
 	}
 	if ag := a.agentRef(); ag != nil {

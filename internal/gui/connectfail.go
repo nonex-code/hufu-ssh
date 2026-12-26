@@ -126,7 +126,11 @@ func (a *App) connectFailureView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				a.retryTab(tb)
 			}
 			if ui.Button(c.Key("dismiss"), tr("断开")).Clicked() {
-				a.closeTab(a.activeTab)
+				// A failed pane inside a split closes its own leaf; the last
+				// pane of a tab takes the tab with it (issue #26).
+				if !a.closePane(tb) {
+					a.closeTabByID(tb.id)
+				}
 			}
 		})
 		if tb.err != "" {
@@ -137,12 +141,11 @@ func (a *App) connectFailureView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// retryTab replaces a failed session with a fresh one. The replacement is
-// dialled before this tab closes: closing the last tab of a temporary
-// connection forgets the record the replacement is about to use.
+// retryTab retries a failed session where it stands: its pane keeps its place
+// in a split and only the session is made again, so a temporary connection's
+// record is still there for the fresh dial to use (issue #26).
 func (a *App) retryTab(tb *terminalTab) {
-	a.duplicateTab(tb) // the same host, or the same local shell
-	a.closeTabByID(tb.id)
+	a.redialPane(tb)
 }
 
 // connectFailureText turns one error code into the three lines the pane

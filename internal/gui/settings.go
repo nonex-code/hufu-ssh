@@ -443,9 +443,11 @@ func (a *App) setTerminalTheme(key string) {
 	a.prefs.Terminal = key
 	a.savePrefs()
 	light, dark := terminalThemes(a.prefs.Terminal)
-	for _, tb := range a.tabs {
-		if tb != nil && tb.term != nil {
-			tb.term.SetTheme(light, dark)
+	for i := range a.tabs {
+		for _, tb := range a.groupAt(i).panes() {
+			if tb != nil && tb.term != nil {
+				tb.term.SetTheme(light, dark)
+			}
 		}
 	}
 }

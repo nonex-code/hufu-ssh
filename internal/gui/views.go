@@ -30,8 +30,8 @@ func (a *App) view(c *ui.Context) {
 		// When the AI panel is open, split the main area.
 		aiOpen := a.aiPanel.open && a.aiEng != nil
 		mainArea := func() {
-			if tb := a.activeTerminal(); tb != nil {
-				a.terminalPane(c, t, tb)
+			if g := a.activeGroup(); g != nil {
+				a.groupView(c, t, g)
 			} else {
 				a.startPage(c, t, s)
 			}
@@ -211,8 +211,8 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 		tabs := ui.ScrollHorizontal(c).Grow(1).Height(controlH).Scrollbars(false).Gap(4)
 		tabs.Children(func() {
 			a.homeTab(c, t)
-			for i, tb := range a.tabs {
-				a.sessionTab(c, t, i, tb)
+			for i := range a.tabs {
+				a.sessionTab(c, t, i)
 			}
 			a.newTabButton(c, t, s)
 		})
@@ -380,27 +380,34 @@ func (a *App) homeTab(c *ui.Context, t *ui.Theme) {
 	}
 }
 
-// sessionTab is one open or opening session: click to switch, × to disconnect.
-func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tb *terminalTab) {
+// sessionTab is one open tab: click to switch, × to close every pane in it.
+// The tab is its group (issue #26): its label is the active pane's, its drag id
+// is the group's, and closing it closes the whole tab.
+func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int) {
+	g := a.groupAt(idx)
+	if g == nil {
+		return
+	}
+	tb := g.active
 	label := tb.label
 	if label == "" {
 		label = tb.host
 	}
 	var labelEl ui.Element
-	row := ui.Row(c.Key(tabKey(tb))).Label(tr("切换到 ")+label).Tooltip(tr("拖动可排序；右键可断开")).
+	row := ui.Row(c.Key(tabKey(g))).Label(tr("切换到 ")+label).Tooltip(tr("拖动可排序；右键可断开")).
 		Gap(3).Height(controlH).Padding(8, 0).Radius(3).
 		BorderWidth(0, 0, 2, 0).BorderColor(ui.Transparent)
 	// The tab is a drag source carrying its stable id, and every other tab is
 	// a drop target: the half the pointer is on chooses before or after it.
-	row.Drag(tb.id)
+	row.Drag(g.id)
 	overID, over := ui.DragOver[int](row)
 	dropID, dropped := ui.Drop[int](row)
 	dropAfter := false
-	if over && overID != tb.id {
+	if over && overID != g.id {
 		if x, _, ok := row.PointerPosition(); ok {
 			dropAfter = x > row.Bounds().W/2
 		}
-		a.tabDrop = tabDropTarget{id: tb.id, after: dropAfter}
+		a.tabDrop = tabDropTarget{id: g.id, after: dropAfter}
 	}
 	row.ContextMenu(func(m *ui.Menu) {
 		if m.Item(tr("新会话（复制标签）")).Chosen() {
@@ -410,7 +417,7 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tb *terminalTab) {
 			a.promoteTemp(tb)
 		}
 		if m.Item(tr("断开")).Chosen() {
-			a.closeTabByID(tb.id)
+			a.closeTabByID(g.id)
 		}
 	})
 	row.Children(func() {
@@ -444,7 +451,7 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tb *terminalTab) {
 				return
 			}
 		}
-		if over && overID != tb.id {
+		if over && overID != g.id {
 			// The accent bar shows where the tab would land.
 			bar := ui.Box(c).Absolute().Top(4).Bottom(4).Width(2).Background(t.Accent)
 			if dropAfter {
@@ -455,9 +462,9 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tb *terminalTab) {
 		}
 	})
 	if dropped {
-		after := a.tabDrop.id == tb.id && a.tabDrop.after
+		after := a.tabDrop.id == g.id && a.tabDrop.after
 		a.tabDrop = tabDropTarget{}
-		a.moveTab(dropID, tb.id, after)
+		a.moveTab(dropID, g.id, after)
 	}
 	// Flat, like the home tab: ink color and an underline mark the active one.
 	switch {
@@ -492,8 +499,14 @@ func shortLabel(s string, maxCols int) string {
 	return s
 }
 
-func tabKey(tb *terminalTab) string {
-	return "tab:" + tb.host + ":" + strconv.Itoa(tb.id)
+// tabKey names a tab's strip element: the group's id, stable while its active
+// pane changes (issue #26).
+func tabKey(g *tabGroup) string {
+	host := ""
+	if g.active != nil {
+		host = g.active.host
+	}
+	return "tab:" + host + ":" + strconv.Itoa(g.id)
 }
 
 // --- start page --------------------------------------------------------------
