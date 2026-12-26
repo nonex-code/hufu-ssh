@@ -22,7 +22,9 @@ import (
 //
 // Wiring the panel into a tab needs a line in app.go; the model, the card and
 // the step text below are complete on their own and covered by
-// runbook_test.go.
+// runbook_test.go. The tr() keys used here still need their enCatalog entries
+// in lang_ai.go when that wiring happens: that file belongs to another issue's
+// face, so this change cannot add them.
 
 // runbookCard is the open/closed state of one step card.
 type runbookCard struct {

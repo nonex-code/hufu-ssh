@@ -7,7 +7,12 @@ import (
 )
 
 // The registry lives in internal/safeops (which does not import gocel). This
-// file keeps the names the AI engine and the MCP server already call.
+// file keeps the names the AI engine and the MCP server already called.
+//
+// The MCP server now calls safeops directly, so these adapters have no caller
+// inside this repository any more; they stay as the documented compatibility
+// surface of package ai (plan-3 §4.4) and are covered by tools_safe_test.go.
+// Removing them is a separate, mechanical change.
 
 // SafeToolName is one safe wrapper exposed to a caller (the AI engine and the
 // MCP server share the same list, so a client can never see a name one side
