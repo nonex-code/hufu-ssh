@@ -421,9 +421,6 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			} else {
 				a.stripButton(c, t, "edit", "pencil", tr("编辑连接 ")+tb.host, t.TextMuted, func() { a.openEditor(tb.host) })
 			}
-			// The command completion panel: the host's top keys, the
-			// abbreviation table and the data switches.
-			a.stripButton(c, t, "complete", "history", tr("命令补全"), t.TextMuted, func() { a.openCompleterPanel() })
 		}
 	})
 }

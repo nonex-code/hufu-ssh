@@ -125,32 +125,39 @@ func (a *App) cycleTab(step int) {
 // are icon-only buttons, left of the native window buttons.
 
 func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
-	// On a window with a hidden title bar the strip *is* the title bar: it
-	// keeps clear of the native window buttons and drags the window.
+	// Two rows (#25). The menu row is on top and is also the window's title
+	// bar: on a window with a hidden title bar it keeps clear of the native
+	// window buttons and drags the window. The tab row beneath it belongs to
+	// the sessions, so it never drags the window (tabs are clicked and dragged
+	// to reorder). One row held both until the app buttons and the open
+	// sessions outgrew it.
 	bar := c.TitleBar()
-	height := bar.Height
-	if height < titleBarH {
-		height = titleBarH
+	menuH := bar.Height
+	if menuH < titleBarH {
+		menuH = titleBarH
 	}
-	strip := ui.Row(c).FillWidth().Height(height).
+	menu := ui.Row(c.Key("strip:menu")).FillWidth().Height(menuH).
 		Padding(0, bar.Right+10, 0, bar.Left+10).
 		AlignItems(ui.Center).Gap(gapSmall)
-	strip.DragWindow()
-	strip.Children(func() {
-		// Tabs scroll on their own, so a crowd of them can never squeeze the
-		// actions: the strip keeps its groups whatever is open.
-		tabs := ui.ScrollHorizontal(c).Grow(1).Height(controlH).Scrollbars(false).Gap(4)
-		tabs.Children(func() {
-			a.homeTab(c, t)
-			for i, tb := range a.tabs {
-				a.sessionTab(c, t, i, tb)
-			}
-			a.newTabButton(c, t, s)
+	menu.DragWindow()
+	menu.Children(func() {
+		// The brand at the left end of the menu row.
+		ui.Row(c.Key("strip:brand")).Gap(6).AlignItems(ui.Center).Children(func() {
+			logoMark(c, 18)
+			ui.Text(c, tr("虎符 hufu-ssh")).FontSize(fontBody).Bold()
 		})
-
+		ui.Spacer(c)
+		// The menu items, one stripGroup per kind so the hairline separates
+		// them: sessions | tools | integration | appearance | system.
 		a.stripGroup(c, t, func() {
 			a.stripButton(c, t, "servers", "server", tr("服务器管理"), t.TextMuted, func() { a.openServers() })
+		})
+		a.stripGroup(c, t, func() {
 			a.stripButton(c, t, "audit", "audit", tr("活动日志"), t.TextMuted, func() { a.openActivity() })
+			// Command completion is a window-wide tool (#27): its panel works
+			// without an open session, so it lives here and not in a tab's
+			// toolbar.
+			a.stripButton(c, t, "complete", "history", tr("命令补全"), t.TextMuted, func() { a.openCompleterPanel() })
 			if a.aiEng != nil {
 				clr := t.TextMuted
 				if a.aiPanel.open {
@@ -167,8 +174,13 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 				copyIcon = "check"
 			}
 			a.stripButton(c, t, "mcp", copyIcon, tr("复制 MCP 配置"), t.TextMuted, func() { a.copyMCPConfig() })
+		})
+		a.stripGroup(c, t, func() {
 			a.themeButton(c, t)
+		})
+		a.stripGroup(c, t, func() {
 			a.stripButton(c, t, "settings", "gear", tr("设置"), t.TextMuted, func() { a.openSettings() })
+			a.stripButton(c, t, "help", "help", tr("帮助"), t.TextMuted, func() { a.openHelp() })
 			if a.updateAvailable() {
 				a.stripButton(c, t, "update", "arrow-up", tr("有新版本 ")+a.upd.Version, t.Accent, func() {
 					a.settingsTab = "about"
@@ -180,11 +192,24 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 					a.openSettings()
 				})
 			}
-		})
-		a.stripGroup(c, t, func() {
 			a.stripButton(c, t, "lock", "lock", tr("锁定"), t.TextMuted, func() { a.lock() })
 		})
 	})
+
+	// Row 2 holds the tabs and spans the whole window: a crowd of them scrolls
+	// sideways inside the row and can never squeeze the menu above it.
+	ui.Row(c.Key("strip:tabs")).FillWidth().Height(controlH+8).
+		Padding(0, 10, 0, 10).AlignItems(ui.Center).Children(func() {
+		tabs := ui.ScrollHorizontal(c).Grow(1).Height(controlH).Scrollbars(false).Gap(4)
+		tabs.Children(func() {
+			a.homeTab(c, t)
+			for i, tb := range a.tabs {
+				a.sessionTab(c, t, i, tb)
+			}
+			a.newTabButton(c, t, s)
+		})
+	})
+	// The one hairline under the whole strip.
 	ui.Divider(c)
 }
 

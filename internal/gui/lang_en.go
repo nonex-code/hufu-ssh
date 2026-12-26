@@ -247,7 +247,7 @@ var enCatalog = map[string]string{
 	"终端":          "Terminal",
 	"终端配色":        "Terminal palette",
 	"虎符合一，凭据不出本机": "The tallies match; the credentials stay here",
-	"虎符 hufu-ssh": "Hufu (tiger tally) hufu-ssh",
+	"虎符 hufu-ssh": "hufu-ssh",
 	"编辑 ":         "Edit ",
 	"编辑连接 ":       "Edit connection ",
 	"自动更新":        "Updates",
@@ -556,4 +556,8 @@ var enCatalog = map[string]string{
 	"刷新当前面板":        "Refresh the current pane",
 	"AI Copilot 面板": "AI Copilot panel",
 	"这些键在窗口级生效，焦点在哪里都管用；终端聚焦时也能用，但不占用 shell 和全屏程序需要的键（Ctrl+C / Ctrl+R / Ctrl+W / Ctrl+L、Esc、F5 等）。": "These keys work at the window level wherever the focus is, and they work with the terminal focused too — without taking a key a shell or a full-screen program needs (Ctrl+C / Ctrl+R / Ctrl+W / Ctrl+L, Esc, F5 and the like).",
+
+	// Built-in help window (#24).
+	"帮助": "Help",
+	"（纯文本视图：这台机器没有可用的 WebView）": "(plain-text view: no usable web view on this machine)",
 }
