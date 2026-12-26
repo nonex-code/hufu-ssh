@@ -142,6 +142,13 @@ var wrapperCommands = map[string]bool{
 	"xargs": true, "strace": true, "watch": true,
 }
 
+// WrapperCommand reports whether a word is one of the prefixes that make a
+// command name an argument rather than the command itself (`sudo xup a` is
+// the shell's business). It is the same list Decide uses, exported so an
+// observer such as the completer's key normalisation reads one rule, not a
+// copy that can drift.
+func WrapperCommand(name string) bool { return wrapperCommands[name] }
+
 // Decide reads one line and says whether it is a call of a registered
 // handler. Anything it cannot read with certainty is passed to the shell.
 func (e *Engine) Decide(line string) Decision {
@@ -219,6 +226,16 @@ type Session struct {
 	// RedrawWait bounds the wait for the shell's prompt after ^U; tests set it
 	// short. Zero means defaultRedrawWait.
 	RedrawWait time.Duration
+	// OnTyped, when set, is told the bytes that went to the remote shell while
+	// the session is idle, right after the line tracker saw them. It is a
+	// read-only side channel for observers (the completer's draft line): no
+	// return value, nothing waits for it, and the typeahead branch never calls
+	// it — bytes held while a handler runs are not the user typing at a prompt.
+	OnTyped func(p []byte)
+	// OnOutput, when set, is called every time the remote shell's output has
+	// reached the screen. It carries no bytes: whoever needs them reads the
+	// terminal's own read path.
+	OnOutput func()
 
 	mu     sync.Mutex
 	tr     Tracker
@@ -242,11 +259,19 @@ func NewSession(eng *Engine, term Terminal) *Session {
 // cancels the work and is not replayed.
 func (s *Session) Typed(p []byte) []byte {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.state == stIdle {
 		s.tr.Typed(p)
+		hook := s.OnTyped
+		// The observer is called with the lock released: it runs on the write
+		// path and may call back into the session (Busy, or Send through the
+		// host), which would deadlock on s.mu.
+		s.mu.Unlock()
+		if hook != nil {
+			hook(p)
+		}
 		return p
 	}
+	defer s.mu.Unlock()
 	if s.askCh != nil {
 		// A key for Ask: the first answer wins, the rest is swallowed — it was
 		// typed at a question, not at the shell.
@@ -277,9 +302,13 @@ func (s *Session) Typed(p []byte) []byte {
 // arrival is what lets the handler start and wipe that line.
 func (s *Session) Output(p []byte) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.state == stAwaiting {
 		s.beginLocked()
+	}
+	hook := s.OnOutput
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
 }
 
