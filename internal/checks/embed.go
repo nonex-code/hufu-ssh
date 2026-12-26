@@ -35,3 +35,22 @@ func embeddedNames() []string {
 	sort.Strings(out)
 	return out
 }
+
+// embeddedProfileNames is embeddedNames for the *.profile.json files, which
+// embeddedNames deliberately skips.
+func embeddedProfileNames() []string {
+	entries, err := packFS.ReadDir("packs")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		n := e.Name()
+		if !strings.HasSuffix(n, ".profile.json") {
+			continue
+		}
+		out = append(out, strings.TrimSuffix(n, ".profile.json"))
+	}
+	sort.Strings(out)
+	return out
+}
