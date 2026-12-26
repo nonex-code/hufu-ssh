@@ -192,7 +192,13 @@ func (a *App) attachTerminal(tb *terminalTab, opts terminal.Options) bool {
 		})
 	}
 	opts.OnExit = func(int) {
-		a.onMain(func() { a.closeTabByID(tb.id) })
+		a.onMain(func() {
+			// A pane's shell exiting closes that pane; only a pane that is
+			// the tab's last takes the tab with it (issue #26).
+			if !a.closePane(tb) {
+				a.closeTabByID(tb.id)
+			}
+		})
 	}
 
 	term, err := terminal.New(opts)
@@ -252,25 +258,24 @@ func (a *App) closeTabByID(id int) {
 	}
 }
 
-// closePaneResources frees one pane's session and side resources. It leaves the
-// tab lists alone: closePane and closeTab decide what leaves the tree.
-func (a *App) closePaneResources(tb *terminalTab) {
-	if tb == nil || tb.closed {
-		return
-	}
-	tb.closed = true
+// releasePane frees one pane's session and side resources without deciding
+// whether the pane leaves the tree: a retry keeps the leaf, a close removes it.
+func (a *App) releasePane(tb *terminalTab) {
 	if tb.completer != nil {
 		_ = tb.completer.Close()
 		tb.completer = nil
 	}
 	if tb.cmds != nil {
 		tb.cmds.Close()
+		tb.cmds = nil
 	}
 	if tb.term != nil {
 		_ = tb.term.Close()
+		tb.term = nil
 	}
 	if tb.shell != nil {
 		_ = tb.shell.Close()
+		tb.shell = nil
 	}
 	if tb.filesPane.files != nil {
 		_ = tb.filesPane.files.Close()
@@ -279,6 +284,16 @@ func (a *App) closePaneResources(tb *terminalTab) {
 	a.stopHealthWatch(tb)
 	a.closeForwards(tb)
 	a.stopMonitor(tb)
+}
+
+// closePaneResources frees one pane's session and side resources. It leaves the
+// tab lists alone: closePane and closeTab decide what leaves the tree.
+func (a *App) closePaneResources(tb *terminalTab) {
+	if tb == nil || tb.closed {
+		return
+	}
+	tb.closed = true
+	a.releasePane(tb)
 	a.forgetTempIfUnused(tb)
 }
 
@@ -585,11 +600,8 @@ func (a *App) setActivePane(g *tabGroup, tb *terminalTab) bool {
 		return false
 	}
 	g.active = tb
-	for i := range a.tabs {
-		if i < len(a.groups) && a.groups[i] == g {
-			a.tabs[i] = tb
-			break
-		}
+	if i := slices.Index(a.groups, g); i >= 0 && i < len(a.tabs) {
+		a.tabs[i] = tb
 	}
 	return true
 }
@@ -680,6 +692,164 @@ func (a *App) moveTabToEnd(id int) {
 	} else {
 		a.activeTab = -1
 	}
+	a.invalidate()
+}
+
+// splitActivePane splits the active pane of the tab in front along dir: a
+// fresh session of the same host (or of the same local shell) opens beside it
+// and takes the keyboard (issue #26). A pane that is not connected yet has
+// nothing to divide and the shortcut does nothing; under zoom the zoomed pane
+// is the one divided and the zoom goes, so the split is seen.
+func (a *App) splitActivePane(dir splitDir) bool {
+	g := a.activeGroup()
+	if g == nil {
+		return false
+	}
+	at := g.active
+	if g.zoom != nil && g.contains(g.zoom) {
+		at = g.zoom
+	}
+	if at == nil || at.term == nil || at.closed {
+		return false // not live: nothing to split
+	}
+	g.zoom = nil
+	newPane := &terminalTab{
+		id:          a.nextTab,
+		host:        at.host,
+		label:       at.host,
+		temp:        at.temp,
+		status:      tabConnecting,
+		forwardPane: newForwardPane(),
+	}
+	if at.isLocal() {
+		sh := *at.localShell
+		newPane.localShell = &sh
+	}
+	a.nextTab++
+	if !g.split(at, dir, newPane) {
+		return false
+	}
+	if !a.setActivePane(g, newPane) {
+		g.active = newPane
+	}
+	a.askTerminalFocus()
+	if newPane.isLocal() {
+		sh := *newPane.localShell
+		a.onMain(func() {
+			if newPane.closed {
+				return
+			}
+			a.attachTerminal(newPane, terminal.Options{Command: sh.Command})
+		})
+	} else {
+		a.dialPane(newPane)
+	}
+	a.invalidate()
+	return true
+}
+
+// closePane closes one pane of a split. The last pane of a tab is not closed
+// here: closing the tab is its own action (Ctrl+Shift+W, the strip's ✕), so a
+// stray press cannot disconnect the human's session (issue #26).
+func (a *App) closePane(tb *terminalTab) bool {
+	g := a.groupOf(tb)
+	if g == nil || len(g.panes()) < 2 {
+		return false
+	}
+	active := g.active == tb
+	var next *terminalTab
+	if active {
+		panes := g.panes()
+		for i, p := range panes {
+			if p == tb {
+				if i > 0 {
+					next = panes[i-1]
+				} else if i+1 < len(panes) {
+					next = panes[i+1]
+				}
+				break
+			}
+		}
+	}
+	if !g.remove(tb) {
+		return false
+	}
+	if active && next != nil {
+		// The slot is found by pointer, not by groupAt: a.tabs still holds the
+		// closed pane and groupAt would rebuild the slot from it.
+		if !a.setActivePane(g, next) {
+			g.active = next
+			if i := slices.Index(a.groups, g); i >= 0 && i < len(a.tabs) {
+				a.tabs[i] = next
+			}
+		}
+	}
+	a.closePaneResources(tb)
+	a.askTerminalFocus()
+	a.invalidate()
+	return true
+}
+
+// redialPane retries a failed pane where it stands: its leaf keeps its place in
+// a split and only the session is made again (issue #26). Unlike closing the
+// failed tab and opening a new one, the temporary connection the pane holds is
+// never forgotten on the way.
+func (a *App) redialPane(tb *terminalTab) {
+	if tb == nil || tb.closed {
+		return
+	}
+	a.releasePane(tb)
+	tb.err = ""
+	tb.errCode = ""
+	tb.errOpen = false
+	tb.status = tabConnecting
+	tb.label = tb.host
+	if tb.isLocal() {
+		sh := *tb.localShell
+		a.onMain(func() {
+			if tb.closed {
+				return
+			}
+			a.attachTerminal(tb, terminal.Options{Command: sh.Command})
+		})
+		a.invalidate()
+		return
+	}
+	a.dialPane(tb)
+	a.invalidate()
+}
+
+// focusPane moves the keyboard to the neighbouring pane in direction dir
+// (issue #26). It reports whether the active pane changed.
+func (a *App) focusPane(dir splitDir, forward bool) bool {
+	g := a.activeGroup()
+	if g == nil || g.active == nil {
+		return false
+	}
+	next := g.neighbor(g.active, dir, forward)
+	if next == nil || !a.setActivePane(g, next) {
+		return false
+	}
+	a.askTerminalFocus()
+	a.invalidate()
+	return true
+}
+
+// toggleZoom enlarges the active pane over the whole tab, or puts the split
+// back when one is enlarged (issue #26). A tab with one pane has nothing to
+// enlarge. Either way the tree's parents change, so the keyboard is asked for
+// again on the pane that is active.
+func (a *App) toggleZoom() {
+	g := a.activeGroup()
+	if g == nil || len(g.panes()) < 2 {
+		return
+	}
+	if g.zoom != nil {
+		g.zoom = nil
+	} else {
+		g.zoom = g.active
+	}
+	a.askTerminalFocus()
 	a.invalidate()
 }
 
@@ -779,9 +949,11 @@ func (a *App) paneView(c *ui.Context, t *ui.Theme, g *tabGroup, pane *terminalTa
 	// Clicking a pane's terminal focuses that terminal (mygo's own click
 	// focus), which makes it the active pane (issue #26, review M2). The
 	// check is FocusWithin, not Focused: the focused element is the terminal
-	// box inside this column, not the column. The keyboard is already there,
-	// so the switch does not ask for it again.
-	if multi && pane != g.active && el.FocusWithin() {
+	// box inside this column, not the column. Only a click can do this: while
+	// a programmatic switch is pending (askTerminalFocus), the focus still
+	// sits in the pane being left until this frame hands it over, and taking
+	// that for a click would undo the switch.
+	if multi && !a.refocusTerm && pane != g.active && el.FocusWithin() {
 		if a.setActivePane(g, pane) {
 			a.invalidate()
 		}

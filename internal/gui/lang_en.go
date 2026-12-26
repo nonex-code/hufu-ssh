@@ -557,6 +557,17 @@ var enCatalog = map[string]string{
 	"AI Copilot 面板": "AI Copilot panel",
 	"这些键在窗口级生效，焦点在哪里都管用；终端聚焦时也能用，但不占用 shell 和全屏程序需要的键（Ctrl+C / Ctrl+R / Ctrl+W / Ctrl+L、Esc、F5 等）。": "These keys work at the window level wherever the focus is, and they work with the terminal focused too — without taking a key a shell or a full-screen program needs (Ctrl+C / Ctrl+R / Ctrl+W / Ctrl+L, Esc, F5 and the like).",
 
+	// Split panes (#26).
+	"分屏":        "Split panes",
+	"左右分屏":      "Split left/right",
+	"上下分屏":      "Split top/bottom",
+	"焦点移到左边的分屏": "Focus the pane to the left",
+	"焦点移到右边的分屏": "Focus the pane to the right",
+	"焦点移到上边的分屏": "Focus the pane above",
+	"焦点移到下边的分屏": "Focus the pane below",
+	"关闭当前分屏":    "Close the current pane",
+	"放大或还原当前分屏": "Enlarge or restore the current pane",
+
 	// Built-in help window (#24).
 	"帮助": "Help",
 	"（纯文本视图：这台机器没有可用的 WebView）": "(plain-text view: no usable web view on this machine)",

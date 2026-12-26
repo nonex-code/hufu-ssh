@@ -113,6 +113,27 @@ func buildGuiShortcuts() []guiShortcut {
 	add(guiShortcut{id: "pane:refresh", what: "刷新当前面板", keys: "Ctrl+Shift+R",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyR, run: func(a *App) { a.shortcutRefresh() }})
 
+	// Split panes (issue #26): the backslash and the hyphen draw the divider
+	// they make; Ctrl+Alt+Shift with an arrow moves between the panes, so the
+	// plain Ctrl+Alt+arrows (which a desktop takes for itself) stay free.
+	// Ctrl+Shift+M for enlarge, not Z: Cmd+Shift+Z is a text field's redo.
+	add(guiShortcut{id: "pane:split_right", what: "左右分屏", keys: "Ctrl+Shift+\\",
+		mods: ui.Ctrl | ui.Shift, key: ui.KeyBackslash, run: func(a *App) { a.splitActivePane(splitLR) }})
+	add(guiShortcut{id: "pane:split_down", what: "上下分屏", keys: "Ctrl+Shift+-",
+		mods: ui.Ctrl | ui.Shift, key: ui.KeyMinus, run: func(a *App) { a.splitActivePane(splitTB) }})
+	add(guiShortcut{id: "pane:focus_left", what: "焦点移到左边的分屏", keys: "Ctrl+Alt+Shift+Left",
+		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyLeft, run: func(a *App) { a.focusPane(splitLR, false) }})
+	add(guiShortcut{id: "pane:focus_right", what: "焦点移到右边的分屏", keys: "Ctrl+Alt+Shift+Right",
+		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyRight, run: func(a *App) { a.focusPane(splitLR, true) }})
+	add(guiShortcut{id: "pane:focus_up", what: "焦点移到上边的分屏", keys: "Ctrl+Alt+Shift+Up",
+		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyUp, run: func(a *App) { a.focusPane(splitTB, false) }})
+	add(guiShortcut{id: "pane:focus_down", what: "焦点移到下边的分屏", keys: "Ctrl+Alt+Shift+Down",
+		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyDown, run: func(a *App) { a.focusPane(splitTB, true) }})
+	add(guiShortcut{id: "pane:close", what: "关闭当前分屏", keys: "Ctrl+Shift+X",
+		mods: ui.Ctrl | ui.Shift, key: ui.KeyX, run: func(a *App) { a.closePane(a.activeTerminal()) }})
+	add(guiShortcut{id: "pane:zoom", what: "放大或还原当前分屏", keys: "Ctrl+Shift+M",
+		mods: ui.Ctrl | ui.Shift, key: ui.KeyM, run: func(a *App) { a.toggleZoom() }})
+
 	// Windows and panels outside the tab.
 	add(guiShortcut{id: "strip:settings", what: "设置", keys: "Ctrl+Shift+E",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyE, run: func(a *App) { shortcutOpenSettings(a) }})
@@ -245,6 +266,16 @@ var shortcutGroups = []struct {
 		{"容器面板", "Ctrl+Shift+5"},
 		{"运维面板", "Ctrl+Shift+6"},
 		{"刷新当前面板", "Ctrl+Shift+R"},
+	}},
+	{"分屏", [][2]string{
+		{"左右分屏", "Ctrl+Shift+\\"},
+		{"上下分屏", "Ctrl+Shift+-"},
+		{"焦点移到左边的分屏", "Ctrl+Alt+Shift+Left"},
+		{"焦点移到右边的分屏", "Ctrl+Alt+Shift+Right"},
+		{"焦点移到上边的分屏", "Ctrl+Alt+Shift+Up"},
+		{"焦点移到下边的分屏", "Ctrl+Alt+Shift+Down"},
+		{"关闭当前分屏", "Ctrl+Shift+X"},
+		{"放大或还原当前分屏", "Ctrl+Shift+M"},
 	}},
 	{"全局", [][2]string{
 		{"设置", "Ctrl+Shift+E"},
