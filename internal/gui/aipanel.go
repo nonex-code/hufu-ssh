@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/go-gocel/gocel/model"
-	"github.com/go-gocel/gocel/session"
+	"github.com/go-gocel/gocel/window"
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -41,7 +41,7 @@ type aiPanelState struct {
 	sessionID      string
 	sessionTitle   string
 	transcript     []*model.Message
-	compaction     *session.Compaction
+	compaction     *window.Compaction
 	sessions       []aiSessionSummary
 	sessionsLoaded bool
 	sessionsErr    string

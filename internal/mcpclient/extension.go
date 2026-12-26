@@ -8,8 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-gocel/gocel/admission"
-	extcontract "github.com/go-gocel/gocel/extension/contract"
-	"github.com/go-gocel/gocel/tools"
+	"github.com/go-gocel/gocel/extension"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
@@ -18,7 +17,7 @@ import (
 // namespace, so two servers offering the same tool cannot shadow each other.
 type Extension struct {
 	m         *Manager
-	callables []tools.Callable
+	callables []extension.Callable
 }
 
 // NewExtension connects the configured servers and builds their callables.
@@ -37,7 +36,7 @@ func NewExtension(cfg config.MCPConfig, perm func(string, string) string, logger
 }
 
 func (e *Extension) Name() string { return "mcp" }
-func (e *Extension) Callables() []tools.Callable {
+func (e *Extension) Callables() []extension.Callable {
 	return e.callables
 }
 
@@ -50,7 +49,7 @@ func (e *Extension) ToolNames() []string {
 	return out
 }
 
-func (e *Extension) RegisterHooks(extcontract.Registrar) func() { return nil }
+func (e *Extension) Attach(extension.Home) func() { return nil }
 func (e *Extension) Release() error {
 	if e == nil || e.m == nil {
 		return nil
@@ -166,14 +165,14 @@ func (c *mcpCallable) Schema() map[string]any {
 // would be read as "the host provides nothing", which the admission gate turns
 // into a denial of every call. The real gate is the manager's per-server
 // permission callback, not this declaration.
-func (c *mcpCallable) Meta() tools.ToolMeta {
-	return tools.ToolMeta{
-		Kind:     tools.ToolKindExternal,
-		Source:   tools.HostMCP,
+func (c *mcpCallable) Meta() extension.ToolMeta {
+	return extension.ToolMeta{
+		Kind:     extension.ToolKindExternal,
+		Source:   extension.HostMCP,
 		Effects:  []admission.Effect{admission.EffectExec, admission.EffectNetwork},
 		Provided: admission.AllEffects(),
 	}
 }
-func (c *mcpCallable) Run(ctx context.Context, _ tools.Run, argsJSON string) (string, error) {
+func (c *mcpCallable) Run(ctx context.Context, _ extension.Run, argsJSON string) (string, error) {
 	return c.m.Call(ctx, c.server, c.tool.Name, json.RawMessage(argsJSON))
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-gocel/gocel/admission"
-	"github.com/go-gocel/gocel/tools"
+	"github.com/go-gocel/gocel/extension"
 
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 )
@@ -23,8 +23,8 @@ func init() {
 	RegisterToolProvider(safeToolProvider)
 }
 
-func safeToolProvider(ep ipc.Endpoint) []tools.Callable {
-	return []tools.Callable{
+func safeToolProvider(ep ipc.Endpoint) []extension.Callable {
+	return []extension.Callable{
 		&safeToolCallable{ep: ep, name: "ssh_safe_rm"},
 		&safeToolCallable{ep: ep, name: "ssh_safe_write"},
 		&safeToolCallable{ep: ep, name: "ssh_safe_rsync"},
@@ -94,8 +94,8 @@ func (c *safeToolCallable) Description() string {
 	}
 	return c.name
 }
-func (c *safeToolCallable) Meta() tools.ToolMeta {
-	return tools.ToolMeta{Kind: tools.ToolKindFunction, Source: tools.HostGo,
+func (c *safeToolCallable) Meta() extension.ToolMeta {
+	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,
 		Effects: []admission.Effect{admission.EffectExec, admission.EffectWrite}}
 }
 func (c *safeToolCallable) Schema() map[string]any {
@@ -104,7 +104,7 @@ func (c *safeToolCallable) Schema() map[string]any {
 	}
 	return map[string]any{"type": "object", "properties": map[string]any{}}
 }
-func (c *safeToolCallable) Run(ctx context.Context, env tools.Run, argsJSON string) (string, error) {
+func (c *safeToolCallable) Run(ctx context.Context, env extension.Run, argsJSON string) (string, error) {
 	spec, err := safeBuilders[c.name].build(json.RawMessage(argsJSON))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", c.name, err)

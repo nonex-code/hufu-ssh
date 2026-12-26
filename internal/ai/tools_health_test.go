@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-gocel/gocel/tools"
+	"github.com/go-gocel/gocel/extension"
 
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
@@ -104,7 +104,7 @@ func TestHealthToolsAreRegistered(t *testing.T) {
 
 func TestMergeToolsKeepsBuiltinsFirst(t *testing.T) {
 	ep := ipc.Endpoint{}
-	base := []tools.Callable{&fakeCallable{name: "ssh_exec"}, &fakeCallable{name: "ssh_health"}}
+	base := []extension.Callable{&fakeCallable{name: "ssh_exec"}, &fakeCallable{name: "ssh_health"}}
 	merged := MergeTools(base, ep)
 	if len(merged) < 2 || merged[0].Name() != "ssh_exec" || merged[1].Name() != "ssh_health" {
 		t.Fatalf("merge order = %v", namesOf(merged))
@@ -118,15 +118,15 @@ func TestMergeToolsKeepsBuiltinsFirst(t *testing.T) {
 
 type fakeCallable struct{ name string }
 
-func (f *fakeCallable) Name() string           { return f.name }
-func (f *fakeCallable) Description() string    { return "fake" }
-func (f *fakeCallable) Schema() map[string]any { return map[string]any{"type": "object"} }
-func (f *fakeCallable) Meta() tools.ToolMeta   { return tools.ToolMeta{} }
-func (f *fakeCallable) Run(context.Context, tools.Run, string) (string, error) {
+func (f *fakeCallable) Name() string             { return f.name }
+func (f *fakeCallable) Description() string      { return "fake" }
+func (f *fakeCallable) Schema() map[string]any   { return map[string]any{"type": "object"} }
+func (f *fakeCallable) Meta() extension.ToolMeta { return extension.ToolMeta{} }
+func (f *fakeCallable) Run(context.Context, extension.Run, string) (string, error) {
 	return "", nil
 }
 
-func namesOf(cs []tools.Callable) []string {
+func namesOf(cs []extension.Callable) []string {
 	out := make([]string, len(cs))
 	for i, c := range cs {
 		out[i] = c.Name()

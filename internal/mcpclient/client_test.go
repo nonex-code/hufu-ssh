@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/go-gocel/gocel/admission"
-	"github.com/go-gocel/gocel/tools"
+	"github.com/go-gocel/gocel/extension"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
@@ -24,7 +24,7 @@ import (
 // sourced from MCP, and invoking it may execute remotely and reach the network.
 func TestMCPCallableIsAnExternalHostTool(t *testing.T) {
 	meta := (&mcpCallable{}).Meta()
-	if meta.Kind != tools.ToolKindExternal || meta.Source != tools.HostMCP {
+	if meta.Kind != extension.ToolKindExternal || meta.Source != extension.HostMCP {
 		t.Fatalf("meta = %+v, want an external tool sourced from MCP", meta)
 	}
 	got := admission.NewEffectSet(meta.Effects...)

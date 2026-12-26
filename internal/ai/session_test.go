@@ -15,12 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-gocel/gocel/admission"
 	gocel "github.com/go-gocel/gocel/agent"
 	"github.com/go-gocel/gocel/event"
-	extcontract "github.com/go-gocel/gocel/extension/contract"
+	"github.com/go-gocel/gocel/extension"
 	"github.com/go-gocel/gocel/model"
-	"github.com/go-gocel/gocel/tools"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/mcpclient"
 )
@@ -107,11 +105,11 @@ func (c *probeCallable) Schema() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{}}
 }
 
-func (c *probeCallable) Meta() tools.ToolMeta {
-	return tools.ToolMeta{Kind: tools.ToolKindFunction, Source: tools.HostGo}
+func (c *probeCallable) Meta() extension.ToolMeta {
+	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo}
 }
 
-func (c *probeCallable) Run(context.Context, tools.Run, string) (string, error) {
+func (c *probeCallable) Run(context.Context, extension.Run, string) (string, error) {
 	c.runs.Add(1)
 	return "pong", nil
 }
@@ -154,7 +152,7 @@ func TestSessionRunsToolCallRoundTrip(t *testing.T) {
 	probe := &probeCallable{}
 	agent, err := gocel.New(
 		gocel.WithModel(&toolModel{toolName: "probe", toolArgs: "{}"}),
-		gocel.WithExtension(extcontract.NewExtension("probe", []tools.Callable{probe}, nil)),
+		gocel.WithExtension(extension.NewExtension("probe", []extension.Callable{probe}, nil)),
 	)
 	if err != nil {
 		t.Fatalf("gocel.New: %v", err)
@@ -388,7 +386,7 @@ func TestSessionSplitsFrameStyles(t *testing.T) {
 		t.Fatalf("notice delta = %+v", d)
 	}
 
-	s.processFrame(event.DecisionFrame(&admission.DecisionInfo{Tool: "ssh_exec", Decision: "approved"}), starts)
+	s.processFrame(event.DecisionFrame(&event.DecisionInfo{Tool: "ssh_exec", Decision: "approved"}), starts)
 	if d := <-s.deltas; d.Event == nil || d.Event.Kind != "decision" || d.Event.Text != "ssh_exec · approved" {
 		t.Fatalf("decision delta = %+v", d)
 	}
