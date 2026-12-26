@@ -1192,30 +1192,97 @@ func (a *App) opsRunbookStart(tb *terminalTab, dry bool) {
 
 // ── view ───────────────────────────────────────────────────────────────────
 
-// opsButton is one small button in the pane; only a human click runs on.
+// The pane draws itself out of cards: every section is a rounded, bordered box
+// on the pane's own background, the same card the runbook steps and the AI tool
+// cards use, so the four tabs read alike at 1200×900 and at 900×600.
+func opsCard(c *ui.Context, t *ui.Theme, title string, fn func()) {
+	ui.Column(c).FillWidth().Background(t.SurfaceHover).Border(1, t.Border).
+		Radius(radiusCard).Padding(gapMid).Gap(gapSmall).Children(func() {
+		if title != "" {
+			section(c, t, title)
+		}
+		fn()
+	})
+}
+
+// opsTint is a pale wash of one role colour: the badge backgrounds.
+func opsTint(col ui.Color, t *ui.Theme) ui.Color { return col.Mix(t.Background, 0.84) }
+
+// opsButton is one text button of the pane. ButtonBase paints only its children
+// and .Label() is the accessible name, so the label has to be a Text child
+// through buttonText (issue #30: without it every button here was an empty box).
 func opsButton(c *ui.Context, t *ui.Theme, key, label string, on func()) {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).Height(controlH).Padding(10, 4)
+	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
+		Height(controlH).Padding(12, 4).Radius(radiusTab).
+		Background(t.Surface).Border(1, t.Border)
+	buttonText(c, el, label, t.Text)
 	if el.Hovered() {
-		el.Background(t.SurfaceHover)
+		el.Background(t.SurfacePressed)
 	}
 	if el.Clicked() {
 		on()
 	}
 }
 
-// opsChip is a selectable label (a pack, a profile, a safe wrapper): the chosen
-// one is highlighted, a click selects it.
+// opsPrimary is opsButton for the action its tab exists for (run the checks,
+// build the plan, start the run): the accent background makes it the one thing
+// the eye finds first.
+func opsPrimary(c *ui.Context, t *ui.Theme, key, label string, on func()) {
+	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
+		Height(controlH).Padding(12, 4).Radius(radiusTab).
+		Background(t.Accent)
+	buttonText(c, el, label, t.AccentText)
+	if el.Hovered() {
+		el.Background(t.AccentHover)
+	}
+	if el.Clicked() {
+		on()
+	}
+}
+
+// opsChip is a selectable label (a pack, a profile, a safe wrapper, a runbook):
+// the chosen one carries the accent border and a pressed background.
 func opsChip(c *ui.Context, t *ui.Theme, key, label string, active bool, on func()) {
 	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
-		Height(controlH).Padding(10, 4).Radius(radiusTab)
+		Height(controlH).Padding(10, 4).Radius(radiusTab).
+		Background(t.Surface).Border(1, t.Border)
+	color := t.TextMuted
 	if active {
-		el.Background(t.SurfacePressed)
+		el.Background(t.SurfacePressed).BorderColor(t.Accent)
+		color = t.Text
 	} else if el.Hovered() {
-		el.Background(t.SurfaceHover)
+		el.Background(t.SurfacePressed)
 	}
+	buttonText(c, el, label, color)
 	if el.Clicked() && !active {
 		on()
 	}
+}
+
+// opsBadge is the coloured verdict pill of one finding: the word on a wash of
+// its own colour, so the table scans by colour before it reads.
+func opsBadge(c *ui.Context, t *ui.Theme, text string, col ui.Color) {
+	ui.Row(c).Width(opsResultW).Height(20).Radius(6).
+		Background(opsTint(col, t)).AlignItems(ui.Center).Justify(ui.Center).
+		Children(func() {
+			ui.Text(c, text).FontSize(fontMicro).Bold().TextColor(col)
+		})
+}
+
+// opsEmpty is a tab with nothing in it yet: one sentence and what to press.
+func opsEmpty(c *ui.Context, t *ui.Theme, title, hint string) {
+	opsCard(c, t, "", func() {
+		ui.Text(c, title).FontSize(fontBody)
+		if hint != "" {
+			ui.Text(c, hint).FontSize(fontSmall).TextColor(t.TextMuted)
+		}
+	})
+}
+
+// opsChips lays a set of chips out in a wrapping row: sixteen safe wrappers or
+// five runbook titles do not fit on one line of a 900 pixel window.
+func opsChips(c *ui.Context, fn func()) {
+	ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(fn)
 }
 
 func (a *App) opsView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
@@ -1236,65 +1303,74 @@ func (a *App) opsView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		if op.err != "" {
 			ui.Text(c, op.err).FontSize(fontSmall).TextColor(t.Danger)
 		}
-		switch op.tab {
-		case opsTabFacts:
-			a.opsFactsView(c, t, tb)
-		case opsTabSafe:
-			a.opsSafeView(c, t, tb)
-		case opsTabRunbook:
-			a.opsRunbookView(c, t, tb)
-		default:
-			a.opsChecksView(c, t, tb)
-		}
+		ui.Scroll(c).Grow(1).FillWidth().Gap(gapMid).Children(func() {
+			switch op.tab {
+			case opsTabFacts:
+				a.opsFactsView(c, t, tb)
+			case opsTabSafe:
+				a.opsSafeView(c, t, tb)
+			case opsTabRunbook:
+				a.opsRunbookView(c, t, tb)
+			default:
+				a.opsChecksView(c, t, tb)
+			}
+		})
 	})
+}
+
+// opsTabRows is the sub view list, in the order the segmented control shows.
+var opsTabRows = []struct {
+	key   string
+	label string
+}{
+	{opsTabChecks, "巡检"},
+	{opsTabFacts, "事实"},
+	{opsTabSafe, "安全动作"},
+	{opsTabRunbook, "Runbook"},
 }
 
 func (a *App) opsTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	op := tb.opsPane
-	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		for _, tab := range []struct {
-			key   string
-			label string
-		}{
-			{opsTabChecks, "巡检"},
-			{opsTabFacts, "事实"},
-			{opsTabSafe, "安全动作"},
-			{opsTabRunbook, "Runbook"},
-		} {
-			key, label := tab.key, tab.label
-			opsChip(c, t, "ops:tab:"+key, tr(label), op.tab == key, func() {
-				op.tab = key
-				op.err = ""
-			})
+	sel := 0
+	labels := make([]string, len(opsTabRows))
+	for i, tab := range opsTabRows {
+		labels[i] = tr(tab.label)
+		if op.tab == tab.key {
+			sel = i
 		}
-	})
+	}
+	if ui.Segmented(c.Key("ops:tab"), &sel, labels...).Changed() {
+		op.tab = opsTabRows[sel].key
+		op.err = ""
+	}
 }
 
 // ── 巡检 view ──────────────────────────────────────────────────────────────
 
 func (a *App) opsChecksView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	op := tb.opsPane
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("策略包")).FontSize(fontMicro).TextColor(t.TextMuted)
-		for _, name := range op.packs {
-			name := name
-			opsChip(c, t, "ops:pack:"+name, name, op.target == name && !op.targetProfile, func() {
-				a.opsSelectTarget(tb, name, false)
-			})
-		}
-		for _, name := range op.profiles {
-			name := name
-			opsChip(c, t, "ops:profile:"+name, tr("配置档")+" "+name, op.target == name && op.targetProfile, func() {
-				a.opsSelectTarget(tb, name, true)
-			})
-		}
-	})
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		opsButton(c, t, "ops:chk:run", tr("采集并巡检"), func() { a.runChecks(tb, true) })
-		opsButton(c, t, "ops:chk:cached", tr("用缓存事实评估"), func() { a.runChecks(tb, false) })
-		if op.findingsFor != "" {
-			ui.Text(c, tr("策略：")+op.findingsFor).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
+	opsCard(c, t, tr("策略包"), func() {
+		opsChips(c, func() {
+			for _, name := range op.packs {
+				name := name
+				opsChip(c, t, "ops:pack:"+name, name, op.target == name && !op.targetProfile, func() {
+					a.opsSelectTarget(tb, name, false)
+				})
+			}
+			for _, name := range op.profiles {
+				name := name
+				opsChip(c, t, "ops:profile:"+name, tr("配置档")+" "+name, op.target == name && op.targetProfile, func() {
+					a.opsSelectTarget(tb, name, true)
+				})
+			}
+		})
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			opsPrimary(c, t, "ops:chk:run", tr("采集并巡检"), func() { a.runChecks(tb, true) })
+			opsButton(c, t, "ops:chk:cached", tr("用缓存事实评估"), func() { a.runChecks(tb, false) })
+			if op.findingsFor != "" {
+				ui.Text(c, tr("策略：")+op.findingsFor).FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+		})
 	})
 	if op.counts == nil {
 		ui.Text(c, tr("选择策略包或配置档，然后运行巡检；用缓存事实评估不连接主机。")).
@@ -1305,19 +1381,17 @@ func (a *App) opsChecksView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	if op.findingsCache {
 		summary += " · " + tr("基于缓存事实")
 	}
-	ui.Text(c, summary).FontSize(fontSmall).TextColor(t.TextMuted)
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("结果")).Width(opsResultW).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, tr("检查项")).Width(opsCheckIDW).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, tr("标题")).Width(opsCheckTitleW).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, tr("证据")).FontSize(fontMicro).TextColor(t.TextMuted)
-	})
-	ui.Scroll(c).Grow(1).Children(func() {
+	opsCard(c, t, summary, func() {
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("结果")).Width(opsResultW).FontSize(fontMicro).TextColor(t.TextMuted)
+			ui.Text(c, tr("检查项")).Width(opsCheckIDW).FontSize(fontMicro).TextColor(t.TextMuted)
+			ui.Text(c, tr("标题")).Width(opsCheckTitleW).FontSize(fontMicro).TextColor(t.TextMuted)
+			ui.Text(c, tr("证据")).FontSize(fontMicro).TextColor(t.TextMuted)
+		})
 		for _, f := range op.findings {
 			f := f
 			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, string(f.Result)).Width(opsResultW).FontSize(fontSmall).
-					TextColor(opsResultColor(f.Result, t)).Bold()
+				opsBadge(c, t, string(f.Result), opsResultColor(f.Result, t))
 				ui.Text(c, f.ID).Width(opsCheckIDW).Font(mono).FontSize(fontSmall).SingleLine()
 				ui.Text(c, f.Title).Width(opsCheckTitleW).FontSize(fontSmall).SingleLine()
 				ui.Text(c, f.Evidence).Grow(1).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
@@ -1326,12 +1400,13 @@ func (a *App) opsChecksView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// Column widths of the findings table.
+// Column widths of the findings table: they leave the evidence column room at
+// 900 pixels.
 const (
 	opsResultW     = 56
-	opsCheckIDW    = 230
-	opsCheckTitleW = 220
-	opsFactKeyW    = 150
+	opsCheckIDW    = 220
+	opsCheckTitleW = 200
+	opsFactKeyW    = 130
 )
 
 // ── 事实 view ──────────────────────────────────────────────────────────────
@@ -1339,22 +1414,18 @@ const (
 func (a *App) opsFactsView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	op := tb.opsPane
 	if op.facts == nil {
-		ui.Column(c).Gap(gapSmall).Children(func() {
-			ui.Text(c, tr("还没有这台主机的事实快照")).FontSize(fontSmall)
-			ui.Text(c, tr("点『采集事实』跑一次只读采集：系统、sshd、重启需求、账号、监听端口与防火墙。")).
-				FontSize(fontMicro).TextColor(t.TextMuted)
-		})
+		opsEmpty(c, t, tr("还没有这台主机的事实快照"),
+			tr("点『采集事实』跑一次只读采集：系统、sshd、重启需求、账号、监听端口与防火墙。"))
 		return
 	}
 	meta := fmt.Sprintf(tr("采集于 %s"), op.factsAt.Format("2006-01-02 15:04:05"))
 	if op.factsFromCache {
 		meta += " · " + tr("来自缓存")
 	}
-	ui.Text(c, meta).FontSize(fontMicro).TextColor(t.TextMuted)
-	ui.Scroll(c).Grow(1).Children(func() {
+	opsCard(c, t, meta, func() {
 		for _, row := range opsFactRows(*op.facts) {
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, row[0]).Width(opsFactKeyW).FontSize(fontSmall).TextColor(t.TextMuted)
+			ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, row[0]).Width(opsFactKeyW).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
 				ui.Text(c, row[1]).Grow(1).FontSize(fontSmall).SingleLine()
 			})
 		}
@@ -1371,68 +1442,71 @@ func (a *App) opsSafeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.Text(c, tr("没有可用的安全动作")).FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		for _, n := range op.safeList {
-			name := n.Name
-			opsChip(c, t, "ops:safe:"+name, name, op.safeSel == name, func() {
-				a.opsSelectSafe(tb, name)
-			})
-		}
+	opsCard(c, t, "", func() {
+		opsChips(c, func() {
+			for _, n := range op.safeList {
+				name := n.Name
+				opsChip(c, t, "ops:safe:"+name, name, op.safeSel == name, func() {
+					a.opsSelectSafe(tb, name)
+				})
+			}
+		})
 	})
 	if op.safeSel == "" {
 		ui.Text(c, tr("先选一个安全动作：它先生成 Plan 并跑只读 guard，确认后才会改主机。")).
 			FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
-	if desc, ok := safeops.Describe(op.safeSel); ok {
-		ui.Text(c, op.safeSel+" · "+desc).FontSize(fontMicro).TextColor(t.TextMuted)
-	}
-	if len(op.fields) > 0 {
-		ui.Scroll(c).Grow(1).Gap(6).Children(func() {
-			for i := range op.fields {
-				f := &op.fields[i]
-				label := f.name
-				if f.required {
-					label += " *"
-				}
-				ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, label).Width(opsFieldLabelW).Font(mono).FontSize(fontSmall).
-						TextColor(t.TextMuted).SingleLine()
-					switch {
-					case f.kind == "boolean":
-						text := tr("否")
-						if strings.TrimSpace(f.value) == "true" {
-							text = tr("是")
+	desc, _ := safeops.Describe(op.safeSel)
+	opsCard(c, t, op.safeSel, func() {
+		if desc != "" {
+			ui.Text(c, desc).FontSize(fontSmall).TextColor(t.TextMuted)
+		}
+		for i := range op.fields {
+			f := &op.fields[i]
+			label := f.name
+			if f.required {
+				label += " *"
+			}
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, label).Width(opsFieldLabelW).Font(mono).FontSize(fontSmall).
+					TextColor(t.TextMuted).SingleLine()
+				switch {
+				case f.kind == "boolean":
+					text := tr("否")
+					if strings.TrimSpace(f.value) == "true" {
+						text = tr("是")
+					}
+					idx := i
+					opsChip(c, t, "ops:safe:bool:"+f.name, text, strings.TrimSpace(f.value) == "true", func() {
+						if op.fields[idx].value == "true" {
+							op.fields[idx].value = "false"
+						} else {
+							op.fields[idx].value = "true"
 						}
-						idx := i
-						opsButton(c, t, "ops:safe:bool:"+f.name, text, func() {
-							if op.fields[idx].value == "true" {
-								op.fields[idx].value = "false"
-							} else {
-								op.fields[idx].value = "true"
-							}
-						})
-					case len(f.enum) > 0:
-						idx := i
+					})
+				case len(f.enum) > 0:
+					idx := i
+					opsChips(c, func() {
 						for _, v := range f.enum {
 							v := v
 							opsChip(c, t, "ops:safe:enum:"+f.name+":"+v, v, strings.TrimSpace(f.value) == v, func() {
 								op.fields[idx].value = v
 							})
 						}
-					default:
-						ui.TextInput(c.Key("ops:safe:f:"+f.name), &f.value).
-							Placeholder(f.desc).Grow(1)
-					}
-				})
+					})
+				default:
+					ui.TextInput(c.Key("ops:safe:f:"+f.name), &f.value).
+						Placeholder(f.desc).Grow(1)
+				}
+			})
+		}
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			opsPrimary(c, t, "ops:safe:plan", tr("Plan（只读 guard）"), func() { a.opsSafePlan(tb) })
+			if opsRealScript(op.plan) != "" && !op.awaitConfirm {
+				opsButton(c, t, "ops:safe:ask", tr("准备执行"), func() { a.opsSafeAskReal(tb) })
 			}
 		})
-	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		opsButton(c, t, "ops:safe:plan", tr("Plan（只读 guard）"), func() { a.opsSafePlan(tb) })
-		if opsRealScript(op.plan) != "" && !op.awaitConfirm {
-			opsButton(c, t, "ops:safe:ask", tr("准备执行"), func() { a.opsSafeAskReal(tb) })
-		}
 	})
 	a.opsSafePlanView(c, t, tb)
 }
@@ -1442,56 +1516,61 @@ const opsFieldLabelW = 120
 
 func (a *App) opsSafePlanView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	op := tb.opsPane
-	if op.plan == nil && op.planOut == "" && op.planErr == "" {
-		return
-	}
 	if op.plan != nil {
-		section(c, t, tr("计划"))
-		if len(op.plan.Plan) == 0 {
-			ui.Text(c, tr("（没有计划说明）")).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
-		for _, line := range op.plan.Plan {
-			ui.Text(c, "· "+line).FontSize(fontSmall).SingleLine()
-		}
-		if op.plan.Backup != "" {
-			ui.Text(c, tr("备份")+": "+op.plan.Backup).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
-		if op.plan.Rollback != "" {
-			ui.Text(c, tr("回滚")+": "+op.plan.Rollback).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
+		opsCard(c, t, tr("计划"), func() {
+			if len(op.plan.Plan) == 0 {
+				ui.Text(c, tr("（没有计划说明）")).FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+			for _, line := range op.plan.Plan {
+				ui.Text(c, "· "+line).FontSize(fontSmall).SingleLine()
+			}
+			if op.plan.Backup != "" {
+				ui.Text(c, tr("备份")+": "+op.plan.Backup).FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+			if op.plan.Rollback != "" {
+				ui.Text(c, tr("回滚")+": "+op.plan.Rollback).FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+		})
 	}
-	if op.planErr != "" {
-		section(c, t, tr("只读 guard"))
-		ui.Text(c, op.planErr).FontSize(fontSmall).TextColor(t.Danger)
-	} else if strings.TrimSpace(op.planOut) != "" {
-		section(c, t, tr("只读 guard"))
-		for _, line := range opsLines(op.planOut, 12) {
-			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
-		}
+	if op.planErr != "" || strings.TrimSpace(op.planOut) != "" {
+		opsCard(c, t, tr("只读 guard"), func() {
+			if op.planErr != "" {
+				ui.Text(c, op.planErr).FontSize(fontSmall).TextColor(t.Danger)
+				return
+			}
+			for _, line := range opsLines(op.planOut, 12) {
+				ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
+			}
+		})
 	}
 	if op.awaitConfirm {
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("确认执行：")+op.safeSel).FontSize(fontSmall).TextColor(t.Warning).Bold()
-			opsButton(c, t, "ops:safe:confirm:yes", tr("确认"), func() { a.opsSafeExecute(tb) })
-			opsButton(c, t, "ops:safe:confirm:no", tr("取消"), func() {
-				op.awaitConfirm = false
+		ui.Column(c).FillWidth().Background(opsTint(t.Warning, t)).Border(1, t.Warning).
+			Radius(radiusCard).Padding(gapMid).Children(func() {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr("确认执行：")+op.safeSel).FontSize(fontSmall).TextColor(t.Warning).Bold()
+				ui.Spacer(c)
+				opsPrimary(c, t, "ops:safe:confirm:yes", tr("确认"), func() { a.opsSafeExecute(tb) })
+				opsButton(c, t, "ops:safe:confirm:no", tr("取消"), func() {
+					op.awaitConfirm = false
+				})
 			})
 		})
 	}
 	if op.safeAt.IsZero() && op.safeOut == "" && op.safeApproval == "" {
 		return
 	}
-	section(c, t, tr("执行结果"))
-	if op.safeApproval != "" {
-		ui.Text(c, tr("审批")+": "+op.safeApproval).FontSize(fontMicro).TextColor(t.TextMuted)
-	}
-	if strings.TrimSpace(op.safeOut) == "" {
-		ui.Text(c, tr("没有输出")).FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	for _, line := range opsLines(op.safeOut, 12) {
-		ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
-	}
+	opsCard(c, t, tr("执行结果"), func() {
+		if op.safeApproval != "" {
+			ui.Text(c, tr("审批")+": "+op.safeApproval).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+		if strings.TrimSpace(op.safeOut) == "" {
+			ui.Text(c, tr("没有输出")).FontSize(fontSmall).TextColor(t.TextMuted)
+			return
+		}
+		for _, line := range opsLines(op.safeOut, 12) {
+			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
+		}
+	})
 }
 
 // opsLines splits an output block into its first max lines, so a chatty command
@@ -1512,45 +1591,55 @@ func (a *App) opsRunbookView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.Text(c, tr("没有可用的 runbook")).FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		for _, e := range op.runbooks {
-			e := e
-			label := e.ID
-			if e.Title != "" {
-				label += " · " + e.Title
+	opsCard(c, t, "", func() {
+		opsChips(c, func() {
+			for _, e := range op.runbooks {
+				e := e
+				label := e.ID
+				if e.Title != "" {
+					label += " · " + e.Title
+				}
+				opsChip(c, t, "ops:rb:"+e.ID, label, op.rbSel == e.ID, func() {
+					a.opsSelectRunbook(tb, e.ID)
+				})
 			}
-			opsChip(c, t, "ops:rb:"+e.ID, label, op.rbSel == e.ID, func() {
-				a.opsSelectRunbook(tb, e.ID)
-			})
-		}
+		})
 	})
 	if op.rb == nil {
 		ui.Text(c, tr("选一个 runbook 预览它的步骤，先跑 dry-run（只跑只读 guard）再决定是否真跑。")).
 			FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
-	if op.rb.Description != "" {
-		ui.Text(c, op.rb.Description).FontSize(fontMicro).TextColor(t.TextMuted)
-	}
-	for i, s := range op.rb.Steps {
-		ui.Text(c, opsRunbookLine(i, s)).FontSize(fontSmall).SingleLine()
-	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		opsButton(c, t, "ops:rb:dry", tr("dry-run"), func() { a.opsRunbookStart(tb, true) })
-		opsButton(c, t, "ops:rb:real", tr("真实运行"), func() { a.opsRunbookAskReal(tb) })
+	opsCard(c, t, op.rbSel, func() {
+		if op.rb.Description != "" {
+			ui.Text(c, op.rb.Description).FontSize(fontSmall).TextColor(t.TextMuted)
+		}
+		// The preview lists the steps until a run exists: after that the
+		// report cards say the same thing with each step's state.
+		if op.rbPanel == nil {
+			for i, s := range op.rb.Steps {
+				ui.Text(c, opsRunbookLine(i, s)).FontSize(fontSmall).SingleLine()
+			}
+		}
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			opsPrimary(c, t, "ops:rb:dry", tr("dry-run"), func() { a.opsRunbookStart(tb, true) })
+			opsButton(c, t, "ops:rb:real", tr("真实运行"), func() { a.opsRunbookAskReal(tb) })
+		})
 	})
 	if op.rbConfirm {
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("确认真实运行：")+op.rbSel).FontSize(fontSmall).TextColor(t.Warning).Bold()
-			opsButton(c, t, "ops:rb:confirm:yes", tr("确认"), func() { a.opsRunbookStart(tb, false) })
-			opsButton(c, t, "ops:rb:confirm:no", tr("取消"), func() { a.opsRunbookCancel(tb) })
+		ui.Column(c).FillWidth().Background(opsTint(t.Warning, t)).Border(1, t.Warning).
+			Radius(radiusCard).Padding(gapMid).Children(func() {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tr("确认真实运行：")+op.rbSel).FontSize(fontSmall).TextColor(t.Warning).Bold()
+				ui.Spacer(c)
+				opsPrimary(c, t, "ops:rb:confirm:yes", tr("确认"), func() { a.opsRunbookStart(tb, false) })
+				opsButton(c, t, "ops:rb:confirm:no", tr("取消"), func() { a.opsRunbookCancel(tb) })
+			})
 		})
 	}
 	if op.rbPanel == nil {
 		ui.Text(c, tr("还没有 runbook 运行记录")).FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		op.rbPanel.view(c, t, "ops:rb")
-	})
+	op.rbPanel.view(c, t, "ops:rb")
 }

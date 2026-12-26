@@ -222,7 +222,7 @@ func (p *runbookPanel) view(c *ui.Context, t *ui.Theme, key string) {
 				head := ui.ButtonBase(c.Key(fmt.Sprintf("%s:step:%d", key, sr.Index))).
 					Label(runbookStepTitle(sr)).Tooltip(runbookStepTitle(sr)).Padding(9, 10)
 				head.Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+					ui.Row(c).FillWidth().Justify(ui.Start).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
 						ui.Icon(c, icon(chevron)).Size(12, 12).TextColor(t.TextMuted)
 						ui.Icon(c, icon(statusIcon)).Size(iconSize, iconSize).TextColor(statusColor)
 						ui.Text(c, runbookStepTitle(sr)).Font(mono).FontSize(fontSmall).Bold().TextColor(t.Text)
