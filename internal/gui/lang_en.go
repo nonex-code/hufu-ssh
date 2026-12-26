@@ -571,4 +571,26 @@ var enCatalog = map[string]string{
 	// Built-in help window (#24).
 	"帮助": "Help",
 	"（纯文本视图：这台机器没有可用的 WebView）": "(plain-text view: no usable web view on this machine)",
+
+	// 运维 window (#37).
+	"场景":       "Scenes",
+	"先添加或连接主机": "Add or connect a host first",
+	"运维窗口按主机工作：到『服务器管理』添加一台，或先连接一个会话。": "The operations window works one host at a time: add one in Servers, or connect a session first.",
+	"内置场景": "Built-in scenes",
+	"点一张卡片：切到对应的页，并把策略包或 runbook 选好": "Click a card: it switches to the page and preselects the pack or runbook",
+	"内置":          "Built in",
+	"开始巡检":        "Run the checks",
+	"打开 Runbook":  "Open the runbook",
+	"等保 2.0 三级巡检": "Dengbao 2.0 level-3 checks",
+	"SSH 安全基线巡检":  "SSH security baseline checks",
+	"SSH 安全加固":    "SSH hardening",
+	"OpenSSH 升级":  "OpenSSH upgrade",
+	"CVE 整改":      "CVE remediation",
+	"账号口令轮换":      "Account password rotation",
+	"按等保 2.0 三级要求检查 sshd 配置与账号基线":         "Checks the sshd configuration and the account baseline against Dengbao 2.0 level 3",
+	"禁止 root 登录、口令认证等 OpenSSH 基础项":        "No root login, no password authentication and the other OpenSSH basics",
+	"逐键改 sshd_config，每步备份校验，失败自动回滚":       "Edits sshd_config key by key, backing up and validating each step, and rolls back on failure",
+	"升级 openssh-server 并 reload sshd，再复检": "Upgrades openssh-server, reloads sshd and checks it again",
+	"升级 OpenSSL / OpenSSH 补丁并复检版本与配置":     "Upgrades the OpenSSL / OpenSSH packages and re-checks the version and configuration",
+	"锁定默认/临时账户口令并复检空口令账号":                 "Locks the password of default and temporary accounts and re-checks for empty password accounts",
 }

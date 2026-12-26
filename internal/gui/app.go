@@ -123,10 +123,15 @@ type App struct {
 	settings    *mygo.Window
 	settingsTab string
 	activityWin *mygo.Window
-	servers     *mygo.Window
-	serversErr  string
-	hostKeyWin  *mygo.Window
-	hostKeyReq  *hostKeyRequest
+	// The 运维 window (issue #37). Main thread only: its state lives on the
+	// App, not on a session tab, because the window acts on the host its
+	// selector names.
+	ops        *opsState
+	opsWin     *mygo.Window
+	servers    *mygo.Window
+	serversErr string
+	hostKeyWin *mygo.Window
+	hostKeyReq *hostKeyRequest
 	// monRange and monCollapsed are the monitor panel's range and folded
 	// card groups; saved in gui.json with the geometry.
 	monRange     string
