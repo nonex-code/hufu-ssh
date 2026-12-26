@@ -169,9 +169,20 @@
 
 <!-- ─────────────────────────── 标题栏与窗口 ─────────────────────────── -->
 <h2 id="window">2. 标题栏与窗口</h2>
-<p>窗口的标题条就是标签条（自绘标题栏）：左边是主页标签和所有会话标签，右边是工具按钮。标题条本身可以拖动窗口。</p>
+<p>窗口的标题条是自绘的，分成两行：<strong>第一行是菜单行</strong>（同时兼任标题条：左端是 logo 与产品名「虎符 hufu-ssh」，中间空白处可拖动窗口，右侧是应用级按钮），<strong>第二行是标签行</strong>（主页标签与所有会话标签，占满整行；标签再多也只在这一行里横向滚动，不会挤走菜单）。</p>
 
-<h3>标签</h3>
+<h3>菜单行（第一行）</h3>
+<p>菜单按钮按类别分组，组与组之间有一条竖线：</p>
+<table>
+  <tr><th>组</th><th>按钮与作用</th></tr>
+  <tr><td>连接 / 会话</td><td><strong>服务器管理</strong>：打开服务器管理窗口（分组、搜索、多选、批量操作）。</td></tr>
+  <tr><td>工具</td><td><strong>活动日志</strong>（审计过滤与导出）、<strong>命令补全</strong>（补全管理窗口，全局常驻，没有打开会话也能开）、<strong>AI Copilot</strong>（显示/隐藏右侧面板，只在 AI 已配置时出现，打开时高亮）。</td></tr>
+  <tr><td>集成</td><td><strong>复制 MCP 配置</strong>：把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变成对勾）。</td></tr>
+  <tr><td>外观</td><td><strong>主题（太阳 / 月亮）</strong>：点击立刻切换浅/深色；右键可选「跟随系统」、白、黑或「打开设置…」。</td></tr>
+  <tr><td>系统</td><td><strong>设置</strong>（见 <a href="#settings">设置</a>）、<strong>帮助</strong>（打开本帮助窗口；重复点击只会聚焦同一个窗口）、<strong>更新提示</strong>（有新版本时高亮显示版本号，已下载就绪时显示「更新已就绪，重启生效」，点击跳到设置 → 关于）、<strong>锁定</strong>（立即锁定 vault）。</td></tr>
+</table>
+
+<h3>标签行（第二行）</h3>
 <ul>
   <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）。</li>
   <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开。状态点是灰（连接中）、绿（在线）、红（失败）。</li>
@@ -180,20 +191,6 @@
   <li><code>+</code> 菜单：已保存的服务器（按分组分子菜单）、本地 shell 列表、添加服务器…、管理服务器…、导入 ~/.ssh/config、设置…。</li>
   <li>标签标题会跟着远端 shell 设置的标题变化（超长按列宽截断）。主页的连接列表按最近使用排序，并显示「刚刚 / N 分钟前 / N 小时前 / 日期」。</li>
 </ul>
-
-<h3>标题栏右侧按钮</h3>
-<table>
-  <tr><th>按钮</th><th>作用</th></tr>
-  <tr><td>服务器管理</td><td>打开服务器管理窗口（分组、搜索、多选、批量操作）。</td></tr>
-  <tr><td>活动日志</td><td>打开审计活动窗口（过滤、导出）。</td></tr>
-  <tr><td>AI Copilot</td><td>显示/隐藏右侧 AI 面板（只在 AI 已配置时出现；打开时高亮）。</td></tr>
-  <tr><td>复制 MCP 配置</td><td>把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变成对勾）。</td></tr>
-  <tr><td>主题（太阳 / 月亮）</td><td>点击立刻切换浅色与深色；右键可选「跟随系统」、白、黑或「打开设置…」。</td></tr>
-  <tr><td>设置</td><td>打开设置窗口（见 <a href="#settings">设置</a>）。</td></tr>
-  <tr><td>帮助</td><td>打开本帮助窗口（就是你现在读的这份文档）。重复点击只会聚焦同一个帮助窗口。</td></tr>
-  <tr><td>更新提示</td><td>有新版本时高亮显示版本号；已下载就绪时显示「更新已就绪，重启生效」。点击跳到设置 → 关于。</td></tr>
-  <tr><td>锁定</td><td>立即锁定 vault。</td></tr>
-</table>
 
 <!-- ─────────────────────────────── 终端 ─────────────────────────────── -->
 <h2 id="terminal">3. 终端</h2>
@@ -267,7 +264,7 @@
   <li><strong>聚合与排序</strong>：用前两个词聚合（去掉 <code>VAR=value</code> 赋值与 <code>sudo</code>/<code>env</code> 等包装前缀；第二个词是选项时不并入键，所以 <code>ls -la</code> 归到 <code>ls</code>，<code>vim a.txt</code> 归到 <code>vim a.txt</code>）；带 shell 语法、未闭合引号或客户端命令的行只保存不聚合。排序用 frecency：按最近使用加权，今天用一次算 1，两周前算 e<sup>−1</sup>。</li>
   <li><strong>全屏程序</strong>：在备用屏里的程序（vi、less、htop…）中不弹候选（备用屏与 cwd 状态是从字节流尽力读出来的，读漏只会少弹一次，不会把命令记错）。</li>
   <li><strong>缩写</strong>：在行首或空白后输入缩写键并敲<strong>空格</strong>时展开成设定的值（空格是触发边界：<code>kl</code> + 空格展开，<code>klg</code> + 空格不展开；发送退格删掉已敲的字符再写值和一个空格）。在「命令补全」窗口里增删；键不能为空或含空格。</li>
-  <li><strong>管理窗口（命令补全）</strong>：最常用命令（当前主机 Top 10，带使用次数）、缩写表、数据开关：暂停记录（新命令不再写盘）、落盘前脱敏、保留天数（默认 90 天，超过的在下次整理时删除，可设 1–3650）、清空当前主机的历史。</li>
+  <li><strong>管理窗口（命令补全）</strong>：入口在顶部菜单行的「命令补全」按钮（全局常驻，没有打开会话也能用，只是最常用命令会提示先打开会话）。窗口里有：最常用命令（当前主机 Top 10，带使用次数）、缩写表、数据开关：暂停记录（新命令不再写盘）、落盘前脱敏、保留天数（默认 90 天，超过的在下次整理时删除，可设 1–3650）、清空当前主机的历史。</li>
   <li><strong>存储位置</strong>：<code>~/.hufu-ssh/complete/</code>：<code>prefs.json</code>（全主机共用一份：缩写、暂停、脱敏、保留天数）和 <code>history/&lt;哈希&gt;.jsonl</code>（每主机一个文件）。只在本机；删除这个目录就清空全部记录。</li>
   <li><strong>隐私（脱敏）</strong>：落盘前两层：① vault 里的字面量密钥一律替换成 <code>***</code>（永远生效，关不掉）；② 凭证样式——三种常见 token 形状，以及键名像凭证的 <code>key=value</code>——打码；这一层可以用「落盘前脱敏」关掉。</li>
   <li><strong>限制</strong>：只对远程会话生效；行被编辑（翻历史、shell 自己补全、移动光标）或被粘贴之后，这一行会变成「未知」，直到下次回车；所以粘贴过的行不会进聚合。</li>
@@ -496,12 +493,13 @@
 </ul>
 
 <h2 id="settings">16. 设置</h2>
-<p>标题栏的齿轮打开设置窗口：左侧导航、右侧内容，用 <kbd>Esc</kbd> 关闭。共 8 页：</p>
+<p>标题栏菜单行的齿轮打开设置窗口：左侧导航、右侧内容，用 <kbd>Esc</kbd> 关闭。共 9 页（也可以用 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> 打开）：</p>
 <table>
   <tr><th>页面</th><th>内容</th></tr>
   <tr><td>语言</td><td>跟随系统 / 中文 / English，立即应用到窗口、菜单和对话框。</td></tr>
   <tr><td>外观</td><td>跟随系统 / 白 / 黑；跟随系统会随系统浅色/深色切换，原生标题栏按钮也跟着变。标签条右侧的太阳/月亮按钮点一下就切换浅色/深色。</td></tr>
   <tr><td>终端</td><td>终端配色预设与 16 色预览；字体说明（界面 Inter，中文回落系统 UI 字体；终端 JetBrains Mono；两者均以 SIL OFL 随程序分发）。</td></tr>
+  <tr><td>快捷键</td><td>当前全部窗口级快捷键的一览（分组列出），与各按钮 tooltip 上显示的键名一致。</td></tr>
   <tr><td>命令策略</td><td>只读展示阻止列表与审阅列表，以及「未列出的命令直接放行」。窗口里<strong>不能编辑</strong>：用 <code>hufu-ssh config edit</code> 在 <code>defaults</code> 下改 <code>policy.block</code> / <code>policy.review</code>，保存后 vault 重新加密。</td></tr>
   <tr><td>安全</td><td>用当前密码重新加密 vault（主密码只进入本机 agent）。</td></tr>
   <tr><td>AI Copilot</td><td>LLM 连接与策略（端点、密钥、模型、审批口径、终端策略、上下文、记忆），见 <a href="#ai">AI</a>。</td></tr>
@@ -515,14 +513,24 @@
   <tr><th>按键</th><th>作用</th></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd></td><td>下一个标签（主页与所有会话循环）。</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>上一个标签。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td><td>新建标签页（回首页：选服务器或输入 <code>user@host</code>）。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd></td><td>关闭当前标签。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td><td>按序号切换标签。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>…<kbd>5</kbd></td><td>切到会话面板：终端 / 文件 / 转发 / 详情 / 容器（与工具栏顺序一一对应）。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd></td><td>运维面板（#14 的预留位，合入后生效）。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd></td><td>刷新当前面板（文件 / 详情 / 转发 / 容器）；F5 保留为同一入口，两者仍只在非终端模式生效。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></td><td>打开设置。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td><td>打开服务器管理。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></td><td>打开活动日志。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd></td><td>打开命令补全管理窗口。</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd></td><td>显示/隐藏 AI Copilot 面板（仅 AI 已配置时）。</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>关闭当前对话框或子窗口（设置、服务器管理、活动日志、命令补全、帮助、审批、确认、主机密钥、认证、MFA、选择器等）；在终端非终端模式（文件/转发/详情/容器）回到终端。<strong>终端正处于终端模式时 Esc 交给 shell</strong>（给 vi/less 等用）。</td></tr>
-  <tr><td><kbd>F5</kbd></td><td>刷新当前面板：文件（重读本地与远端树）；详情（立即采样）；转发（重绘）。终端模式下不占用 F5。</td></tr>
+  <tr><td><kbd>F5</kbd></td><td>刷新当前面板：文件（重读本地与远端树）；详情（立即采样）；转发（重绘）；容器（重新读取）。终端模式下不占用 F5。</td></tr>
   <tr><td><kbd>Tab</kbd> / <kbd>↑</kbd><kbd>↓</kbd> / <kbd>Esc</kbd></td><td>补全候选条：接受 / 选择 / 关闭。</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td><td>中断正在运行的客户端命令（xup / xdn / mdview / ai），否则交给远端进程。</td></tr>
-  <tr><td>鼠标</td><td>拖标题条移动窗口；拖标签排序；双击 AI 分隔条回到默认比例；Ctrl 点击多选文件。</td></tr>
+  <tr><td>鼠标</td><td>拖菜单行空白处移动窗口；拖标签排序；双击 AI 分隔条回到默认比例；Ctrl 点击多选文件。</td></tr>
 </table>
-<p class="muted">说明：统一的快捷键方案（#23）落地后以那一版为准；本页按当前实现列出。</p>
+<p class="muted">窗口级快捷键全部在 <kbd>Ctrl</kbd>+<kbd>Shift</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd> 家族里，不占 shell 的控制字符；终端聚焦时它们照样生效（切面板、切标签必须能用）。按钮的 tooltip 会带上对应的快捷键，设置里的「快捷键」页也列出当前全部绑定。</p>
 
 <!-- ─────────────────────────────── 限制 ─────────────────────────────── -->
 <h2 id="limits">18. 限制与已知边界</h2>
