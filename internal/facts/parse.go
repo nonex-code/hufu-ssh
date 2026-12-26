@@ -296,7 +296,8 @@ func parseKeys(lines []string, f *Facts) {
 }
 
 func parseAudit(lines []string, f *Facts) {
-	silent := false
+	var missing []string
+	reported := 0
 	for _, line := range lines {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
@@ -317,21 +318,30 @@ func parseAudit(lines []string, f *Facts) {
 		if k == "" {
 			continue
 		}
-		// `systemctl is-active` prints nothing at all on a host without
-		// systemd (a container, or WSL without systemd), and "unknown"
-		// when it cannot answer. Neither is a service state: the entry is
-		// left out so a check on it is SKIP instead of FAIL ("= \"\""
-		// was an outright false FAIL). (issue #17 D-9)
+		// Neither an empty state nor "unknown" is a service state:
+		//   - empty: the host has no systemctl, or systemctl could not answer;
+		//   - unknown: systemd answered that the host has no such unit
+		//     (LoadState not-found), or there is no systemd at all.
+		// `systemctl is-active` prints "inactive" (exit 3) for a unit that
+		// does not exist, so trusting it made a host that never installed
+		// auditd/rsyslog FAIL a check for a service it does not have
+		// (issue #28, the same rule as the health collector's issue #21).
+		// The entry is left out so a check on it is SKIP instead of FAIL.
 		if v == "" || v == "unknown" {
-			silent = true
+			missing = append(missing, k)
 			continue
 		}
 		if f.Audit.Services == nil {
 			f.Audit.Services = map[string]string{}
 		}
 		f.Audit.Services[k] = v
+		reported++
 	}
-	if silent {
+	switch {
+	case len(missing) == 0:
+	case reported == 0:
 		f.Unsupported = append(f.Unsupported, "audit: systemctl did not report a service state (no systemd on this host?)")
+	default:
+		f.Unsupported = append(f.Unsupported, "audit: no state for "+strings.Join(missing, ", ")+" (unit not installed, or systemctl cannot tell)")
 	}
 }
