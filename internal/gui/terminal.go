@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
+	"github.com/nonex-code/hufu-ssh/internal/completer"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
@@ -57,6 +58,9 @@ type terminalTab struct {
 	// Only remote shells have one; local shells leave it nil.
 	cmds    *termcmd.Session
 	cmdHost *termHost
+	// completer is the command completion observer for this tab: a side
+	// channel on the same session, nil when the history store is unavailable.
+	completer *completer.Completer
 	// errCode is the protocol error code behind err, when the daemon
 	// classified the failure; the pane picks its wording and its buttons from
 	// it. errOpen remembers whether the raw text is unfolded.
@@ -237,6 +241,10 @@ func (a *App) closeTab(i int) {
 	tb := a.tabs[i]
 	if !tb.closed {
 		tb.closed = true
+		if tb.completer != nil {
+			_ = tb.completer.Close()
+			tb.completer = nil
+		}
 		if tb.cmds != nil {
 			tb.cmds.Close()
 		}
@@ -392,6 +400,9 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			} else {
 				a.stripButton(c, t, "edit", "pencil", tr("编辑连接 ")+tb.host, t.TextMuted, func() { a.openEditor(tb.host) })
 			}
+			// The command completion panel: the host's top keys, the
+			// abbreviation table and the data switches.
+			a.stripButton(c, t, "complete", "history", tr("命令补全"), t.TextMuted, func() { a.openCompleterPanel() })
 		}
 	})
 }
@@ -419,6 +430,15 @@ func (a *App) modeButton(c *ui.Context, t *ui.Theme, name, label, key string, ac
 func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	switch {
 	case tb.term != nil:
+		if tb.completer != nil && len(tb.completer.Suggest()) > 0 {
+			// The candidate strip sits under the terminal (plan §2.4): it does
+			// not cover the screen and takes no focus.
+			ui.Column(c).Grow(1).FillWidth().Children(func() {
+				terminal.View(c, tb.term).Grow(1).FillWidth().AutoFocus()
+				a.completerBar(c, t, tb)
+			})
+			return
+		}
 		terminal.View(c, tb.term).Grow(1).FillWidth().AutoFocus()
 
 	case tb.err != "":

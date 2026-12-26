@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/hufu-ssh/internal/completer"
 	"github.com/nonex-code/hufu-ssh/internal/mdview"
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 	"github.com/nonex-code/hufu-ssh/internal/xfer"
@@ -96,6 +97,9 @@ func (h *termHost) Ask(ctx context.Context, prompt string) (byte, error) {
 type shellConn struct {
 	rw   io.ReadWriter
 	sess *termcmd.Session
+	// comp, when set, is handed a copy of every chunk the shell prints, for
+	// the two states that are read off the byte stream (alt-screen, OSC 7).
+	comp *completer.Completer
 	// shown is set when a chunk was handed to the widget but not yet taken
 	// in by its screen. The widget calls Read again only after its VT has
 	// the chunk, so that next call is the moment the session can safely draw
@@ -123,6 +127,9 @@ func (c *shellConn) Read(p []byte) (int, error) {
 	n, err := c.rw.Read(p)
 	if n > 0 {
 		c.shown = true
+		if c.comp != nil {
+			c.comp.ObserveBytes(p[:n])
+		}
 	}
 	return n, err
 }
@@ -146,14 +153,28 @@ func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.
 	sess.Env = &xferDeps{a: a, tb: tb}
 	tb.cmds = sess
 	tb.cmdHost = host
-	opts.Conn = &shellConn{rw: shell, sess: sess}
+	comp := a.wireCompleter(tb, host, sess)
+	opts.Conn = &shellConn{rw: shell, sess: sess, comp: comp}
 	opts.OnKey = func(mods ui.Modifiers, key ui.Key) bool {
 		if mods&ui.Super != 0 {
 			return false // the app's own shortcuts stay the app's
 		}
+		// The completer answers first: it takes only Tab, Up, Down and Escape,
+		// and only while it has a bar to act on. Enter is never its key.
+		if comp != nil && comp.OnKey(mods, key) {
+			return true
+		}
 		switch {
 		case key == ui.KeyEnter:
-			return sess.OnKey(termcmd.KeyEnter)
+			taken := sess.OnKey(termcmd.KeyEnter)
+			if taken && comp != nil {
+				// The session took Enter — a client-side command, or one still
+				// running: the line never reached the shell, so no "\r" comes
+				// down the write path and the draft the completer mirrored is
+				// stale.
+				comp.ResetLine()
+			}
+			return taken
 		case key == ui.KeyC && mods&ui.Ctrl != 0:
 			return sess.OnKey(termcmd.KeyCtrlC)
 		default:
