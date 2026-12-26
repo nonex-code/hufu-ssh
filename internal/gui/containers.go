@@ -468,15 +468,167 @@ func (a *App) loadContainerLogs(tb *terminalTab, name string) {
 }
 
 // --- view ─────────────────────────────────────────────────────────────────
+//
+// The pane is a page of cards (issue #29): a header card with the title and
+// the actions, a segmented control for the four sub views, and one card per
+// region below it. Everything sits on t.Surface with a hairline t.Border and
+// radiusCard, so the page reads in layers instead of lying bare on the window
+// background. The state column is a coloured pill, the changing actions are
+// real buttons (delete in the danger colour) and an empty list is an in-card
+// empty state with the next step instead of a line of small print.
+
+// ctBadgeH is the height of a state pill in a table row.
+const ctBadgeH float32 = 22
+
+// ctCard builds one region of the page: the surface, the hairline border and
+// the card corner. grow takes the free height in that proportion (0: the card
+// is as tall as what is in it), which is what gives a table's scroll area a
+// height to fill and lets a list and its output share a short window.
+func ctCard(c *ui.Context, t *ui.Theme, grow float32) ui.Element {
+	el := ui.Column(c).FillWidth().Padding(paddingCard).Radius(radiusCard).
+		Background(t.Surface).Border(1, t.Border).Gap(gapSmall)
+	if grow > 0 {
+		el = el.Grow(grow)
+	}
+	return el
+}
+
+// ctButtonKind is the look of a button in the pane.
+type ctButtonKind uint8
+
+const (
+	// ctButtonPlain is the everyday action: a border, the card's surface and
+	// the text colour.
+	ctButtonPlain ctButtonKind = iota
+	// ctButtonPrimary is the accent fill (刷新), so the main action of a card
+	// stands out from the ones beside it.
+	ctButtonPrimary
+	// ctButtonRow is a compact row action: the smaller type and tighter
+	// padding of a table row.
+	ctButtonRow
+	// ctButtonRowDanger is a row action that changes or destroys state
+	// (删除): the danger edge and label colour.
+	ctButtonRowDanger
+)
+
+// ctButton draws a real button: a border, a fill, a hover state and a visible
+// label (buttonText, #22 — a bare ButtonBase with a .Label paints nothing).
+// on runs on a click inside this frame.
+func ctButton(c *ui.Context, t *ui.Theme, key, label string, kind ctButtonKind, tooltip string, on func()) ui.Element {
+	h := controlH
+	padY, padX := float32(0), float32(12)
+	size := fontSmall
+	switch kind {
+	case ctButtonRow, ctButtonRowDanger:
+		h, padX, size = controlH-6, 8, fontMicro
+	}
+	el := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(padY, padX).
+		Radius(radiusTab).Border(1, t.Border).Background(t.Surface)
+	if tooltip != "" {
+		el = el.Tooltip(tooltip)
+	}
+	color, hover := t.Text, t.SurfaceHover
+	switch kind {
+	case ctButtonPrimary:
+		color, hover = t.AccentText, t.AccentHover
+		el = el.Background(t.Accent).BorderColor(t.Accent)
+	case ctButtonRowDanger:
+		color, hover = t.Danger, t.Danger.Alpha(0.10)
+		el = el.BorderColor(t.Danger)
+	}
+	el.Children(func() {
+		ui.Text(c, label).FontSize(size).TextColor(color).SingleLine()
+	})
+	if el.Hovered() {
+		el.Background(hover)
+	}
+	if el.Clicked() && on != nil {
+		on()
+	}
+	return el
+}
+
+// ctBadge draws a state pill: the state's colour as the label on a tint of the
+// same colour. width fixes the pill's width so a column of states lines up;
+// an empty text shows a dash in the muted colour.
+func ctBadge(c *ui.Context, t *ui.Theme, text string, color ui.Color, width float32) ui.Element {
+	if strings.TrimSpace(text) == "" {
+		text, color = "—", t.TextMuted
+	}
+	b := ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Height(ctBadgeH).Padding(0, 8).
+		Radius(ctBadgeH / 2).Background(color.Alpha(0.14)).Shrink(0)
+	if width > 0 {
+		b = b.Width(width)
+	}
+	b.Children(func() {
+		ui.Text(c, text).FontSize(fontMicro).TextColor(color).SingleLine()
+	})
+	return b
+}
+
+// ctEmptyState is the in-panel empty state: an icon, one line saying what is
+// missing and one line saying what to do next. It fills the card it sits in.
+func ctEmptyState(c *ui.Context, t *ui.Theme, iconName, text, hint string) {
+	ui.Column(c).Grow(1).FillWidth().Justify(ui.Center).AlignItems(ui.Center).
+		Gap(gapSmall).Padding(0, 12).Children(func() {
+		ui.Icon(c, icon(iconName)).Size(32, 32).TextColor(t.TextMuted.Alpha(0.45))
+		ui.Text(c, text).FontSize(fontBody).TextColor(t.TextMuted).TextAlign(ui.Center)
+		if hint != "" {
+			ui.Text(c, hint).FontSize(fontMicro).TextColor(t.TextMuted).TextAlign(ui.Center)
+		}
+	})
+}
+
+// ctSegmented lays out a segmented control: the segments sit side by side in
+// one bordered pill, so the strip reads as a control and not as links.
+func ctSegmented(c *ui.Context, t *ui.Theme, fn func()) {
+	ui.Row(c).Gap(2).Padding(3).Radius(radiusCard).Background(t.Surface).
+		Border(1, t.Border).AlignItems(ui.Center).AlignSelf(ui.Start).Children(fn)
+}
+
+// ctSegment is one segment: the chosen one carries the accent label in bold
+// and an accent underline, the others stay muted with a hover fill.
+func ctSegment(c *ui.Context, t *ui.Theme, key, label string, active bool) ui.Element {
+	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
+		Height(controlH-2).Padding(0, 12).Radius(radiusTab).
+		BorderWidth(0, 0, 2, 0).BorderColor(ui.Transparent)
+	color := t.TextMuted
+	if active {
+		color = t.Accent
+		el = el.Background(t.SurfacePressed).BorderColor(t.Accent)
+	} else if el.Hovered() {
+		el = el.Background(t.SurfaceHover)
+	}
+	el.Children(func() {
+		tx := ui.Text(c, label).FontSize(fontSmall).SingleLine().TextColor(color)
+		if active {
+			tx = tx.Bold()
+		}
+	})
+	return el
+}
+
+// ctColHeader is one column title of a table: the same width (or grow) as the
+// cells under it, so header and rows line up.
+func ctColHeader(c *ui.Context, t *ui.Theme, label string, width float32, grow bool) {
+	el := ui.Text(c, label).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+	if grow {
+		el = el.Grow(1)
+	} else {
+		el = el.Width(width)
+	}
+}
 
 func (a *App) containerView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ui.Column(c).Grow(1).FillWidth().Padding(gapWide).Gap(gapMid).Children(func() {
 		a.containerHeader(c, t, tb)
-		if cp.err != "" {
-			ui.Text(c, cp.err).FontSize(fontSmall).TextColor(t.Danger)
-		}
 		a.containerTabBar(c, t, tb)
+		a.containerError(c, t, tb)
+		// The confirmation strip belongs to the page, not to one tab: the
+		// pending write is dropped on a tab switch anyway, and this way a
+		// strip armed at the bottom of a long list is still in view.
+		a.containerConfirm(c, t, tb)
 		// The compose and k8s tabs render even on a host without docker: the
 		// k8s tab works on a kubectl-only host, compose says what is missing.
 		switch cp.tab {
@@ -488,94 +640,93 @@ func (a *App) containerView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			return
 		}
 		if cp.note != "" {
-			a.containerEmpty(c, t, cp.note)
+			ctCard(c, t, 1).Children(func() {
+				ctEmptyState(c, t, "cube", cp.note, tr("在目标主机上安装后点『重新探测』"))
+			})
 			return
 		}
 		if cp.tab == containerTabImages {
 			a.containerImagesTable(c, t, tb)
 			return
 		}
-		// #264 item 3: no fake button for a feature that cannot work. An
-		// interactive `docker exec -it` needs a bidirectional stdin, which
-		// OpExec does not have, so the pane says so instead.
-		ui.Text(c, tr("容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）")).
-			FontSize(fontMicro).TextColor(t.TextMuted)
-		a.containerFilterRow(c, t, tb)
-		a.containerTable(c, t, tb)
-		a.containerConfirm(c, t, tb)
-		a.containerLogView(c, t, tb)
+		a.containerListCard(c, t, tb)
+		a.containerLogCard(c, t, tb)
 	})
 }
 
+// containerHeader is the page's title card: what host and backend the pane is
+// looking at, when it last read, and the two buttons that read it again.
 func (a *App) containerHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
-	ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("容器 · ")+tb.host).FontSize(fontCard).Bold()
-		if cp.backend != "" {
-			ui.Text(c, "backend: "+string(cp.backend)).FontSize(fontSmall).TextColor(t.TextMuted)
-		}
-		if len(cp.backendList) > 0 {
-			names := make([]string, 0, len(cp.backendList))
-			for _, b := range cp.backendList {
-				names = append(names, string(b))
+	ctCard(c, t, 0).Children(func() {
+		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icon("cube")).Size(iconSize+2, iconSize+2).TextColor(t.Accent)
+			ui.Text(c, tr("容器 · ")+tb.host).FontSize(fontCard).Bold().SingleLine()
+			if cp.backend != "" {
+				ctBadge(c, t, "backend: "+string(cp.backend), t.TextMuted, 0)
 			}
-			ui.Text(c, tr("已发现：")+strings.Join(names, ", ")).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
-		if cp.busy {
-			ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
-		}
-		ui.Spacer(c)
-		el := ui.ButtonBase(c.Key("ct:refresh")).Label(tr("刷新")).Tooltip(tr("刷新")).Height(controlH).Padding(10, 4)
-		buttonText(c, el, tr("刷新"), t.Text)
-		if el.Hovered() {
-			el.Background(t.SurfaceHover)
-		}
-		if el.Clicked() {
-			cp.busy = false
-			cp.extraState().composeBusy = false
-			cp.extraState().k8sBusy = false
-			switch cp.tab {
-			case containerTabCompose:
-				a.refreshCompose(tb)
-			case containerTabK8s:
-				a.refreshK8s(tb)
-			default:
-				a.refreshContainers(tb)
+			if len(cp.backendList) > 0 {
+				names := make([]string, 0, len(cp.backendList))
+				for _, b := range cp.backendList {
+					names = append(names, string(b))
+				}
+				ui.Text(c, tr("已发现：")+strings.Join(names, ", ")).FontSize(fontMicro).
+					TextColor(t.TextMuted).SingleLine()
 			}
-		}
-		el = ui.ButtonBase(c.Key("ct:reprobe")).Label(tr("重新探测")).Tooltip(tr("重新探测")).Height(controlH).Padding(10, 4)
-		buttonText(c, el, tr("重新探测"), t.Text)
-		if el.Hovered() {
-			el.Background(t.SurfaceHover)
-		}
-		if el.Clicked() {
-			a.reprobeContainers(tb)
-		}
-	})
-	meta := ""
-	if !cp.lastRefresh.IsZero() {
-		meta = fmt.Sprintf(tr("更新于 %s"), cp.lastRefresh.Format("15:04:05"))
-	}
-	if meta != "" {
-		ui.Text(c, meta).FontSize(fontMicro).TextColor(t.TextMuted)
-	}
-}
-
-// containerEmpty is the pane with no backend: the message and how to fix it,
-// no table header and no error dialog.
-func (a *App) containerEmpty(c *ui.Context, t *ui.Theme, note string) {
-	ui.Column(c).Gap(gapSmall).Children(func() {
-		ui.Text(c, note).FontSize(fontSmall)
-		ui.Text(c, tr("在目标主机上安装后点『重新探测』")).FontSize(fontMicro).TextColor(t.TextMuted)
+			if cp.busy {
+				ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
+			}
+			if !cp.lastRefresh.IsZero() {
+				ui.Text(c, fmt.Sprintf(tr("更新于 %s"), cp.lastRefresh.Format("15:04:05"))).
+					FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+			ui.Spacer(c)
+			ctButton(c, t, "ct:refresh", tr("刷新"), ctButtonPrimary, tr("刷新当前页"), func() {
+				a.containerRefresh(tb)
+			})
+			ctButton(c, t, "ct:reprobe", tr("重新探测"), ctButtonPlain, tr("重新探测"), func() {
+				a.reprobeContainers(tb)
+			})
+		})
 	})
 }
 
-// containerTabBar is the sub view switch: 容器 | 镜像 | Compose | K8s. Switching to
-// the compose or k8s tab reads that tab's list once, so the tab is never empty
-// while the data is available.
+// containerRefresh re-reads whatever the current sub view shows.
+func (a *App) containerRefresh(tb *terminalTab) {
+	cp := &tb.containerPane
+	cp.busy = false
+	cp.extraState().composeBusy = false
+	cp.extraState().k8sBusy = false
+	switch cp.tab {
+	case containerTabCompose:
+		a.refreshCompose(tb)
+	case containerTabK8s:
+		a.refreshK8s(tb)
+	default:
+		a.refreshContainers(tb)
+	}
+}
+
+// containerError is the pane's error line: a hairline card in the danger
+// colour, so a failed probe or a refused write cannot be missed.
+func (a *App) containerError(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	cp := &tb.containerPane
+	if cp.err == "" {
+		return
+	}
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(10, paddingCard).
+		Radius(radiusCard).Background(t.Surface).Border(1, t.Danger).Children(func() {
+		ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.Danger)
+		ui.Text(c, cp.err).FontSize(fontSmall).TextColor(t.Danger)
+	})
+}
+
+// containerTabBar is the sub view switch: 容器 | 镜像 | Compose | K8s as a
+// segmented control. Switching to the compose or k8s tab reads that tab's list
+// once, so the tab is never empty while the data is available.
 func (a *App) containerTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
-	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+	ctSegmented(c, t, func() {
 		for _, tab := range []struct {
 			kind  containerTab
 			key   string
@@ -586,19 +737,9 @@ func (a *App) containerTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			{containerTabCompose, "compose", tr("Compose")},
 			{containerTabK8s, "k8s", tr("K8s")},
 		} {
-			el := ui.ButtonBase(c.Key("ct:tab:"+tab.key)).Label(tab.label).Tooltip(tab.label).
-				Height(controlH).Padding(10, 4).Radius(radiusTab)
-			color := t.TextMuted
-			if tab.kind == cp.tab {
-				color = t.Text
-			}
-			buttonText(c, el, tab.label, color)
-			if tab.kind == cp.tab {
-				el.Background(t.SurfacePressed)
-			} else if el.Hovered() {
-				el.Background(t.SurfaceHover)
-			}
-			if el.Clicked() && tab.kind != cp.tab {
+			active := tab.kind == cp.tab
+			el := ctSegment(c, t, "ct:tab:"+tab.key, tab.label, active)
+			if el.Clicked() && !active {
 				// An armed confirmation belongs to the view that armed it; the
 				// strip is shared by all three, so drop it on the way out.
 				cp.setPendingWrite(nil)
@@ -620,11 +761,9 @@ func (a *App) containerFilterRow(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.Text(c, tr("筛选")).FontSize(fontMicro).TextColor(t.TextMuted)
 		ui.TextInput(c.Key("ct:filter"), &cp.filter).Placeholder(tr("容器名或镜像")).Grow(1)
 		if cp.filter != "" {
-			el := ui.ButtonBase(c.Key("ct:filter-clear")).Label(tr("清空")).Height(controlH)
-			buttonText(c, el, tr("清空"), t.Text)
-			if el.Clicked() {
+			ctButton(c, t, "ct:filter-clear", tr("清空"), ctButtonPlain, tr("清空筛选"), func() {
 				cp.filter = ""
-			}
+			})
 		}
 	})
 }
@@ -640,74 +779,124 @@ func containerMatches(ct container.Container, filter string) bool {
 		strings.Contains(strings.ToLower(ct.ID), f)
 }
 
-// containerTable is the container list: name, image, state, ports, created.
-func (a *App) containerTable(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+// containerListCard is the container table card: the filter bar, the column
+// titles and one row per container.
+func (a *App) containerListCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("名称")).Width(ctNameW).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, tr("镜像")).Width(ctImageW).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, tr("状态")).Width(ctStateW).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, tr("端口")).Width(ctPortsW).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, tr("创建")).FontSize(fontMicro).TextColor(t.TextMuted)
-	})
-	if len(cp.containers) == 0 {
-		ui.Text(c, tr("没有容器")).FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	shown := 0
-	ui.Scroll(c).Grow(1).Children(func() {
-		for _, ct := range cp.containers {
-			if !containerMatches(ct, cp.filter) {
-				continue
-			}
-			shown++
-			ct := ct
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				el := ui.ButtonBase(c.Key("ct:open:" + ct.ID)).Label(ct.Name).Tooltip(tr("查看最近日志")).
-					Height(controlH).Width(ctNameW)
-				buttonText(c, el, ct.Name, t.Text)
-				if el.Clicked() {
-					a.loadContainerLogs(tb, ct.Name)
-				}
-				ui.Text(c, ct.Image).Width(ctImageW).Font(mono).FontSize(fontSmall).SingleLine()
-				ui.Text(c, ct.Status).Width(ctStateW).FontSize(fontSmall).TextColor(containerStateColor(ct.State, t)).SingleLine()
-				ports := ct.Ports
-				if ports == "" {
-					ports = "—"
-				}
-				ui.Text(c, ports).Width(ctPortsW).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-				ui.Text(c, ct.Created).Width(ctCreatedW).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-				// The four changing actions. A click only asks for the in-pane
-				// confirmation; the write itself carries RequireApproval, so the
-				// daemon's approval window asks too (plan-12 §4.7).
-				for _, act := range containerRowActions() {
-					act := act
-					b := ui.ButtonBase(c.Key("ct:act:"+ct.ID+":"+act.action)).Label(tr(act.label)).
-						Tooltip(tr(act.label)).Height(controlH-8).Padding(6, 2).Radius(radiusTab)
-					buttonText(c, b, tr(act.label), t.Text)
-					if b.Hovered() {
-						b.Background(t.SurfaceHover)
-					}
-					if b.Clicked() {
-						a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
-					}
-				}
-			})
+	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
+		a.containerFilterRow(c, t, tb)
+		if len(cp.containers) == 0 {
+			ctEmptyState(c, t, "cube", tr("没有容器"),
+				tr("点右上『刷新』重新读取；列表来自 docker ps / podman ps"))
+			return
 		}
+		shown := make([]container.Container, 0, len(cp.containers))
+		for _, ct := range cp.containers {
+			if containerMatches(ct, cp.filter) {
+				shown = append(shown, ct)
+			}
+		}
+		if len(shown) == 0 {
+			ctEmptyState(c, t, "cube", tr("没有匹配的容器"), tr("换个关键字，或点『清空』"))
+			return
+		}
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ctColHeader(c, t, tr("名称"), ctNameW, false)
+			ctColHeader(c, t, tr("镜像"), ctImageW, true)
+			ctColHeader(c, t, tr("状态"), ctStateW, false)
+			ctColHeader(c, t, tr("端口"), ctPortsW, false)
+			ctColHeader(c, t, tr("创建"), ctCreatedW, false)
+			ctColHeader(c, t, tr("操作"), ctActionsW, false)
+		})
+		ui.Divider(c)
+		ui.Scroll(c).Grow(1).Children(func() {
+			for i, ct := range shown {
+				a.containerRow(c, t, tb, ct)
+				if i < len(shown)-1 {
+					ui.Divider(c)
+				}
+			}
+		})
 	})
-	if shown == 0 && strings.TrimSpace(cp.filter) != "" {
-		ui.Text(c, tr("没有匹配的容器")).FontSize(fontSmall).TextColor(t.TextMuted)
-	}
 }
 
-// Column widths of the container table. The four action buttons live on the
-// right of every row, so the columns are sized to leave them room.
+// containerRow is one container: its name (a click reads the log), the image,
+// the state pill, the ports, when it was created and the four changing
+// actions.
+func (a *App) containerRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ct container.Container) {
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		// The name is the log's click target: a flat button, so the row does
+		// not turn into a wall of boxes, with the whole name in its tooltip
+		// for a name the column had to cut.
+		name := ui.ButtonBase(c.Key("ct:open:"+ct.ID)).Label(ct.Name).Tooltip(ct.Name+tr(" · 点击查看最近日志")).
+			Width(ctNameW).Height(controlH-4).Padding(0, 4).Radius(radiusTab).Justify(ui.Start)
+		name.Children(func() {
+			ui.Text(c, ct.Name).Font(mono).FontSize(fontSmall).TextColor(t.Text).SingleLine()
+		})
+		if name.Hovered() {
+			name.Background(t.SurfaceHover)
+		}
+		if name.Clicked() {
+			a.loadContainerLogs(tb, ct.Name)
+		}
+		ui.Text(c, ct.Image).Grow(1).Font(mono).FontSize(fontSmall).
+			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Image)
+		ctBadge(c, t, containerStateLabel(ct), containerStatusColor(ct, t), ctStateW).
+			Tooltip(ct.Status)
+		ports := ct.Ports
+		if ports == "" {
+			ports = "—"
+		}
+		ui.Text(c, ports).Width(ctPortsW).Font(mono).FontSize(fontMicro).
+			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Ports)
+		ui.Text(c, containerCreatedShort(ct.Created)).Width(ctCreatedW).Font(mono).FontSize(fontMicro).
+			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Created)
+		// The four changing actions. A click only asks for the in-pane
+		// confirmation; the write itself carries RequireApproval, so the
+		// daemon's approval window asks too (plan-12 §4.7).
+		ui.Row(c).Width(ctActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
+			for _, act := range containerRowActions() {
+				act := act
+				kind := ctButtonRow
+				if act.action == "rm" {
+					kind = ctButtonRowDanger
+				}
+				ctButton(c, t, "ct:act:"+ct.ID+":"+act.action, tr(act.label), kind, tr(act.label), func() {
+					a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
+				})
+			}
+		})
+	})
+}
+
+// containerCreatedShort cuts docker's creation stamp ("2024-05-02 09:00:00
+// +0800 CST") down to the date and the minute: the whole stamp goes in the
+// cell's tooltip, and the column stays narrow enough for a 900 wide window.
+func containerCreatedShort(created string) string {
+	f := strings.Fields(created)
+	if len(f) >= 2 {
+		clock := f[1]
+		if len(clock) > 5 {
+			clock = clock[:5]
+		}
+		return f[0] + " " + clock
+	}
+	if created == "" {
+		return "—"
+	}
+	return created
+}
+
+// Column widths of the container table. The image column takes what is left
+// and the action cell is one fixed width, so the header above lines up with
+// the rows at 1200 and at 900 wide.
 const (
-	ctNameW    = 130
-	ctImageW   = 170
-	ctStateW   = 120
-	ctPortsW   = 170
-	ctCreatedW = 170
+	ctNameW    = 120
+	ctImageW   = 130
+	ctStateW   = 88
+	ctPortsW   = 112
+	ctCreatedW = 120
+	ctActionsW = 212
 )
 
 type containerRowAction struct {
@@ -724,6 +913,39 @@ func containerRowActions() []containerRowAction {
 		{"restart", "重启"},
 		{"rm", "删除"},
 	}
+}
+
+// containerStateLabel is the word on the state pill: what docker/podman
+// reported as the state, or the first word of the status line when the state
+// is empty. The full status line goes in the pill's tooltip.
+func containerStateLabel(ct container.Container) string {
+	if s := strings.TrimSpace(ct.State); s != "" {
+		return s
+	}
+	if f := strings.Fields(ct.Status); len(f) > 0 {
+		return f[0]
+	}
+	return ""
+}
+
+// containerStatusColor colours a state pill: running green, exited grey,
+// restarting/paused/unhealthy amber, dead or an error red.
+func containerStatusColor(ct container.Container, t *ui.Theme) ui.Color {
+	state := strings.ToLower(strings.TrimSpace(ct.State))
+	status := strings.ToLower(strings.TrimSpace(ct.Status))
+	switch {
+	case state == "dead" || strings.Contains(status, "dead") || state == "error" ||
+		strings.Contains(status, "error"):
+		return t.Danger
+	case state == "restarting" || state == "paused" || state == "created" ||
+		strings.Contains(status, "unhealthy") || strings.Contains(status, "restarting"):
+		return t.Warning
+	case state == "running" || strings.HasPrefix(status, "up"):
+		return t.Success
+	case state == "exited" || strings.HasPrefix(status, "exited"):
+		return t.TextMuted
+	}
+	return t.Text
 }
 
 // containerWriteExec sends one changing command with source=gui and
@@ -783,37 +1005,27 @@ func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	if err != nil {
 		// Defensive: armPendingWrite refuses what cannot be built, so this
 		// only shows if the state changed after arming. 取消 is still offered.
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, err.Error()).FontSize(fontSmall).TextColor(t.Danger)
-			el := ui.ButtonBase(c.Key("ct:confirm:no")).Label(tr("取消")).Height(controlH).Padding(10, 4)
-			buttonText(c, el, tr("取消"), t.Text)
-			if el.Hovered() {
-				el.Background(t.SurfaceHover)
-			}
-			if el.Clicked() {
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(10, paddingCard).
+			Radius(radiusCard).Background(t.Surface).Border(1, t.Danger).Children(func() {
+			ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.Danger)
+			ui.Text(c, err.Error()).FontSize(fontSmall).TextColor(t.Danger).Grow(1)
+			ctButton(c, t, "ct:confirm:no", tr("取消"), ctButtonPlain, tr("取消"), func() {
 				cp.setPendingWrite(nil)
-			}
+			})
 		})
 		return
 	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf(tr("确认执行：%s"), cmd)).Font(mono).FontSize(fontSmall).TextColor(t.Warning)
-		el := ui.ButtonBase(c.Key("ct:confirm:yes")).Label(tr("确认")).Height(controlH).Padding(10, 4)
-		buttonText(c, el, tr("确认"), t.Text)
-		if el.Hovered() {
-			el.Background(t.SurfaceHover)
-		}
-		if el.Clicked() {
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(10, paddingCard).
+		Radius(radiusCard).Background(t.Surface).Border(1, t.Warning).Children(func() {
+		ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.Warning)
+		ui.Text(c, fmt.Sprintf(tr("确认执行：%s"), cmd)).Font(mono).FontSize(fontSmall).
+			TextColor(t.Warning).Grow(1).SingleLine()
+		ctButton(c, t, "ct:confirm:yes", tr("确认"), ctButtonPrimary, "", func() {
 			a.runPendingWrite(tb)
-		}
-		el = ui.ButtonBase(c.Key("ct:confirm:no")).Label(tr("取消")).Height(controlH).Padding(10, 4)
-		buttonText(c, el, tr("取消"), t.Text)
-		if el.Hovered() {
-			el.Background(t.SurfaceHover)
-		}
-		if el.Clicked() {
+		})
+		ctButton(c, t, "ct:confirm:no", tr("取消"), ctButtonPlain, tr("取消"), func() {
 			cp.setPendingWrite(nil)
-		}
+		})
 	})
 }
 
@@ -871,64 +1083,105 @@ func (a *App) runPendingWrite(tb *terminalTab) {
 	}()
 }
 
-func containerStateColor(state string, t *ui.Theme) ui.Color {
-	switch strings.ToLower(state) {
-	case "running":
-		return t.Success
-	case "paused", "restarting":
-		return t.Warning
-	case "exited", "dead":
-		return t.TextMuted
+// ctLogCardH is the height of the log card once a container's log is open:
+// fixed, so the table above keeps its height and the log has a scroll area.
+const ctLogCardH float32 = 150
+
+// ctOutputH is the height of a read-only output card (compose ps/logs,
+// kubectl logs/describe).
+const ctOutputH float32 = 150
+
+// containerLogCard is the log of the clicked container, below the list. With
+// no container picked yet the card says how logs are opened and states the
+// exec limitation here instead of as a line of noise at the top of the page
+// (issue #29: an interactive `docker exec -it` needs a bidirectional stdin,
+// which OpExec does not have, so there is no exec button to press).
+func (a *App) containerLogCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	cp := &tb.containerPane
+	card := ui.Column(c).FillWidth().Padding(12, paddingCard).Radius(radiusCard).
+		Background(t.Surface).Border(1, t.Border).Gap(4)
+	if cp.logsName != "" {
+		card = card.Height(ctLogCardH)
 	}
-	return t.Text
+	card.Children(func() {
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			title := tr("日志")
+			if cp.logsName != "" {
+				title = tr("日志 · ") + cp.logsName
+			}
+			ui.Text(c, title).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
+			ui.Spacer(c)
+			if cp.logsBusy {
+				ui.Text(c, tr("读取中…")).FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+		})
+		switch {
+		case cp.logsName == "":
+			ui.Text(c, tr("点容器名查看最近日志")).FontSize(fontSmall).TextColor(t.TextMuted)
+			ui.Text(c, tr("容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）")).
+				FontSize(fontMicro).TextColor(t.TextMuted)
+		case cp.logsBusy:
+			// The title row already says 读取中….
+		case strings.TrimSpace(cp.logs) == "":
+			ui.Text(c, tr("没有日志")).FontSize(fontSmall).TextColor(t.TextMuted)
+		default:
+			lines := strings.Split(strings.TrimRight(cp.logs, "\n"), "\n")
+			if len(lines) > containerLogLines {
+				lines = lines[len(lines)-containerLogLines:]
+			}
+			ui.Scroll(c).Grow(1).Children(func() {
+				for _, line := range lines {
+					ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
+				}
+			})
+		}
+	})
 }
 
-// containerLogView is the log of the clicked container, below the list.
-func (a *App) containerLogView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	cp := &tb.containerPane
-	if cp.logsName == "" {
-		return
-	}
-	section(c, t, tr("日志 · ")+cp.logsName)
-	if cp.logsBusy {
-		ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	if strings.TrimSpace(cp.logs) == "" {
-		ui.Text(c, tr("没有日志")).FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	lines := strings.Split(strings.TrimRight(cp.logs, "\n"), "\n")
-	if len(lines) > containerLogLines {
-		lines = lines[len(lines)-containerLogLines:]
-	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		for _, line := range lines {
-			ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
-		}
+// ctOutputCard is the read-only output panel of the compose and k8s tabs: a
+// titled card with the tail of the output in the mono face. It shares the
+// height with the list above it (Grow) and stops at ctOutputH, so a short
+// window still shows both the table and the output.
+func ctOutputCard(c *ui.Context, t *ui.Theme, title, out string) {
+	ui.Column(c).FillWidth().Grow(1).MaxHeight(ctOutputH).Padding(12, paddingCard).
+		Radius(radiusCard).Background(t.Surface).Border(1, t.Border).Gap(4).Children(func() {
+		ui.Text(c, title).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
+		ui.Scroll(c).Grow(1).Children(func() {
+			for _, line := range containerTextLines(out, containerLogLines) {
+				ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
+			}
+		})
 	})
 }
 
 // containerImagesTable is the 镜像 tab: repo:tag, size, id.
 func (a *App) containerImagesTable(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("镜像")).Width(ctImageW).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, tr("大小")).Width(90).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, "ID").FontSize(fontMicro).TextColor(t.TextMuted)
-	})
-	if len(cp.images) == 0 {
-		ui.Text(c, tr("没有镜像")).FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		for _, img := range cp.images {
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, img.RepoTag).Width(ctImageW).Font(mono).FontSize(fontSmall).SingleLine()
-				ui.Text(c, img.Size).Width(90).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
-				ui.Text(c, shortID(img.ID)).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-			})
+	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
+		if len(cp.images) == 0 {
+			ctEmptyState(c, t, "cube", tr("没有镜像"),
+				tr("点右上『刷新』重新读取；列表来自 docker images / podman images"))
+			return
 		}
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ctColHeader(c, t, tr("镜像"), ctImageW, true)
+			ctColHeader(c, t, tr("大小"), 90, false)
+			ctColHeader(c, t, "ID", 140, false)
+		})
+		ui.Divider(c)
+		ui.Scroll(c).Grow(1).Children(func() {
+			for i, img := range cp.images {
+				ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, img.RepoTag).Grow(1).Font(mono).FontSize(fontSmall).SingleLine()
+					ui.Text(c, img.Size).Width(90).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, shortID(img.ID)).Width(140).Font(mono).FontSize(fontMicro).
+						TextColor(t.TextMuted).SingleLine()
+				})
+				if i < len(cp.images)-1 {
+					ui.Divider(c)
+				}
+			}
+		})
 	})
 }
 

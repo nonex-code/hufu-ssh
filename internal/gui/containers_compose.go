@@ -131,68 +131,174 @@ func composeWriteAction(action string) bool {
 	return false
 }
 
-// containerComposeView renders the Compose tab.
+// composeProject is one row of `compose ls`: the project's name, its state and
+// the directory (or directories) holding its compose file.
+type composeProject struct {
+	Name   string
+	Status string
+	Config string
+}
+
+// parseComposeProjects reads `compose ls` into rows: NAME, STATUS and the
+// CONFIG FILES column. The name is the one internal/container validates, so a
+// row that cannot be acted on never reaches the table. Pure, so the headless
+// tests can pin the columns.
+func parseComposeProjects(out string) []composeProject {
+	var rows []composeProject
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || strings.EqualFold(f[0], "NAME") {
+			continue
+		}
+		if container.ValidateComposeProject(f[0]) != nil {
+			continue
+		}
+		row := composeProject{Name: f[0]}
+		if len(f) > 1 {
+			row.Status = f[1]
+		}
+		if len(f) > 2 {
+			// The config files come last and may hold more than one path.
+			row.Config = strings.Join(f[2:], " ")
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// composeStatusColor colours a project's state pill: running green, exited
+// grey, restarting/paused amber.
+func composeStatusColor(status string, t *ui.Theme) ui.Color {
+	s := strings.ToLower(strings.TrimSpace(status))
+	switch {
+	case strings.Contains(s, "running"):
+		return t.Success
+	case strings.Contains(s, "restarting"), strings.Contains(s, "paused"), strings.Contains(s, "created"):
+		return t.Warning
+	case strings.Contains(s, "exited"), strings.Contains(s, "dead"):
+		return t.TextMuted
+	}
+	return t.Text
+}
+
+// composeStateLabel is the word on the state pill: `compose ls` writes the
+// state with its container count in brackets (running(2)), and the pill keeps
+// the word with the count beside it.
+func composeStateLabel(status string) string {
+	s := strings.TrimSpace(status)
+	if s == "" {
+		return ""
+	}
+	if i := strings.Index(s, "("); i > 0 {
+		return s[:i] + " " + s[i:]
+	}
+	return s
+}
+
+// containerComposeView renders the Compose tab: the project table with its
+// per-row actions, and below it the 按目录操作 card where the project
+// directory for `up -d` is typed.
 func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ex := cp.extraState()
 	if ex.composeNote != "" {
-		ui.Text(c, ex.composeNote).FontSize(fontSmall).TextColor(t.TextMuted)
-		a.containerConfirm(c, t, tb)
+		ctCard(c, t, 1).Children(func() {
+			ctEmptyState(c, t, "folder", ex.composeNote,
+				tr("在目标主机上装好 docker compose 后点右上『重新探测』"))
+		})
 		return
 	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("项目目录")).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("ct:compose:dir"), &ex.composeDir).
-			Placeholder(tr("含 compose 文件的目录（up 需要，其它动作可选）")).Grow(1)
-		if ex.composeBusy {
-			ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
-		}
-	})
-	projects := container.ParseComposeProjects(ex.composeOut)
-	if len(projects) == 0 {
-		ui.Text(c, tr("没有 compose 项目")).FontSize(fontSmall).TextColor(t.TextMuted)
-		a.containerConfirm(c, t, tb)
-		return
-	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("项目")).Width(ctNameW).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.Text(c, tr("操作")).FontSize(fontMicro).TextColor(t.TextMuted)
-	})
-	ui.Scroll(c).Grow(1).Children(func() {
-		for _, pr := range projects {
-			pr := pr
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, pr).Width(ctNameW).Font(mono).FontSize(fontSmall).SingleLine()
-				for _, act := range composeRowActions() {
-					act := act
-					b := ui.ButtonBase(c.Key("ct:compose:"+pr+":"+act.action)).Label(tr(act.label)).
-						Tooltip(tr(act.label)).Height(controlH-8).Padding(6, 2).Radius(radiusTab)
-					buttonText(c, b, tr(act.label), t.Text)
-					if b.Hovered() {
-						b.Background(t.SurfaceHover)
-					}
-					if b.Clicked() {
-						if composeWriteAction(act.action) {
-							a.armPendingWrite(tb, &guiPendingWrite{
-								kind: "compose", action: act.action, name: pr, dir: ex.composeDir,
-							})
-						} else {
-							a.runComposeRead(tb, act.action, pr)
-						}
-					}
-				}
-			})
-		}
-	})
-	a.containerConfirm(c, t, tb)
+	projects := parseComposeProjects(ex.composeOut)
+	grow := float32(1)
 	if ex.composeDetailFor != "" {
-		section(c, t, tr("输出 · ")+ex.composeDetailFor)
-		ui.Scroll(c).Grow(1).Children(func() {
-			for _, line := range containerTextLines(ex.composeDetail, containerLogLines) {
-				ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
+		grow = 3
+	}
+	ctCard(c, t, grow).Gap(gapSmall).Children(func() {
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("Compose 项目")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
+			ui.Spacer(c)
+			if ex.composeBusy {
+				ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
 			}
 		})
+		if len(projects) == 0 {
+			ctEmptyState(c, t, "folder", tr("没有 compose 项目"),
+				tr("点右上『刷新』重新读取；项目列表来自 docker compose ls"))
+			return
+		}
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ctColHeader(c, t, tr("项目"), ctNameW, false)
+			ctColHeader(c, t, tr("状态"), ctComposeStateW, false)
+			ctColHeader(c, t, tr("配置目录"), ctConfigW, true)
+			ctColHeader(c, t, tr("操作"), ctComposeActionsW, false)
+		})
+		ui.Divider(c)
+		ui.Scroll(c).Grow(1).Children(func() {
+			for i, pr := range projects {
+				a.composeRow(c, t, tb, pr, ex)
+				if i < len(projects)-1 {
+					ui.Divider(c)
+				}
+			}
+		})
+	})
+	// 按目录操作: up -d runs in the project's directory, so the directory is
+	// its own labelled region rather than a field floating above the table.
+	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
+		ui.Text(c, tr("按目录操作")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("项目目录")).FontSize(fontMicro).TextColor(t.TextMuted)
+			ui.TextInput(c.Key("ct:compose:dir"), &ex.composeDir).
+				Placeholder(tr("含 compose 文件的目录（up 需要，其它动作可选）")).Grow(1)
+		})
+		ui.Text(c, tr("up -d 在这个目录里执行；只填项目名时只有 down / 重启 / ps / 日志可用")).
+			FontSize(fontMicro).TextColor(t.TextMuted)
+	})
+	if ex.composeDetailFor != "" {
+		ctOutputCard(c, t, tr("输出 · ")+ex.composeDetailFor, ex.composeDetail)
 	}
+}
+
+// Column widths of the compose table. The config directory takes what is left
+// and the action cell is one fixed width, so the header lines up with the rows.
+const (
+	ctComposeStateW   = 110
+	ctConfigW         = 200
+	ctComposeActionsW = 240
+)
+
+// composeRow is one project: its name, the state pill, the config directory
+// and the five row actions.
+func (a *App) composeRow(c *ui.Context, t *ui.Theme, tb *terminalTab, pr composeProject, ex *containerExtra) {
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, pr.Name).Width(ctNameW).Font(mono).FontSize(fontSmall).SingleLine()
+		ui.Row(c).Width(ctComposeStateW).AlignItems(ui.Center).Children(func() {
+			ctBadge(c, t, composeStateLabel(pr.Status), composeStatusColor(pr.Status, t), ctComposeStateW)
+		})
+		cfg := pr.Config
+		if cfg == "" {
+			cfg = "—"
+		}
+		ui.Text(c, cfg).Grow(1).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		ui.Row(c).Width(ctComposeActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
+			for _, act := range composeRowActions() {
+				act := act
+				kind := ctButtonRow
+				if act.action == "down" {
+					kind = ctButtonRowDanger
+				}
+				ctButton(c, t, "ct:compose:"+pr.Name+":"+act.action, tr(act.label), kind, tr(act.label), func() {
+					if composeWriteAction(act.action) {
+						a.armPendingWrite(tb, &guiPendingWrite{
+							kind: "compose", action: act.action, name: pr.Name, dir: ex.composeDir,
+						})
+					} else {
+						a.runComposeRead(tb, act.action, pr.Name)
+					}
+				})
+			}
+		})
+	})
 }
 
 // containerTextLines splits command output for the mono text areas: the last
