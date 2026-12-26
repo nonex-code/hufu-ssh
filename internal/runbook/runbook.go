@@ -54,6 +54,10 @@ type Runbook struct {
 //
 // SkipIf and Exec are kept so a future file with those keys still parses, but
 // Validate rejects them: batch 1 supports only safe, check and facts steps.
+//
+// Facts is declarative metadata: it names the sections the step cares about
+// (Validate requires a non-empty list) while the step itself runs the one
+// collection script, which gathers every section in a single round trip.
 type Step struct {
 	Name   string          `json:"name,omitempty"`
 	Safe   string          `json:"safe,omitempty"`
@@ -223,6 +227,13 @@ func Validate(r Runbook) error {
 	}
 	if len(r.Steps) == 0 {
 		return fmt.Errorf("runbook has no steps")
+	}
+	// The id becomes part of the audit session id and the report file name, so
+	// a local runbook cannot smuggle a path through it.
+	if strings.TrimSpace(r.ID) != "" {
+		if err := ValidateName(r.ID); err != nil {
+			return err
+		}
 	}
 	switch r.OnFailure {
 	case "", OnFailureStop, OnFailureRollback:

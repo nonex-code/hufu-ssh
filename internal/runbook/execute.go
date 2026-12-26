@@ -170,14 +170,13 @@ func (e *Executor) Run(ctx context.Context, r Runbook, opts Options) Report {
 	}
 
 	var (
-		stack     []frame
-		manual    []frame
-		stopped   bool
-		blocked   bool
-		lastFacts *facts.Facts
+		stack   []frame
+		manual  []frame
+		stopped bool
+		blocked bool
 	)
 	for i, step := range r.Steps {
-		sr, fr, stop, blk := e.runStep(ctx, step, i, opts.DryRun, &lastFacts)
+		sr, fr, stop, blk := e.runStep(ctx, step, i, opts.DryRun)
 		rep.Steps = append(rep.Steps, sr)
 		if blk {
 			blocked = true
@@ -217,7 +216,7 @@ func (e *Executor) Run(ctx context.Context, r Runbook, opts Options) Report {
 	return rep
 }
 
-func (e *Executor) runStep(ctx context.Context, step Step, index int, dryRun bool, lastFacts **facts.Facts) (StepReport, *frame, bool, bool) {
+func (e *Executor) runStep(ctx context.Context, step Step, index int, dryRun bool) (StepReport, *frame, bool, bool) {
 	sr := StepReport{Index: index, Name: step.Name, Kind: step.Kind(), DryRun: dryRun}
 	switch step.Kind() {
 	case KindSafe:
@@ -244,7 +243,6 @@ func (e *Executor) runStep(ctx context.Context, step Step, index int, dryRun boo
 		sr.Findings = findings
 		sr.Counts = &counts
 		sr.Output = fmt.Sprintf("pack %s: %d pass, %d fail, %d warn, %d skip", pack.ID, counts.Pass, counts.Fail, counts.Warn, counts.Skip)
-		*lastFacts = &snap
 		if counts.Fail > 0 {
 			sr.State = StateFailed
 			sr.Err = fmt.Sprintf("%d check(s) failed", counts.Fail)
@@ -253,6 +251,10 @@ func (e *Executor) runStep(ctx context.Context, step Step, index int, dryRun boo
 		sr.State = StateOK
 		return sr, nil, false, false
 	case KindFacts:
+		// One collection gathers every section (facts.CollectCommand is a
+		// single round trip); Step.Facts is declarative metadata that says
+		// which sections the step cares about, so a reviewer can read the
+		// intent without running the script.
 		snap, out := e.collect(ctx, "runbook_facts")
 		if code, msg, stop, blk := e.stepFailed(sr, out); stop {
 			sr.Err = msg
@@ -263,7 +265,6 @@ func (e *Executor) runStep(ctx context.Context, step Step, index int, dryRun boo
 			return sr, nil, true, blk
 		}
 		sr.Output = fmt.Sprintf("facts collected: os=%s %s, %d unsupported section(s)", snap.OS.ID, snap.OS.VersionID, len(snap.Unsupported))
-		*lastFacts = &snap
 		sr.State = StateOK
 		return sr, nil, false, false
 	default:
@@ -465,8 +466,10 @@ func writeReport(dir string, rep Report) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	name := rep.RunID
-	if name == "" {
+	// The run id can come from a local runbook file, so it is reduced to a
+	// bare file name here: a report must never be written outside dir.
+	name := filepath.Base(strings.TrimSpace(strings.ReplaceAll(rep.RunID, "\\", "/")))
+	if name == "" || name == "." || name == ".." || name == "/" {
 		name = "run"
 	}
 	p := filepath.Join(dir, name+".json")
