@@ -3,12 +3,14 @@ package gui
 import (
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 )
 
@@ -479,5 +481,90 @@ func TestTempHostStaysWhileAnyPaneUsesIt(t *testing.T) {
 	a.closeTab(0)
 	if ag.TempHostSpec(alias) != nil {
 		t.Fatal("the record stayed after the last pane closed")
+	}
+}
+
+// TestRetryKeepsThePaneInItsPlace: retrying a failed pane dials it again where
+// it stands — the leaf keeps its place in the split, the sibling is untouched,
+// and the temporary connection's record is not forgotten on the way (issue #26).
+func TestRetryKeepsThePaneInItsPlace(t *testing.T) {
+	if _, err := terminal.LibraryPath(); err != nil {
+		t.Skipf("terminal library unavailable: %v", err)
+	}
+	a := completerTestApp(t)
+	a.cmdHandlers = []termcmd.Handler{&fakeCmdHandler{name: "xdn"}}
+	g, p1, p2, _, _ := splitLiveTab(t, a, "prod", "staging", splitLR)
+
+	p2.status = tabFailed
+	p2.err = "dial died"
+	a.retryTab(p2)
+
+	if got := g.panes(); len(got) != 2 || got[0] != p1 || got[1] != p2 {
+		t.Fatalf("retry changed the tree: %v", got)
+	}
+	if g.active != p2 || a.activeTerminal() != p2 {
+		t.Fatal("retry moved the keyboard")
+	}
+	if p2.term != nil || p2.shell != nil {
+		t.Fatal("retry kept the old session")
+	}
+	if p2.status != tabConnecting || p2.err != tr("agent 未就绪") {
+		t.Fatalf("after retry: status=%v err=%q, want a fresh dial", p2.status, p2.err)
+	}
+	if p1.closed || p1.term == nil {
+		t.Fatal("retry touched the other pane")
+	}
+}
+
+// TestSplitALocalPaneOpensAnotherLocalShell: a local shell pane splits into
+// another local shell, not into an SSH session (issue #26).
+func TestSplitALocalPaneOpensAnotherLocalShell(t *testing.T) {
+	if _, err := terminal.LibraryPath(); err != nil {
+		t.Skipf("terminal library unavailable: %v", err)
+	}
+	a := completerTestApp(t)
+	tb, _, _ := focusTab(t, a, 1, "本地终端", true)
+	sh := localshell.Shell{Key: "nope", Label: "本地终端", Command: []string{"definitely-not-a-real-binary-xyz"}}
+	tb.localShell = &sh
+	a.tabs = []*terminalTab{tb}
+	a.groups = nil
+	a.activeTab = 0
+	if !a.splitActivePane(splitLR) {
+		t.Fatal("split of a local pane refused")
+	}
+	g := a.groupAt(0)
+	panes := g.panes()
+	if len(panes) != 2 {
+		t.Fatalf("panes = %d, want 2", len(panes))
+	}
+	np := panes[1]
+	if !np.isLocal() || np.localShell == nil || np.localShell == &sh {
+		t.Fatalf("the new pane is not a local shell of its own: %+v", np.localShell)
+	}
+	if np.localShell.Key != sh.Key || np.host != tb.host {
+		t.Fatalf("the new pane copied the wrong shell: %+v host=%q", np.localShell, np.host)
+	}
+	if np.shell != nil || np.cmds != nil {
+		t.Fatal("a local pane got a remote session")
+	}
+	if g.active != np {
+		t.Fatal("the new pane is not the active one")
+	}
+}
+
+// TestSplitStateOnTheHeap: the split state stays off terminalTab, which keeps
+// inside its size budget (perf_test.go); the split structures are small.
+func TestSplitStateOnTheHeap(t *testing.T) {
+	const limit = 1024
+	if got := unsafe.Sizeof(terminalTab{}); got > limit {
+		t.Fatalf("terminalTab grew to %d bytes (limit %d)", got, limit)
+	}
+	t.Logf("terminalTab=%d tabGroup=%d splitNode=%d",
+		unsafe.Sizeof(terminalTab{}), unsafe.Sizeof(tabGroup{}), unsafe.Sizeof(splitNode{}))
+	if got := unsafe.Sizeof(splitNode{}); got > 64 {
+		t.Fatalf("splitNode is %d bytes, larger than it should be", got)
+	}
+	if got := unsafe.Sizeof(tabGroup{}); got > 48 {
+		t.Fatalf("tabGroup is %d bytes, larger than it should be", got)
 	}
 }
