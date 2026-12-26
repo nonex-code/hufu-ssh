@@ -79,9 +79,13 @@ var iconSet = map[string]*ui.SVG{
 	"refresh":       svg(`<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>`),
 
 	"arrow-right": svg(`<path d="M4 12h16"/><path d="M14 6l6 6-6 6"/>`),
-	"trash":       svg(`<path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>`),
-	"plus":        svg(`<path d="M12 5v14M5 12h14"/>`),
-	"x":           svg(`<path d="M6 6l12 12M18 6L6 18"/>`),
+	// A warning triangle for the forwarding banner when the server allows
+	// only part of the tunnel kinds (#36).
+	"alert": svg(`<path d="M12 3.8 21.4 20H2.6Z"/><path d="M12 9.6v5"/>` +
+		`<circle cx="12" cy="17.2" r="1.05" fill="currentColor" stroke="none"/>`),
+	"trash": svg(`<path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/>`),
+	"plus":  svg(`<path d="M12 5v14M5 12h14"/>`),
+	"x":     svg(`<path d="M6 6l12 12M18 6L6 18"/>`),
 }
 
 // svg gives a path set the shared stroke attributes. Every icon uses the same
