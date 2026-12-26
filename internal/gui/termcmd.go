@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/completer"
+	"github.com/nonex-code/hufu-ssh/internal/mdview"
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 	"github.com/nonex-code/hufu-ssh/internal/xfer"
 )
@@ -32,6 +33,7 @@ func (a *App) cmdEngine() *termcmd.Engine {
 		// Markdown viewer or a completer is one Register call each.
 		eng.Register(xfer.Xdn{})
 		eng.Register(xfer.Xup{})
+		eng.Register(mdview.Mdview{})
 		// Anything registered before the first build wins over a built-in of
 		// the same name, which is how a test swaps one out.
 		for _, h := range a.cmdHandlers {

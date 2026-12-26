@@ -598,3 +598,104 @@ func TestSessionAskCtrlCCancelsTheQuestion(t *testing.T) {
 	<-h.got
 	waitIdle(t, s)
 }
+
+// TestSessionEmptyLineInTypeahead: a run of newlines typed (or pasted) while a
+// handler runs replays as one line break, not a blank command per newline.
+// "a\n\nb" and "a\n\n\nb" both replay "a\rb"; newlines at the end add nothing,
+// so "a\n\n" replays "a\r" exactly as "a\n" does. The \r\n pairs a Windows
+// clipboard carries count as one line break too.
+func TestSessionEmptyLineInTypeahead(t *testing.T) {
+	cases := []struct {
+		typed string
+		want  string
+	}{
+		{"a\n\nb", "\x15a\rb"},
+		{"a\n\n\nb", "\x15a\rb"},
+		{"a\r\nb", "\x15a\rb"},
+		{"a\r\n\r\nb", "\x15a\rb"},
+		{"a\n", "\x15a\r"},
+		{"a\n\n", "\x15a\r"},
+	}
+	for _, c := range cases {
+		h := newFakeHandler("xup")
+		h.block = make(chan struct{})
+		term := &fakeTerm{cols: 80}
+		s := NewSession(NewEngine(h), term)
+
+		typeLine(s, term, prompt0, "xup a.txt")
+		if !s.OnKey(KeyEnter) {
+			t.Fatalf("%q: Enter should be taken for a handler line", c.typed)
+		}
+		s.Output([]byte(prompt0))
+		<-h.got
+		<-time.After(5 * time.Millisecond)
+
+		s.Typed([]byte(c.typed))
+
+		close(h.block)
+		<-h.finish
+		waitIdle(t, s)
+		if got := term.sentText(); got != c.want {
+			t.Errorf("typed %q: sent = %q, want %q", c.typed, got, c.want)
+		}
+	}
+}
+
+// TestSessionPasteBlockRefusedWhileBusy: a bracketed paste typed while a
+// handler runs is neither a command to run nor input for the shell. The block
+// is dropped whole with one line of explanation, and its ESC[200~ / ESC[201~
+// never reach the shell: replaying them would put control sequences in the
+// shell's line buffer.
+func TestSessionPasteBlockRefusedWhileBusy(t *testing.T) {
+	h := newFakeHandler("xup")
+	second := newFakeHandler("xdn")
+	h.block = make(chan struct{})
+	term := &fakeTerm{cols: 80}
+	s := NewSession(NewEngine(h, second), term)
+
+	typeLine(s, term, prompt0, "xup a.txt")
+	s.OnKey(KeyEnter)
+	s.Output([]byte(prompt0))
+	<-h.got
+	<-time.After(5 * time.Millisecond)
+
+	s.Typed([]byte("\x1b[200~xdn b\x1b[201~")) // a paste: no OnKey involved
+
+	close(h.block)
+	<-h.finish
+	waitIdle(t, s)
+	if second.callCount() != 0 {
+		t.Fatal("a command inside a paste block ran while the first was busy")
+	}
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("the paste block reached the shell: %q", got)
+	}
+	if fed := term.fedText(); !strings.Contains(fed, "粘贴的输入未执行") {
+		t.Fatalf("no paste refusal note: %q", fed)
+	}
+
+	// A line typed after the block is replayed as usual: only the block goes.
+	h2 := newFakeHandler("xup")
+	second2 := newFakeHandler("xdn")
+	h2.block = make(chan struct{})
+	term2 := &fakeTerm{cols: 80}
+	s2 := NewSession(NewEngine(h2, second2), term2)
+
+	typeLine(s2, term2, prompt0, "xup a.txt")
+	s2.OnKey(KeyEnter)
+	s2.Output([]byte(prompt0))
+	<-h2.got
+	<-time.After(5 * time.Millisecond)
+
+	s2.Typed([]byte("\x1b[200~xdn b\x1b[201~ls\r"))
+
+	close(h2.block)
+	<-h2.finish
+	waitIdle(t, s2)
+	if second2.callCount() != 0 {
+		t.Fatal("the pasted command ran")
+	}
+	if got := term2.sentText(); got != "\x15ls\r" {
+		t.Fatalf("sent = %q, want the typed line only", got)
+	}
+}

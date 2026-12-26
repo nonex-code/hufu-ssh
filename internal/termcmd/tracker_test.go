@@ -70,3 +70,100 @@ func TestTrackerResetsOnCtrlC(t *testing.T) {
 		t.Fatalf("after ^C = %q %v", line, ok)
 	}
 }
+
+// TestTrackerPasteBlockKeepsNewlines: inside ESC[200~ ... ESC[201~ the bytes are
+// text, not keys. A newline there is not Enter, and no byte of the block joins
+// the line: the line stays unknown until the next Enter.
+func TestTrackerPasteBlockKeepsNewlines(t *testing.T) {
+	var tr Tracker
+	tr.Typed([]byte("echo 'a"))
+	tr.Typed([]byte("\x1b[200~b\nc\x1b[201~"))
+	if _, ok := tr.Line(); ok {
+		t.Fatal("paste block must not read as a line")
+	}
+	tr.Typed([]byte("\r")) // Enter outside the block: line cleared
+	tr.Typed([]byte("xup a.txt"))
+	if line, ok := tr.Line(); !ok || line != "xup a.txt" {
+		t.Fatalf("after block = %q %v", line, ok)
+	}
+}
+
+// TestTrackerPasteBlockAcrossChunks: a large paste arrives in 64 KiB chunks, so
+// the two sequences can be cut anywhere — even between "\x1b[2" and "00~". The
+// escape buffer carries the undecided bytes across Typed calls, and the result
+// is the same as feeding the block whole.
+func TestTrackerPasteBlockAcrossChunks(t *testing.T) {
+	const block = "\x1b[200~a\nb\x1b[201~"
+
+	var whole Tracker
+	whole.Typed([]byte(block))
+
+	var bytewise Tracker
+	for i := 0; i < len(block); i++ {
+		bytewise.Typed([]byte{block[i]})
+	}
+
+	var cutStart Tracker
+	cutStart.Typed([]byte("\x1b[2"))
+	cutStart.Typed([]byte("00~a\nb\x1b[201~"))
+
+	var cutEnd Tracker
+	cutEnd.Typed([]byte("\x1b[200~a\nb\x1b[20"))
+	cutEnd.Typed([]byte("1~"))
+
+	for name, tr := range map[string]*Tracker{
+		"whole":     &whole,
+		"bytewise":  &bytewise,
+		"cut start": &cutStart,
+		"cut end":   &cutEnd,
+	} {
+		if line, ok := tr.Line(); ok {
+			t.Errorf("%s: a paste block must not read as a line (line = %q)", name, line)
+		}
+		if !tr.Unknown() {
+			t.Errorf("%s: Unknown() = false after a paste block", name)
+		}
+		// The next Enter starts a fresh, known line again.
+		tr.Typed([]byte("\r"))
+		tr.Typed([]byte("xup b.txt"))
+		if line, ok := tr.Line(); !ok || line != "xup b.txt" {
+			t.Errorf("%s: after Enter line = %q %v", name, line, ok)
+		}
+	}
+}
+
+// TestTrackerPasteBlockUnclosed: an opening sequence with no ESC[201~ must not
+// swallow the rest of the session — Enter still clears the line.
+func TestTrackerPasteBlockUnclosed(t *testing.T) {
+	var tr Tracker
+	tr.Typed([]byte("\x1b[200~a\nb")) // no ESC[201~: the block never closes
+	tr.Typed([]byte("xup a.txt\r"))
+	tr.Typed([]byte("xup b.txt"))
+	if line, ok := tr.Line(); !ok || line != "xup b.txt" {
+		t.Fatalf("line after an unclosed paste block = %q %v", line, ok)
+	}
+}
+
+// TestTrackerPasteBlockIsNotUnknownForever: a block is one line's worth of
+// unknown, not the rest of the session; and an escape sequence that is not a
+// paste still makes the line unknown, as before.
+func TestTrackerPasteBlockIsNotUnknownForever(t *testing.T) {
+	var tr Tracker
+	tr.Typed([]byte("\x1b[200~xup a.txt\x1b[201~"))
+	if _, ok := tr.Line(); ok {
+		t.Fatal("a pasted command is not a line this tracker may mirror")
+	}
+	tr.Typed([]byte("\r"))
+	tr.Typed([]byte("xup a.txt"))
+	if line, ok := tr.Line(); !ok || line != "xup a.txt" {
+		t.Fatalf("after the block = %q %v", line, ok)
+	}
+
+	// An arrow key is not a paste block: still unknown.
+	var arrows Tracker
+	arrows.Typed([]byte("xup a.txt"))
+	arrows.Typed([]byte("\x1b[A"))
+	if _, ok := arrows.Line(); ok {
+		t.Fatal("an arrow key must still make the line unknown")
+	}
+}

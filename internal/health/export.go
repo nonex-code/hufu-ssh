@@ -105,7 +105,10 @@ func SnapshotJSON(s Snapshot) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// SamplesCSV is the spreadsheet form: one row per sample.
+// SamplesCSV is the spreadsheet form: one row per sample. The first 15
+// columns are the original contract and keep their order; the monitoring
+// columns are appended after them, so an existing script reading by position
+// keeps working.
 func SamplesCSV(samples []Sample) ([]byte, error) {
 	var b bytes.Buffer
 	w := csv.NewWriter(&b)
@@ -113,11 +116,26 @@ func SamplesCSV(samples []Sample) ([]byte, error) {
 		"ts", "os", "cpu_pct", "cores", "load1", "load5", "load15",
 		"mem_pct", "mem_used_kb", "mem_total_kb", "swap_pct",
 		"disk_pct", "inode_pct", "uptime_s", "users",
+		"cpu_user", "cpu_sys", "cpu_iowait", "cpu_steal",
+		"mem_cached_kb", "mem_buffers_kb", "mem_slab_kb",
+		"net_rx_bps", "net_tx_bps", "tcp_established", "tcp_timewait", "tcp_listen",
+		"procs", "failed_units", "oom_kill",
 	}
 	if err := w.Write(header); err != nil {
 		return nil, err
 	}
 	for _, s := range samples {
+		rx, tx, hasNet := s.NetRate()
+		netRx, netTx := "", ""
+		if hasNet {
+			netRx, netTx = f(rx), f(tx)
+		}
+		tcpEst, tcpTw, tcpListen := "", "", ""
+		if s.TCP != nil {
+			tcpEst = strconv.Itoa(s.TCP.Established)
+			tcpTw = strconv.Itoa(s.TCP.TimeWait)
+			tcpListen = strconv.Itoa(s.TCP.Listen)
+		}
 		row := []string{
 			s.Time.Format("2006-01-02T15:04:05Z07:00"),
 			s.OS,
@@ -126,6 +144,10 @@ func SamplesCSV(samples []Sample) ([]byte, error) {
 			f(s.MemPct), strconv.FormatInt(s.MemUsedKB, 10), strconv.FormatInt(s.MemTotalKB, 10),
 			f(s.SwapPct), f(s.DiskPct), f(s.InodePct),
 			strconv.FormatInt(s.UptimeS, 10), strconv.Itoa(s.Users),
+			f(s.CPUUser), f(s.CPUSys), f(s.CPUIowait), f(s.CPUSteal),
+			strconv.FormatInt(s.MemCachedKB, 10), strconv.FormatInt(s.MemBuffersKB, 10), strconv.FormatInt(s.MemSlabKB, 10),
+			netRx, netTx, tcpEst, tcpTw, tcpListen,
+			strconv.Itoa(s.Procs), strconv.Itoa(s.FailedUnits), strconv.FormatInt(s.OOMKill, 10),
 		}
 		if err := w.Write(row); err != nil {
 			return nil, err

@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/go-gocel/gocel/model"
-	"github.com/go-gocel/gocel/session"
+	"github.com/go-gocel/gocel/window"
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 )
 
@@ -33,7 +33,7 @@ func TestAISessionStoreRoundTrip(t *testing.T) {
 			model.NewUserMessage("检查磁盘"),
 			{Role: model.RoleAssistant, Content: "完成"},
 		},
-		Compaction: &session.Compaction{Summary: "earlier rounds", FirstKept: 1},
+		Compaction: &window.Compaction{Summary: "earlier rounds", FirstKept: 1},
 	}
 	if err := st.Save(f); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -97,7 +97,7 @@ func TestAISessionNewAndRestore(t *testing.T) {
 			{Role: "ai", Parts: []aiStoredPart{{Kind: "text", Text: "world"}}},
 		},
 		Transcript: []*model.Message{model.NewUserMessage("hello"), {Role: model.RoleAssistant, Content: "world"}},
-		Compaction: &session.Compaction{Summary: "earlier rounds", FirstKept: 1},
+		Compaction: &window.Compaction{Summary: "earlier rounds", FirstKept: 1},
 	}
 	if err := st.Save(saved); err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestAISessionNewAndRestore(t *testing.T) {
 	a.aiPanel.sessionID = "old"
 	a.aiPanel.sessionTitle = "Old"
 	a.aiPanel.transcript = []*model.Message{model.NewUserMessage("old")}
-	a.aiPanel.compaction = &session.Compaction{Summary: "old rounds", FirstKept: 1}
+	a.aiPanel.compaction = &window.Compaction{Summary: "old rounds", FirstKept: 1}
 
 	a.newAISession()
 	if len(a.aiPanel.messages) != 0 || a.aiPanel.sessionID != "" || len(a.aiPanel.transcript) != 0 {

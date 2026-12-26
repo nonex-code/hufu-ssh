@@ -20,7 +20,9 @@ func healthToolDefs() []tool {
 				"disk, inode, uptime), the recent samples, the deltas since the previous sample and since the session " +
 				"started, the thresholds, the alerts and the connection state. session_id is optional and defaults to " +
 				"the most recently active session of that host. With no live session the result has " +
-				"connection_state \"no_session\" and a reason: connect to the host in the hufu-ssh window first.",
+				"connection_state \"no_session\" and a reason: connect to the host in the hufu-ssh window first. " +
+				"Samples exist only while hufu-ssh is running and that host has a live session; use " +
+				"monitor_history to read what was saved to disk.",
 			InputSchema: object(map[string]any{
 				"host":       str("Server alias from ssh_hosts."),
 				"session_id": str("Session id (optional); the host's most recent live session is used when omitted."),

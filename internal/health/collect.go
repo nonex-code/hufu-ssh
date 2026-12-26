@@ -48,6 +48,10 @@ type Collector struct {
 	lastErr   error
 	lastStat  string
 	lastWhy   string
+	// prev is the last raw sample, kept to turn the cumulative interface
+	// counters into rates; prevDeep does the same for /proc/diskstats.
+	prev     *Sample
+	prevDeep *Deep
 }
 
 // NewCollector builds a collector with the default policy.
@@ -99,13 +103,19 @@ func (c *Collector) Collect(ctx context.Context) (Result, error) {
 		cancel()
 		if err == nil {
 			res := Parse(out, c.now())
-			c.Ring.Add(res.Sample)
 			c.mu.Lock()
+			prev := c.prev
+			saved := res.Sample
+			c.prev = &saved
 			c.failures = 0
 			c.lastErr = nil
 			c.lastStat = res.Status
 			c.lastWhy = res.Reason
 			c.mu.Unlock()
+			// Rates come from the previous sample; the first one has none and
+			// stays unknown rather than reporting 0 B/s.
+			res.Sample.RateFrom(prev)
+			c.Ring.Add(res.Sample)
 			return res, nil
 		}
 		lastErr = err

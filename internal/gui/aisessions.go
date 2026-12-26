@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/go-gocel/gocel/model"
-	"github.com/go-gocel/gocel/session"
+	"github.com/go-gocel/gocel/window"
 )
 
 // A conversation is saved with two views of the same turn: the panel messages
@@ -24,12 +24,12 @@ import (
 // longer sent, so saving the transcript alone would reopen the chat with its
 // elided history unexplained.
 type aiSessionFile struct {
-	ID         string              `json:"id"`
-	Title      string              `json:"title"`
-	Updated    time.Time           `json:"updated"`
-	Messages   []aiStoredMessage   `json:"messages"`
-	Transcript []*model.Message    `json:"transcript"`
-	Compaction *session.Compaction `json:"compaction,omitempty"`
+	ID         string             `json:"id"`
+	Title      string             `json:"title"`
+	Updated    time.Time          `json:"updated"`
+	Messages   []aiStoredMessage  `json:"messages"`
+	Transcript []*model.Message   `json:"transcript"`
+	Compaction *window.Compaction `json:"compaction,omitempty"`
 }
 
 type aiSessionSummary struct {

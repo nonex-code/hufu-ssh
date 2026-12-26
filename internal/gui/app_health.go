@@ -2,9 +2,11 @@ package gui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/health"
+	"github.com/nonex-code/hufu-ssh/internal/monitor"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -353,6 +356,10 @@ func seriesFor(samples []health.Sample, field string) []float64 {
 			out = append(out, s.CPUPct)
 		case "load1":
 			out = append(out, s.Load1)
+		case "load5":
+			out = append(out, s.Load5)
+		case "load15":
+			out = append(out, s.Load15)
 		case "mem":
 			out = append(out, s.MemPct)
 		case "swap":
@@ -363,6 +370,38 @@ func seriesFor(samples []health.Sample, field string) []float64 {
 			out = append(out, s.InodePct)
 		case "uptime":
 			out = append(out, float64(s.UptimeS))
+		case "net_rx":
+			if v, _, ok := s.NetRate(); ok {
+				out = append(out, v)
+			}
+		case "net_tx":
+			if _, v, ok := s.NetRate(); ok {
+				out = append(out, v)
+			}
+		case "tcp_est":
+			if s.TCP != nil {
+				out = append(out, float64(s.TCP.Established))
+			}
+		case "tcp_tw":
+			if s.TCP != nil {
+				out = append(out, float64(s.TCP.TimeWait))
+			}
+		case "tcp_listen":
+			if s.TCP != nil {
+				out = append(out, float64(s.TCP.Listen))
+			}
+		case "procs":
+			if s.Procs > 0 {
+				out = append(out, float64(s.Procs))
+			}
+		case "failed_units":
+			if s.Supports("failedunits") {
+				out = append(out, float64(s.FailedUnits))
+			}
+		case "oom_kill":
+			if s.Supports("vmstat") {
+				out = append(out, float64(s.OOMKill))
+			}
 		}
 	}
 	return out
@@ -421,6 +460,96 @@ func (a *App) sparkline(c *ui.Context, t *ui.Theme, values []float64, color ui.C
 	})
 }
 
+// gapBefore reports whether a series gap ends at the given point: that is
+// where the line has to break.
+func gapBefore(gaps []monitor.Gap, at time.Time) bool {
+	for _, g := range gaps {
+		if g.To.Equal(at) {
+			return true
+		}
+	}
+	return false
+}
+
+// sparkSegments maps a stored series onto a w×h box, breaking the line at
+// every gap: the X axis is the point's time across the series span, so a gap
+// is a hole (never an interpolated segment), and the Y scale is the series
+// maximum (at least 1).
+func sparkSegments(s monitor.Series, w, h float32) [][]sparkPoint {
+	if len(s.Points) == 0 {
+		return nil
+	}
+	max := 1.0
+	for _, p := range s.Points {
+		if v := p.Vals[s.Field]; v > max {
+			max = v
+		}
+	}
+	first, last := s.Points[0].At, s.Points[len(s.Points)-1].At
+	span := last.Sub(first).Seconds()
+	xOf := func(at time.Time) float32 {
+		if span <= 0 {
+			return 0
+		}
+		return float32(at.Sub(first).Seconds() / span * float64(w))
+	}
+	var segs [][]sparkPoint
+	var cur []sparkPoint
+	for i, p := range s.Points {
+		if i > 0 && gapBefore(s.Gaps, p.At) {
+			if len(cur) > 0 {
+				segs = append(segs, cur)
+			}
+			cur = nil
+		}
+		y := h - float32(p.Vals[s.Field]/max)*h
+		if y < 0 {
+			y = 0
+		}
+		if y > h {
+			y = h
+		}
+		cur = append(cur, sparkPoint{X: xOf(p.At), Y: y})
+	}
+	if len(cur) > 0 {
+		segs = append(segs, cur)
+	}
+	return segs
+}
+
+// sparkFor draws one card's sparkline: the live ring's samples in realtime, or
+// the stored history series (with its gaps broken) in a historical range.
+func (a *App) sparkFor(c *ui.Context, t *ui.Theme, tb *terminalTab, field string, color ui.Color) {
+	ui.Box(c).FillWidth().Height(22).Draw(func(p *ui.Painter, r ui.Rect) {
+		var segs [][]sparkPoint
+		switch {
+		case tb != nil && a.monitorRangeName() != monRangeRealtime && tb.monitorPane.history != nil:
+			for _, s := range tb.monitorPane.history.Series {
+				if s.Field == field {
+					segs = sparkSegments(s, 100, 1)
+					break
+				}
+			}
+		case tb != nil && tb.health != nil:
+			if values := seriesFor(tb.health.Samples, field); len(values) > 0 {
+				segs = [][]sparkPoint{sparkPoints(values, 100, 1)}
+			}
+		}
+		for _, seg := range segs {
+			if len(seg) < 2 {
+				continue
+			}
+			for i := 1; i < len(seg); i++ {
+				p.Line(
+					r.X+r.W*seg[i-1].X/100, r.Y+r.H*seg[i-1].Y,
+					r.X+r.W*seg[i].X/100, r.Y+r.H*seg[i].Y,
+					1.2, color,
+				)
+			}
+		}
+	})
+}
+
 // healthBanner is the in-app alert strip above the pane (F3.3.2). It shows the
 // two most urgent active alerts with their provenance.
 func (a *App) healthBanner(c *ui.Context, t *ui.Theme, tb *terminalTab) {
@@ -475,16 +604,17 @@ func (a *App) healthTopChanges(c *ui.Context, t *ui.Theme, snap proto.HealthSnap
 	})
 }
 
-// exportHealth asks for a destination and writes the current session's samples
-// as JSON or CSV.
+// exportHealth asks for a destination and writes what the current range shows:
+// the session's samples in realtime, or the aggregated history points for a
+// historical range.
 func (a *App) exportHealth(tb *terminalTab, format string) {
-	if tb.health == nil || tb.health.Current == nil {
+	if !a.monitorHasExportData(tb) {
 		a.flash = tr("还没有可导出的采样")
 		a.flashStyle = flashWarning
 		a.invalidate()
 		return
 	}
-	data, err := healthExportBytes(*tb.health, format)
+	data, err := a.monitorExportBytes(tb, format)
 	if err != nil {
 		a.flash = tr("导出失败：") + err.Error()
 		a.flashStyle = flashWarning
@@ -530,6 +660,119 @@ func healthExportBytes(snap proto.HealthSnapshot, format string) ([]byte, error)
 	default:
 		return nil, fmt.Errorf("unknown export format %q", format)
 	}
+}
+
+// monitorHasExportData reports whether the current range has anything to write.
+func (a *App) monitorHasExportData(tb *terminalTab) bool {
+	if a.monitorRangeName() != monRangeRealtime && tb.monitorPane.history != nil {
+		return len(tb.monitorPane.history.Series) > 0
+	}
+	return tb.health != nil && tb.health.Current != nil
+}
+
+// monitorExportBytes is the pure part of the range-aware export: realtime
+// writes the session snapshot (the ring, at most Retain points); a historical
+// range writes the aggregated points of the history answer.
+func (a *App) monitorExportBytes(tb *terminalTab, format string) ([]byte, error) {
+	if a.monitorRangeName() != monRangeRealtime && tb.monitorPane.history != nil {
+		return monitorHistoryBytes(*tb.monitorPane.history, format)
+	}
+	if tb.health == nil {
+		return nil, fmt.Errorf("no samples yet")
+	}
+	return healthExportBytes(*tb.health, format)
+}
+
+// monitorHistoryBytes renders a history answer as JSON (the history itself) or
+// CSV (its aggregated points as sample rows, so the column contract is the
+// same as a live export).
+func monitorHistoryBytes(h proto.MonitorHistory, format string) ([]byte, error) {
+	switch format {
+	case healthExportJSON:
+		return json.MarshalIndent(h, "", "  ")
+	case healthExportCSV:
+		return health.SamplesCSV(historyToSamples(h))
+	default:
+		return nil, fmt.Errorf("unknown export format %q", format)
+	}
+}
+
+// historyToSamples folds the aggregated series back into sample rows: one row
+// per bucket that any series has a point for, with only the aggregated fields
+// filled.
+func historyToSamples(h proto.MonitorHistory) []health.Sample {
+	byTime := map[int64]*health.Sample{}
+	var order []int64
+	for _, s := range h.Series {
+		for _, p := range s.Points {
+			key := p.At.UnixNano()
+			sm := byTime[key]
+			if sm == nil {
+				sm = &health.Sample{Time: p.At, OS: "linux"}
+				byTime[key] = sm
+				order = append(order, key)
+			}
+			v := p.Vals[s.Field]
+			switch s.Field {
+			case "cpu":
+				sm.CPUPct = v
+			case "load1":
+				sm.Load1 = v
+			case "load5":
+				sm.Load5 = v
+			case "load15":
+				sm.Load15 = v
+			case "mem":
+				sm.MemPct = v
+			case "swap":
+				sm.SwapPct = v
+			case "disk":
+				sm.DiskPct = v
+			case "inode":
+				sm.InodePct = v
+			case "net_rx":
+				n := historyNet(sm)
+				n.RxBps = v
+				n.HasRate = true
+			case "net_tx":
+				n := historyNet(sm)
+				n.TxBps = v
+				n.HasRate = true
+			case "tcp_est":
+				historyTCP(sm).Established = int(v)
+			case "tcp_tw":
+				historyTCP(sm).TimeWait = int(v)
+			case "tcp_listen":
+				historyTCP(sm).Listen = int(v)
+			case "procs":
+				sm.Procs = int(v)
+			case "failed_units":
+				sm.FailedUnits = int(v)
+			case "oom_kill":
+				sm.OOMKill = int64(v)
+			}
+		}
+	}
+	sort.Slice(order, func(i, j int) bool { return order[i] < order[j] })
+	out := make([]health.Sample, 0, len(order))
+	for _, key := range order {
+		out = append(out, *byTime[key])
+	}
+	return out
+}
+
+func historyNet(sm *health.Sample) *health.NetIface {
+	if len(sm.Net) == 0 {
+		sm.Net = []health.NetIface{{Name: "total"}}
+	}
+	return &sm.Net[0]
+}
+
+func historyTCP(sm *health.Sample) *health.TCPCounts {
+	if sm.TCP == nil {
+		sm.TCP = &health.TCPCounts{}
+	}
+	return sm.TCP
 }
 
 // exportButtons are the JSON/CSV pair in the monitor toolbar.

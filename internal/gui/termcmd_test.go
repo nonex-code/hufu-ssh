@@ -32,6 +32,7 @@ func (f *fakeScreen) Text() string {
 	return f.text
 }
 func (f *fakeScreen) Size() (int, int) { return 80, 24 }
+func (f *fakeScreen) Cols() int        { return 80 } // issue #4: mdview renders to Cols
 func (f *fakeScreen) setText(s string) {
 	f.mu.Lock()
 	f.text = s
@@ -245,4 +246,51 @@ func waitFed(t *testing.T, scr *fakeScreen, want string) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatalf("screen fed %q, want %q", scr.fedString(), want)
+}
+
+// TestWireCommandsPasteThroughShellConn: with nothing running, a bracketed
+// paste is the user's bytes and reaches the shell untouched — dropping the
+// block is the busy path's business (Session.filterTypeahead). What the paste
+// must not do is read as a typed line: Enter is still the shell's.
+func TestWireCommandsPasteThroughShellConn(t *testing.T) {
+	h := &fakeCmdHandler{name: "xup"}
+	_, sh, _, opts := wiredTab(t, h)
+
+	const paste = "\x1b[200~a\rb\x1b[201~"
+	if _, err := opts.Conn.Write([]byte(paste)); err != nil {
+		t.Fatal(err)
+	}
+	if got := sh.writtenString(); got != paste {
+		t.Fatalf("shell got %q, want the paste untouched", got)
+	}
+	if opts.OnKey(0, ui.KeyEnter) {
+		t.Fatal("Enter after a paste block must pass to the shell")
+	}
+	if sh.writtenString() != paste {
+		t.Fatalf("the layer wrote to the shell: %q", sh.writtenString())
+	}
+	if h.callCount() != 0 {
+		t.Fatal("a pasted command was intercepted")
+	}
+}
+
+// TestEngineDecideMdview: mdview is registered in the window's engine, shell
+// syntax around it still goes to the remote shell, and a longer word is not
+// the command (issue #4 plan §6 case 11).
+func TestEngineDecideMdview(t *testing.T) {
+	eng := readyApp(demoHosts...).cmdEngine()
+
+	dec := eng.Decide("mdview a.md")
+	if dec.Verdict != termcmd.VerdictRun || dec.Handler == nil || dec.Handler.Name() != "mdview" {
+		t.Fatalf("mdview line = %+v", dec)
+	}
+	if len(dec.Inv.Args) != 1 || dec.Inv.Args[0] != "a.md" {
+		t.Fatalf("args = %q", dec.Inv.Args)
+	}
+	if d := eng.Decide("mdview a.md; ls"); d.Verdict != termcmd.VerdictNote || d.Handler != nil {
+		t.Fatalf("mdview with shell syntax = %+v", d)
+	}
+	if d := eng.Decide("mdviewer a.md"); d.Verdict != termcmd.VerdictPass {
+		t.Fatalf("mdviewer = %+v", d)
+	}
 }

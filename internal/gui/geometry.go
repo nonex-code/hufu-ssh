@@ -38,6 +38,10 @@ type windowState struct {
 	AutoCheckUpdate   *bool     `json:"auto_check_update,omitempty"`
 	AutoInstallUpdate bool      `json:"auto_install_update,omitempty"`
 	LastUpdateCheck   time.Time `json:"last_update_check,omitempty"`
+
+	// Monitor panel choices: the range bar and the folded card groups.
+	MonitorRange     string          `json:"monitor_range,omitempty"`
+	MonitorCollapsed map[string]bool `json:"monitor_collapsed,omitempty"`
 }
 
 func (st windowState) autoCheckUpdates() bool {
@@ -125,6 +129,8 @@ func loadWindowState(path string) windowState {
 	st.AutoCheckUpdate = saved.AutoCheckUpdate
 	st.AutoInstallUpdate = saved.AutoInstallUpdate
 	st.LastUpdateCheck = saved.LastUpdateCheck
+	st.MonitorRange = saved.MonitorRange
+	st.MonitorCollapsed = saved.MonitorCollapsed
 	return st
 }
 

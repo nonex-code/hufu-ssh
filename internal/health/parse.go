@@ -3,6 +3,7 @@ package health
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ func Parse(out string, now time.Time) Result {
 
 	case "darwin":
 		parseDarwin(&s, sections, now)
+		s.Unsupported = append(s.Unsupported, "netdev", "tcp", "procs", "failedunits", "vmstat")
 		if s.MemTotalKB == 0 {
 			s.Services = parseServices(sections["services"])
 			s.Raw = clipRaw(out)
@@ -41,6 +43,7 @@ func Parse(out string, now time.Time) Result {
 
 	default:
 		s.UptimeS = parseUptimeText(firstLine(sections["uptime"]))
+		s.Unsupported = append(s.Unsupported, "netdev", "tcp", "procs", "failedunits", "vmstat")
 		s.Raw = clipRaw(out)
 		reason := fmt.Sprintf("host OS %q is not Linux or Darwin; only disk usage is available", osName)
 		if osName == "" {
@@ -101,22 +104,142 @@ func parseLinux(s *Sample, sections map[string][]string) {
 	parseLoad(s, sections["load"])
 	s.Cores = atoi(firstLine(sections["cores"]))
 
-	// CPU: the two /proc/stat reads bracket a 200ms window.
-	prevTotal, prevIdle, okPrev := cpuTotals(firstLine(sections["cpu"]))
-	nextTotal, nextIdle, okNext := cpuTotals(firstLine(sections["cpu2"]))
+	// CPU: the two /proc/stat reads bracket a 200ms window. The breakdown
+	// (user/sys/iowait/steal) uses the same two reads, so it is a mean over
+	// the same 200ms and adds up to CPUPct (minus nice/irq, folded in).
+	prevCPU, okPrev := parseCPULine(firstLine(sections["cpu"]))
+	nextCPU, okNext := parseCPULine(firstLine(sections["cpu2"]))
 	if okPrev && okNext {
-		if total := nextTotal - prevTotal; total > 0 {
-			s.CPUPct = round1(100 * (1 - (nextIdle-prevIdle)/total))
+		if total := nextCPU.total - prevCPU.total; total > 0 {
+			s.CPUPct = round1(100 * (1 - (nextCPU.idle-prevCPU.idle)/total))
+			part := func(d float64) float64 { return round1(100 * d / total) }
+			s.CPUUser = part(nextCPU.user - prevCPU.user)
+			s.CPUSys = part(nextCPU.sys - prevCPU.sys)
+			s.CPUIowait = part(nextCPU.iowait - prevCPU.iowait)
+			s.CPUSteal = part(nextCPU.steal - prevCPU.steal)
 		}
 	}
 
 	mem := memInfo(sections["meminfo"])
 	s.MemTotalKB, s.MemUsedKB, s.MemAvailKB = mem.total, mem.used, mem.avail
+	s.MemCachedKB, s.MemBuffersKB, s.MemSlabKB = mem.cached, mem.buffers, mem.slab
 	s.MemPct = pctOf(s.MemUsedKB, s.MemTotalKB)
 	s.SwapTotalKB, s.SwapUsedKB = mem.swapTotal, mem.swapTotal-mem.swapFree
 	s.SwapPct = pctOf(s.SwapUsedKB, s.SwapTotalKB)
 
 	s.Services = parseServices(sections["services"])
+	parseExtras(s, sections)
+}
+
+// parseExtras reads the monitoring blocks added after the original health
+// set: interfaces, TCP sockets, process count, failed units and OOM kills.
+// Every block that the host cannot answer is named in Unsupported instead of
+// silently reading as zero.
+func parseExtras(s *Sample, sections map[string][]string) {
+	s.Net = parseNet(sections["netdev"])
+	if tcp, ok := parseTCP(sections["tcp"]); ok {
+		s.TCP = &tcp
+	} else {
+		s.Unsupported = append(s.Unsupported, "tcp")
+	}
+	if n := atoi(firstLine(sections["procs"])); n > 0 {
+		s.Procs = n
+	} else {
+		s.Unsupported = append(s.Unsupported, "procs")
+	}
+	if line := firstLine(sections["failedunits"]); line == "unsupported" || line == "" {
+		s.Unsupported = append(s.Unsupported, "failedunits")
+	} else {
+		s.FailedUnits = atoi(line)
+	}
+	if line := firstLine(sections["vmstat"]); line == "" {
+		s.Unsupported = append(s.Unsupported, "vmstat")
+	} else if f := strings.Fields(line); len(f) >= 2 && f[0] == "oom_kill" {
+		s.OOMKill = atoi64(f[1])
+	} else {
+		s.Unsupported = append(s.Unsupported, "vmstat")
+	}
+}
+
+// parseNet reads the "name rx tx rxerr txerr rxdrops txdrops" block.
+func parseNet(lines []string) []NetIface {
+	var out []NetIface
+	for _, line := range lines {
+		f := strings.Fields(line)
+		if len(f) < 7 {
+			continue
+		}
+		name := f[0]
+		if name == "" || strings.ContainsAny(name, "/\\ ") {
+			continue
+		}
+		out = append(out, NetIface{
+			Name: name, RxBytes: atoi64(f[1]), TxBytes: atoi64(f[2]),
+			RxErr: atoi64(f[3]), TxErr: atoi64(f[4]),
+			RxDrops: atoi64(f[5]), TxDrops: atoi64(f[6]),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+var (
+	ssEstabRe = regexp.MustCompile(`estab (\d+)`)
+	ssTwRe    = regexp.MustCompile(`timewait (\d+)`)
+)
+
+// parseTCP counts sockets per state. /proc/net/tcp and /proc/net/tcp6 rows
+// carry the state as a two-digit hex code (01 established, 06 timewait, 0A
+// listen); `ss -s` is the fallback when /proc is not readable, and it only
+// knows established and timewait. ok is false when neither answered, so the
+// caller reports the block as unsupported rather than 0.
+func parseTCP(lines []string) (TCPCounts, bool) {
+	var c TCPCounts
+	seen := false
+	for _, line := range lines {
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+		// The sl column is "0:" (index and a colon).
+		if _, err := strconv.Atoi(strings.TrimSuffix(f[0], ":")); err != nil {
+			continue // header or ss output
+		}
+		if len(f[3]) != 2 {
+			continue
+		}
+		if _, err := strconv.ParseUint(f[3], 16, 16); err != nil {
+			continue
+		}
+		seen = true
+		switch strings.ToUpper(f[3]) {
+		case "01":
+			c.Established++
+		case "06":
+			c.TimeWait++
+		case "0A":
+			c.Listen++
+		}
+	}
+	if seen {
+		return c, true
+	}
+	for _, line := range lines {
+		trim := strings.TrimSpace(line)
+		if !strings.HasPrefix(trim, "TCP:") {
+			continue
+		}
+		if m := ssEstabRe.FindStringSubmatch(trim); len(m) == 2 {
+			c.Established = atoi(m[1])
+			seen = true
+		}
+		if m := ssTwRe.FindStringSubmatch(trim); len(m) == 2 {
+			c.TimeWait = atoi(m[1])
+			seen = true
+		}
+		break
+	}
+	return c, seen
 }
 
 func parseDarwin(s *Sample, sections map[string][]string, now time.Time) {
@@ -156,34 +279,51 @@ func parseLoad(s *Sample, lines []string) {
 	s.Load15 = round2(atof(f[2]))
 }
 
-func cpuTotals(line string) (total, idle float64, ok bool) {
+// cpuTick is one /proc/stat cpu line split into the parts the monitor shows.
+type cpuTick struct {
+	total, idle, user, sys, iowait, steal float64
+}
+
+// parseCPULine reads the aggregate "cpu " line of /proc/stat. Column order:
+// user nice system idle iowait irq softirq steal guest guest_nice. nice is
+// folded into user, irq/softirq into sys, so user+sys+iowait+steal never
+// exceeds 100% and the rest is idle.
+func parseCPULine(line string) (cpuTick, bool) {
 	f := strings.Fields(line)
 	if len(f) < 5 || f[0] != "cpu" {
-		return 0, 0, false
+		return cpuTick{}, false
 	}
 	vals := make([]float64, 0, len(f)-1)
 	for _, raw := range f[1:] {
 		v, err := strconv.ParseFloat(raw, 64)
 		if err != nil {
-			return 0, 0, false
+			return cpuTick{}, false
 		}
 		vals = append(vals, v)
 	}
-	for i, v := range vals {
-		total += v
-		// user nice system idle iowait ... : the two idle counters are at
-		// index 3 and 4 of the values after "cpu".
-		if i == 3 || i == 4 {
-			idle += v
+	at := func(i int) float64 {
+		if i < len(vals) {
+			return vals[i]
 		}
+		return 0
 	}
-	return total, idle, total > 0
+	var t cpuTick
+	for _, v := range vals {
+		t.total += v
+	}
+	t.user = at(0) + at(1)
+	t.sys = at(2) + at(5) + at(6)
+	t.idle = at(3) + at(4)
+	t.iowait = at(4)
+	t.steal = at(7)
+	return t, t.total > 0
 }
 
 // memSnapshot is the memory block of a sample.
 type memSnapshot struct {
-	total, used, avail  int64
-	swapTotal, swapFree int64
+	total, used, avail    int64
+	cached, buffers, slab int64
+	swapTotal, swapFree   int64
 }
 
 // memInfo parses /proc/meminfo. Values are in kB.
@@ -204,6 +344,9 @@ func memInfo(lines []string) memSnapshot {
 	m.total = values["MemTotal"]
 	m.swapTotal = values["SwapTotal"]
 	m.swapFree = values["SwapFree"]
+	m.cached = values["Cached"]
+	m.buffers = values["Buffers"]
+	m.slab = values["Slab"]
 	m.avail = values["MemAvailable"]
 	if m.avail == 0 {
 		m.avail = values["MemFree"] + values["Buffers"] + values["Cached"]
