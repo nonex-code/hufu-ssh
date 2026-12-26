@@ -14,7 +14,11 @@ import "time"
 
 // SchemaVersion is bumped whenever the Facts JSON shape changes in a way a
 // check pack or a cached file could notice.
-const SchemaVersion = 1
+//
+// 2: users.empty_password and users.sudo_nopasswd are always
+// written when the collector could read the file (an empty array, so a clean
+// host gets a PASS), and left absent when it could not (a SKIP). (#17 D-7)
+const SchemaVersion = 2
 
 // Facts is one parsed snapshot. Every top-level field is present on every
 // distribution; differences land in Unsupported with a reason instead.
@@ -78,9 +82,15 @@ type RebootFact struct {
 }
 
 // UsersFact is the two account checks a compliance pack asks about.
+//
+// Neither array is omitempty: the pack checks `<path>.count == 0`, and a
+// missing array can only ever resolve to SKIP, so a clean host would never
+// reach PASS. When the collector read the file the array is present (possibly
+// empty); when it could not, the array stays null (SKIP, never a false PASS).
+// (issue #17 D-7)
 type UsersFact struct {
-	EmptyPassword []string `json:"empty_password,omitempty"`
-	SudoNopasswd  []string `json:"sudo_nopasswd,omitempty"`
+	EmptyPassword []string `json:"empty_password"`
+	SudoNopasswd  []string `json:"sudo_nopasswd"`
 }
 
 // KeyFact is one authorized_keys entry (path, key type, comment).

@@ -119,7 +119,7 @@
       "control": "host",
       "path": "os.id",
       "op": "matches",
-      "value": "^(ubuntu|debian|rocky|almalinux|centos|rhel|fedora|anolis|openeuler)$"
+      "value": "(?i)^(ubuntu|debian|rocky|almalinux|centos|rhel|fedora|anolis|openeuler)$"
     }
   ]
 }
