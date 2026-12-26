@@ -421,7 +421,7 @@ func (a *App) modeButton(c *ui.Context, t *ui.Theme, name, label, key string, ac
 	if active {
 		color = t.Accent
 	}
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
+	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(withShortcut(label, key)).
 		Width(controlH).Height(controlH).Radius(radiusTab)
 	el.Children(func() {
 		ui.Icon(c, icon(name)).Size(iconSize, iconSize).TextColor(color)

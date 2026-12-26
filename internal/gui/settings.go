@@ -17,6 +17,7 @@ var settingsItems = []settingsItem{
 	{"language", "语言", "界面语言"},
 	{"appearance", "外观", "窗口的浅色 / 深色"},
 	{"terminal", "终端", "配色与字体"},
+	{"shortcuts", "快捷键", "键盘操作整个界面"},
 	{"policy", "命令策略", "AI 命令安全策略"},
 	{"security", "安全", "主密码"},
 	{"ai", "AI Copilot", "LLM 连接与策略"},
@@ -99,6 +100,8 @@ func (a *App) settingsView(c *ui.Context) {
 					a.languageSettings(c, t)
 				case "terminal":
 					a.terminalSettings(c, t)
+				case "shortcuts":
+					a.shortcutSettings(c, t)
 				case "policy":
 					a.policySettings(c, t)
 				case "security":
