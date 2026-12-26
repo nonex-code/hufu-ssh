@@ -1,0 +1,75 @@
+package container
+
+import (
+	"fmt"
+	"strings"
+)
+
+const (
+	listFields  = 7
+	imageFields = 3
+)
+
+// ParseList splits the tab separated output of ListCommand into containers.
+// A line with the wrong number of fields is an error, not a container with
+// empty columns: silently inventing Image="" would show data the host never
+// sent. The offending line goes into the error so the raw answer is not lost.
+func ParseList(b Backend, out string) ([]Container, error) {
+	if _, err := commandExe(b); err != nil {
+		return nil, err
+	}
+	var list []Container
+	for n, line := range splitLines(out) {
+		f, err := fields(line, listFields, fmt.Sprintf("container list line %d", n+1))
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, Container{
+			ID:      f[0],
+			Name:    f[1],
+			Image:   f[2],
+			State:   f[3],
+			Status:  f[4],
+			Ports:   f[5],
+			Created: f[6],
+		})
+	}
+	return list, nil
+}
+
+// ParseImages splits the tab separated output of ImagesCommand. Same rule as
+// ParseList: a short line is an error that carries the raw text.
+func ParseImages(out string) ([]Image, error) {
+	var list []Image
+	for n, line := range splitLines(out) {
+		f, err := fields(line, imageFields, fmt.Sprintf("image list line %d", n+1))
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, Image{ID: f[0], RepoTag: f[1], Size: f[2]})
+	}
+	return list, nil
+}
+
+// splitLines drops blank lines (a trailing newline, a CR from a pty) but
+// keeps everything else, so a malformed line is reported rather than skipped.
+func splitLines(out string) []string {
+	var lines []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// fields splits one line on tabs and requires exactly want columns.
+func fields(line string, want int, what string) ([]string, error) {
+	f := strings.Split(line, "\t")
+	if len(f) != want {
+		return nil, fmt.Errorf("container: %s has %d tab separated fields, want %d: %q", what, len(f), want, line)
+	}
+	return f, nil
+}
