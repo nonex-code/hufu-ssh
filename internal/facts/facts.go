@@ -1,0 +1,103 @@
+// Package facts turns one round trip to a remote host into a stable snapshot
+// of operational facts: OS, sshd version/effective configuration/config test,
+// package versions, reboot state, accounts, authorized keys, audit services,
+// listening sockets and firewall rules. The CLI sends CollectCommand over an
+// ordinary proto.OpExec and hands the output to Parse, then caches the result
+// under ~/.hufu-ssh/facts/<host>.json.
+//
+// It has no SSH dependency and no dependency on internal/health: the health
+// sampler owns the "## hufu:" markers and periodic state; facts owns
+// "## hufu-facts:" and a one-shot snapshot (plan-3 §3.4).
+package facts
+
+import "time"
+
+// SchemaVersion is bumped whenever the Facts JSON shape changes in a way a
+// check pack or a cached file could notice.
+const SchemaVersion = 1
+
+// Facts is one parsed snapshot. Every top-level field is present on every
+// distribution; differences land in Unsupported with a reason instead.
+type Facts struct {
+	SchemaVersion int       `json:"schema_version"`
+	CollectedAt   time.Time `json:"collected_at"`
+	Host          string    `json:"host,omitempty"`
+
+	OS          OSFact     `json:"os"`
+	SSHd        SSHdFact   `json:"sshd"`
+	Packages    []Package  `json:"packages,omitempty"`
+	Reboot      RebootFact `json:"reboot"`
+	Users       UsersFact  `json:"users"`
+	Keys        []KeyFact  `json:"keys,omitempty"`
+	Audit       AuditFact  `json:"audit"`
+	Net         NetFact    `json:"net"`
+	Unsupported []string   `json:"unsupported,omitempty"`
+}
+
+// OSFact is what /etc/os-release and uname said.
+type OSFact struct {
+	ID        string `json:"id,omitempty"`
+	VersionID string `json:"version_id,omitempty"`
+	Kernel    string `json:"kernel,omitempty"`
+	Arch      string `json:"arch,omitempty"`
+}
+
+// SSHdFact is the sshd view: the binary version, `sshd -T` (minus hostkey and
+// listenaddress) as a lower-cased key/value map, the file permissions and the
+// exit status of `sshd -t`.
+type SSHdFact struct {
+	Version   string            `json:"version,omitempty"`
+	Effective map[string]string `json:"effective,omitempty"`
+	Files     []FileFact        `json:"files,omitempty"`
+	// ConfigTestRC is `sshd -t`'s exit status; -1 means the host did not
+	// report one.
+	ConfigTestRC int `json:"config_test_rc"`
+}
+
+// FileFact is one stat line: octal mode, owner and path.
+type FileFact struct {
+	Path  string `json:"path"`
+	Mode  string `json:"mode,omitempty"`
+	Owner string `json:"owner,omitempty"`
+}
+
+// Package is one queried package and the version the host reported.
+type Package struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+}
+
+// RebootFact answers "would a reboot be needed to finish pending updates".
+type RebootFact struct {
+	Required bool `json:"required"`
+	// Marker is true when /var/run/reboot-required exists.
+	Marker bool `json:"marker,omitempty"`
+	// NeedsRestartingRC is `needs-restarting -r`'s exit status; -1 when the
+	// command was not available.
+	NeedsRestartingRC int `json:"needs_restarting_rc"`
+}
+
+// UsersFact is the two account checks a compliance pack asks about.
+type UsersFact struct {
+	EmptyPassword []string `json:"empty_password,omitempty"`
+	SudoNopasswd  []string `json:"sudo_nopasswd,omitempty"`
+}
+
+// KeyFact is one authorized_keys entry (path, key type, comment).
+type KeyFact struct {
+	Path    string `json:"path"`
+	Type    string `json:"type,omitempty"`
+	Comment string `json:"comment,omitempty"`
+}
+
+// AuditFact is the audit/NTP subsystem state.
+type AuditFact struct {
+	Services        map[string]string `json:"services,omitempty"`
+	NTPSynchronized *bool             `json:"ntp_synchronized,omitempty"`
+}
+
+// NetFact is what is listening and which firewall answered.
+type NetFact struct {
+	Listening []string `json:"listening,omitempty"`
+	Firewall  []string `json:"firewall,omitempty"`
+}

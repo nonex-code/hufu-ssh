@@ -71,6 +71,8 @@ func run(args []string) int {
 		return cmdPing(rest)
 	case "monitor":
 		return cmdMonitor(rest)
+	case "facts":
+		return cmdFacts(rest)
 	case "agent":
 		return cmdAgent(rest)
 	case "daemon":
@@ -142,6 +144,14 @@ func usage(w *os.File) {
   hufu-ssh monitor <host> [--endpoint ADDR]
         Print the host's health snapshot as JSON (CPU, load, memory, disk,
         network, TCP, processes; the same payload as the ssh_health tool).
+  hufu-ssh facts <host> [--refresh|--last] [--endpoint ADDR]
+        Collect one snapshot of operational facts (OS, sshd version and
+        effective configuration, package version, reboot state, accounts,
+        authorized keys, audit services, listening sockets, firewall) and
+        cache it under ~/.hufu-ssh/facts/<host>.json. The collection is an
+        ordinary exec, so policy, approval and audit still apply. --last
+        prints the cached snapshot without contacting the host.
+
   hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge] [--endpoint ADDR]
         Read the monitoring history saved under ~/.hufu-ssh/monitor (off
