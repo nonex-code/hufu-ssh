@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "id": "dengbao-l3",
+  "title": "等保 2.0 三级：ssh-baseline + dengbao-l3 合跑",
+  "packs": ["ssh-baseline", "dengbao-l3"]
+}

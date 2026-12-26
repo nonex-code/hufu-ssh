@@ -165,3 +165,41 @@ func TestListPacksIncludesEmbeddedAndFilesystem(t *testing.T) {
 		t.Fatalf("packs = %s", names)
 	}
 }
+
+// T6 content: the 等保 pack and the profile that runs several packs at once.
+func TestLoadDengbaoPackAndProfile(t *testing.T) {
+	chdirTemp(t)
+	p, err := LoadPack("dengbao-l3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ID != "dengbao-l3" || len(p.Checks) < 12 {
+		t.Fatalf("dengbao pack = %+v", p)
+	}
+	for _, c := range p.Checks {
+		if c.Control == "" {
+			t.Fatalf("check %s has no control mapping", c.ID)
+		}
+	}
+	prof, err := LoadProfile("dengbao-l3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prof.Packs) != 2 {
+		t.Fatalf("profile = %+v", prof)
+	}
+	findings, err := RunProfile(prof, sampleFacts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := Count(findings)
+	if n.Pass == 0 || n.Fail == 0 {
+		t.Fatalf("expected both pass and fail findings: %+v", n)
+	}
+	// Every built-in pack must load, otherwise `check --pack` is a trap.
+	for _, name := range ListPacks() {
+		if _, err := LoadPack(name); err != nil {
+			t.Fatalf("built-in pack %s: %v", name, err)
+		}
+	}
+}
