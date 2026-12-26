@@ -42,6 +42,11 @@ var iconSet = map[string]*ui.SVG{
 	"popout": svg(`<path d="M14 4h6v6"/><path d="M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>`),
 	"audit":  svg(`<path d="M6 6h12M6 12h10M6 18h8"/><circle cx="4" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.2" fill="currentColor" stroke="none"/>`),
 
+	// All tabs (issue #33): the row of tabs the overflow menu lists. Its own
+	// glyph — the activity log already owns "audit" (a list), and two
+	// different buttons with the same mark read as one button.
+	"tabs": svg(`<rect x="3" y="8.5" width="5" height="10" rx="1.5"/><rect x="9.5" y="8.5" width="5" height="10" rx="1.5"/><rect x="16" y="8.5" width="5" height="10" rx="1.5"/>`),
+
 	// The MCP config: a clipboard holding code, as in "copy this snippet".
 	"mcp": svg(`<rect x="4.5" y="4.5" width="15" height="17" rx="2.5"/><path d="M9 4.5h6v2.6H9z"/>` +
 		`<path d="M9.8 12 8.2 14l1.6 2M14.2 12l1.6 2-1.6 2"/>`),

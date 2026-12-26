@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -378,5 +379,38 @@ func TestTabRowOverflowInEnglish(t *testing.T) {
 		if containsHan(text) {
 			t.Fatalf("the English tab row leaked Chinese: %q", text)
 		}
+	}
+}
+
+// TestAllTabsButtonHasItsOwnIcon: the all-tabs menu button carries an icon of
+// its own — the "tabs" glyph — not the "audit" one the activity-log button in
+// the title bar wears: two buttons of one window with the same mark read as the
+// same button (review of #33, S1).
+func TestAllTabsButtonHasItsOwnIcon(t *testing.T) {
+	tabs, ok := iconSet["tabs"]
+	if !ok || tabs == nil {
+		t.Fatal(`icons.go has no "tabs" icon for the all-tabs menu button`)
+	}
+	if audit, ok := iconSet["audit"]; ok && tabs == audit {
+		t.Fatal(`the all-tabs button shares the "audit" glyph with the activity log`)
+	}
+	views, err := os.ReadFile("views.go")
+	if err != nil {
+		t.Fatalf("read views.go: %v", err)
+	}
+	body := string(views)
+	start := strings.Index(body, "func (a *App) allTabsButton(")
+	if start < 0 {
+		t.Fatal("views.go has no allTabsButton")
+	}
+	body = body[start:]
+	if end := strings.Index(body, "\nfunc "); end > 0 {
+		body = body[:end]
+	}
+	if !strings.Contains(body, `icon("tabs")`) {
+		t.Fatalf("allTabsButton does not paint the tabs icon: %s", body)
+	}
+	if strings.Contains(body, `icon("audit")`) {
+		t.Fatalf("allTabsButton still paints the activity log's audit glyph: %s", body)
 	}
 }
