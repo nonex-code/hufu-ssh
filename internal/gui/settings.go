@@ -182,16 +182,82 @@ func (a *App) languageSettings(c *ui.Context, t *ui.Theme) {
 func (a *App) appearanceSettings(c *ui.Context, t *ui.Theme) {
 	p := a.prefs.normalized()
 	section(c, t, tr("窗口外观"))
-	sel := indexOf(appearanceKeys, p.Appearance)
-	if ui.Segmented(c.Key("settings:appearance"), &sel, trAll(appearanceLabels)...).Changed() {
-		a.setAppearance(appearanceKeys[sel])
-	}
-	ui.Text(c, tr("跟随系统会随系统的浅色 / 深色切换；白和黑固定不变。原生标题栏按钮也跟着变。")).
+	// The gallery: every theme as a card with a preview of its colors (or of
+	// its background picture), its name and a hint; a click applies it at once
+	// and the chosen card opens its accent border with a check.
+	ui.Grid(c.Key("settings:themes")).Columns(3).Gap(10).FillWidth().Children(func() {
+		for _, spec := range themeSpecs {
+			a.themeCard(c, t, spec, p.Theme == spec.Key)
+		}
+	})
+	ui.Text(c, tr("跟随系统会随系统的浅色 / 深色切换；白和黑固定不变。原生标题栏按钮也跟着变。")+
+		tr("带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色；终端始终用自己不透明的底色。")).
 		FontSize(fontSmall).TextColor(t.TextMuted)
 
 	section(c, t, tr("快速切换"))
 	ui.Text(c, tr("标签条右侧的太阳 / 月亮按钮点一下就切换浅色与深色；右键可选「跟随系统」或打开设置。")).
 		FontSize(fontSmall).TextColor(t.TextMuted)
+}
+
+// themeCard is one theme of the gallery: a preview swatch, the name, and the
+// hint saying whether it is light or dark and whether it carries a picture.
+func (a *App) themeCard(c *ui.Context, t *ui.Theme, spec themeSpec, selected bool) {
+	card := ui.ButtonBase(c.Key("theme:"+spec.Key)).Label(tr(spec.Label)).
+		FillWidth().Padding(8).Radius(radiusCard).
+		Border(2, t.Border).Background(t.Surface)
+	if selected {
+		card.BorderColor(t.Accent)
+	} else if card.Hovered() {
+		card.BorderColor(t.TextMuted)
+	}
+	card.Children(func() {
+		// ButtonBase lays its children out in a row; the card stacks its
+		// swatch over its name and hint in a column.
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			themeSwatch(c, spec)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
+				name := ui.Text(c, tr(spec.Label)).FontSize(fontBody)
+				if selected {
+					name = name.Bold().TextColor(t.Text)
+				} else {
+					name = name.TextColor(t.Text)
+				}
+				ui.Spacer(c)
+				if selected {
+					ui.Icon(c, icon("check")).Size(14, 14).TextColor(t.Accent)
+				}
+			})
+			ui.Text(c, tr(spec.Hint)).FontSize(fontMicro).TextColor(t.TextMuted)
+		})
+	})
+	if !selected && card.Clicked() {
+		a.setTheme(spec.Key)
+	}
+}
+
+// themeSwatch is the preview on a gallery card: the theme's page color (or
+// its background picture under the scrim), with a mini card, a line of
+// "text" and an accent pill on it, so the palette reads at a glance.
+func themeSwatch(c *ui.Context, spec themeSpec) {
+	pal := themePaletteOf(spec.Key)
+	ui.Box(c.Key("theme:swatch:"+spec.Key)).FillWidth().Height(62).Radius(8).
+		Background(pal.Background).Border(1, pal.Border).Clip().Children(func() {
+		if spec.Key == "system" {
+			// Half light, half dark: the system decides which side shows.
+			ui.Box(c).Absolute().Right(0).Top(0).Bottom(0).Width(52).
+				Background(themePaletteOf("dark").Background)
+		}
+		if src := themeBackground(spec.Key); src != nil {
+			ui.Image(c, src).FillWidth().Height(62).Fit(ui.Cover)
+			ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(pal.Scrim)
+		}
+		ui.Box(c).Absolute().Left(10).Top(12).Width(56).Height(20).Radius(5).
+			Background(pal.Surface).Border(1, pal.Border)
+		ui.Box(c).Absolute().Left(10).Top(40).Width(72).Height(5).Radius(2).
+			Background(pal.TextMuted)
+		ui.Box(c).Absolute().Left(10).Top(50).Width(38).Height(8).Radius(4).
+			Background(pal.Accent)
+	})
 }
 
 func (a *App) terminalSettings(c *ui.Context, t *ui.Theme) {
@@ -436,6 +502,15 @@ func (a *App) themeButton(c *ui.Context, t *ui.Theme) {
 
 func (a *App) setAppearance(key string) {
 	a.prefs.Appearance = key
+	a.prefs.Theme = key
+	a.savePrefs()
+}
+
+// setTheme picks one theme of the gallery. savePrefs normalises the pair, so
+// Appearance follows the theme's light/dark side (or stays system).
+func (a *App) setTheme(key string) {
+	a.prefs.Theme = key
+	a.prefs.Appearance = themeSpecFor(key).appearance()
 	a.savePrefs()
 }
 

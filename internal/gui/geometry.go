@@ -25,8 +25,10 @@ type windowState struct {
 	Maximized bool `json:"maximized"`
 
 	// Appearance choices. Empty means the default: follow the system, black
-	// or white, terminal follows the window.
+	// or white, terminal follows the window. Theme is the gallery's choice
+	// (issue #34); Appearance stays for files written before it existed.
 	Appearance    string `json:"appearance,omitempty"`
+	Theme         string `json:"theme,omitempty"`
 	TerminalTheme string `json:"terminal_theme,omitempty"`
 	Language      string `json:"language,omitempty"`
 
@@ -51,6 +53,7 @@ func (st windowState) autoCheckUpdates() bool {
 func (st windowState) themePrefs() themePrefs {
 	return themePrefs{
 		Appearance: st.Appearance,
+		Theme:      st.Theme,
 		Terminal:   st.TerminalTheme,
 		Language:   st.Language,
 	}.normalized()
@@ -58,6 +61,7 @@ func (st windowState) themePrefs() themePrefs {
 
 func (st *windowState) setThemePrefs(p themePrefs) {
 	st.Appearance = p.Appearance
+	st.Theme = p.Theme
 	st.TerminalTheme = p.Terminal
 	st.Language = p.Language
 }
@@ -123,6 +127,7 @@ func loadWindowState(path string) windowState {
 	}
 	st.Maximized = saved.Maximized
 	st.Appearance = saved.Appearance
+	st.Theme = saved.Theme
 	st.TerminalTheme = saved.TerminalTheme
 	st.Language = saved.Language
 	st.Recent = saved.Recent

@@ -20,6 +20,9 @@ func (a *App) view(c *ui.Context) {
 	s := a.snapshot()
 
 	ui.Column(c).Fill().Background(t.Background).Children(func() {
+		// The picture themes lay their photograph under everything (issue
+		// #34); the page color above stays as the fallback beneath it.
+		themeBackdrop(c, a.prefs.normalized().Theme)
 		if s.phase != phaseReady {
 			a.unlockPane(c, t, s.phase, s.needsVault, s.errMsg)
 			return
