@@ -54,12 +54,12 @@ func (s *sentBuf) reset() {
 
 // compFixture is one completer wired to a real store under a temp dir.
 type compFixture struct {
-	comp  *Completer
-	store *FileStore
+	comp   *Completer
+	store  *FileStore
 	screen *fakeScreen
-	sent  *sentBuf
-	dir   string
-	now   time.Time
+	sent   *sentBuf
+	dir    string
+	now    time.Time
 
 	mu      sync.Mutex
 	busy    bool

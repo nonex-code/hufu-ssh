@@ -231,6 +231,11 @@ func (h *hostIndex) reindex() {
 
 // Append records one command line. While prefs.Paused is set nothing is
 // written: the file (and its size, and its mtime) stays exactly as it was.
+//
+// The line is written straight to the file (no user-space buffer), but it is
+// not fsynced per line: plan §2.7 allows batching, Flush (tab close) and Close
+// (window close) sync. A hard kill of the process can therefore lose the last
+// few lines of a tab still open — a crash of the machine, not of a command.
 func (s *FileStore) Append(rec Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

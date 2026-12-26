@@ -121,7 +121,7 @@ func (a *App) completerBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		return
 	}
 	sel := tb.completer.Selected()
-	ui.Row(c).FillWidth().Height(controlH + 4).Padding(10, 0).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Height(controlH+4).Padding(10, 0).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 		for i, cd := range cands {
 			color := t.TextMuted
 			if i == sel {

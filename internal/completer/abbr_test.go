@@ -12,11 +12,11 @@ func TestAbbrExpandTriggersOnSpace(t *testing.T) {
 	}{
 		{"kl ", "kl", "kubectl logs"},
 		{"git co ", "co", "checkout"},
-		{"kl", "", ""},        // no space yet: not a token boundary
-		{"klg ", "", ""},      // a different word
-		{" ", "", ""},         // empty
-		{"kubectl kl", "", ""},// no boundary yet
-		{"kl  ", "", ""},      // the token before the last space is empty
+		{"kl", "", ""},         // no space yet: not a token boundary
+		{"klg ", "", ""},       // a different word
+		{" ", "", ""},          // empty
+		{"kubectl kl", "", ""}, // no boundary yet
+		{"kl  ", "", ""},       // the token before the last space is empty
 	}
 	for _, tt := range cases {
 		key, val, ok := abbrExpand(tt.line, abbrs)
