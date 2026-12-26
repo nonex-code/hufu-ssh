@@ -167,6 +167,7 @@ func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 					act := act
 					b := ui.ButtonBase(c.Key("ct:compose:"+pr+":"+act.action)).Label(tr(act.label)).
 						Tooltip(tr(act.label)).Height(controlH-8).Padding(6, 2).Radius(radiusTab)
+					buttonText(c, b, tr(act.label), t.Text)
 					if b.Hovered() {
 						b.Background(t.SurfaceHover)
 					}

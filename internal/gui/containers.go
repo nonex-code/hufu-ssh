@@ -526,6 +526,7 @@ func (a *App) containerHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		}
 		ui.Spacer(c)
 		el := ui.ButtonBase(c.Key("ct:refresh")).Label(tr("刷新")).Tooltip(tr("刷新")).Height(controlH).Padding(10, 4)
+		buttonText(c, el, tr("刷新"), t.Text)
 		if el.Hovered() {
 			el.Background(t.SurfaceHover)
 		}
@@ -543,6 +544,7 @@ func (a *App) containerHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			}
 		}
 		el = ui.ButtonBase(c.Key("ct:reprobe")).Label(tr("重新探测")).Tooltip(tr("重新探测")).Height(controlH).Padding(10, 4)
+		buttonText(c, el, tr("重新探测"), t.Text)
 		if el.Hovered() {
 			el.Background(t.SurfaceHover)
 		}
@@ -586,6 +588,11 @@ func (a *App) containerTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		} {
 			el := ui.ButtonBase(c.Key("ct:tab:"+tab.key)).Label(tab.label).Tooltip(tab.label).
 				Height(controlH).Padding(10, 4).Radius(radiusTab)
+			color := t.TextMuted
+			if tab.kind == cp.tab {
+				color = t.Text
+			}
+			buttonText(c, el, tab.label, color)
 			if tab.kind == cp.tab {
 				el.Background(t.SurfacePressed)
 			} else if el.Hovered() {
@@ -614,6 +621,7 @@ func (a *App) containerFilterRow(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.TextInput(c.Key("ct:filter"), &cp.filter).Placeholder(tr("容器名或镜像")).Grow(1)
 		if cp.filter != "" {
 			el := ui.ButtonBase(c.Key("ct:filter-clear")).Label(tr("清空")).Height(controlH)
+			buttonText(c, el, tr("清空"), t.Text)
 			if el.Clicked() {
 				cp.filter = ""
 			}
@@ -657,6 +665,7 @@ func (a *App) containerTable(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 				el := ui.ButtonBase(c.Key("ct:open:" + ct.ID)).Label(ct.Name).Tooltip(tr("查看最近日志")).
 					Height(controlH).Width(ctNameW)
+				buttonText(c, el, ct.Name, t.Text)
 				if el.Clicked() {
 					a.loadContainerLogs(tb, ct.Name)
 				}
@@ -675,6 +684,7 @@ func (a *App) containerTable(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					act := act
 					b := ui.ButtonBase(c.Key("ct:act:"+ct.ID+":"+act.action)).Label(tr(act.label)).
 						Tooltip(tr(act.label)).Height(controlH-8).Padding(6, 2).Radius(radiusTab)
+					buttonText(c, b, tr(act.label), t.Text)
 					if b.Hovered() {
 						b.Background(t.SurfaceHover)
 					}
@@ -776,6 +786,7 @@ func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, err.Error()).FontSize(fontSmall).TextColor(t.Danger)
 			el := ui.ButtonBase(c.Key("ct:confirm:no")).Label(tr("取消")).Height(controlH).Padding(10, 4)
+			buttonText(c, el, tr("取消"), t.Text)
 			if el.Hovered() {
 				el.Background(t.SurfaceHover)
 			}
@@ -788,6 +799,7 @@ func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, fmt.Sprintf(tr("确认执行：%s"), cmd)).Font(mono).FontSize(fontSmall).TextColor(t.Warning)
 		el := ui.ButtonBase(c.Key("ct:confirm:yes")).Label(tr("确认")).Height(controlH).Padding(10, 4)
+		buttonText(c, el, tr("确认"), t.Text)
 		if el.Hovered() {
 			el.Background(t.SurfaceHover)
 		}
@@ -795,6 +807,7 @@ func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			a.runPendingWrite(tb)
 		}
 		el = ui.ButtonBase(c.Key("ct:confirm:no")).Label(tr("取消")).Height(controlH).Padding(10, 4)
+		buttonText(c, el, tr("取消"), t.Text)
 		if el.Hovered() {
 			el.Background(t.SurfaceHover)
 		}
