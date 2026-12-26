@@ -17,6 +17,9 @@ var iconSet = map[string]*ui.SVG{
 	// Containers: an isometric box (#264: its own icon instead of "server").
 	"cube": svg(`<path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6Z"/><path d="M4 7.6 12 12l8-4.4"/><path d="M12 12v8.8"/>`),
 
+	// Split panes (issue #31): a pane divided down the middle.
+	"split": svg(`<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M12 4.5v15"/>`),
+
 	// A new tab: a page with a plus.
 	"newtab": svg(`<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.6v6.8M8.6 12h6.8"/>`),
 

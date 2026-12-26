@@ -709,7 +709,15 @@ func (a *App) splitActivePane(dir splitDir) bool {
 	if g.zoom != nil && g.contains(g.zoom) {
 		at = g.zoom
 	}
-	if at == nil || at.term == nil || at.closed {
+	return a.splitPaneAt(g, at, dir)
+}
+
+// splitPaneAt splits pane at along dir: a fresh session of the same host (or
+// of the same local shell) opens beside it and takes the keyboard (issue #26).
+// The shortcut splits the tab's active pane; a pane's own toolbar menu passes
+// that pane, so the new pane appears beside the button that asked (issue #31).
+func (a *App) splitPaneAt(g *tabGroup, at *terminalTab, dir splitDir) bool {
+	if g == nil || at == nil || !g.contains(at) || at.term == nil || at.closed {
 		return false // not live: nothing to split
 	}
 	g.zoom = nil
@@ -936,9 +944,9 @@ func (a *App) nodeView(c *ui.Context, t *ui.Theme, g *tabGroup, n *splitNode) {
 	ui.SplitPercent(c, &n.share, first, second).Grow(1).FillWidth().SplitReset(50)
 }
 
-// paneView draws one pane inside its tab: the toolbar (the pane's own title
-// bar: its host and mode buttons) and the pane's body, wrapped in a column that
-// carries the active-pane border when the tab is split.
+// paneView draws one pane inside its tab: the thin title bar (only when the tab
+// is split), the toolbar (the pane's mode buttons) and the pane's body, wrapped
+// in a column that carries the active-pane border when the tab is split.
 func (a *App) paneView(c *ui.Context, t *ui.Theme, g *tabGroup, pane *terminalTab) ui.Element {
 	multi := len(g.panes()) > 1
 	el := ui.Column(c.Key("pane:body")).Grow(1).FillHeight()
@@ -949,7 +957,16 @@ func (a *App) paneView(c *ui.Context, t *ui.Theme, g *tabGroup, pane *terminalTa
 			el = el.BorderWidth(1).BorderColor(t.Border)
 		}
 	}
-	el.Children(func() { a.terminalPane(c, t, pane) })
+	el.Children(func() {
+		if multi {
+			// A split gives every pane a title bar of its own, as Konsole
+			// does: its host, highlighted when it has the keyboard, and a ✕
+			// that closes just that pane (issue #31). A lone pane keeps the
+			// bare toolbar it always had.
+			a.paneTitleBar(c, t, g, pane)
+		}
+		a.terminalPane(c, t, pane, multi)
+	})
 	// Clicking a pane's terminal focuses that terminal (mygo's own click
 	// focus), which makes it the active pane (issue #26, review M2). The
 	// check is FocusWithin, not Focused: the focused element is the terminal
@@ -965,9 +982,58 @@ func (a *App) paneView(c *ui.Context, t *ui.Theme, g *tabGroup, pane *terminalTa
 	return el
 }
 
-func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+// paneTitleH is how tall a pane's title bar is when the tab is split: one line
+// of small text with the close button.
+const paneTitleH = 22
+
+// paneTitleBar is the thin strip over a pane of a split: its host (or the local
+// shell's name), in the accent colour with a tinted strip while it has the
+// keyboard, and a small ✕ that closes this pane alone (issue #31).
+func (a *App) paneTitleBar(c *ui.Context, t *ui.Theme, g *tabGroup, pane *terminalTab) {
+	active := g.active == pane
+	title := pane.host
+	if pane.isLocal() {
+		title = tr("本地") + " · " + pane.host
+	}
+	color := t.TextMuted
+	if active {
+		color = t.Accent
+	}
+	bar := ui.Row(c.Key("pane:title")).FillWidth().Height(paneTitleH).Padding(8, 0).
+		Gap(gapSmall).AlignItems(ui.Center)
+	if active {
+		bar = bar.Background(t.SurfaceHover)
+	}
+	closed := false
+	bar.Children(func() {
+		ui.Text(c, title).FontSize(fontMicro).TextColor(color).SingleLine()
+		ui.Spacer(c)
+		closeBtn := ui.ButtonBase(c.Key("pane:close")).Label(tr("关闭此分屏 ") + title).
+			Tooltip(withShortcut(tr("关闭此分屏"), "pane:close")).Width(16).Height(16).Radius(3)
+		closeBtn.Children(func() {
+			ui.Icon(c, icon("x")).Size(8, 8).TextColor(t.TextMuted)
+		})
+		if closeBtn.Hovered() {
+			closeBtn.Background(t.SurfacePressed)
+		}
+		if closeBtn.Clicked() {
+			closed = true
+			a.closePane(pane)
+		}
+	})
+	// The title bar is a click target too: clicking it gives the pane the
+	// keyboard, as clicking its terminal does.
+	if bar.Clicked() && !closed {
+		if a.setActivePane(g, pane) {
+			a.askTerminalFocus()
+			a.invalidate()
+		}
+	}
+}
+
+func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab, titled bool) {
 	ui.Column(c).Grow(1).FillHeight().Children(func() {
-		a.terminalToolbar(c, t, tb)
+		a.terminalToolbar(c, t, tb, titled)
 		switch {
 		case tb.monitorPane.open:
 			a.monitorView(c, t, tb)
@@ -985,11 +1051,14 @@ func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// terminalToolbar is the one strip above the terminal, where the file pane is
-// toggled. It stays out of the terminal's way once the pane is open.
-func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+// terminalToolbar is the one strip above the terminal body: the pane's host (in
+// a lone pane; a split gives each pane its title bar instead, issue #31), the
+// mode buttons, the split menu and the session actions.
+func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab, titled bool) {
 	ui.Row(c).FillWidth().Height(controlH+4).Padding(10, 0).Gap(gapSmall).Children(func() {
-		ui.Text(c, tb.host).FontSize(fontMicro).TextColor(t.TextMuted)
+		if !titled {
+			ui.Text(c, tb.host).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
 		ui.Spacer(c)
 		if !tb.isLocal() {
 			a.modeButton(c, t, "terminal", tr("终端"), "mode:term", tb.mode() == modeTerminal, func() { a.showTerminal(tb) })
@@ -999,6 +1068,7 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			a.modeButton(c, t, "cube", tr("容器"), "mode:ct", tb.mode() == modeContainer, func() { a.showContainer(tb) })
 			a.modeButton(c, t, "audit", tr("运维"), "mode:ops", tb.mode() == modeOps, func() { a.showOps(tb) })
 		}
+		a.splitButton(c, t, tb)
 		a.stripButton(c, t, "duplicate", "duplicate", tr("新会话（复制标签）"), t.TextMuted, func() {
 			a.duplicateTab(tb)
 		})
@@ -1012,6 +1082,61 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			}
 		}
 	})
+}
+
+// splitButton is a pane's way into splitting (issue #31): a toolbar button
+// whose menu acts on this pane, so the entry is visible without knowing a key.
+func (a *App) splitButton(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	label := tr("分屏")
+	btn := ui.ButtonBase(c.Key("split:menu")).Label(label).
+		Tooltip(withShortcut(label, "pane:split_right")).
+		Width(controlH).Height(controlH).Radius(radiusTab)
+	btn.Children(func() {
+		ui.Icon(c, icon("split")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+	})
+	if btn.Hovered() {
+		btn.Background(t.SurfaceHover)
+	}
+	btn.PopoverMenuButton(func(m *ui.Menu) { a.splitMenu(m, tb) })
+}
+
+// splitMenu fills the pane's split menu: split left/right or top/bottom, then
+// enlarge/restore and close this pane, and a last muted line saying how panes
+// are switched. The keys shown come from the shortcut table (withShortcut), so
+// the menu, the tooltips and the settings page read the same.
+func (a *App) splitMenu(m *ui.Menu, tb *terminalTab) {
+	g := a.groupOf(tb)
+	if g == nil {
+		return
+	}
+	live := tb.term != nil && !tb.closed
+	one := len(g.panes()) < 2
+	if m.Item(withShortcut(tr("左右分屏"), "pane:split_right")).Disabled(!live).Chosen() {
+		a.splitPaneAt(g, tb, splitLR)
+	}
+	if m.Item(withShortcut(tr("上下分屏"), "pane:split_down")).Disabled(!live).Chosen() {
+		a.splitPaneAt(g, tb, splitTB)
+	}
+	m.Separator()
+	zoomLabel := tr("放大当前分屏")
+	if g.zoom != nil {
+		zoomLabel = tr("还原当前分屏")
+	}
+	if m.Item(withShortcut(zoomLabel, "pane:zoom")).Disabled(one).Chosen() {
+		if g.active != tb {
+			a.setActivePane(g, tb)
+		}
+		a.toggleZoom()
+	}
+	closeItem := m.Item(withShortcut(tr("关闭当前分屏"), "pane:close")).Disabled(one)
+	if !one {
+		closeItem.Subtitle(tr("只关这个分屏，不关标签"))
+	}
+	if closeItem.Chosen() {
+		a.closePane(tb)
+	}
+	m.Separator()
+	m.Item(tr("切换分屏：点击目标分屏，或 Ctrl+Alt+Shift+方向")).Disabled(true)
 }
 
 // modeButton keeps every mode in place, with the active one highlighted, so
