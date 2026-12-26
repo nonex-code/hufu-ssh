@@ -711,6 +711,9 @@ func (a *App) healthFooter(c *ui.Context, t *ui.Theme, tb *terminalTab, snap pro
 	})
 }
 
+// serviceStateText words one unit's state. "unknown" is the collector
+// saying the host has no such unit (LoadState not-found) or no systemd at
+// all: it is shown as unknown, never as "not running" (issue #21).
 func serviceStateText(state string) string {
 	switch state {
 	case "active":
@@ -719,7 +722,10 @@ func serviceStateText(state string) string {
 		return tr("未运行")
 	case "failed":
 		return tr("失败")
+	case "unknown", "not-found":
+		return tr("未知")
 	default:
+		// activating/deactivating/reloading/maintenance: no answer yet.
 		return tr("未知")
 	}
 }

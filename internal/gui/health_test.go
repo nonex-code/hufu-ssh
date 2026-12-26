@@ -28,7 +28,7 @@ func healthTestSnapshot() proto.HealthSnapshot {
 				{Mount: "/", TotalKB: 100, UsedKB: 90, Pct: 90, Inodes: 100, InodesUsed: 12, InodePct: 12},
 				{Mount: "/data", TotalKB: 200, UsedKB: 100, Pct: 50, Inodes: 100, InodesUsed: 90, InodePct: 90},
 			},
-			Services: []health.Service{{Name: "sshd", State: "inactive"}, {Name: "ssh", State: "active"}},
+			Services: []health.Service{{Name: "sshd", State: "inactive"}, {Name: "ssh", State: "unknown"}},
 		},
 		{
 			Time: base.Add(15 * time.Second), OS: "linux", CPUPct: 20, Cores: 4, Load1: 1.4, Load5: 1.0, Load15: 0.8,
@@ -38,12 +38,15 @@ func healthTestSnapshot() proto.HealthSnapshot {
 				{Mount: "/", TotalKB: 100, UsedKB: 95, Pct: 95, Inodes: 100, InodesUsed: 15, InodePct: 15},
 				{Mount: "/data", TotalKB: 200, UsedKB: 100, Pct: 50, Inodes: 100, InodesUsed: 92, InodePct: 92},
 			},
-			Services: []health.Service{{Name: "sshd", State: "inactive"}, {Name: "ssh", State: "active"}},
+			// sshd is the daemon this host really has and it is down; ssh is a
+			// name the host does not know (unknown), which is not an alert by
+			// itself (issue #21).
+			Services: []health.Service{{Name: "sshd", State: "inactive"}, {Name: "ssh", State: "unknown"}},
 		},
 	}
 	snap := health.BuildSnapshot("prod", "prod#1", samples, health.DefaultThresholds(),
 		health.StateConnected, health.StatusOK, "", "daemon session sampler", 15*time.Second)
-	alerter := health.NewAlerter(time.Minute, []string{"sshd"})
+	alerter := health.NewAlerter(time.Minute, health.DefaultServices)
 	snap.Alerts = alerter.Evaluate(samples[len(samples)-1], health.StateConnected, "daemon session sampler")
 	return snap
 }
@@ -192,6 +195,117 @@ func TestMonitorShowsHealthChanges(t *testing.T) {
 		if !tt.HasText(label) {
 			t.Fatalf("missing action %q", label)
 		}
+	}
+}
+
+// snapshotForServices builds a quiet host (every metric under threshold)
+// whose only interesting data is the service list, so a test can tell an
+// absent unit from a down one.
+func snapshotForServices(services []health.Service) proto.HealthSnapshot {
+	now := time.Now().Add(-5 * time.Second)
+	sample := health.Sample{
+		Time: now, OS: "linux", CPUPct: 5, Cores: 4, Load1: 0.1, Load5: 0.1, Load15: 0.1,
+		MemTotalKB: 16 * 1024 * 1024, MemUsedKB: 2 * 1024 * 1024, MemPct: 12.5,
+		DiskPct: 20, InodePct: 5, UptimeS: 3600, Users: 1,
+		Disks:    []health.Disk{{Mount: "/", TotalKB: 100, UsedKB: 20, Pct: 20, Inodes: 100, InodesUsed: 5, InodePct: 5}},
+		Services: services,
+	}
+	snap := health.BuildSnapshot("prod", "prod#2", []health.Sample{sample}, health.DefaultThresholds(),
+		health.StateConnected, health.StatusOK, "", "daemon session sampler", 15*time.Second)
+	alerter := health.NewAlerter(time.Minute, health.DefaultServices)
+	snap.Alerts = alerter.Evaluate(sample, health.StateConnected, "daemon session sampler")
+	return snap
+}
+
+func monitorAppFor(snap proto.HealthSnapshot) *App {
+	a := readyApp(demoHosts...)
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	tb.health = &snap
+	tb.monitorPane.open = true
+	tb.monitorPane.snap = &snap
+	a.tabs = []*terminalTab{tb}
+	a.activeTab = 0
+	return a
+}
+
+// #21: a unit the host does not have is "unknown", never "not running", and
+// it never raises a service alert. These are the shapes issue #21 recorded:
+// openEuler (sshd), Debian (ssh), a container without systemd, and a
+// socket-activated ssh.
+func TestMonitorServicesUnknownIsNotDown(t *testing.T) {
+	cases := []struct {
+		name     string
+		services []health.Service
+		want     []string
+		notWant  []string
+	}{
+		{
+			name:     "openEuler: sshd active, no ssh unit",
+			services: []health.Service{{Name: "sshd", State: "active"}, {Name: "ssh", State: "unknown"}},
+			want:     []string{"sshd 运行中", "ssh 未知"},
+			notWant:  []string{"未运行", "关键服务"},
+		},
+		{
+			name:     "Debian: ssh active, no sshd unit",
+			services: []health.Service{{Name: "sshd", State: "unknown"}, {Name: "ssh", State: "active"}},
+			want:     []string{"sshd 未知", "ssh 运行中"},
+			notWant:  []string{"未运行", "关键服务"},
+		},
+		{
+			name:     "container without systemd",
+			services: []health.Service{{Name: "sshd", State: "unknown"}, {Name: "ssh", State: "unknown"}},
+			want:     []string{"sshd 未知", "ssh 未知"},
+			notWant:  []string{"未运行", "关键服务"},
+		},
+		{
+			name: "socket-activated ssh",
+			services: []health.Service{
+				{Name: "sshd", State: "unknown"}, {Name: "ssh", State: "inactive"}, {Name: "ssh.socket", State: "active"},
+			},
+			want:    []string{"ssh.socket 运行中"},
+			notWant: []string{"关键服务"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := snapshotForServices(tc.services)
+			for _, al := range snap.Alerts {
+				if al.Kind == health.AlertService {
+					t.Fatalf("a service with no evidence raised an alert: %+v", al)
+				}
+			}
+			tt := ui.NewTester(monitorAppFor(snap).view, 1200, 800)
+			tt.Frame()
+			for _, want := range tc.want {
+				if !tt.HasText(want) {
+					t.Fatalf("missing %q: %v", want, tt.Texts())
+				}
+			}
+			for _, bad := range tc.notWant {
+				if tt.HasText(bad) {
+					t.Fatalf("the panel says %q about a healthy host: %v", bad, tt.Texts())
+				}
+			}
+		})
+	}
+}
+
+// #21 counter-example: a unit that exists and really is down still alerts,
+// and the panel names the unit that is down instead of the absent alias.
+func TestMonitorServicesRealOutageStillAlerts(t *testing.T) {
+	snap := snapshotForServices([]health.Service{
+		{Name: "sshd", State: "inactive"}, {Name: "ssh", State: "unknown"},
+	})
+	tt := ui.NewTester(monitorAppFor(snap).view, 1200, 800)
+	tt.Frame()
+	if !tt.HasText("关键服务 sshd 未运行") {
+		t.Fatalf("the real outage lost its alert: %v", tt.Texts())
+	}
+	if !tt.HasText("sshd 未运行") {
+		t.Fatalf("the services line does not show sshd down: %v", tt.Texts())
+	}
+	if !tt.HasText("ssh 未知") {
+		t.Fatalf("the services line hides that ssh is unknown: %v", tt.Texts())
 	}
 }
 
