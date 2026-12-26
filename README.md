@@ -70,6 +70,10 @@ hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import
 hufu-ssh hosts
 hufu-ssh ping <host>
+hufu-ssh monitor <host>       # 健康快照（同 ssh_health 的 JSON）
+hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
+                             [--range 1h|24h|7d|all] [--purge]
+                              # 读 ~/.hufu-ssh/monitor 里保存的历史（默认不落盘）
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]
@@ -167,7 +171,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 主要工具按用途分组：
 
 - **核心传输**：`ssh_hosts`、`ssh_ping`、`ssh_exec`、`ssh_upload`、`ssh_download`
-- **状态读取**：`ssh_health`、`ssh_sample`
+- **状态读取**：`ssh_health`、`ssh_sample`、`monitor_history`
 - **安全封装**：`ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
   等写操作走确认过的封装，参数先校验再执行
 
