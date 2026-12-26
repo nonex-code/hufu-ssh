@@ -250,6 +250,20 @@ func (a *App) monitorHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	}
 }
 
+// buttonText gives a ButtonBase its visible text. ButtonBase is "a button
+// without a look" that draws only its children and ui.Label only names it for
+// assistive technology, so a bare .Label leaves an empty box that takes the
+// row's height and shows nothing (issue #22). Every text button in the
+// monitor and container panes goes through here.
+func buttonText(c *ui.Context, el ui.Element, text string, color ui.Color) {
+	el.Children(func() {
+		t := ui.Text(c, text).FontSize(fontSmall).SingleLine()
+		if color.A > 0 {
+			t.TextColor(color)
+		}
+	})
+}
+
 // monitorRangeBar is the realtime | 1h | 24h | 7d | all switch.
 func (a *App) monitorRangeBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cur := a.monitorRangeName()
@@ -258,6 +272,11 @@ func (a *App) monitorRangeBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			label := monitorRangeLabel(name)
 			el := ui.ButtonBase(c.Key("mon:range:"+name)).Label(label).Tooltip(label).
 				Height(controlH).Padding(10, 4).Radius(radiusTab)
+			color := t.TextMuted
+			if name == cur {
+				color = t.Text
+			}
+			buttonText(c, el, label, color)
 			if name == cur {
 				el.Background(t.SurfacePressed)
 			} else if el.Hovered() {
@@ -304,6 +323,7 @@ func (a *App) monitorCoverageLine(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		if hist.Coverage.Bytes > 0 {
 			ui.Text(c, fmt.Sprintf(tr("已用 %.1f KB"), float64(hist.Coverage.Bytes)/1024)).FontSize(fontMicro).TextColor(t.TextMuted)
 			el := ui.ButtonBase(c.Key("mon:clear")).Label(tr("清理")).Tooltip(tr("清理")).Height(controlH).Radius(radiusTab)
+			buttonText(c, el, tr("清理"), t.Text)
 			if el.Clicked() {
 				a.purgeMonitorHistory(tb)
 			}
@@ -438,7 +458,13 @@ func (a *App) monitorGroupHeader(c *ui.Context, t *ui.Theme, g monitorGroup) {
 	if a.monitorGroupCollapsed(g.key) {
 		arrow = "▸"
 	}
-	el := ui.ButtonBase(c.Key("mon:group:" + g.key)).Label(tr(g.label) + " " + arrow).Height(controlH)
+	label := tr(g.label) + " " + arrow
+	// Left aligned like the section titles around it (section() in settings.go),
+	// not the centered look a bare ButtonBase gives.
+	el := ui.ButtonBase(c.Key("mon:group:" + g.key)).Label(label).Height(controlH).Justify(ui.Start)
+	el.Children(func() {
+		ui.Text(c, label).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
+	})
 	if el.Clicked() {
 		a.toggleMonitorGroup(g.key)
 	}
@@ -592,6 +618,7 @@ func (a *App) healthDisks(c *ui.Context, t *ui.Theme, tb *terminalTab, snap prot
 			label = tr("折叠")
 		}
 		el := ui.ButtonBase(c.Key("mon:disks-toggle")).Label(label).Height(controlH)
+		buttonText(c, el, label, t.Text)
 		if el.Clicked() {
 			tb.monitorPane.disksOpen = !tb.monitorPane.disksOpen
 		}
@@ -610,7 +637,9 @@ func (a *App) diskSortHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			} else if tb.monitorPane.diskSort == "" && col.key == "pct" {
 				arrow = " ▾"
 			}
-			el := ui.ButtonBase(c.Key("mon:sort:" + col.key)).Label(col.label + arrow).Height(controlH)
+			label := col.label + arrow
+			el := ui.ButtonBase(c.Key("mon:sort:" + col.key)).Label(label).Height(controlH)
+			buttonText(c, el, label, t.TextMuted)
 			if el.Clicked() {
 				tb.monitorPane.diskSort = col.key
 			}
