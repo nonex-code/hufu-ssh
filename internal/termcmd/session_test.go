@@ -301,6 +301,9 @@ func TestSessionCtrlCDropsAHeldEnter(t *testing.T) {
 	if !s.OnKey(KeyEnter) {
 		t.Fatal("Enter must be held")
 	}
+	// Keys typed while the Enter is held belong to the line the ^C is about to
+	// cancel: they are dropped with it, not replayed after a later handler.
+	s.Typed([]byte("ls\r"))
 	if !s.OnKey(KeyCtrlC) {
 		t.Fatal("^C must be taken while the Enter is held")
 	}
@@ -316,6 +319,100 @@ func TestSessionCtrlCDropsAHeldEnter(t *testing.T) {
 		t.Fatalf("the dropped Enter was sent later: %q", got)
 	}
 	waitIdle(t, s)
+
+	// The next command is a clean one: nothing of the cancelled line is
+	// replayed after it.
+	s.VerifyWait = time.Second
+	typeLine(s, term, prompt0, "xdn a.txt")
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter should be taken for the next handler line")
+	}
+	term.mu.Lock()
+	term.screen = prompt0
+	term.mu.Unlock()
+	s.Output([]byte(prompt0))
+	<-h.got
+	<-h.finish
+	waitIdle(t, s)
+	if got := term.sentText(); got != "\x03\x15" {
+		t.Fatalf("the cancelled line leaked into the next command: %q", got)
+	}
+}
+
+// TestSessionVerifyCoalescesScreenReads: a remote that prints a lot delivers a
+// chunk per line; the held Enter reads the screen a few times in the wait, not
+// once per chunk, and the deadline still looks once more so the chunk that
+// carried the echo is not lost.
+func TestSessionVerifyCoalescesScreenReads(t *testing.T) {
+	h := newFakeHandler("xdn")
+	term := &countingTerm{fakeTerm: fakeTerm{cols: 80}}
+	s := NewSession(NewEngine(h), term)
+	s.VerifyWait = 80 * time.Millisecond
+
+	s.Typed([]byte("xdn schema.json"))
+	term.setScreen(prompt0 + "xdn sc")
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter must be held")
+	}
+	// A burst of output chunks: only the first look reads the screen.
+	for i := 0; i < 20; i++ {
+		s.Output([]byte("x"))
+	}
+	if reads := term.reads(); reads > 2 {
+		t.Fatalf("the screen was read %d times during one burst", reads)
+	}
+	// The echo arrives right after, folded into the gap; the deadline's last
+	// look still decides the line instead of giving it to the shell.
+	term.setScreen(prompt0 + "xdn schema.json")
+	s.Output([]byte("n"))
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if term.sentText() == "\x15" {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("the echo folded into the gap was lost: sent = %q, want the ^U", got)
+	}
+	term.setScreen(prompt0)
+	s.Output([]byte(prompt0))
+	select {
+	case inv := <-h.got:
+		if len(inv.Args) != 1 || inv.Args[0] != "schema.json" {
+			t.Fatalf("args = %q", inv.Args)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the handler never ran")
+	}
+	<-h.finish
+	waitIdle(t, s)
+}
+
+// countingTerm counts the screen reads a session made.
+type countingTerm struct {
+	fakeTerm
+	n   int
+	mu2 sync.Mutex
+}
+
+func (c *countingTerm) Text() string {
+	c.mu2.Lock()
+	c.n++
+	c.mu2.Unlock()
+	return c.fakeTerm.Text()
+}
+
+func (c *countingTerm) reads() int {
+	c.mu2.Lock()
+	defer c.mu2.Unlock()
+	return c.n
+}
+
+func (c *countingTerm) setScreen(s string) {
+	c.fakeTerm.mu.Lock()
+	c.fakeTerm.screen = s
+	c.fakeTerm.mu.Unlock()
 }
 
 func TestSessionPassesIncompleteAndSyntaxLines(t *testing.T) {
