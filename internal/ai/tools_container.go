@@ -115,6 +115,15 @@ type containerRun struct {
 	Approval string
 }
 
+// containerRunOpts are the per-call knobs of one container command. A struct
+// keeps the two switches (Tail, RequireApproval) and the byte cap from being
+// passed positionally: two bare falses in one call read as the wrong one.
+type containerRunOpts struct {
+	Tail            bool
+	MaxBytes        int64
+	RequireApproval bool
+}
+
 // runContainerCommand sends one built command as an ordinary OpExec with the
 // same Source, Tool and SessionID runSSHCommandMeta sets, and turns a
 // non-zero exit into an error that carries what the tool said (a stopped
@@ -122,7 +131,7 @@ type containerRun struct {
 // request is built here rather than through runSSHCommandMeta because the
 // container tools need MaxBytes, Tail and RequireApproval: a log read must
 // keep its tail, and a changing command must force a human approval.
-func runContainerCommand(ctx context.Context, ep ipc.Endpoint, tool, host, command, sid string, tail bool, maxBytes int64, requireApproval bool) (containerRun, error) {
+func runContainerCommand(ctx context.Context, ep ipc.Endpoint, tool, host, command, sid string, opts containerRunOpts) (containerRun, error) {
 	resp := callAI(ctx, ep, proto.Request{
 		Op:              proto.OpExec,
 		Source:          proto.SourceAI,
@@ -130,9 +139,9 @@ func runContainerCommand(ctx context.Context, ep ipc.Endpoint, tool, host, comma
 		SessionID:       sid,
 		Host:            host,
 		Command:         []string{command},
-		MaxBytes:        maxBytes,
-		Tail:            tail,
-		RequireApproval: requireApproval,
+		MaxBytes:        opts.MaxBytes,
+		Tail:            opts.Tail,
+		RequireApproval: opts.RequireApproval,
 	})
 	run := containerRun{
 		sshRun: sshRun{
@@ -222,7 +231,7 @@ func (c *sshContainerListCallable) Run(ctx context.Context, env extension.Run, a
 	if err != nil {
 		return "", fmt.Errorf("ssh_container_list: %w", err)
 	}
-	run, err := runContainerCommand(ctx, c.ep, "ssh_container_list", a.Host, cmd, sid, false, containerOutputMaxBytes, false)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_container_list", a.Host, cmd, sid, containerRunOpts{MaxBytes: containerOutputMaxBytes})
 	if err != nil {
 		return "", err
 	}
@@ -288,7 +297,7 @@ func (c *sshContainerLogsCallable) Run(ctx context.Context, env extension.Run, a
 	if err != nil {
 		return "", fmt.Errorf("ssh_container_logs: %w", err)
 	}
-	run, err := runContainerCommand(ctx, c.ep, "ssh_container_logs", a.Host, cmd, sid, true, containerLogMaxBytes, false)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_container_logs", a.Host, cmd, sid, containerRunOpts{Tail: true, MaxBytes: containerLogMaxBytes})
 	if err != nil {
 		return "", err
 	}
@@ -347,7 +356,7 @@ func (c *sshContainerImagesCallable) Run(ctx context.Context, env extension.Run,
 	if err != nil {
 		return "", fmt.Errorf("ssh_container_images: %w", err)
 	}
-	run, err := runContainerCommand(ctx, c.ep, "ssh_container_images", a.Host, cmd, sid, false, containerOutputMaxBytes, false)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_container_images", a.Host, cmd, sid, containerRunOpts{MaxBytes: containerOutputMaxBytes})
 	if err != nil {
 		return "", err
 	}

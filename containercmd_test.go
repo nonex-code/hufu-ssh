@@ -29,6 +29,12 @@ func TestContainerUsageIsOneJSONObject(t *testing.T) {
 		{"container", "k8s"},
 		{"container", "k8s", "get", "prod"},
 		{"container", "ps", "prod", "--nope"},
+		// A read-only flag on a write action and the other way round are
+		// usage errors, not silently ignored.
+		{"container", "start", "prod", "web", "--tail", "5"},
+		{"container", "rm", "prod", "web", "--all"},
+		{"container", "ps", "prod", "--confirm"},
+		{"container", "logs", "prod", "web", "--dry-run"},
 	} {
 		code, out := captureStdout(t, func() int { return run(args) })
 		resp := containerCLIResp(t, out)

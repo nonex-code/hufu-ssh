@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,9 +21,13 @@ import (
 
 // --- a fake agent on the other end of the socket -----------------------------
 
+// testEndpointSeq disambiguates the test endpoint names: two endpoints built
+// within the same clock tick would collide on a Windows pipe name.
+var testEndpointSeq atomic.Uint64
+
 func testEndpoint(t *testing.T) ipc.Endpoint {
 	t.Helper()
-	unique := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	unique := fmt.Sprintf("%d-%d-%d", os.Getpid(), time.Now().UnixNano(), testEndpointSeq.Add(1))
 	if runtime.GOOS == "windows" {
 		return ipc.FromAddr(`\\.\pipe\hufu-ssh-mcptest-` + unique)
 	}

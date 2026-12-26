@@ -111,7 +111,7 @@ func (c *containerWriteCallable) Run(ctx context.Context, env extension.Run, arg
 		if gerr != nil {
 			return "", fmt.Errorf("%s: %w", c.name, gerr)
 		}
-		guard, gerr := runContainerCommand(ctx, c.ep, c.name, a.Host, guardCmd, sid, false, containerOutputMaxBytes, false)
+		guard, gerr := runContainerCommand(ctx, c.ep, c.name, a.Host, guardCmd, sid, containerRunOpts{MaxBytes: containerOutputMaxBytes})
 		if gerr != nil {
 			return "", gerr
 		}
@@ -139,7 +139,7 @@ func (c *containerWriteCallable) Run(ctx context.Context, env extension.Run, arg
 		})
 	}
 
-	run, err := runContainerCommand(ctx, c.ep, c.name, a.Host, cmd, sid, false, containerOutputMaxBytes, true)
+	run, err := runContainerCommand(ctx, c.ep, c.name, a.Host, cmd, sid, containerRunOpts{MaxBytes: containerOutputMaxBytes, RequireApproval: true})
 	if err != nil {
 		return "", err
 	}
@@ -218,7 +218,7 @@ func (c *sshK8sGetCallable) Run(ctx context.Context, env extension.Run, argsJSON
 		return "", fmt.Errorf("ssh_k8s_get: %w", err)
 	}
 	sid := runSessionID(env)
-	run, err := runContainerCommand(ctx, c.ep, "ssh_k8s_get", a.Host, cmd, sid, false, containerOutputMaxBytes, false)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_k8s_get", a.Host, cmd, sid, containerRunOpts{MaxBytes: containerOutputMaxBytes})
 	if err != nil {
 		return "", err
 	}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,9 +18,19 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
+// mcpEndpointSeq disambiguates the test endpoint names. time.Now().UnixNano()
+// is not unique back-to-back on every machine (coarse clock granularity), and
+// on Windows a repeated pipe name is refused with access denied while the
+// first listener is still open.
+var mcpEndpointSeq atomic.Uint64
+
+func mcpEndpointName() string {
+	return fmt.Sprintf("%d-%d-%d", os.Getpid(), time.Now().UnixNano(), mcpEndpointSeq.Add(1))
+}
+
 func mcpHealthEndpoint(t *testing.T) ipc.Endpoint {
 	t.Helper()
-	unique := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	unique := mcpEndpointName()
 	if runtime.GOOS == "windows" {
 		return ipc.FromAddr(`\\.\pipe\hufu-ssh-mcph-` + unique)
 	}

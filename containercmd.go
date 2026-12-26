@@ -34,9 +34,21 @@ func cmdContainer(args []string) int {
 		return cmdContainerK8s(args[1:])
 	}
 	action := args[0]
-	spec := map[string]bool{
-		"tail": true, "all": false, "endpoint": true, "backend": true,
-		"confirm": false, "dry-run": false,
+	// Each action accepts only its own flags: a read-only flag on a write
+	// action (or the other way round) is a usage error, not silently ignored.
+	var spec map[string]bool
+	switch action {
+	case "ps":
+		spec = map[string]bool{"all": false, "endpoint": true, "backend": true}
+	case "logs":
+		spec = map[string]bool{"tail": true, "endpoint": true, "backend": true}
+	case "images":
+		spec = map[string]bool{"endpoint": true, "backend": true}
+	case "start", "stop", "restart", "rm":
+		spec = map[string]bool{"endpoint": true, "backend": true, "confirm": false, "dry-run": false}
+	default:
+		return failResp(proto.OpExec, proto.ErrUsage,
+			"unknown container action "+action+"; want ps, logs, images, start, stop, restart, rm or k8s")
 	}
 	f, err := parseFlags(args[1:], spec)
 	if err != nil {
@@ -58,9 +70,6 @@ func cmdContainer(args []string) int {
 			return failResp(proto.OpExec, proto.ErrUsage,
 				"usage: hufu-ssh container "+action+" <host> <name> [--backend docker|podman] [--confirm] [--dry-run] [--endpoint ADDR]")
 		}
-	default:
-		return failResp(proto.OpExec, proto.ErrUsage,
-			"unknown container action "+action+"; want ps, logs, images, start, stop, restart, rm or k8s")
 	}
 	ep, err := endpointFor(f)
 	if err != nil {
