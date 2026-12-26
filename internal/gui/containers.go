@@ -57,7 +57,7 @@ const containerLogLines = 200
 // seams when set, the daemon otherwise.
 type containerHooks struct {
 	probe func(ctx context.Context, host string) (container.ProbeResult, error)
-	run   func(ctx context.Context, host, command string) (string, error)
+	run   func(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error)
 }
 
 func (a *App) containerHooks(tb *terminalTab) containerHooks {
@@ -205,7 +205,7 @@ func collectContainers(ctx context.Context, host string, h containerHooks, needP
 		res.err = err.Error()
 		return res
 	}
-	out, err := h.run(ctx, host, cmd)
+	out, err := h.run(ctx, host, cmd, false, containerExecMaxBytes)
 	if err != nil {
 		res.err = err.Error()
 		return res
@@ -222,7 +222,7 @@ func collectContainers(ctx context.Context, host string, h containerHooks, needP
 		res.err = err.Error()
 		return res
 	}
-	iout, err := h.run(ctx, host, icmd)
+	iout, err := h.run(ctx, host, icmd, false, containerExecMaxBytes)
 	if err != nil {
 		res.err = err.Error()
 		return res
@@ -248,23 +248,33 @@ func containerNoBackendText(probe container.ProbeResult) string {
 
 // probeContainers runs ProbeCommand over one OpExec.
 func (a *App) probeContainers(ctx context.Context, host string) (container.ProbeResult, error) {
-	out, err := a.containerExec(ctx, host, container.ProbeCommand())
+	out, err := a.containerExec(ctx, host, container.ProbeCommand(), false, containerExecMaxBytes)
 	if err != nil {
 		return container.ProbeResult{}, err
 	}
 	return container.ParseProbe(out), nil
 }
 
+// Byte caps of the pane. A log read also sets Tail, so a log that hits the
+// cap keeps its newest lines: the daemon's default (no Tail) keeps the head,
+// which is the wrong end of a log.
+const (
+	containerExecMaxBytes = 1 << 20
+	containerLogMaxBytes  = 512 << 10
+)
+
 // containerExec sends one read-only command with source=gui, so the audit
-// trail shows where it came from.
-func (a *App) containerExec(ctx context.Context, host, command string) (string, error) {
+// trail shows where it came from. tail keeps the end of the output when the
+// byte cap is hit (log reads), maxBytes is the cap itself.
+func (a *App) containerExec(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error) {
 	resp := client.Call(ctx, a.opts.Endpoint, proto.Request{
 		Op:       proto.OpExec,
 		Source:   proto.SourceGUI,
 		Tool:     "container",
 		Host:     host,
 		Command:  []string{command},
-		MaxBytes: 1 << 20,
+		MaxBytes: maxBytes,
+		Tail:     tail,
 	})
 	if resp.Error != nil {
 		return "", fmt.Errorf("%s", resp.Error.Message)
@@ -300,7 +310,7 @@ func (a *App) loadContainerLogs(tb *terminalTab, name string) {
 		if err != nil {
 			return "", err
 		}
-		return hooks.run(context.Background(), host, cmd)
+		return hooks.run(context.Background(), host, cmd, true, containerLogMaxBytes)
 	}
 	apply := func(out string, err error) {
 		if cp.logsGen != gen {

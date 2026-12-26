@@ -2,6 +2,8 @@ package gui
 
 import (
 	"context"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -23,7 +25,7 @@ func podmanProbe() container.ProbeResult {
 
 // stubContainerHooks makes the pane answer from canned data: no daemon, no
 // host. It replaces the two seams the pane has for exactly this.
-func stubContainerHooks(tb *terminalTab, probe container.ProbeResult, run func(cmd string) (string, error)) {
+func stubContainerHooks(tb *terminalTab, probe container.ProbeResult, run func(cmd string, tail bool, maxBytes int64) (string, error)) {
 	tb.containerPane.hooks = &containerHooks{
 		probe: func(ctx context.Context, host string) (container.ProbeResult, error) {
 			if host == "" {
@@ -31,8 +33,8 @@ func stubContainerHooks(tb *terminalTab, probe container.ProbeResult, run func(c
 			}
 			return probe, nil
 		},
-		run: func(ctx context.Context, host, command string) (string, error) {
-			return run(command)
+		run: func(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error) {
+			return run(command, tail, maxBytes)
 		},
 	}
 }
@@ -50,9 +52,9 @@ const (
 	guiImageFixture = "3f8a1b2c9d0e\tnginx:1.25\t187MB\n"
 )
 
-func containerFakeRun(t *testing.T) func(cmd string) (string, error) {
+func containerFakeRun(t *testing.T) func(cmd string, tail bool, maxBytes int64) (string, error) {
 	t.Helper()
-	return func(cmd string) (string, error) {
+	return func(cmd string, tail bool, maxBytes int64) (string, error) {
 		switch {
 		case strings.Contains(cmd, " ps "):
 			return guiContainerFixture, nil
@@ -145,7 +147,7 @@ func TestContainerPaneNoBackend(t *testing.T) {
 			probes++
 			return nothingProbe(), nil
 		},
-		run: func(ctx context.Context, host, command string) (string, error) {
+		run: func(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error) {
 			t.Fatalf("no command may run when no backend exists: %q", command)
 			return "", nil
 		},
@@ -189,9 +191,12 @@ func TestContainerPanePodmanList(t *testing.T) {
 	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
 	var commands []string
 	run := containerFakeRun(t)
-	stubContainerHooks(tb, podmanProbe(), func(cmd string) (string, error) {
+	stubContainerHooks(tb, podmanProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
 		commands = append(commands, cmd)
-		return run(cmd)
+		if tail && !strings.Contains(cmd, " logs ") {
+			t.Fatalf("only a log read may set Tail, got it for %q", cmd)
+		}
+		return run(cmd, tail, maxBytes)
 	})
 	a := containerTabApp(tb)
 
@@ -292,7 +297,7 @@ func TestContainerProbeErrorIsRetried(t *testing.T) {
 			probes++
 			return container.ProbeResult{}, context.DeadlineExceeded
 		},
-		run: func(ctx context.Context, host, command string) (string, error) {
+		run: func(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error) {
 			t.Fatalf("no command may run after a failed probe: %q", command)
 			return "", nil
 		},
@@ -334,8 +339,8 @@ func TestContainerReprobe(t *testing.T) {
 			}
 			return podmanProbe(), nil
 		},
-		run: func(ctx context.Context, host, command string) (string, error) {
-			return run(command)
+		run: func(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error) {
+			return run(command, tail, maxBytes)
 		},
 	}
 	a := containerTabApp(tb)
@@ -363,12 +368,14 @@ func TestContainerReprobe(t *testing.T) {
 func TestContainerLogCommandIsBuiltByThePackage(t *testing.T) {
 	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
 	var logsCmd string
+	var logsTail bool
+	var logsMax int64
 	run := containerFakeRun(t)
-	stubContainerHooks(tb, podmanProbe(), func(cmd string) (string, error) {
+	stubContainerHooks(tb, podmanProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
 		if strings.Contains(cmd, " logs ") {
-			logsCmd = cmd
+			logsCmd, logsTail, logsMax = cmd, tail, maxBytes
 		}
-		return run(cmd)
+		return run(cmd, tail, maxBytes)
 	})
 	a := containerTabApp(tb)
 	a.showContainer(tb)
@@ -380,12 +387,19 @@ func TestContainerLogCommandIsBuiltByThePackage(t *testing.T) {
 	if !strings.Contains(logsCmd, `'\''`) {
 		t.Fatalf("the name was not escaped: %q", logsCmd)
 	}
+	// B1: a log that hits the byte cap keeps its end, not its head.
+	if !logsTail {
+		t.Fatal("the log read must set Tail")
+	}
+	if logsMax != containerLogMaxBytes {
+		t.Fatalf("log max_bytes = %d, want %d", logsMax, containerLogMaxBytes)
+	}
 }
 
 func TestContainerLangEntries(t *testing.T) {
 	for _, zh := range []string{
 		"容器", "容器 · ", "镜像", "筛选", "容器名或镜像", "端口", "创建", "大小",
-		"读取中…", "已发现：", "重新探测", "日志 · ", "没有日志", "没有容器",
+		"读取中…", "已发现：", "重新探测", "日志 · ", "没有日志", "没有容器", "没有镜像",
 		"没有匹配的容器", "查看最近日志", "这台主机上没有发现 docker / podman / kubectl",
 		"这台主机上有 kubectl，但 M1 的容器列表只支持 docker / podman",
 		"在目标主机上安装后点『重新探测』",
@@ -411,5 +425,24 @@ func TestContainerNoBackendTextDistinguishesKubectl(t *testing.T) {
 	})
 	if !strings.Contains(kubectl, "kubectl") || strings.Contains(kubectl, "没有发现") {
 		t.Fatalf("kubectl note = %q", kubectl)
+	}
+}
+
+// The reverse of TestContainerLangEntries: every tr("…") literal in
+// containers.go needs an English entry, so a new string cannot ship without
+// one (S1: "没有镜像" was missed by the hand-written list).
+func TestContainerLangCoversEveryTrInSource(t *testing.T) {
+	src, err := os.ReadFile("containers.go")
+	if err != nil {
+		t.Fatalf("read containers.go: %v", err)
+	}
+	keys := regexp.MustCompile(`tr\("([^"]+)"\)`).FindAllStringSubmatch(string(src), -1)
+	if len(keys) == 0 {
+		t.Fatal("no tr() literal found; the scan is broken")
+	}
+	for _, m := range keys {
+		if enCatalog[m[1]] == "" {
+			t.Errorf("missing English text for tr(%q)", m[1])
+		}
 	}
 }

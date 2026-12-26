@@ -90,10 +90,13 @@ func commandExe(b Backend) (string, error) {
 	return "", fmt.Errorf("container: unknown backend %q", string(b))
 }
 
-// Quote wraps a value in single quotes for the remote shell, turning every
-// inner single quote into '\”. Wrapping without escaping is not enough: the
-// ref "x'; rm -rf / #" would close the quote and run as a second command.
-// This is the same rule internal/health uses for service names.
+// Quote wraps a value in single quotes for the remote shell, escaping each
+// inner single quote the POSIX way (close the quote, an escaped quote, reopen
+// it) so a value cannot end its own quoting. Wrapping without that escape is
+// not enough: the ref "x'; rm -rf / #" would close the quote and run as a
+// second command. This is the same rule internal/health uses for service
+// names. (The literal sequence is kept out of this comment because gofmt
+// rewrites two adjacent single quotes in a doc comment into a curly quote.)
 func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

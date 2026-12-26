@@ -12,6 +12,7 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/container"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // The container tools are read-only (issue #12, M1): list, last N log lines
@@ -91,13 +92,47 @@ func pickContainerBackend(ctx context.Context, ep ipc.Endpoint, tool, host, want
 	return b, res, nil
 }
 
-// runContainerCommand runs one built command and turns a non-zero exit into
-// an error that carries what the tool said (a stopped docker daemon explains
-// itself on stderr, and runSSHCommandMeta appends that to Out).
-func runContainerCommand(ctx context.Context, ep ipc.Endpoint, tool, host, command, sid string) (sshRun, error) {
-	run, err := runSSHCommandMeta(ctx, ep, tool, host, command, false, sid)
-	if err != nil {
-		return run, err
+// Byte caps of the container tools. A log read also sets Tail, so hitting the
+// cap keeps the newest lines: the daemon's default (no Tail) keeps the head,
+// which for a log is the opposite of what was asked for.
+const (
+	containerLogMaxBytes    = 512 << 10
+	containerOutputMaxBytes = 1 << 20
+)
+
+// runContainerCommand sends one built command as an ordinary OpExec with the
+// same Source, Tool and SessionID runSSHCommandMeta sets, and turns a
+// non-zero exit into an error that carries what the tool said (a stopped
+// docker daemon explains itself on stderr, which is appended to Out). The
+// request is built here rather than through runSSHCommandMeta because the
+// container tools need MaxBytes and Tail, and a log read must keep its tail.
+func runContainerCommand(ctx context.Context, ep ipc.Endpoint, tool, host, command, sid string, tail bool, maxBytes int64) (sshRun, error) {
+	resp := callAI(ctx, ep, proto.Request{
+		Op:        proto.OpExec,
+		Source:    proto.SourceAI,
+		Tool:      tool,
+		SessionID: sid,
+		Host:      host,
+		Command:   []string{command},
+		MaxBytes:  maxBytes,
+		Tail:      tail,
+	})
+	run := sshRun{
+		Out:        resp.Stdout,
+		Truncated:  resp.Truncated,
+		DurationMs: resp.DurationMs,
+	}
+	if resp.ExitCode != nil {
+		run.ExitCode = *resp.ExitCode
+	}
+	if resp.Error != nil {
+		if resp.Stderr != "" {
+			return run, fmt.Errorf("%s: %s: %s", tool, resp.Error.Message, strings.TrimSpace(resp.Stderr))
+		}
+		return run, fmt.Errorf("%s: %s", tool, resp.Error.Message)
+	}
+	if resp.Stderr != "" {
+		run.Out = strings.TrimRight(run.Out, "\n") + "\n" + resp.Stderr
 	}
 	if run.ExitCode != 0 {
 		return run, fmt.Errorf("%s: %s exited %d: %s", tool, firstWord(command), run.ExitCode, strings.TrimSpace(run.Out))
@@ -167,7 +202,7 @@ func (c *sshContainerListCallable) Run(ctx context.Context, env extension.Run, a
 	if err != nil {
 		return "", fmt.Errorf("ssh_container_list: %w", err)
 	}
-	run, err := runContainerCommand(ctx, c.ep, "ssh_container_list", a.Host, cmd, sid)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_container_list", a.Host, cmd, sid, false, containerOutputMaxBytes)
 	if err != nil {
 		return "", err
 	}
@@ -233,7 +268,7 @@ func (c *sshContainerLogsCallable) Run(ctx context.Context, env extension.Run, a
 	if err != nil {
 		return "", fmt.Errorf("ssh_container_logs: %w", err)
 	}
-	run, err := runContainerCommand(ctx, c.ep, "ssh_container_logs", a.Host, cmd, sid)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_container_logs", a.Host, cmd, sid, true, containerLogMaxBytes)
 	if err != nil {
 		return "", err
 	}
@@ -292,7 +327,7 @@ func (c *sshContainerImagesCallable) Run(ctx context.Context, env extension.Run,
 	if err != nil {
 		return "", fmt.Errorf("ssh_container_images: %w", err)
 	}
-	run, err := runContainerCommand(ctx, c.ep, "ssh_container_images", a.Host, cmd, sid)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_container_images", a.Host, cmd, sid, false, containerOutputMaxBytes)
 	if err != nil {
 		return "", err
 	}

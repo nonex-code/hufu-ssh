@@ -501,6 +501,7 @@ var enCatalog = map[string]string{
 	"日志 · ":   "Logs · ",
 	"没有日志":    "No log output",
 	"没有容器":    "No containers",
+	"没有镜像":    "No images",
 	"没有匹配的容器": "No container matches",
 	"查看最近日志":  "Show the latest log lines",
 	"这台主机上没有发现 docker / podman / kubectl":          "No docker / podman / kubectl found on this host",

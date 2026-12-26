@@ -155,6 +155,13 @@ func TestContainerListExplicitBackendSkipsProbe(t *testing.T) {
 	if reqs[0].Command[0] != wantCmd {
 		t.Fatalf("command = %q, want %q", reqs[0].Command[0], wantCmd)
 	}
+	// The list is not a log: it keeps its head when the cap is hit.
+	if reqs[0].Tail {
+		t.Fatal("ssh_container_list must not set Tail")
+	}
+	if reqs[0].MaxBytes != containerOutputMaxBytes {
+		t.Fatalf("list max_bytes = %d, want %d", reqs[0].MaxBytes, containerOutputMaxBytes)
+	}
 }
 
 // A host with no backend is an answer, not a failure: ok true, no containers,
@@ -234,6 +241,14 @@ func TestContainerLogsEscapesName(t *testing.T) {
 	if reqs[0].Tool != "ssh_container_logs" || reqs[0].Source != proto.SourceAI {
 		t.Fatalf("request = %+v", reqs[0])
 	}
+	// B1: the log read must keep its tail when the byte cap is hit, or the
+	// model gets the oldest lines while the tool promises the newest.
+	if !reqs[0].Tail {
+		t.Fatal("ssh_container_logs must set Tail so the cap keeps the end of the log")
+	}
+	if reqs[0].MaxBytes != containerLogMaxBytes {
+		t.Fatalf("logs max_bytes = %d, want %d", reqs[0].MaxBytes, containerLogMaxBytes)
+	}
 }
 
 func TestContainerLogsRequiresName(t *testing.T) {
@@ -308,5 +323,24 @@ func TestContainerListRejectsMalformedOutput(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "nginx:1.25") {
 		t.Fatalf("error lost the raw line: %v", err)
+	}
+}
+
+// A capped log read says so: the kept tail is what came back, with the
+// truncation marker appended.
+func TestContainerLogsMarksTruncation(t *testing.T) {
+	ep, _ := containerAgent(t, func(req proto.Request) proto.Response {
+		code := 0
+		return proto.Response{OK: true, Action: proto.OpExec, Stdout: "last lines\n", Truncated: true, ExitCode: &code}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	text, err := (&sshContainerLogsCallable{ep: ep}).Run(ctx, nil, `{"host":"prod","name":"web","backend":"docker"}`)
+	if err != nil {
+		t.Fatalf("ssh_container_logs: %v", err)
+	}
+	if !strings.HasPrefix(text, "last lines\n") || !strings.HasSuffix(text, "（输出已达上限并被截断）") {
+		t.Fatalf("truncation marker = %q", text)
 	}
 }
