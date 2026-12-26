@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 )
@@ -275,22 +274,31 @@ func (a *App) loadTree(tb *terminalTab, s side, dir string, expand bool) {
 			a.invalidate()
 		})
 	}
+	// list runs in the background and reports back on the main thread. With no
+	// window there is no main thread to report to (onMain runs inline, as in
+	// tests), so the listing runs right here: a goroutine would be writing the
+	// pane's maps while the same frame reads them.
+	run := func(list func() ([]agent.FileEntry, error)) {
+		if a.window() == nil {
+			entries, err := list()
+			apply(entries, err)
+			return
+		}
+		go func() {
+			entries, err := list()
+			apply(entries, err)
+		}()
+	}
 	if s == sideRemote {
 		f := fp.files
 		if f == nil {
 			delete(p.loading, dir)
 			return
 		}
-		go func() {
-			entries, err := f.List(dir)
-			apply(entries, err)
-		}()
+		run(func() ([]agent.FileEntry, error) { return f.List(dir) })
 		return
 	}
-	go func() {
-		entries, err := localList(dir)
-		apply(entries, err)
-	}()
+	run(func() ([]agent.FileEntry, error) { return localList(dir) })
 }
 
 // toggleDir opens or closes one folder of the tree.
@@ -582,6 +590,13 @@ func (a *App) dropSelectionInto(tb *terminalTab, to side, dir string, sel dragSe
 
 // dropLocalFiles queues uploads for files dropped from another application.
 func (a *App) dropLocalFiles(tb *terminalTab, paths []string) {
+	a.dropLocalFilesInto(tb, tb.filesPane.remote.targetDir(true), paths)
+}
+
+// dropLocalFilesInto queues uploads for files dropped from another
+// application into dir: the remote pane's target folder, or the folder row
+// they were dropped on.
+func (a *App) dropLocalFilesInto(tb *terminalTab, dir string, paths []string) {
 	fp := &tb.filesPane
 	f := fp.files
 	if f == nil || len(paths) == 0 {
@@ -593,7 +608,7 @@ func (a *App) dropLocalFiles(tb *terminalTab, paths []string) {
 			up:     true,
 			dir:    isLocalDir(p),
 			local:  p,
-			remote: joinPath(fp.remote.targetDir(true), baseOf(p, false), true),
+			remote: joinPath(dir, baseOf(p, false), true),
 			files:  f,
 			resume: true,
 		})
@@ -619,300 +634,6 @@ func onlyParent(p *dirPane) bool {
 func isLocalDir(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
-}
-
-// --- view --------------------------------------------------------------------
-
-func (a *App) filesView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	fp := &tb.filesPane
-
-	ui.Column(c).Grow(1).FillWidth().Padding(8).Gap(gapSmall).Children(func() {
-		ui.Row(c).Gap(gapMid).Children(func() {
-			ui.Text(c, tr("文件传输")).FontSize(fontCard).Bold()
-			if fp.busy != "" {
-				ui.Text(c, fp.busy).FontSize(fontMicro).TextColor(t.TextMuted)
-			}
-			ui.Spacer(c)
-			if ui.Button(c.Key("f:up"), tr("上传 →")).Height(controlH).Disabled(fp.local.count() == 0).Clicked() {
-				a.upload(tb)
-			}
-			if ui.Button(c.Key("f:down"), tr("← 下载")).Height(controlH).Disabled(fp.remote.count() == 0 || onlyParent(&fp.remote)).Clicked() {
-				a.download(tb)
-			}
-		})
-
-		ui.Divider(c)
-
-		a.queueView(c, t)
-
-		ui.Row(c).Grow(1).FillWidth().Gap(gapMid).Children(func() {
-			a.dirPaneView(c, t, tb, sideLocal)
-			ui.Divider(c)
-			a.dirPaneView(c, t, tb, sideRemote)
-		})
-	})
-}
-
-func (a *App) dirPaneView(c *ui.Context, t *ui.Theme, tb *terminalTab, s side) {
-	fp := &tb.filesPane
-	p := fp.pane(s)
-	p.ensure()
-	prefix := fp.prefix(s)
-	title := tr("本地")
-	if s == sideRemote {
-		title = tr("远端 · ") + tb.host
-	}
-	remote := s == sideRemote
-
-	col := ui.Column(c).Grow(1).FillHeight().Gap(gapTight)
-
-	// Drop from the other pane moves files here.
-	if over, ok := ui.DragOver[dragSelection](col); ok && over.from != s {
-		col.Background(t.SurfaceHover)
-	}
-	if sel, ok := ui.Drop[dragSelection](col); ok && sel.from != s {
-		a.dropSelection(tb, s, sel)
-	}
-	// Files dragged in from the desktop upload to the remote directory.
-	if remote {
-		if dropped := col.DroppedFiles(); len(dropped) > 0 {
-			a.dropLocalFiles(tb, dropped)
-		}
-	}
-
-	col.Children(func() {
-		// The address bar, with the buttons a file manager puts beside it.
-		ui.Row(c).Gap(gapTight).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(fontSmall).Bold()
-			a.navButton(c, t, prefix+"back", "chevron-left", tr("后退"), p.canBack(), func() { a.paneBack(tb, s) })
-			a.navButton(c, t, prefix+"fwd", "chevron-right", tr("前进"), p.canForward(), func() { a.paneForward(tb, s) })
-			a.navButton(c, t, prefix+"up", "arrow-up", tr("上一级"), p.root != "", func() {
-				a.navigate(tb, s, parentOf(p.root, remote), true)
-			})
-			addr := ui.TextInput(c.Key(prefix+"addr"), &p.addr).
-				Font(mono).FontSize(fontMicro).Height(22).Grow(1)
-			if addr.Submitted() {
-				a.loadDir(tb, s, strings.TrimSpace(p.addr))
-			}
-			a.navButton(c, t, prefix+"refresh", "refresh", tr("刷新"), true, func() {
-				a.refreshTree(tb, s)
-			})
-		})
-
-		scroll := ui.Scroll(c).Grow(1).Gap(1)
-		scroll.ContextMenu(func(m *ui.Menu) {
-			if m.Item(tr("新建文件夹…")).Chosen() {
-				p.creating, p.newName = true, ""
-				a.invalidate()
-			}
-			if m.Item(tr("刷新")).Chosen() {
-				a.refreshTree(tb, s)
-			}
-		})
-		scroll.Children(func() {
-			if p.creating {
-				ui.Row(c).Gap(gapSmall).Padding(5, 2).Children(func() {
-					ui.Box(c).Width(14).Shrink(0)
-					in := ui.TextInput(c.Key(prefix+"newname"), &p.newName).
-						Placeholder(tr("新文件夹名")).Grow(1).AutoFocus()
-					if in.Submitted() {
-						a.paneCreate(tb, s, p.newName)
-					}
-				})
-			}
-			if p.root == "" {
-				ui.Text(c, tr("还没有目录")).FontSize(fontSmall).TextColor(t.TextMuted)
-				return
-			}
-			if p.loading[p.root] && len(p.children[p.root]) == 0 {
-				ui.Text(c, tr("加载中…")).FontSize(fontSmall).TextColor(t.TextMuted)
-				return
-			}
-			var walk func(dir string, depth int)
-			walk = func(dir string, depth int) {
-				if p.loading[dir] && len(p.children[dir]) > 0 {
-					ui.Text(c, tr("加载中…")).FontSize(fontMicro).TextColor(t.TextMuted).
-						Margin(float32(depth)*14+18, 0)
-				}
-				for _, e := range p.children[dir] {
-					a.dirRow(c, t, tb, s, e, depth)
-					if e.Dir && p.expanded[e.Path] {
-						walk(e.Path, depth+1)
-					}
-				}
-			}
-			walk(p.root, 0)
-			if len(p.children[p.root]) == 0 && !p.loading[p.root] {
-				ui.Text(c, tr("空目录")).FontSize(fontSmall).TextColor(t.TextMuted)
-			}
-		})
-		if p.err != "" {
-			ui.Text(c, p.err).FontSize(fontMicro).TextColor(t.Danger)
-		}
-	})
-}
-
-// navButton is one of the small flat controls of a pane's address bar.
-func (a *App) navButton(c *ui.Context, t *ui.Theme, key, name, label string, enabled bool, on func()) {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
-		Width(22).Height(22).Radius(4)
-	el.Children(func() {
-		color := t.Text
-		if !enabled {
-			color = t.SurfacePressed
-		}
-		ui.Icon(c, icon(name)).Size(13, 13).TextColor(color)
-	})
-	if !enabled {
-		return
-	}
-	if el.Hovered() {
-		el.Background(t.SurfaceHover)
-	}
-	if el.Clicked() {
-		on()
-	}
-}
-
-func (a *App) dirRow(c *ui.Context, t *ui.Theme, tb *terminalTab, s side, e agent.FileEntry, depth int) {
-	fp := &tb.filesPane
-	p := fp.pane(s)
-	prefix := fp.prefix(s)
-	remote := s == sideRemote
-
-	var name ui.Element
-	row := ui.Row(c.Key(prefix+e.Path)).FillWidth().Gap(gapSmall).Padding(5, 2).Radius(4)
-
-	if sel, ok := ui.Drop[dragSelection](row); ok && sel.from != s && e.Dir {
-		a.dropSelectionInto(tb, s, e.Path, sel)
-	}
-	row.Children(func() {
-		if depth > 0 {
-			ui.Box(c).Width(float32(depth) * 14).Shrink(0)
-		}
-		if e.Dir {
-			ch := "chevron-right"
-			if p.expanded[e.Path] {
-				ch = "chevron-down"
-			}
-			btn := ui.ButtonBase(c.Key(prefix + "expand:" + e.Path)).
-				Label(tr("展开或折叠 ") + e.Name).Tooltip(tr("展开或折叠")).
-				Width(14).Height(14).Radius(3)
-			btn.Children(func() {
-				ui.Icon(c, icon(ch)).Size(11, 11).TextColor(t.TextMuted)
-			})
-			if btn.Hovered() {
-				btn.Background(t.SurfacePressed)
-			}
-			if btn.Clicked() {
-				a.toggleDir(tb, s, e.Path, !p.expanded[e.Path])
-			}
-		} else {
-			ui.Box(c).Width(14).Shrink(0)
-		}
-
-		if p.renaming == e.Path {
-			in := ui.TextInput(c.Key(prefix+"rename"), &p.renameText).
-				Height(22).Grow(1).AutoFocus()
-			name = in
-			if in.Submitted() {
-				a.paneRenameTo(tb, s, e.Path, p.renameText)
-			}
-		} else {
-			name = ui.Text(c, e.Name).FontSize(fontBody).TextColor(fileColor(e, t))
-			if e.Dir {
-				name.Bold()
-			}
-			name.Grow(1)
-		}
-
-		if mode := modeText(e); mode != "" {
-			ui.Text(c, mode).Font(mono).FontSize(fontMicro).TextColor(modeColor(e, t))
-		}
-		if !e.Dir {
-			ui.Text(c, humanSize(e.Size)).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
-	})
-
-	switch {
-	case p.sel[e.Path]:
-		row.Background(t.SurfacePressed)
-	case row.Hovered():
-		row.Background(t.SurfaceHover)
-	}
-
-	// Text is selectable, so it takes the pointer itself: the row's own
-	// Clicked never fires for a press on the name. Ask both.
-	clicked, mods := false, ui.Modifiers(0)
-	if row.Clicked() {
-		clicked, mods = true, row.ClickModifiers()
-	}
-	if name.Clicked() {
-		clicked, mods = true, name.ClickModifiers()
-	}
-	if clicked {
-		if mods&(ui.Ctrl|ui.Super) != 0 {
-			p.toggle(e.Path)
-		} else {
-			p.single(e.Path)
-		}
-	}
-	// Double-clicking a folder opens or closes it, as a file tree does.
-	if (row.DoubleClicked() || name.DoubleClicked()) && e.Dir {
-		a.toggleDir(tb, s, e.Path, !p.expanded[e.Path])
-	}
-
-	row.ContextMenu(func(m *ui.Menu) {
-		if e.Dir {
-			open, close := tr("展开"), tr("折叠")
-			if p.expanded[e.Path] {
-				open, close = close, open
-			}
-			if m.Item(open).Chosen() {
-				a.toggleDir(tb, s, e.Path, !p.expanded[e.Path])
-			}
-			if m.Item(tr("设为上传/下载目标")).Chosen() {
-				p.single(e.Path)
-				a.invalidate()
-			}
-			_ = close
-		} else if remote {
-			if m.Item(tr("下载")).Chosen() {
-				p.single(e.Path)
-				a.download(tb)
-			}
-		} else if m.Item(tr("上传到远端")).Chosen() {
-			p.single(e.Path)
-			a.upload(tb)
-		}
-		if m.Item(tr("重命名")).Chosen() {
-			p.single(e.Path)
-			p.renaming, p.renameText = e.Path, e.Name
-			a.invalidate()
-		}
-		if m.Item(tr("删除")).Chosen() {
-			p.single(e.Path)
-			a.paneDelete(tb, s)
-		}
-		m.Separator()
-		if m.Item(tr("新建文件夹…")).Chosen() {
-			p.creating, p.newName = true, ""
-			a.invalidate()
-		}
-		if m.Item(tr("刷新")).Chosen() {
-			a.refreshTree(tb, s)
-		}
-		if m.Item(tr("复制名称")).Chosen() {
-			a.copyText(e.Name)
-		}
-	})
-
-	// A row drags itself, or the whole selection when it is part of one.
-	paths := []string{e.Path}
-	if p.sel[e.Path] {
-		paths = p.selected()
-	}
-	row.Drag(dragSelection{from: s, paths: paths})
 }
 
 func isDirEntry(p *dirPane, target string, remote bool) bool {

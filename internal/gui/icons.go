@@ -68,7 +68,9 @@ var iconSet = map[string]*ui.SVG{
 
 	"terminal": svg(`<path d="M4 17l6-5-6-5"/><path d="M12 19h8"/>`),
 	"folder":   svg(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>`),
-	"forward":  svg(`<path d="M8 3L4 7l4 4"/><path d="M4 7h16"/><path d="M16 21l4-4-4-4"/><path d="M20 17H4"/>`),
+	// A file in the file panel (#35): a page with a folded corner.
+	"file":    svg(`<path d="M6 3.5h7l5 5v12H6Z"/><path d="M13 3.5v5h5"/>`),
+	"forward": svg(`<path d="M8 3L4 7l4 4"/><path d="M4 7h16"/><path d="M16 21l4-4-4-4"/><path d="M20 17H4"/>`),
 
 	// The machine's vitals: a speedometer.
 	"gauge": svg(`<path d="M4 17.5a8 8 0 0 1 16 0"/><path d="M12 17.5l4.2-5.6"/>` +

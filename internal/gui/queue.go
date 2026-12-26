@@ -2,12 +2,9 @@ package gui
 
 import (
 	"context"
-	"fmt"
-	"path"
+	"errors"
 	"sync"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 )
@@ -22,10 +19,16 @@ type transferJob struct {
 	resume bool
 	dir    bool   // the job moves a whole directory
 	count  int64  // files moved, for a directory
-	state  string // queued | running | done | failed
+	state  string // queued | running | done | failed | canceled
 	done   int64
 	total  int64
 	err    string
+
+	// cancel stops a running job (issue #35). It is set and cleared under
+	// the queue's mutex, and started is set on the main thread when the job
+	// begins, so the panel can show a speed.
+	cancel  context.CancelFunc
+	started time.Time
 
 	files *agent.Files
 }
@@ -71,6 +74,46 @@ func (q *transferQueue) snapshot(n int) []*transferJob {
 	return out
 }
 
+// cancelJob stops a job: a queued one never starts, a running one has its
+// context cancelled so the transfer gives up. A job already finished is left
+// as it is.
+func (q *transferQueue) cancelJob(id int) {
+	q.mu.Lock()
+	var stop context.CancelFunc
+	for _, j := range q.jobs {
+		if j.id != id {
+			continue
+		}
+		switch j.state {
+		case "queued":
+			j.state = "canceled"
+			stop = j.cancel // the worker may already have taken it
+		case "running":
+			j.state = "canceled"
+			stop = j.cancel
+		}
+		break
+	}
+	q.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+// clearFinished drops every job that has ended (done, failed or canceled) and
+// keeps the ones still queued or running.
+func (q *transferQueue) clearFinished() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	keep := q.jobs[:0]
+	for _, j := range q.jobs {
+		if j.state == "queued" || j.state == "running" {
+			keep = append(keep, j)
+		}
+	}
+	q.jobs = keep
+}
+
 func (q *transferQueue) active() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -97,7 +140,19 @@ func (a *App) runQueue(ctx context.Context) {
 }
 
 func (a *App) runJob(ctx context.Context, job *transferJob) {
+	q := a.q
+	q.mu.Lock()
+	if job.state == "canceled" {
+		q.mu.Unlock()
+		return
+	}
+	jctx, cancel := context.WithCancel(ctx)
+	job.cancel = cancel
+	q.mu.Unlock()
+	defer cancel()
+
 	a.onMain(func() {
+		job.started = time.Now()
 		job.state = "running"
 		a.invalidate()
 	})
@@ -125,87 +180,32 @@ func (a *App) runJob(ctx context.Context, job *transferJob) {
 	opts := agent.Transfer{Progress: progress, Resume: job.resume, Retries: 2}
 	switch {
 	case job.dir && job.up:
-		files, _, err = job.files.UploadDir(ctx, job.local, job.remote, opts)
+		files, _, err = job.files.UploadDir(jctx, job.local, job.remote, opts)
 	case job.dir:
-		files, _, err = job.files.DownloadDir(ctx, job.remote, job.local, opts)
+		files, _, err = job.files.DownloadDir(jctx, job.remote, job.local, opts)
 	case job.up:
-		_, err = job.files.Upload(ctx, job.local, job.remote, opts)
+		_, err = job.files.Upload(jctx, job.local, job.remote, opts)
 		files = 1
 	default:
-		_, err = job.files.Download(ctx, job.remote, job.local, opts)
+		_, err = job.files.Download(jctx, job.remote, job.local, opts)
 		files = 1
 	}
 
 	a.onMain(func() {
+		q.mu.Lock()
+		job.cancel = nil
+		q.mu.Unlock()
 		job.count = files
-		if err != nil {
+		switch {
+		case job.state == "canceled" || errors.Is(err, context.Canceled):
+			job.state = "canceled"
+		case err != nil:
 			job.state = "failed"
 			job.err = err.Error()
-		} else {
+		default:
 			job.state = "done"
 			job.done = job.total
 		}
 		a.invalidate()
 	})
 }
-
-// queueView draws the recent jobs above the panes.
-func (a *App) queueView(c *ui.Context, t *ui.Theme) {
-	if a.q == nil {
-		return
-	}
-	jobs := a.q.snapshot(5)
-	if len(jobs) == 0 {
-		return
-	}
-	ui.Column(c).FillWidth().Gap(gapTight).Children(func() {
-		ui.Row(c).Gap(gapSmall).Children(func() {
-			ui.Textf(c, tr("传输队列 · %d"), a.q.active()).FontSize(fontMicro).TextColor(t.TextMuted)
-			ui.Spacer(c)
-		})
-		for _, j := range jobs {
-			arrow := "↑"
-			if !j.up {
-				arrow = "↓"
-			}
-			state := j.state
-			switch j.state {
-			case "running":
-				pct := 0
-				if j.total > 0 {
-					pct = int(j.done * 100 / j.total)
-				}
-				state = fmt.Sprintf("%d%%", pct)
-			case "done":
-				state = tr("完成")
-			case "failed":
-				state = tr("失败")
-			case "queued":
-				state = tr("排队")
-			}
-			name := baseOf(j.local, false)
-			if !j.up {
-				name = baseOf(j.remote, true)
-			}
-			color := t.TextMuted
-			if j.state == "failed" {
-				color = t.Danger
-			}
-			line := fmt.Sprintf("%s %s  %s", arrow, name, state)
-			if j.dir {
-				line = fmt.Sprintf("%s %s/  %s", arrow, name, state)
-				if j.count > 0 {
-					line += fmt.Sprintf(tr("（%d 个文件）"), j.count)
-				}
-			}
-			if j.err != "" {
-				line += "  " + j.err
-			}
-			ui.Text(c, line).Font(mono).FontSize(fontMicro).TextColor(color)
-		}
-		ui.Divider(c)
-	})
-}
-
-var _ = time.Now
-var _ = path.Base

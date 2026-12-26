@@ -172,6 +172,11 @@ type App struct {
 	// hostsUI carries the server manager's tag filter, multi-selection and the
 	// bulk exec/transfer dialog. Main thread only.
 	hostsUI hostAssets
+	// filesUI is the file panel's own view state (issue #35): the side the
+	// keyboard acts on and whether the transfer queue is folded. It lives on
+	// the App and not in terminalTab, whose size is capped at its 1024-byte
+	// baseline (filePane is a value field of it). Main thread only.
+	filesUI filesUIState
 
 	// Changing the master password, inline in the settings window. Main thread
 	// only.
