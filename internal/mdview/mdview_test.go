@@ -571,17 +571,24 @@ func TestMdviewReadsFileAndFeeds(t *testing.T) {
 	}
 }
 
-// TestMdviewHelpAndZeroArgs (plan §6 case 9).
-func TestMdviewHelpAndZeroArgs(t *testing.T) {
+// TestMdviewHelp and TestMdviewZeroArgs (plan §6 case 9).
+func TestMdviewHelp(t *testing.T) {
 	deps, _ := newDeps()
 	if code, out := runMdviewFor(t, deps, "-h"); code != exitOK || !strings.Contains(out, "用法：mdview") {
 		t.Fatalf("-h: code %d out %q", code, out)
 	}
+	if code, out := runMdviewFor(t, deps, "-x"); code != exitUsage || !strings.Contains(out, "未知选项") {
+		t.Fatalf("-x: code %d out %q", code, out)
+	}
+}
+
+func TestMdviewZeroArgs(t *testing.T) {
+	deps, _ := newDeps()
 	if code, out := runMdviewFor(t, deps); code != exitUsage || !strings.Contains(out, "用法：mdview") {
 		t.Fatalf("no args: code %d out %q", code, out)
 	}
-	if code, out := runMdviewFor(t, deps, "-x"); code != exitUsage || !strings.Contains(out, "未知选项") {
-		t.Fatalf("-x: code %d out %q", code, out)
+	if deps.remoteAsked != 0 {
+		t.Fatalf("Remote() was asked %d times with no operands", deps.remoteAsked)
 	}
 }
 
