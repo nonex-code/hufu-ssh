@@ -52,6 +52,9 @@ func (a *App) view(c *ui.Context) {
 		} else {
 			mainArea()
 		}
+		// The frame had its chance to hand the keyboard over (issue #20): a
+		// request made now is for the next frame's build.
+		a.refocusTerm = false
 	})
 }
 
@@ -97,6 +100,7 @@ func (a *App) shortcuts(c *ui.Context) {
 	c.OnWindowShortcut(0, ui.KeyEscape, func() {
 		if tb := a.activeTerminal(); tb != nil && tb.mode() != modeTerminal {
 			a.showTerminal(tb)
+			a.askTerminalFocus()
 		}
 	})
 	c.OnWindowShortcut(0, ui.KeyF5, func() {
@@ -115,6 +119,7 @@ func (a *App) cycleTab(step int) {
 		cur += n
 	}
 	a.activeTab = cur - 1
+	a.askTerminalFocus()
 	a.invalidate()
 }
 
@@ -165,6 +170,9 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 				}
 				a.stripButton(c, t, "copilot", "log", tr("AI Copilot"), clr, func() {
 					a.aiPanel.open = !a.aiPanel.open
+					if !a.aiPanel.open {
+						a.askTerminalFocus()
+					}
 				})
 			}
 		})
@@ -340,6 +348,9 @@ func (a *App) stripButton(c *ui.Context, t *ui.Theme, id, name, label string, co
 	}
 	if el.Clicked() {
 		on()
+		// A strip button opens a window of its own: the terminal keeps the
+		// keyboard for when the human comes back to it (issue #20).
+		a.askTerminalFocus()
 	}
 }
 
@@ -457,6 +468,7 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tb *terminalTab) {
 	}
 	if row.Clicked() || labelEl.Clicked() {
 		a.activeTab = idx
+		a.askTerminalFocus()
 		a.invalidate()
 	}
 }

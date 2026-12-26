@@ -154,6 +154,11 @@ func (a *App) openTerminalWith(alias string, temp *config.Host) {
 			tb.shell = shell
 			a.startHealthWatch(tb)
 			a.startConfiguredForwards(tb)
+			// The session just became a terminal: the keyboard belongs to it
+			// (issue #20: the terminal takes the place the "正在连接" column
+			// had, so its element is not born anew and AutoFocus alone did
+			// not give it the focus).
+			a.askTerminalFocus()
 			a.invalidate()
 		})
 	}()
@@ -280,6 +285,8 @@ func (a *App) closeTab(i int) {
 	if a.activeTab >= len(a.tabs) {
 		a.activeTab = len(a.tabs) - 1
 	}
+	// The tab that comes forward takes the keyboard.
+	a.askTerminalFocus()
 	a.invalidate()
 }
 
@@ -442,22 +449,30 @@ func (a *App) modeButton(c *ui.Context, t *ui.Theme, name, label, key string, ac
 	}
 	if el.Clicked() && !active {
 		on()
+		// A mode button is an action, not a place to stay: the keyboard goes
+		// back to the terminal on the next frame (issue #20).
+		a.askTerminalFocus()
 	}
 }
 
 func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	switch {
 	case tb.term != nil:
-		if tb.completer != nil && len(tb.completer.Suggest()) > 0 {
+		// One shape, with or without the candidate strip (issue #20). Moving
+		// the terminal into and out of a column as candidates came and went
+		// gave it a new element identity on every change, and with the old
+		// one went the keyboard focus: the strip is the column's second child
+		// and is simply not there while there is nothing to offer, while the
+		// terminal keeps its place (and its key) whatever the strip does.
+		ui.Column(c.Key("term-body")).Grow(1).FillWidth().Children(func() {
+			el := terminal.View(c.Key("term"), tb.term).Grow(1).FillWidth().AutoFocus()
+			if a.refocusTerm {
+				el.Focus()
+			}
 			// The candidate strip sits under the terminal (plan §2.4): it does
 			// not cover the screen and takes no focus.
-			ui.Column(c).Grow(1).FillWidth().Children(func() {
-				terminal.View(c, tb.term).Grow(1).FillWidth().AutoFocus()
-				a.completerBar(c, t, tb)
-			})
-			return
-		}
-		terminal.View(c, tb.term).Grow(1).FillWidth().AutoFocus()
+			a.completerBar(c, t, tb)
+		})
 
 	case tb.err != "":
 		a.connectFailureView(c, t, tb)
@@ -471,6 +486,16 @@ func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			}
 		})
 	}
+}
+
+// askTerminalFocus asks the next frame for the keyboard on the active tab's
+// terminal. mygo keeps the focus on an element while it is built every frame,
+// and drops it when the element goes away or moves (issue #20); every path that
+// puts the terminal back in front — a connection completing, a tab or mode
+// switch, a toolbar button whose window opened over it — asks here, and
+// terminalBody hands the focus over when it builds the terminal.
+func (a *App) askTerminalFocus() {
+	a.refocusTerm = true
 }
 
 // warmTerminalLibrary downloads libghostty-vt (once, sha256 checked) before the
