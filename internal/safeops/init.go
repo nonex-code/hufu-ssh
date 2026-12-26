@@ -18,4 +18,5 @@ func init() {
 	Register("ssh_safe_account", "安全账户操作：备份 passwd/shadow/sudoers/sshd_config 并校验。", safeAccountSchema(), buildSafeAccount)
 	Register("ssh_safe_package", "安全包操作：拒绝关键包，卸载前 dry-run 依赖。", safePackageSchema(), buildSafePackage)
 	Register("ssh_safe_cron", "安全 crontab：修改前备份并展示 diff。", safeCronSchema(), buildSafeCron)
+	Register("ssh_safe_config_set", "安全配置键修改：只改有校验器的配置（sshd_config/sudoers/sysctl），备份、校验、失败自动回滚。", safeConfigSetSchema(), buildSafeConfigSet)
 }

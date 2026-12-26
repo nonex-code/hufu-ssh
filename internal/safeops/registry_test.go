@@ -8,8 +8,11 @@ import (
 
 func TestRegistryNamesSchemasAndPlan(t *testing.T) {
 	names := Names()
-	if len(names) != 15 {
-		t.Fatalf("registered tools = %d, want 15", len(names))
+	if len(names) != 16 {
+		t.Fatalf("registered tools = %d, want 16", len(names))
+	}
+	if !Known("ssh_safe_config_set") {
+		t.Fatal("ssh_safe_config_set is not registered")
 	}
 	for i := 1; i < len(names); i++ {
 		if names[i-1].Name >= names[i].Name {

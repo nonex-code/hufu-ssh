@@ -85,7 +85,7 @@ func TestSafeListPrintsEveryTool(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
 		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
 	}
-	if !got.OK || got.Count != 15 || len(got.Tools) != 15 {
+	if !got.OK || got.Count != 16 || len(got.Tools) != 16 {
 		t.Fatalf("list = %+v", got)
 	}
 	// Stable order, so a script can diff the list.

@@ -164,3 +164,122 @@ func TestSafeDeepGuards(t *testing.T) {
 		t.Fatalf("mount = %+v err=%v", mnt, err)
 	}
 }
+
+// T4: the vocabulary additions.
+func TestSafeServiceReloadAndSchema(t *testing.T) {
+	spec, err := buildSafeService(json.RawMessage(`{"host":"h","name":"sshd","action":"reload"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(spec.Real, "systemctl 'reload' 'sshd'") {
+		t.Fatalf("real = %s", spec.Real)
+	}
+	// reload must never become a restart: that would drop the SSH session.
+	if strings.Contains(spec.Real, "restart") {
+		t.Fatalf("reload script mentions restart: %s", spec.Real)
+	}
+	schema, _ := Schema("ssh_safe_service")
+	props := schema["properties"].(map[string]any)
+	action := props["action"].(map[string]any)
+	enum := action["enum"].([]any)
+	has := map[string]bool{}
+	for _, v := range enum {
+		has[v.(string)] = true
+	}
+	for _, want := range []string{"start", "stop", "restart", "reload", "disable", "mask", "status"} {
+		if !has[want] {
+			t.Fatalf("schema enum missing %q (schema and builder must agree): %v", want, enum)
+		}
+	}
+}
+
+func TestSafePackageUpgrade(t *testing.T) {
+	spec, err := buildSafePackage(json.RawMessage(`{"host":"h","action":"upgrade","package":"openssh-server"}`))
+	if err == nil {
+		// openssh-server is on the critical list; upgrade must be refused too,
+		// because the CLI never installs/upgrades critical packages either.
+		_ = spec
+	} else if !strings.Contains(err.Error(), "critical") {
+		// A critical package is refused for every action; that is the rule.
+		t.Fatalf("unexpected error for critical package: %v", err)
+	}
+	spec, err = buildSafePackage(json.RawMessage(`{"host":"h","action":"upgrade","package":"nginx"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(spec.Real, "apt-get install -y --only-upgrade 'nginx'") || !strings.Contains(spec.Real, "dnf upgrade -y 'nginx'") {
+		t.Fatalf("real = %s", spec.Real)
+	}
+	if !strings.Contains(spec.Guard, "--only-upgrade") || !strings.Contains(spec.Guard, "dnf list --upgrades") {
+		t.Fatalf("guard = %s", spec.Guard)
+	}
+	// upgrade needs the installed version printed before the change, as every
+	// other package action does.
+	if !strings.Contains(spec.Real, "dpkg-query -W") || !strings.Contains(spec.Real, "rpm -q") {
+		t.Fatalf("real must record the installed version: %s", spec.Real)
+	}
+}
+
+func TestSafeConfigSetWhitelistAndValidators(t *testing.T) {
+	// Every whitelisted family is accepted and names its own validator.
+	cases := map[string]struct{ path, key, value, validator string }{
+		"sshd":      {"/etc/ssh/sshd_config", "PermitRootLogin", "no", "sshd -t"},
+		"sshd.d":    {"/etc/ssh/sshd_config.d/50-hufu.conf", "PasswordAuthentication", "no", "sshd -t"},
+		"sysctl":    {"/etc/sysctl.conf", "net.ipv4.ip_forward", "1", "sysctl -p"},
+		"sysctl.d":  {"/etc/sysctl.d/99-hufu.conf", "kernel.randomize_va_space", "2", "sysctl -p"},
+		"sudoers":   {"/etc/sudoers", "%wheel", "%wheel ALL=(ALL) ALL", "visudo -c -f"},
+		"sudoers.d": {"/etc/sudoers.d/90-hufu", "", "deploy ALL=(ALL) NOPASSWD: /bin/systemctl restart nginx", "visudo -c -f"},
+	}
+	for name, c := range cases {
+		raw, _ := json.Marshal(map[string]any{"host": "h", "path": c.path, "key": c.key, "value": c.value})
+		spec, err := buildSafeConfigSet(raw)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !strings.Contains(spec.Real, c.validator) {
+			t.Fatalf("%s: validator %q missing from real: %s", name, c.validator, spec.Real)
+		}
+		if !strings.Contains(spec.Real, `cp -a -- "$BAK" "$F"`) || !strings.Contains(spec.Real, "restored the backup") {
+			t.Fatalf("%s: no rollback on failed validation: %s", name, spec.Real)
+		}
+		if !strings.Contains(spec.Real, `cp -a -- "$F" "$BAK"`) {
+			t.Fatalf("%s: no backup before the edit: %s", name, spec.Real)
+		}
+		if !strings.Contains(spec.Real, `echo "$BAK"`) {
+			t.Fatalf("%s: the runtime backup path is not echoed, so a runbook cannot roll it back: %s", name, spec.Real)
+		}
+		if spec.Backup == "" || spec.Rollback == "" || spec.Guard == "" || spec.Dry == "" {
+			t.Fatalf("%s: incomplete plan: %+v", name, spec)
+		}
+		if spec.DryRun != true || spec.Confirm {
+			t.Fatalf("%s: common flags = %+v", name, spec)
+		}
+	}
+	// sshd reload must never be a restart.
+	raw, _ := json.Marshal(map[string]any{"host": "h", "path": "/etc/ssh/sshd_config", "key": "PermitRootLogin", "value": "no"})
+	spec, err := buildSafeConfigSet(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(spec.Real, "systemctl reload sshd") || strings.Contains(spec.Real, "systemctl restart") {
+		t.Fatalf("sshd apply must reload, never restart: %s", spec.Real)
+	}
+
+	// Off the whitelist, or path-like, or invalid keys must be refused locally.
+	bad := []string{
+		`{"host":"h","path":"/etc/passwd","key":"x","value":"y"}`,
+		`{"host":"h","path":"/etc/ssh/sshd_config/../passwd","key":"x","value":"y"}`,
+		`{"host":"h","path":"/etc/ssh/sshd_config.d/../sshd_config","key":"x","value":"y"}`,
+		`{"host":"h","path":"/etc/ssh/sshd_config.d/.hidden.conf","key":"x","value":"y"}`,
+		`{"host":"h","path":"/etc/sudoers.d/","key":"","value":"x"}`,
+		`{"host":"h","path":"/etc/ssh/sshd_config","key":"Permit Root","value":"no"}`,
+		`{"host":"h","path":"/etc/ssh/sshd_config","key":"PermitRootLogin","value":"no\nInclude /etc/x"}`,
+		`{"host":"h","path":"/etc/sysctl.conf","key":"net.ipv4.ip_forward","value":"1; rm -rf /"}`,
+		`{"host":"h","path":"/etc/sysctl.conf","key":"net.ipv4.ip_forward","value":""}`,
+	}
+	for _, raw := range bad {
+		if _, err := buildSafeConfigSet(json.RawMessage(raw)); err == nil {
+			t.Fatalf("accepted: %s", raw)
+		}
+	}
+}

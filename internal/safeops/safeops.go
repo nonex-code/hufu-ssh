@@ -663,7 +663,7 @@ func buildSafeKill(raw json.RawMessage) (Spec, error) {
 func safeServiceSchema() map[string]any {
 	return safeBaseSchema(map[string]any{
 		"name":   map[string]any{"type": "string", "description": "服务名"},
-		"action": map[string]any{"type": "string", "enum": []any{"start", "stop", "restart", "disable", "mask"}, "description": "服务动作"},
+		"action": map[string]any{"type": "string", "enum": []any{"start", "stop", "restart", "reload", "disable", "mask", "status"}, "description": "服务动作（status 只读；reload 不中断现有会话）"},
 	}, "name", "action")
 }
 
@@ -684,7 +684,7 @@ func buildSafeService(raw json.RawMessage) (Spec, error) {
 		action = "status"
 	}
 	switch action {
-	case "start", "stop", "restart", "disable", "mask", "status":
+	case "start", "stop", "restart", "reload", "disable", "mask", "status":
 	default:
 		return Spec{}, fmt.Errorf("unknown service action %q", action)
 	}
@@ -923,7 +923,7 @@ func buildSafeAccount(raw json.RawMessage) (Spec, error) {
 
 func safePackageSchema() map[string]any {
 	return safeBaseSchema(map[string]any{
-		"action":  map[string]any{"type": "string", "enum": []any{"remove", "downgrade", "install"}, "description": "包动作"},
+		"action":  map[string]any{"type": "string", "enum": []any{"remove", "downgrade", "install", "upgrade"}, "description": "包动作"},
 		"package": map[string]any{"type": "string", "description": "包名"},
 	}, "action", "package")
 }
@@ -940,15 +940,24 @@ func buildSafePackage(raw json.RawMessage) (Spec, error) {
 	if criticalPackage(s.Package) {
 		return Spec{}, fmt.Errorf("refusing critical package %s", s.Package)
 	}
-	if s.Action != "remove" && s.Action != "downgrade" && s.Action != "install" {
+	switch s.Action {
+	case "remove", "downgrade", "install", "upgrade":
+	default:
 		return Spec{}, fmt.Errorf("unknown package action %q", s.Action)
 	}
 	plan := []string{"检查依赖影响", s.Action + " " + s.Package, "记录可回滚版本"}
 	dry := planScript(plan...)
-	if s.Action == "remove" || s.Action == "downgrade" {
+	switch s.Action {
+	case "remove", "downgrade":
 		dry = "set -e; if command -v apt-get >/dev/null; then apt-get -s " + map[string]string{"remove": "remove", "downgrade": "install --allow-downgrades"}[s.Action] + " " + shellQuote(s.Package) + " | sed -n '1,120p'; " +
 			// dnf gets the same dependency preview the apt branch has.
 			"elif command -v dnf >/dev/null; then dnf repoquery --whatrequires " + shellQuote(s.Package) + " 2>/dev/null | head -50; else echo 'unsupported package manager'; exit 1; fi"
+	case "upgrade":
+		// The preview shows the installed version next to the candidate so the
+		// caller sees which build it is moving between before confirming.
+		dry = "set -e; if command -v apt-get >/dev/null; then apt-cache policy " + shellQuote(s.Package) + " 2>/dev/null | sed -n '1,20p'; apt-get -s install --only-upgrade " + shellQuote(s.Package) + " | sed -n '1,120p'; " +
+			"elif command -v dnf >/dev/null; then rpm -q " + shellQuote(s.Package) + " 2>/dev/null | head -1; dnf list --upgrades " + shellQuote(s.Package) + " 2>/dev/null | head -20; " +
+			"else echo 'unsupported package manager'; exit 1; fi"
 	}
 	// Guard: the read-only preview (version + dependency impact) — the dry run
 	// executes it, so the caller sees the impact before confirming.
@@ -963,6 +972,8 @@ func buildSafePackage(raw json.RawMessage) (Spec, error) {
 			"apt-get remove -y " + shellQuote(s.Package)
 	case "downgrade":
 		real += "apt-cache policy " + shellQuote(s.Package) + "; apt-get install -y --allow-downgrades " + shellQuote(s.Package)
+	case "upgrade":
+		real += "apt-cache policy " + shellQuote(s.Package) + "; apt-get install -y --only-upgrade " + shellQuote(s.Package)
 	default:
 		real += "apt-get install -y " + shellQuote(s.Package)
 	}
@@ -973,6 +984,8 @@ func buildSafePackage(raw json.RawMessage) (Spec, error) {
 			"dnf remove -y " + shellQuote(s.Package)
 	case "downgrade":
 		real += "dnf downgrade -y " + shellQuote(s.Package)
+	case "upgrade":
+		real += "dnf upgrade -y " + shellQuote(s.Package)
 	default:
 		real += "dnf install -y " + shellQuote(s.Package)
 	}
