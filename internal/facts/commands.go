@@ -33,11 +33,18 @@ var defaultPackages = []string{"openssh-server"}
 // (issue #17 D-7): the users block prints UNSUPPORTED: only when /etc/shadow or
 // /etc/sudoers cannot be read, so the parser can tell "read and found nothing"
 // (an empty array -> PASS) from "could not read" (no array -> SKIP).
+//
+// Two blocks report their own limits (issue #17 D-12/D-13): sshd -V is only
+// asked when the binary exists (OpenSSH prints the banner to stderr, so stderr
+// is captured, but a shell's "command not found" must never become
+// sshd.version), and the pkg block says `not-installed` / `unknown` instead of
+// a bare version-less line, so an uninstalled package cannot pass
+// pkg.openssh-server-installed.
 const CollectCommand = `printf '## hufu-facts:os\n'; . /etc/os-release 2>/dev/null; printf 'id=%s\n' "$ID"; printf 'version_id=%s\n' "$VERSION_ID"; printf 'kernel=%s\n' "$(uname -r 2>/dev/null)"; printf 'arch=%s\n' "$(uname -m 2>/dev/null)"
-printf '## hufu-facts:sshd-ver\n'; sshd -V 2>&1 | head -1
+printf '## hufu-facts:sshd-ver\n'; command -v sshd >/dev/null 2>&1 && sshd -V 2>&1 | head -1
 printf '## hufu-facts:sshd-conf\n'; sshd -T 2>/dev/null | grep -Ev '^(hostkey|listenaddress)'
 printf '## hufu-facts:sshd-files\n'; stat -c '%a %U %n' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null; sshd -t >/dev/null 2>&1; echo "rc=$?"
-printf '## hufu-facts:pkg\n'; for p in 'openssh-server'; do printf '%s ' "$p"; v=$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$p" 2>/dev/null) && [ -n "$v" ] || v=$(dpkg-query -W -f='${Version}\n' "$p" 2>/dev/null) || v=unknown; printf '%s\n' "${v:-unknown}"; done
+printf '## hufu-facts:pkg\n'; for p in 'openssh-server'; do v=$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$p" 2>/dev/null) && [ -n "$v" ] || v=$(dpkg-query -W -f='${Version}\n' "$p" 2>/dev/null) || v=; if [ -n "$v" ]; then printf '%s %s\n' "$p" "$v"; elif command -v rpm >/dev/null 2>&1 || command -v dpkg-query >/dev/null 2>&1; then printf '%s not-installed\n' "$p"; else printf '%s unknown\n' "$p"; fi; done
 printf '## hufu-facts:reboot\n'; ls /var/run/reboot-required 2>/dev/null; (needs-restarting -r >/dev/null 2>&1; echo "rc=$?"); true
 printf '## hufu-facts:users\n'; if [ -r /etc/shadow ]; then awk -F: '$2==""{print "empty:"$1}' /etc/shadow 2>/dev/null | head -20; else echo 'UNSUPPORTED: /etc/shadow is not readable'; fi; if [ -r /etc/sudoers ]; then grep -hE '^[^#].*NOPASSWD' /etc/sudoers /etc/sudoers.d/* 2>/dev/null | head -20; else echo 'UNSUPPORTED: /etc/sudoers is not readable'; fi
 printf '## hufu-facts:keys\n'; for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do [ -f "$f" ] || continue; awk -v F="$f" 'NF>=2 && $1 !~ /^#/ {print F" "$1" "$2}' "$f"; done | head -50

@@ -17,7 +17,9 @@ import "time"
 //
 // 2: users.empty_password and users.sudo_nopasswd are always
 // written when the collector could read the file (an empty array, so a clean
-// host gets a PASS), and left absent when it could not (a SKIP). (#17 D-7)
+// host gets a PASS), and left absent when it could not (a SKIP); packages is
+// always written when the pkg block answered, so an uninstalled package is a
+// FAIL instead of an empty snapshot. (#17 D-7, D-13)
 const SchemaVersion = 2
 
 // Facts is one parsed snapshot. Every top-level field is present on every
@@ -29,7 +31,7 @@ type Facts struct {
 
 	OS          OSFact     `json:"os"`
 	SSHd        SSHdFact   `json:"sshd"`
-	Packages    []Package  `json:"packages,omitempty"`
+	Packages    []Package  `json:"packages"`
 	Reboot      RebootFact `json:"reboot"`
 	Users       UsersFact  `json:"users"`
 	Keys        []KeyFact  `json:"keys,omitempty"`

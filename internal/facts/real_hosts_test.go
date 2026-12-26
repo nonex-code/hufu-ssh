@@ -260,6 +260,144 @@ UNSUPPORTED: /etc/sudoers is not readable
 	}
 }
 
+// rockyFacts is the rocky 9.9 container: openssh-server is not installed, so
+// `sshd -V` printed the shell's error and the pkg block had no version to
+// report. Both must stay out of the snapshot. (issue #17 D-12/D-13)
+const rockyFacts = `## hufu-facts:os
+id=rocky
+version_id=9.9
+kernel=6.18.40.1-microsoft-standard-WSL2
+arch=x86_64
+## hufu-facts:sshd-ver
+sh: line 2: sshd: command not found
+## hufu-facts:sshd-conf
+## hufu-facts:sshd-files
+rc=127
+## hufu-facts:pkg
+openssh-server unknown
+## hufu-facts:reboot
+rc=127
+## hufu-facts:users
+## hufu-facts:keys
+## hufu-facts:audit
+auditd=
+rsyslog=
+systemd-journald=
+## hufu-facts:listen
+## hufu-facts:firewall
+## hufu-facts:end
+`
+
+// D-12: a shell error captured from `sshd -V 2>&1` is not a version, and a
+// host without sshd is reported as such instead of "configuration unreadable".
+func TestParseSSHdVersionIgnoresShellErrors(t *testing.T) {
+	f := Parse(rockyFacts, time.Now())
+	if f.SSHd.Version != "" {
+		t.Fatalf("sshd.version = %q, want empty", f.SSHd.Version)
+	}
+	joined := strings.Join(f.Unsupported, "\n")
+	if !strings.Contains(joined, "sshd: `sshd -V` printed nothing (sshd not installed?)") {
+		t.Fatalf("unsupported = %q", joined)
+	}
+	if strings.Contains(joined, "configuration unreadable") {
+		t.Fatalf("a host without sshd must not be called unreadable: %q", joined)
+	}
+	// The other branch is still the one for a host that has sshd but cannot
+	// read its effective configuration.
+	f = Parse(`## hufu-facts:sshd-ver
+OpenSSH_9.6p1, OpenSSL 3.5.6 7 Apr 2026
+## hufu-facts:sshd-conf
+## hufu-facts:end
+`, time.Now())
+	if f.SSHd.Version != "OpenSSH_9.6p1, OpenSSL 3.5.6 7 Apr 2026" {
+		t.Fatalf("sshd.version = %q", f.SSHd.Version)
+	}
+	if joined := strings.Join(f.Unsupported, "\n"); !strings.Contains(joined, "`sshd -T` returned nothing (configuration unreadable?)") {
+		t.Fatalf("unsupported = %q", joined)
+	}
+	// A banner is taken from whichever line carries it.
+	f = Parse("## hufu-facts:sshd-ver\nsh: line 2: warning\nOpenSSH_9.6p1, OpenSSL 3.5.6\n## hufu-facts:end\n", time.Now())
+	if f.SSHd.Version != "OpenSSH_9.6p1, OpenSSL 3.5.6" {
+		t.Fatalf("sshd.version = %q", f.SSHd.Version)
+	}
+}
+
+// D-13: a package that is not installed is not a Package entry, so
+// pkg.openssh-server-installed cannot pass on a host without openssh-server.
+func TestParsePackagesDropsUninstalledAndUnknown(t *testing.T) {
+	f := Parse(rockyFacts, time.Now())
+	if len(f.Packages) != 0 {
+		t.Fatalf("packages = %+v, want none", f.Packages)
+	}
+	joined := strings.Join(f.Unsupported, "\n")
+	if !strings.Contains(joined, "pkg: openssh-server presence unknown (neither rpm nor dpkg-query on this host)") {
+		t.Fatalf("unsupported = %q", joined)
+	}
+	if got, ok := Resolve(f, "packages[?name=='openssh-server'].count"); !ok || stringify(got) != "0" {
+		// count 0 is what turns pkg.openssh-server-installed into a FAIL
+		// instead of a false PASS or a SKIP.
+		t.Fatalf("count = %v ok=%v, want 0", got, ok)
+	}
+	if _, ok := Resolve(f, "packages[?name=='openssh-server'][0].version"); ok {
+		t.Fatal("an uninstalled package has no version to resolve")
+	}
+	// A snapshot with no pkg block at all claims nothing: the checks stay SKIP.
+	absent := Parse("## hufu-facts:os\nid=rocky\n## hufu-facts:end\n", time.Now())
+	if absent.Packages != nil {
+		t.Fatalf("absent pkg block = %+v", absent.Packages)
+	}
+	if _, ok := Resolve(absent, "packages[?name=='openssh-server'].count"); ok {
+		t.Fatal("an absent pkg block must not resolve a count")
+	}
+	// The collector's new answer for a package manager that does not know the
+	// package.
+	f = Parse("## hufu-facts:pkg\nopenssh-server not-installed\n## hufu-facts:end\n", time.Now())
+	if len(f.Packages) != 0 {
+		t.Fatalf("packages = %+v", f.Packages)
+	}
+	if joined := strings.Join(f.Unsupported, "\n"); !strings.Contains(joined, "pkg: openssh-server is not installed") {
+		t.Fatalf("unsupported = %q", joined)
+	}
+	// An installed package is still recorded with its version.
+	f = Parse("## hufu-facts:pkg\nopenssh-server 9.6p1-29.2403sp4\n## hufu-facts:end\n", time.Now())
+	if len(f.Packages) != 1 || f.Packages[0].Version != "9.6p1-29.2403sp4" {
+		t.Fatalf("packages = %+v", f.Packages)
+	}
+	for _, u := range f.Unsupported {
+		if strings.HasPrefix(u, "pkg:") {
+			t.Fatalf("an installed package must not be reported as a gap: %q", u)
+		}
+	}
+	// A bare name with no second field is "no version reported", kept out too.
+	f = Parse("## hufu-facts:pkg\nopenssh-server\n## hufu-facts:end\n", time.Now())
+	if len(f.Packages) != 0 {
+		t.Fatalf("packages = %+v", f.Packages)
+	}
+	if joined := strings.Join(f.Unsupported, "\n"); !strings.Contains(joined, "pkg: openssh-server version not reported (no rpm/dpkg-query?)") {
+		t.Fatalf("unsupported = %q", joined)
+	}
+}
+
+// The collector has to gate `sshd -V` on the binary existing and has to tell
+// "not installed" apart from "no package manager".
+func TestCollectCommandReportsMissingSSHdAndPackage(t *testing.T) {
+	if !strings.Contains(CollectCommand, "command -v sshd >/dev/null 2>&1 && sshd -V 2>&1 | head -1") {
+		t.Fatal("sshd -V must not run on a host without sshd")
+	}
+	if !strings.Contains(CollectCommand, "sshd -V 2>&1") {
+		t.Fatal("OpenSSH prints its banner to stderr, so stderr must still be captured")
+	}
+	if !strings.Contains(CollectCommand, `printf '%s %s\n' "$p" "$v"`) {
+		t.Fatal("an installed package must be printed as '<name> <version>'")
+	}
+	if !strings.Contains(CollectCommand, "printf '%s not-installed\\n' \"$p\"") {
+		t.Fatal("a package the package manager does not know must be reported as not-installed")
+	}
+	if !strings.Contains(CollectCommand, "printf '%s unknown\\n' \"$p\"") {
+		t.Fatal("a host with neither rpm nor dpkg-query must be reported as unknown")
+	}
+}
+
 // The collector has to report readability, otherwise the parser cannot tell an
 // empty result from a file it never saw.
 func TestCollectCommandReportsUsersReadability(t *testing.T) {

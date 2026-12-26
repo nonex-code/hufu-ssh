@@ -14,7 +14,7 @@ func Parse(out string, now time.Time) Facts {
 
 	parseOS(sections["os"], &f)
 	parseSSHd(sections, &f)
-	parsePackages(sections["pkg"], &f)
+	parsePackages(sections, &f)
 	parseReboot(sections["reboot"], &f)
 	parseUsers(sections, &f)
 	parseKeys(sections["keys"], &f)
@@ -115,7 +115,16 @@ func parseOS(lines []string, f *Facts) {
 
 func parseSSHd(sections map[string][]string, f *Facts) {
 	if lines := sections["sshd-ver"]; len(lines) > 0 {
-		f.SSHd.Version = strings.TrimSpace(lines[0])
+		for _, line := range lines {
+			// `sshd -V` writes its banner to stderr, so the collector has
+			// to capture stderr; on a host without sshd that stderr is the
+			// shell's "command not found" message. Only a version banner
+			// may become sshd.version. (issue #17 D-12)
+			if strings.Contains(line, "OpenSSH_") {
+				f.SSHd.Version = strings.TrimSpace(line)
+				break
+			}
+		}
 	}
 	if lines := sections["sshd-conf"]; len(lines) > 0 {
 		eff := map[string]string{}
@@ -168,7 +177,24 @@ func parseSSHd(sections map[string][]string, f *Facts) {
 	}
 }
 
-func parsePackages(lines []string, f *Facts) {
+// parsePackages reads the pkg block. A package that is not installed is not a
+// package: the collector prints `<name> not-installed` (a package manager
+// answered and does not know the package) or `<name> unknown` (no rpm and no
+// dpkg-query on this host, so the name cannot be looked up at all), and neither
+// line becomes a Package entry. Recording `{name, version:""}` made
+// pkg.openssh-server-installed (`packages[?name=='openssh-server'].count == 1`)
+// pass on a host without openssh-server. (issue #17 D-13)
+//
+// When the block did answer, Packages is written as an empty array, so
+// `...count == 1` is a FAIL (the package really is not installed) instead of
+// disappearing into a SKIP; when the block is absent the field stays null and
+// the checks stay SKIP, the same rule the account checks follow.
+func parsePackages(sections map[string][]string, f *Facts) {
+	lines, present := sections["pkg"]
+	if !present {
+		return
+	}
+	f.Packages = []Package{}
 	for _, line := range lines {
 		name, ver, _ := strings.Cut(strings.TrimSpace(line), " ")
 		name = strings.TrimSpace(name)
@@ -176,9 +202,16 @@ func parsePackages(lines []string, f *Facts) {
 			continue
 		}
 		ver = strings.TrimSpace(ver)
-		if ver == "unknown" {
-			ver = ""
+		switch ver {
+		case "":
 			f.Unsupported = append(f.Unsupported, "pkg: "+name+" version not reported (no rpm/dpkg-query?)")
+			continue
+		case "not-installed":
+			f.Unsupported = append(f.Unsupported, "pkg: "+name+" is not installed")
+			continue
+		case "unknown":
+			f.Unsupported = append(f.Unsupported, "pkg: "+name+" presence unknown (neither rpm nor dpkg-query on this host)")
+			continue
 		}
 		f.Packages = append(f.Packages, Package{Name: name, Version: ver})
 	}

@@ -131,8 +131,10 @@ rc=127
 	if f.Reboot.Required {
 		t.Fatalf("rc=127 must not mean reboot required: %+v", f.Reboot)
 	}
-	if f.Packages[0].Version != "" {
-		t.Fatalf("unknown version must be empty: %+v", f.Packages)
+	if len(f.Packages) != 0 {
+		// A package the host could not look up is not a Package entry: one with
+		// an empty version made pkg.openssh-server-installed pass. (#17 D-13)
+		t.Fatalf("unknown-version package must not be recorded: %+v", f.Packages)
 	}
 	joined := strings.Join(f.Unsupported, "\n")
 	for _, want := range []string{"sshd:", "pkg: openssh-server", "users: /etc/shadow is not readable", "net:"} {

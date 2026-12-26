@@ -51,6 +51,34 @@ table ip nat {
 ## hufu-facts:end
 `
 
+// rockySnapshot is the rocky 9.9 container: no openssh-server, so `sshd -V`
+// printed the shell's error and the pkg block had no version to report.
+// (issue #17 D-12/D-13)
+const rockySnapshot = `## hufu-facts:os
+id=rocky
+version_id=9.9
+kernel=6.18.40.1-microsoft-standard-WSL2
+arch=x86_64
+## hufu-facts:sshd-ver
+sh: line 2: sshd: command not found
+## hufu-facts:sshd-conf
+## hufu-facts:sshd-files
+rc=127
+## hufu-facts:pkg
+openssh-server unknown
+## hufu-facts:reboot
+rc=127
+## hufu-facts:users
+## hufu-facts:keys
+## hufu-facts:audit
+auditd=
+rsyslog=
+systemd-journald=
+## hufu-facts:listen
+## hufu-facts:firewall
+## hufu-facts:end
+`
+
 const containerSnapshot = `## hufu-facts:os
 id=debian
 version_id=12
@@ -163,10 +191,11 @@ func TestBaselineAuditCheckSkipsWithoutSystemd(t *testing.T) {
 	if g := container["audit.ntp-synchronized"]; g.Result != Skip {
 		t.Fatalf("container audit.ntp-synchronized = %s (%s)", g.Result, g.Evidence)
 	}
-	// A host that answered "inactive" is a real failure, not a skip.
+	// A host that answered "inactive" is a real failure, not a skip: the key
+	// stays in the snapshot and the check still fails on it.
 	host := runBaseline(t, facts.Parse(wslHostSnapshot, time.Now()))
 	g := host["audit.auditd-active"]
-	if g.Result != Fail || strings.Contains(g.Evidence, `= ""`) {
+	if g.Result != Fail || !strings.Contains(g.Evidence, `audit.services.auditd = "inactive"`) {
 		t.Fatalf("wslhost audit.auditd-active = %s (%s)", g.Result, g.Evidence)
 	}
 	if g := host["audit.ntp-synchronized"]; g.Result != Pass {
@@ -192,4 +221,49 @@ func findingsOf(m map[string]Finding) []Finding {
 		out = append(out, f)
 	}
 	return out
+}
+
+// D-12/D-13: on a host without openssh-server the shell error is not a version
+// and the uninstalled package is not a Package entry, so
+// pkg.openssh-server-installed fails instead of passing.
+func TestBaselineOnHostWithoutSSHd(t *testing.T) {
+	snap := facts.Parse(rockySnapshot, time.Now())
+	got := runBaseline(t, snap)
+	if g := got["pkg.openssh-server-installed"]; g.Result != Fail {
+		t.Fatalf("pkg.openssh-server-installed = %s (%s)", g.Result, g.Evidence)
+	}
+	if g := got["ssh.config-valid"]; g.Result != Fail {
+		t.Fatalf("ssh.config-valid = %s (%s)", g.Result, g.Evidence)
+	}
+	if g := got["host.linux-like"]; g.Result != Pass {
+		t.Fatalf("host.linux-like = %s (%s)", g.Result, g.Evidence)
+	}
+	n := Count(findingsOf(got))
+	if n.Pass != 4 || n.Fail != 2 || n.Warn != 0 || n.Skip != 7 {
+		t.Fatalf("rocky baseline counts = %+v", n)
+	}
+
+	// The version check of dengbao-l3 indexes into the filtered package list;
+	// with no package there, the path stops resolving and the check is SKIP --
+	// never a panic and never a FAIL.
+	chdirTemp(t)
+	p, err := LoadPack("dengbao-l3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, finding := range RunPack(p, snap) {
+		if finding.ID == "db.patch.openssh-version" {
+			found = true
+			if finding.Result != Skip {
+				t.Fatalf("db.patch.openssh-version = %s (%s)", finding.Result, finding.Evidence)
+			}
+		}
+		if finding.ID == "db.sshd.config-valid" && finding.Result != Fail {
+			t.Fatalf("db.sshd.config-valid = %s (%s)", finding.Result, finding.Evidence)
+		}
+	}
+	if !found {
+		t.Fatal("db.patch.openssh-version missing from dengbao-l3")
+	}
 }
