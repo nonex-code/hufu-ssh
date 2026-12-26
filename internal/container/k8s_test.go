@@ -104,7 +104,7 @@ func TestKubeconfigIsAPathOnly(t *testing.T) {
 	if _, err := container.K8sGetCommand("pods", "", "", content); err == nil {
 		t.Fatal("K8sGetCommand must refuse kubeconfig content")
 	}
-	for _, bad := range []string{"/root/.kube/config\nrm -rf /", "/root/.kube/config\r\nx", "a\x00b"} {
+	for _, bad := range []string{"/root/.kube/config\nrm -rf /", "/root/.kube/config\r\nx", "a\x00b", "apiVersion: v1", "kind: Config", "clusters: []"} {
 		if err := container.ValidateKubeconfig(bad); err == nil {
 			t.Errorf("ValidateKubeconfig(%q) must fail", bad)
 		}

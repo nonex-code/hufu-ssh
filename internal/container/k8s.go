@@ -70,8 +70,9 @@ func validateK8sName(what, v string, max int) error {
 
 // ValidateKubeconfig checks the one thing hufu-ssh may carry for a cluster: a
 // path. hufu-ssh never reads, stores, caches or sends a kubeconfig's content —
-// the remote kubectl opens its own file — so anything that looks like content
-// (a newline, a NUL) is refused here and the string only ever reaches argv.
+// the remote kubectl opens its own file — so a value that looks like content
+// (a newline, a NUL, a YAML "key: value" line, apiVersion/kind) is refused
+// here and the string only ever reaches argv.
 func ValidateKubeconfig(path string) error {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -82,6 +83,12 @@ func ValidateKubeconfig(path string) error {
 	}
 	if strings.ContainsAny(path, "\x00\r\n") {
 		return fmt.Errorf("container: kubeconfig must be a path; a kubeconfig content (newline or NUL) is never accepted")
+	}
+	lower := strings.ToLower(path)
+	for _, content := range []string{": ", "apiVersion:", "kind:", "clusters:", "users:", "contexts:"} {
+		if strings.Contains(lower, strings.ToLower(content)) {
+			return fmt.Errorf("container: kubeconfig must be a path, not a content (found %q)", content)
+		}
 	}
 	return nil
 }
