@@ -569,6 +569,7 @@ var enCatalog = map[string]string{
 	"放大当前分屏":      "Enlarge the current pane",
 	"还原当前分屏":      "Restore the split",
 	"关闭此分屏":       "Close this pane",
+	"关闭此分屏 ":      "Close this pane ",
 	"只关这个分屏，不关标签": "Closes only this pane, not the tab",
 	"切换分屏：点击目标分屏，或 Ctrl+Alt+Shift+方向": "Switch panes: click the pane you want, or Ctrl+Alt+Shift+arrows",
 	"放大或还原当前分屏":                       "Enlarge or restore the current pane",

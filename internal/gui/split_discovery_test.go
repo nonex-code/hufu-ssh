@@ -284,3 +284,45 @@ func containsString(list []string, s string) bool {
 	}
 	return false
 }
+
+// TestEnglishSplitViewHasNoChinese: the split's own labels — the toolbar entry,
+// its menu and the per-pane title bars with their ✕ (the ✕'s accessibility
+// label included) — have English entries (review S1).
+func TestEnglishSplitViewHasNoChinese(t *testing.T) {
+	if _, err := terminal.LibraryPath(); err != nil {
+		t.Skipf("terminal library unavailable: %v", err)
+	}
+	old := currentLanguage()
+	t.Cleanup(func() { setLanguage(old) })
+	a := completerTestApp(t)
+	a.cmdHandlers = []termcmd.Handler{&fakeCmdHandler{name: "xdn"}}
+	splitLiveTab(t, a, "prod", "staging", splitLR)
+	// After readyApp, which resets the language to Chinese (as the other
+	// English-view tests do).
+	setLanguage("en")
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	for _, text := range tt.Texts() {
+		if containsHan(text) {
+			t.Fatalf("the English split view leaked Chinese: %q", text)
+		}
+	}
+	// The entry and its menu speak English too.
+	r, ok := tt.Find("Split panes")
+	if !ok {
+		t.Fatalf("the split entry has no English label: %v", tt.Texts())
+	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	for _, want := range []string{
+		"Split left/right (Ctrl+Shift+\\)",
+		"Split top/bottom (Ctrl+Shift+-)",
+		"Enlarge the current pane (Ctrl+Shift+M)",
+		"Close the current pane (Ctrl+Shift+X)",
+	} {
+		if !containsString(tt.Menu(), want) {
+			t.Fatalf("the English split menu is missing %q: %v", want, tt.Menu())
+		}
+	}
+	tt.CloseMenu()
+}
