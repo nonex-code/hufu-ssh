@@ -261,6 +261,24 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 		})
 	}
 
+	// What the AI may do with the terminal the user is looking at: bytes
+	// written into a live shell bypass the daemon's policy, so the default
+	// fills the input line and leaves Enter to the human.
+	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tr("终端输入")).FontSize(fontSmall).TextColor(t.TextMuted)
+		termModes := []string{config.TerminalFill, config.TerminalExecute, config.TerminalOff}
+		termSel := indexOf(termModes, aiCfg.Policy.Terminal)
+		if termSel < 0 {
+			termSel = 0
+		}
+		if ui.Segmented(c.Key("ai:terminal"), &termSel,
+			tr("fill 只填入"), tr("execute 确认后执行"), tr("off 关闭")).Changed() {
+			a.updateAIConfig(func(cfg *AIConfigUpdate) {
+				cfg.Terminal = termModes[termSel]
+			})
+		}
+	})
+
 	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "工具并发上限").FontSize(fontSmall).TextColor(t.TextMuted)
 		conc := float64(aiCfg.Policy.MaxConcurrent)
@@ -485,6 +503,7 @@ type AIConfigUpdate struct {
 	Enabled                                               *bool
 	Endpoint, APIKey, Model                               string
 	Approval                                              string
+	Terminal                                              string
 	IncludeRecentOutput, IncludeServerInfo, IncludeHealth *bool
 	RecentLines                                           *int
 	MemoryEnabled                                         *bool
@@ -524,6 +543,9 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 		if upd.Approval != "" {
 			aiCfg.Policy.Approval = upd.Approval
 		}
+		if upd.Terminal != "" {
+			aiCfg.Policy.Terminal = upd.Terminal
+		}
 		if upd.Models != nil {
 			aiCfg.Models = upd.Models
 		}
@@ -559,6 +581,9 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 	}
 	newCfg := a.ag.Config()
 	if newCfg.AI != nil && newCfg.AI.Enabled {
+		// The tool set is merged when the engine is built; registerAITools is
+		// a sync.Once, so restarting the engine does not pile providers up.
+		a.registerAITools()
 		eng, err := ai.NewEngineWithMCP(*newCfg.AI, newCfg.MCP, newCfg.MCPPermission, a.opts.Endpoint, a.approveMCPTool)
 		if err != nil {
 			log.Printf("hufu-ssh: AI copilot: %v", err)

@@ -416,6 +416,9 @@ func (a *App) aiToolCardView(c *ui.Context, t *ui.Theme, tc *aiToolCard, key str
 				ui.Icon(c, icon(chevron)).Size(12, 12).TextColor(t.TextMuted)
 				ui.Icon(c, icon(statusIcon)).Size(iconSize, iconSize).TextColor(statusColor)
 				ui.Text(c, tc.name).Font(mono).FontSize(fontSmall).Bold().TextColor(t.Text)
+				if badge := aiTerminalToolBadge(tc); badge != "" {
+					ui.Text(c, badge).FontSize(fontMicro).TextColor(t.TextMuted)
+				}
 				ui.Spacer(c)
 				if tc.duration != "" {
 					ui.Text(c, tc.duration).FontSize(fontMicro).TextColor(t.TextMuted)
@@ -447,6 +450,23 @@ func (a *App) aiToolCardView(c *ui.Context, t *ui.Theme, tc *aiToolCard, key str
 			})
 		}
 	})
+}
+
+// aiTerminalToolBadge is the one word a terminal_input card needs in its
+// header: whether the command was put on the input line or actually run. The
+// tool's own answer is what says so — the model is told never to call a filled
+// line executed, and the card must not blur the two either.
+func aiTerminalToolBadge(tc *aiToolCard) string {
+	if tc.name != "terminal_input" || tc.status != "done" {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(tc.result, "已执行"):
+		return tr("已执行")
+	case strings.HasPrefix(tc.result, "已填入"):
+		return tr("已填入")
+	}
+	return ""
 }
 
 func aiToolField(c *ui.Context, t *ui.Theme, label, value string) {

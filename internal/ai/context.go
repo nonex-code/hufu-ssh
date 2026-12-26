@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"sort"
 	"strings"
 )
 
@@ -72,4 +73,136 @@ func JoinContext(blocks ...string) string {
 		}
 	}
 	return strings.Join(out, "\n\n")
+}
+
+// Byte shares for the dynamic context blocks, in priority order: a block may
+// grow to its share, and when the shares do not all fit, the blocks further
+// down the table are dropped whole. The table is a constant, not a setting:
+// the blocks hold the same facts for every user, and what it buys is that one
+// long block can only spend its own share — cutting the tail off the joined
+// text used to throw away the health summary and the last command instead.
+const (
+	contextHostShare  = 4096
+	contextStateShare = 1024
+	// The terminal block carries MaxTerminalBytes of output (terminalContextBlock
+	// cuts it there); its share adds the heading and the code fence around it.
+	contextTerminalShare = MaxTerminalBytes + 256
+	contextLastCmdShare  = 2048
+	contextHealthShare   = 2048
+	// contextOtherShare is the share of a block the table does not name: it
+	// gets a small share and the lowest priority, so an unknown block can
+	// never push a known one out.
+	contextOtherShare = 1024
+	// promptReserve is the room kept inside MaxContextBytes for the
+	// "## 当前上下文" heading turnPrompt puts in front of the blocks and for
+	// the session-level TruncateContext: with the reserve held back, that
+	// truncation is a fuse that never fires instead of the thing that decides
+	// what the model reads.
+	promptReserve = 2048
+	// contextOmitMark is what a dropped block leaves behind.
+	contextOmitMark = "…（低优先级上下文已省略）"
+)
+
+// contextShares names the blocks the window supplies, highest priority first.
+// The heading is matched by prefix: the terminal block carries a suffix
+// naming how many lines it holds.
+var contextShares = []struct {
+	heading string
+	share   int
+}{
+	{"## 活跃主机", contextHostShare},
+	{"## 当前终端状态", contextStateShare},
+	{"## 最近终端输出", contextTerminalShare},
+	{"## 最近一次命令", contextLastCmdShare},
+	{"## 健康摘要", contextHealthShare},
+}
+
+// ContextBudget joins the blocks within MaxContextBytes, dropping the
+// low-priority ones whole instead of cutting the tail off whatever came last.
+// Blocks keep the order they were passed in.
+func ContextBudget(blocks ...string) string {
+	type block struct {
+		text string
+		prio int
+	}
+	items := make([]block, 0, len(blocks))
+	for _, b := range blocks {
+		b = strings.TrimSpace(b)
+		if b == "" {
+			continue
+		}
+		share, prio := contextBlockShare(b)
+		// A block that outgrows its share is cut inside its own share, so
+		// the blocks below it still get theirs.
+		items = append(items, block{text: fitContextBlock(b, share), prio: prio})
+	}
+
+	// The omission marker is part of the budget, so marking a drop cannot be
+	// what pushes the result over.
+	limit := MaxContextBytes - promptReserve - len(contextOmitMark) - 2
+	order := make([]int, len(items))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(x, y int) bool { return items[order[x]].prio < items[order[y]].prio })
+
+	kept := make([]bool, len(items))
+	used, dropped := 0, false
+	for _, i := range order {
+		need := len(items[i].text)
+		if used > 0 {
+			need += 2 // the blank line between blocks
+		}
+		if used+need > limit {
+			dropped = true
+			continue
+		}
+		kept[i] = true
+		used += need
+	}
+
+	out := make([]string, 0, len(items))
+	for i, it := range items {
+		if kept[i] {
+			out = append(out, it.text)
+		}
+	}
+	res := strings.Join(out, "\n\n")
+	if dropped {
+		if res != "" {
+			res += "\n\n"
+		}
+		res += contextOmitMark
+	}
+	return res
+}
+
+// contextBlockShare reads a block's share and its priority from its own
+// heading. A block the table does not name gets the smallest share and the
+// lowest priority.
+func contextBlockShare(block string) (share, prio int) {
+	head := block
+	if i := strings.IndexByte(head, '\n'); i >= 0 {
+		head = head[:i]
+	}
+	for i, s := range contextShares {
+		if strings.HasPrefix(head, s.heading) {
+			return s.share, i
+		}
+	}
+	return contextOtherShare, len(contextShares)
+}
+
+// fitContextBlock keeps one block within max bytes, the cut marker included.
+func fitContextBlock(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	// TruncateContext appends its own marker after the cut, so the marker's
+	// length comes off the budget before it is passed on.
+	const marker = "\n…（上下文已截断）"
+	if max <= len(marker) {
+		return ""
+	}
+	return TruncateContext(s, max-len(marker))
 }
