@@ -204,7 +204,7 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				case "logs", "describe":
 					a.runK8sRead(tb, act.action)
 				default:
-					cp.setPendingWrite(&guiPendingWrite{
+					a.armPendingWrite(tb, &guiPendingWrite{
 						kind: "k8s", action: act.action, name: ex.k8sName, resource: ex.k8sResource,
 						ns: ex.k8sNamespace, kube: ex.k8sKubeconfig, replicas: ex.k8sReplicas,
 					})

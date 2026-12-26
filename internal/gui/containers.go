@@ -281,6 +281,15 @@ func (a *App) refreshContainers(tb *terminalTab) {
 		}
 		cp.err = res.err
 		cp.lastRefresh = time.Now()
+		// A probe that just answered unblocks the compose / k8s tabs (both
+		// depend on what it found). If the user already switched to one, read
+		// it now instead of waiting for the header 刷新.
+		if res.probed && cp.tab == containerTabCompose && cp.extraState().composeOut == "" && cp.extraState().composeNote == "" {
+			a.refreshCompose(tb)
+		}
+		if res.probed && cp.tab == containerTabK8s && cp.extraState().k8sOut == "" && cp.extraState().k8sNote == "" && cp.extraState().k8sErr == "" {
+			a.refreshK8s(tb)
+		}
 		a.invalidate()
 	}
 	// Headless (tests) there is no window to post a frame to, so run inline:
@@ -583,6 +592,9 @@ func (a *App) containerTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				el.Background(t.SurfaceHover)
 			}
 			if el.Clicked() && tab.kind != cp.tab {
+				// An armed confirmation belongs to the view that armed it; the
+				// strip is shared by all three, so drop it on the way out.
+				cp.setPendingWrite(nil)
 				cp.tab = tab.kind
 				switch tab.kind {
 				case containerTabCompose:
@@ -667,7 +679,7 @@ func (a *App) containerTable(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 						b.Background(t.SurfaceHover)
 					}
 					if b.Clicked() {
-						cp.setPendingWrite(&guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
+						a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
 					}
 				}
 			})
@@ -731,6 +743,23 @@ func (a *App) containerWriteExec(ctx context.Context, host, command string, requ
 	return resp.Approval, resp.Stdout, nil
 }
 
+// armPendingWrite arms the confirmation for one changing action after
+// checking that the command builds. A write that cannot even be built (compose
+// up without a directory, pods asked to scale, a name with shell syntax) never
+// arms the strip: the reason shows in the pane's error line and the pending
+// slot stays empty, so a half-filled form cannot leave a stuck confirmation.
+func (a *App) armPendingWrite(tb *terminalTab, p *guiPendingWrite) {
+	cp := &tb.containerPane
+	if _, err := guiPendingCommand(cp.backend, p); err != nil {
+		cp.err = err.Error()
+		a.invalidate()
+		return
+	}
+	cp.err = ""
+	cp.setPendingWrite(p)
+	a.invalidate()
+}
+
 // containerConfirm is the in-pane confirmation strip, shared by the container,
 // compose and k8s tabs: the exact command and 确认 / 取消. Nothing is sent until
 // 确认.
@@ -742,7 +771,18 @@ func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	}
 	cmd, err := guiPendingCommand(cp.backend, p)
 	if err != nil {
-		ui.Text(c, err.Error()).FontSize(fontSmall).TextColor(t.Danger)
+		// Defensive: armPendingWrite refuses what cannot be built, so this
+		// only shows if the state changed after arming. 取消 is still offered.
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, err.Error()).FontSize(fontSmall).TextColor(t.Danger)
+			el := ui.ButtonBase(c.Key("ct:confirm:no")).Label(tr("取消")).Height(controlH).Padding(10, 4)
+			if el.Hovered() {
+				el.Background(t.SurfaceHover)
+			}
+			if el.Clicked() {
+				cp.setPendingWrite(nil)
+			}
+		})
 		return
 	}
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {

@@ -172,7 +172,7 @@ func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 					}
 					if b.Clicked() {
 						if composeWriteAction(act.action) {
-							cp.setPendingWrite(&guiPendingWrite{
+							a.armPendingWrite(tb, &guiPendingWrite{
 								kind: "compose", action: act.action, name: pr, dir: ex.composeDir,
 							})
 						} else {

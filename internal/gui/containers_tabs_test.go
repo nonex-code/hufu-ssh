@@ -287,8 +287,28 @@ func TestComposeUpWithoutDirIsRefused(t *testing.T) {
 	if tt.HasText("确认执行：") {
 		t.Fatalf("no confirm strip may show for a refused command: %v", tt.Texts())
 	}
+	if tb.containerPane.pendingWrite() != nil {
+		t.Fatalf("a command that cannot be built must not arm the strip: %+v", tb.containerPane.pendingWrite())
+	}
 	if len(wrote) != 0 {
 		t.Fatalf("wrote = %v", wrote)
+	}
+	// S1 (review follow-up): once the directory is filled in, the same click
+	// arms the strip (nothing is stuck).
+	tb.containerPane.extraState().composeDir = "/srv/web"
+	tt.Frame()
+	if err := tt.Click("up -d"); err != nil {
+		t.Fatalf("click up -d (with dir): %v", err)
+	}
+	tt.Frame()
+	if tb.containerPane.pendingWrite() == nil {
+		t.Fatal("with a directory the click must arm the confirmation")
+	}
+	if !tt.HasText("确认执行：cd '/srv/web' && docker compose -p 'web' up -d") {
+		t.Fatalf("the confirm strip is missing: %v", tt.Texts())
+	}
+	if len(wrote) != 0 {
+		t.Fatalf("still nothing may be written before 确认: %v", wrote)
 	}
 }
 
@@ -512,5 +532,75 @@ func TestK8sTabErrorIsShown(t *testing.T) {
 	}
 	if tb.containerPane.extraState().k8sBusy {
 		t.Fatal("busy stayed on after a failed read")
+	}
+}
+
+// S2 (review follow-up): an armed confirmation belongs to the tab that armed
+// it; switching tabs drops it so the strip cannot act on another view.
+func TestTabSwitchClearsPending(t *testing.T) {
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	stubContainerHooks(tb, dockerProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
+		switch {
+		case strings.HasPrefix(cmd, "docker compose ls"):
+			return guiComposeLSFixture, nil
+		case strings.Contains(cmd, " images "):
+			return "sha256:abc\tnginx:1.25\t187MB\n", nil
+		case strings.Contains(cmd, " ps "):
+			return "3f8a1b2c9d0e\tweb-app\tnginx:1.25\tUp 2 hours\t\t2024-05-01 10:11:12 +0000 UTC\n", nil
+		}
+		return "", nil
+	})
+	tb.containerPane.hooks.write = func(ctx context.Context, host, command string, requireApproval bool) (string, string, error) {
+		t.Fatalf("nothing may be written after the confirmation was dropped: %q", command)
+		return "", "", nil
+	}
+	a := containerTabApp(tb)
+	a.showContainer(tb)
+	tt := ui.NewTester(a.view, 1000, 700)
+	tt.Frame()
+	if err := tt.Click("重启"); err != nil {
+		t.Fatalf("click 重启: %v", err)
+	}
+	tt.Frame()
+	if tb.containerPane.pendingWrite() == nil {
+		t.Fatal("expected an armed confirmation")
+	}
+	if err := tt.Click("Compose"); err != nil {
+		t.Fatalf("click Compose: %v", err)
+	}
+	tt.Frame()
+	if tb.containerPane.pendingWrite() != nil {
+		t.Fatalf("switching tabs kept the confirmation: %+v", tb.containerPane.pendingWrite())
+	}
+	if tt.HasText("确认执行：") {
+		t.Fatalf("the confirm strip survived the tab switch: %v", tt.Texts())
+	}
+}
+
+// S3 (review follow-up): a probe that answers while the user is already on the
+// K8s (or Compose) tab fills that tab straight away instead of leaving the
+// "no kubectl" note until a manual refresh.
+func TestProbeCompletionRefreshesCurrentTab(t *testing.T) {
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	var cmds []string
+	stubContainerHooks(tb, kubectlOnlyProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
+		cmds = append(cmds, cmd)
+		return "NAME    READY   STATUS\nweb-1   1/1     Running\n", nil
+	})
+	a := containerTabApp(tb)
+	tb.containerPane.open = true
+	tb.containerPane.tab = containerTabK8s
+	tb.containerPane.probed = false
+	a.refreshContainers(tb)
+
+	ex := tb.containerPane.extraState()
+	if ex.k8sNote != "" {
+		t.Fatalf("the k8s note must be cleared once the probe found kubectl: %q", ex.k8sNote)
+	}
+	if !strings.Contains(ex.k8sOut, "web-1") {
+		t.Fatalf("the k8s list was not read after the probe: %q (cmds=%v)", ex.k8sOut, cmds)
+	}
+	if len(cmds) == 0 || cmds[0] != "kubectl get pods -A" {
+		t.Fatalf("cmds = %v", cmds)
 	}
 }
