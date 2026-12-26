@@ -176,7 +176,7 @@
 <table>
   <tr><th>组</th><th>按钮与作用</th></tr>
   <tr><td>连接 / 会话</td><td><strong>服务器管理</strong>：打开服务器管理窗口（分组、搜索、多选、批量操作）。</td></tr>
-  <tr><td>工具</td><td><strong>活动日志</strong>（审计过滤与导出）、<strong>命令补全</strong>（补全管理窗口，全局常驻，没有打开会话也能开）、<strong>AI Copilot</strong>（显示/隐藏右侧面板，只在 AI 已配置时出现，打开时高亮）。</td></tr>
+  <tr><td>工具</td><td><strong>活动日志</strong>（审计过滤与导出，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>）、<strong>命令补全</strong>（补全管理窗口，全局常驻，没有打开会话也能开）、<strong>运维</strong>（打开独立的运维窗口：顶部主机下拉 + 场景 / 巡检 / 事实 / 安全动作 / Runbook，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>）、<strong>AI Copilot</strong>（显示/隐藏右侧面板，只在 AI 已配置时出现，打开时高亮）。</td></tr>
   <tr><td>集成</td><td><strong>复制 MCP 配置</strong>：把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变成对勾）。</td></tr>
   <tr><td>外观</td><td><strong>主题（太阳 / 月亮）</strong>：点击立刻切换浅/深色；右键可选「跟随系统」、白、黑或「打开设置…」。</td></tr>
   <tr><td>系统</td><td><strong>设置</strong>（见 <a href="#settings">设置</a>）、<strong>帮助</strong>（打开本帮助窗口；重复点击只会聚焦同一个窗口）、<strong>更新提示</strong>（有新版本时高亮显示版本号，已下载就绪时显示「更新已就绪，重启生效」，点击跳到设置 → 关于）、<strong>锁定</strong>（立即锁定 vault）。</td></tr>
@@ -198,7 +198,7 @@
   <li><strong>真终端</strong>：窗口内嵌 Ghostty 的 libghostty-vt，支持备用屏、鼠标上报、括号粘贴、超链接、IME、缩放与滚动缓冲。终端库首次使用时释放到 <code>~/.hufu-ssh/lib/vt/&lt;sha256&gt;/</code>，可用 <code>MYGO_GHOSTTY_VT</code> 指定外部库。</li>
   <li><strong>会话在窗口进程内</strong>：交互式 shell 只在 GUI 进程内通过 <code>agent.OpenSession</code> 打开，不在 AI 的协议里。</li>
   <li><strong>本地 shell</strong>：主页的本地 shell 行和 <code>+</code> 菜单可直接开本机 shell。Windows 探测 PowerShell 7、Windows PowerShell、cmd、Git Bash/MSYS 和已安装的 WSL 发行版；macOS/Linux 探测 <code>$SHELL</code>、zsh、bash、fish、nushell、elvish、xonsh 等；<code>HUFU_LOCAL_SHELLS</code> 可加自定义项（<code>标签=命令 参数…</code>，多项用系统路径分隔符）。本地会话不需要 vault、不经过 agent、也不暴露给 AI；远端文件、转发、监控、容器这些页对它不适用。</li>
-  <li><strong>会话工具栏</strong>（终端上方）：终端 / 文件 / 转发 / 详情 / 容器 / 运维 六个模式按钮（本地 shell 标签只有终端模式），随时切换，不丢终端内容。</li>
+  <li><strong>会话工具栏</strong>（终端上方）：终端 / 文件 / 转发 / 详情 / 容器 五个模式按钮（本地 shell 标签只有终端模式），随时切换，不丢终端内容。运维不在这里：它是标题栏菜单「运维」按钮打开的独立窗口。</li>
   <li><strong>粘贴</strong>：括号粘贴由终端库处理——远端程序要求括号粘贴（DECSET 2004）时，多行粘贴作为一个块发送，块里的换行不会被当成回车；否则按普通文本发送。行跟踪器与补全不会把粘贴块当成键入的命令行。</li>
   <li><strong>终端报告</strong>：终端应答远端查询的字节（DA、DSR、DECRQM、XTVERSION、颜色报告等）直接送给远端，但不视为键盘输入：行跟踪器与补全不会把它当成你敲的字，因此在它之后输入的客户端命令（xup / xdn / mdview / ai）仍能被识别。</li>
   <li><strong>终端 resize</strong>：窗口布局变化时，新的行列数会发给远端 PTY（可选接口 <code>Resize</code>），远端 shell 按真实宽度换行；没有远端 PTY 的会话（本地 shell、测试替身）忽略它。</li>
@@ -325,8 +325,8 @@
 
 <!-- ─────────────────────────────── 运维 ─────────────────────────────── -->
 <h2 id="ops">9. 运维：事实、巡检、安全动作、Runbook</h2>
-<p>这四块能力共用一套内核（facts / checks / safeops / runbook），每一步都是一个普通的 <code>OpExec</code>：shell 命令策略、审批门、审计，以及无窗口调用都仍然走同一条路。三个入口都能用它们：<strong>窗口里的「运维」页</strong>（会话工具栏的第 6 个模式按钮，只有远程会话有；本地 shell 标签没有这一页）、<strong>命令行</strong>（<code>hufu-ssh facts / check / safe / run</code>）和 <strong>MCP 工具</strong>。</p>
-<p>「运维」页的四张子页就是下面四节的图形版：<strong>巡检</strong>（选策略包或配置档 →「采集并巡检」或「用缓存事实评估」，结果表列出 结果 / 检查项 / 标题 / 证据 与 通过·失败·警告·跳过 计数）、<strong>事实</strong>（系统、内核、sshd 版本、配置检查、重启需求、空密码账号、免密 sudo、监听端口、防火墙、审计与 NTP 的表，带采集时间与「来自缓存」标记、「采集事实」按钮）、<strong>安全动作</strong>（选一个 <code>ssh_safe_*</code> → 参数表单 →「Plan（只读 guard）」→「准备执行」→ 确认条，表单改动会作废旧 Plan）、<strong>Runbook</strong>（选 runbook → 预览步骤 → dry-run 或确认后真跑，步骤卡片实时更新）。每个会改主机的动作仍带 <code>RequireApproval</code>，审计里记 <code>Source=gui</code>。</p>
+<p>这四块能力共用一套内核（facts / checks / safeops / runbook），每一步都是一个普通的 <code>OpExec</code>：shell 命令策略、审批门、审计，以及无窗口调用都仍然走同一条路。三个入口都能用它们：<strong>窗口里的「运维」窗口</strong>（标题栏菜单行的「运维」按钮，或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>；它有自己的主机下拉，默认选当前会话的主机，没有会话时选第一台已配置的主机，一台都没有就提示先添加或连接主机）、<strong>命令行</strong>（<code>hufu-ssh facts / check / safe / run</code>）和 <strong>MCP 工具</strong>。</p>
+<p>「运维」窗口打开时先显示<strong>场景</strong>页：六张内置场景卡片——等保 2.0 三级巡检、SSH 安全基线巡检、SSH 安全加固、OpenSSH 升级、CVE 整改、账号口令轮换；每张写着中文名、一句说明、「内置」徽标和动作按钮，点一下切到对应的页并把策略包或 runbook 选好（不再拿策略包或 runbook 的 id 当标题）。其后的四张子页就是下面四节的图形版：<strong>巡检</strong>（选策略包或配置档 →「采集并巡检」或「用缓存事实评估」，结果表列出 结果 / 检查项 / 标题 / 证据 与 通过·失败·警告·跳过 计数）、<strong>事实</strong>（系统、内核、sshd 版本、配置检查、重启需求、空密码账号、免密 sudo、监听端口、防火墙、审计与 NTP 的表，带采集时间与「来自缓存」标记、「采集事实」按钮）、<strong>安全动作</strong>（选一个 <code>ssh_safe_*</code> → 参数表单 →「Plan（只读 guard）」→「准备执行」→ 确认条，表单改动会作废旧 Plan）、<strong>Runbook</strong>（选 runbook → 预览步骤 → dry-run 或确认后真跑，步骤卡片实时更新）。每个会改主机的动作仍带 <code>RequireApproval</code>，审计里记 <code>Source=gui</code>。</p>
 
 <h3>事实（facts）</h3>
 <ul>
@@ -519,6 +519,7 @@
   <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd></td><td>关闭当前标签。</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td><td>按序号切换标签。</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>…<kbd>5</kbd></td><td>切到会话面板：终端 / 文件 / 转发 / 详情 / 容器（与工具栏顺序一一对应）。</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd></td><td>打开运维窗口（与标题栏菜单的「运维」按钮同一入口）。</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd></td><td>刷新当前面板（文件 / 详情 / 转发 / 容器）；F5 保留为同一入口，两者仍只在非终端模式生效。</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd></td><td>左右分屏 / 上下分屏：在当前分屏旁边开一个新会话（同一主机，或同一本地 shell），新分屏拿到键盘。</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+方向键</td><td>把焦点移到该方向的分屏；也可以直接点某个分屏的终端。活动分屏带强调色边框，标签显示它对应当前会话的标题。</td></tr>
@@ -550,7 +551,7 @@
   <li><strong>没有窗口时首次连接会被信任一次</strong>（AI / MCP / 脚本）：否则无人值守的机器无法工作；这一次信任记入审计（含指纹）并同时钉住指纹，之后的密钥变化永远报错。拥有窗口时首次连接由人核对指纹。</li>
   <li><strong>安全边界</strong>：没有硬件根签名 / TPM / Secure Enclave；运行中的进程与已解锁的 agent 内存仍可能被同用户权限的恶意程序读取；本地文件路径默认不设白名单（除 vault、审计日志和 <code>~/.ssh</code>），需要时配 <code>upload_roots</code>/<code>download_roots</code>。</li>
   <li><strong>命令策略</strong>：窗口内只读，编辑用 <code>hufu-ssh config edit</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。</li>
-  <li><strong>本地会话</strong>：不经过 agent、不暴露给 AI，也没有远端文件 / 转发 / 监控 / 容器 / 运维 / 终端内建命令。</li>
+  <li><strong>本地会话</strong>：不经过 agent、不暴露给 AI，也没有远端文件 / 转发 / 监控 / 容器面板与终端内建命令（标题栏的「运维」窗口仍然能开，默认用第一台已配置的主机）。</li>
   <li><strong>发布与更新</strong>：发布包尚未做代码签名与 macOS notarization（系统可能提示未知开发者）；更新依赖 GitHub Releases 且受匿名 API 速率限制；安装后下次启动生效，需要对可执行文件目录有写权限。Windows 的 <code>windowsgui</code> 二进制在 PowerShell 里不会阻塞，脚本请用 <code>cmd /c</code> 或 <code>Start-Process -Wait</code>。</li>
   <li><strong>帮助页本身</strong>：这台机器没有可用的系统 WebView（或创建失败）时，帮助会降级为原生滚动纯文本窗口——内容相同，只是没有排版。</li>
 </ol>

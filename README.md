@@ -111,7 +111,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **分屏**：`Ctrl+Shift+\`（左右）/ `Ctrl+Shift+-`（上下）在当前分屏旁开一个同主机（或同本地 shell）的
   新会话，`Ctrl+Alt+Shift+方向键` 或点击切换活动分屏，`Ctrl+Shift+X` 关闭当前分屏（只剩一个分屏时不动，
   关标签用 `Ctrl+Shift+W`），`Ctrl+Shift+M` 放大/还原；每个分屏都是一个完整会话（自己的工具栏、
-  文件/转发/详情/容器/运维面板与健康采样），AI 与补全跟活动分屏走。
+  文件/转发/详情/容器面板与健康采样），AI 与补全跟活动分屏走。
 - **本地终端**：首页和 `+` 菜单可以直接开本机 shell。Windows 探测 PowerShell 7、
   Windows PowerShell、cmd、Git Bash/MSYS 和已安装的 WSL 发行版；macOS/Linux 探测 `$SHELL`、
   zsh、bash、fish、nushell、elvish、xonsh 等。可用 `HUFU_LOCAL_SHELLS` 增加自定义项。
@@ -121,6 +121,11 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **文件**：SFTP 双栏，上传下载、目录创建、重命名、删除、权限/大小显示；传输有队列。
 - **转发**：本地/远程/动态隧道，连接时自动建立，面板里显示状态和错误。
 - **详情**：采样负载、内存、磁盘、进程、登录用户，80%/90% 变色告警。
+- **运维窗口**：标题栏菜单行的「运维」按钮（`Ctrl+Shift+6`）打开独立窗口，不在会话工具栏里：
+  顶部选主机（默认当前会话的主机，没有会话时选第一台已配置的主机），下面是场景 / 巡检 / 事实 /
+  安全动作 / Runbook 五页。场景页默认给出六张内置卡片（等保 2.0 三级巡检、SSH 安全基线巡检、
+  SSH 安全加固、OpenSSH 升级、CVE 整改、账号口令轮换），点一张就切到对应的页并预选好策略包或
+  runbook。细节见 `internal/gui/help/help.html` 的「运维」一节。
 - **主机密钥**：默认 TOFU，不依赖 `~/.ssh/known_hosts`（文件不存在也不影响连接）。
   窗口里首次连接显示 SHA256 指纹，确认后钉进该连接的 `host_key`；没有窗口时
   （AI、MCP、脚本）首次连接直接信任并记入审计，下次即按钉住的指纹校验。
