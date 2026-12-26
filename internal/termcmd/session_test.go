@@ -389,6 +389,51 @@ func TestSessionVerifyCoalescesScreenReads(t *testing.T) {
 	waitIdle(t, s)
 }
 
+// TestSessionVerifyReadsAtTheGapEnd: an echo that arrives in two chunks inside
+// one coalescing gap is read as soon as the gap is over, not at the deadline:
+// the handler starts within a gap of the echo, however long VerifyWait is.
+func TestSessionVerifyReadsAtTheGapEnd(t *testing.T) {
+	h := newFakeHandler("xdn")
+	term := &countingTerm{fakeTerm: fakeTerm{cols: 80}}
+	s := NewSession(NewEngine(h), term)
+	s.VerifyWait = 500 * time.Millisecond // a generous deadline, not what decides
+
+	s.Typed([]byte("xdn schema.json"))
+	term.setScreen(prompt0 + "xdn sc")
+	if !s.OnKey(KeyEnter) {
+		t.Fatal("Enter must be held")
+	}
+	s.Output([]byte("c")) // chunk 1: the screen is read, still short
+	term.setScreen(prompt0 + "xdn schema.json")
+	s.Output([]byte("n")) // chunk 2: inside the gap, coalesced
+
+	start := time.Now()
+	for time.Since(start) < 150*time.Millisecond {
+		if term.sentText() == "\x15" {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := term.sentText(); got != "\x15" {
+		t.Fatalf("the echo was read at the deadline, not at the gap's end: sent = %q after %v", got, time.Since(start))
+	}
+	if d := time.Since(start); d > 120*time.Millisecond {
+		t.Fatalf("interception took %v, want about one gap", d)
+	}
+	term.setScreen(prompt0)
+	s.Output([]byte(prompt0))
+	select {
+	case inv := <-h.got:
+		if len(inv.Args) != 1 || inv.Args[0] != "schema.json" {
+			t.Fatalf("args = %q", inv.Args)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the handler never ran")
+	}
+	<-h.finish
+	waitIdle(t, s)
+}
+
 // countingTerm counts the screen reads a session made.
 type countingTerm struct {
 	fakeTerm
