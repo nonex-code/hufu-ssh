@@ -182,6 +182,8 @@ func TestToolsList(t *testing.T) {
 		// Operations platform (issue #3).
 		"facts_get": false, "check_run": false,
 		"runbook_list": false, "runbook_show": false, "runbook_run": false,
+		// Containers, read-only (issue #12, M1).
+		"ssh_container_list": false, "ssh_container_logs": false, "ssh_container_images": false,
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)
