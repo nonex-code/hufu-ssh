@@ -42,6 +42,9 @@ type HealthSettings struct {
 	Services []string `json:"services,omitempty"`
 	// Notify opts into desktop notifications; the in-app banner always shows.
 	Notify bool `json:"notify,omitempty"`
+	// Monitor configures the extended monitoring (heartbeat extras, deep
+	// sampling, optional persistence).
+	Monitor *MonitorSettings `json:"monitor,omitempty"`
 }
 
 // HealthDefaults is the global health block in defaults.health.
@@ -117,6 +120,9 @@ func (c *Config) HealthFor(alias string) ResolvedHealth {
 // prepareHealth fills the global defaults and validates the merged policy of
 // every host, so a bad interval fails at load time instead of every 15s.
 func (c *Config) prepareHealth() error {
+	if err := c.prepareMonitor(); err != nil {
+		return err
+	}
 	hs := &c.Defaults.Health.HealthSettings
 	if hs.Interval == 0 {
 		hs.Interval = Duration(DefaultHealthInterval)
@@ -184,6 +190,9 @@ func mergeHealthSettings(base, over HealthSettings) HealthSettings {
 	}
 	if over.Notify {
 		out.Notify = true
+	}
+	if over.Monitor != nil {
+		out.Monitor = over.Monitor
 	}
 	return out
 }
