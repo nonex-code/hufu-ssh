@@ -247,7 +247,7 @@ var enCatalog = map[string]string{
 	"终端":          "Terminal",
 	"终端配色":        "Terminal palette",
 	"虎符合一，凭据不出本机": "The tallies match; the credentials stay here",
-	"虎符 hufu-ssh": "Hufu (tiger tally) hufu-ssh",
+	"虎符 hufu-ssh": "hufu-ssh",
 	"编辑 ":         "Edit ",
 	"编辑连接 ":       "Edit connection ",
 	"自动更新":        "Updates",
