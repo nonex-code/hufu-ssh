@@ -401,7 +401,7 @@ func TestContainerLangEntries(t *testing.T) {
 		"容器", "容器 · ", "镜像", "筛选", "容器名或镜像", "端口", "创建", "大小",
 		"读取中…", "已发现：", "重新探测", "日志 · ", "没有日志", "没有容器", "没有镜像",
 		"没有匹配的容器", "查看最近日志", "这台主机上没有发现 docker / podman / kubectl",
-		"这台主机上有 kubectl，但 M1 的容器列表只支持 docker / podman",
+		"这台主机上有 kubectl，但容器列表只支持 docker / podman；集群读取请用 ssh_k8s_get",
 		"在目标主机上安装后点『重新探测』",
 	} {
 		if enCatalog[zh] == "" {

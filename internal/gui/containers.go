@@ -237,11 +237,11 @@ func collectContainers(ctx context.Context, host string, h containerHooks, needP
 }
 
 // containerNoBackendText is the pane's "nothing to list with" line. It
-// distinguishes a host with only kubectl, which M1 does not drive, from a
-// host with no container tool at all.
+// distinguishes a host with only kubectl (the pane is the docker/podman list;
+// the cluster has its own read path) from a host with no container tool.
 func containerNoBackendText(probe container.ProbeResult) string {
 	if probe.Available[container.BackendKubectl] {
-		return tr("这台主机上有 kubectl，但 M1 的容器列表只支持 docker / podman")
+		return tr("这台主机上有 kubectl，但容器列表只支持 docker / podman；集群读取请用 ssh_k8s_get")
 	}
 	return tr("这台主机上没有发现 docker / podman / kubectl")
 }

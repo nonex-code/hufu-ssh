@@ -504,7 +504,7 @@ var enCatalog = map[string]string{
 	"没有镜像":    "No images",
 	"没有匹配的容器": "No container matches",
 	"查看最近日志":  "Show the latest log lines",
-	"这台主机上没有发现 docker / podman / kubectl":          "No docker / podman / kubectl found on this host",
-	"这台主机上有 kubectl，但 M1 的容器列表只支持 docker / podman": "This host has kubectl, but the M1 container list only reads docker and podman",
-	"在目标主机上安装后点『重新探测』":                             "Install one on the host, then press Probe again",
+	"这台主机上没有发现 docker / podman / kubectl":                        "No docker / podman / kubectl found on this host",
+	"这台主机上有 kubectl，但容器列表只支持 docker / podman；集群读取请用 ssh_k8s_get": "This host has kubectl; the container list reads docker and podman only (use ssh_k8s_get for the cluster)",
+	"在目标主机上安装后点『重新探测』":                                           "Install one on the host, then press Probe again",
 }
