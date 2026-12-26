@@ -148,7 +148,9 @@ func usage(w *os.File) {
         unless monitor.save is on, HUFU_MONITOR_SAVE=1 or it was started from
         the window). With no saved history the answer is ok with
         coverage.state="not_running" and no series. --purge deletes the host's
-        saved history first.
+        saved history: it is its own operation (monitor_purge) and goes
+        through the approval gate and the audit trail, unlike the read-only
+        history query. The panel's clear button does the same.
 
   hufu-ssh exec <host> [--workdir DIR] [--timeout SECONDS] [--max-bytes N]
                           [--tail] [--sudo] [--pty] [--endpoint ADDR]

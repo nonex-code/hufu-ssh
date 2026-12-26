@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/monitor"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -127,13 +126,36 @@ func TestMonitorHistoryReadsWhatTheSamplerSaved(t *testing.T) {
 		}
 	}
 
-	// Purging empties the store: the panel's clear button is the only caller.
-	resp = h.call(t, proto.Request{Op: proto.OpMonitorHistory, Host: "local", Range: "all", MonitorPurge: true})
+	// Deleting history is its own op (OpMonitorPurge) — not a flag on the
+	// read-only history query — and it empties the store.
+	resp = h.call(t, proto.Request{Op: proto.OpMonitorPurge, Host: "local", Source: proto.SourceCLI})
 	if resp.Error != nil {
 		t.Fatalf("purge = %+v", resp.Error)
 	}
-	if resp.Monitor.Coverage.Points != 0 {
-		t.Fatalf("purge left %d points", resp.Monitor.Coverage.Points)
+	if resp.Monitor == nil || resp.Monitor.Coverage.Points != 0 {
+		t.Fatalf("purge left %+v", resp.Monitor)
+	}
+	// Reading again after the purge reports the empty store, not an error.
+	resp = h.call(t, proto.Request{Op: proto.OpMonitorHistory, Host: "local", Range: "all"})
+	if resp.Error != nil || resp.Monitor == nil || resp.Monitor.Coverage.Points != 0 {
+		t.Fatalf("history after purge = %+v", resp)
+	}
+}
+
+// Deleting stored data must not be reachable through the read-only history op:
+// OpMonitorPurge goes through the approval gate like any other write.
+func TestMonitorPurgeNeedsApproval(t *testing.T) {
+	t.Setenv("HUFU_MONITOR_DIR", t.TempDir())
+	t.Setenv("HUFU_MONITOR_SAVE", "1")
+	h := newHarnessCfg(t, harnessCfg{approval: "always"})
+	resp := h.call(t, proto.Request{Op: proto.OpMonitorPurge, Host: "local", Source: proto.SourceCLI})
+	if resp.Error == nil || resp.Error.Code != proto.ErrApprovalUnavailable {
+		t.Fatalf("an unapproved purge must be refused: %+v", resp)
+	}
+	// The read-only history query is not gated (same as OpHealth).
+	hist := h.call(t, proto.Request{Op: proto.OpMonitorHistory, Host: "local", Source: proto.SourceCLI})
+	if hist.Error != nil {
+		t.Fatalf("history must not need approval: %+v", hist.Error)
 	}
 }
 
@@ -166,12 +188,15 @@ func TestMonitorHistoryAuditLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sh.Close()
+	// The first round (session opened, one sample collected) is pure sampling.
 	pollSnapshot(t, sh, func(s proto.HealthSnapshot) bool { return s.Current != nil })
+
+	// Take the count, then force another full collection round (collect, parse,
+	// rate, ring, store append) and check again: sampling must not write an
+	// audit line per point.
+	before := countLines(t, auditPath)
 	sh.SampleHealthNow()
 	pollSnapshot(t, sh, func(s proto.HealthSnapshot) bool { return s.Total >= 2 })
-
-	// Pure sampling goes straight into the store: no audit line per point.
-	before := countLines(t, auditPath)
 	if after := countLines(t, auditPath); after != before {
 		t.Fatalf("sampling wrote %d audit lines", after-before)
 	}
@@ -188,5 +213,15 @@ func TestMonitorHistoryAuditLines(t *testing.T) {
 	if entry["op"] != proto.OpMonitorHistory {
 		t.Fatalf("audit op = %v", entry["op"])
 	}
-	time.Sleep(50 * time.Millisecond)
+
+	// The purge is one more line, under its own op.
+	if resp := h.call(t, proto.Request{Op: proto.OpMonitorPurge, Host: "local", Source: proto.SourceCLI}); resp.Error != nil {
+		t.Fatalf("purge = %+v", resp.Error)
+	}
+	if got := countLines(t, auditPath); got != before+2 {
+		t.Fatalf("audit lines after purge = %d, want %d", got, before+2)
+	}
+	if entry := lastAuditLine(t, auditPath); entry["op"] != proto.OpMonitorPurge {
+		t.Fatalf("audit op after purge = %v", entry["op"])
+	}
 }

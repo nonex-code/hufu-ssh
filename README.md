@@ -73,7 +73,7 @@ hufu-ssh ping <host>
 hufu-ssh monitor <host>       # 健康快照（同 ssh_health 的 JSON）
 hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge]
-                              # 读 ~/.hufu-ssh/monitor 里保存的历史（默认不落盘）
+                              # 读 ~/.hufu-ssh/monitor 里保存的历史（默认不落盘）；--purge 删历史，走审批门
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]

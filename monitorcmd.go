@@ -56,10 +56,18 @@ func cmdMonitorHistory(args []string) int {
 		return failResp(proto.OpMonitorHistory, proto.ErrConfig, err.Error())
 	}
 	now := time.Now()
+	if f.bool("purge") {
+		// Deleting history is its own op (OpMonitorPurge): it goes through
+		// the approval gate, unlike the read-only history query.
+		return emit(callAgent(context.Background(), ep, proto.Request{
+			Op: proto.OpMonitorPurge, Host: f.pos[0],
+			Source: proto.SourceCLI, Tool: "monitor_history",
+		}))
+	}
 	req := proto.Request{
 		Op: proto.OpMonitorHistory, Host: f.pos[0],
 		Source: proto.SourceCLI, Tool: "monitor_history",
-		Range: f.str("range", ""), MonitorPurge: f.bool("purge"),
+		Range: f.str("range", ""),
 	}
 	if v := f.str("since", ""); v != "" {
 		d, err := parseSpan(v)

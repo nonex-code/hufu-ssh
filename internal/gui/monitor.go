@@ -187,9 +187,17 @@ func (a *App) monitorEmpty(c *ui.Context, t *ui.Theme, tb *terminalTab, snap *pr
 }
 
 // monitorEmptyText is the panel's empty-state line: shown when the host has no
-// sample at all (nothing saved, no live session).
+// sample at all (nothing saved, no live session). The base line is always
+// there; when the snapshot carries a reason (the daemon said why there is
+// nothing: no session, monitoring switched off) it is appended.
 func monitorEmptyText(snap *proto.HealthSnapshot) string {
-	return tr("这台主机还没有采样记录；连接后开始记录")
+	base := tr("这台主机还没有采样记录；连接后开始记录")
+	if snap != nil {
+		if reason := strings.TrimSpace(snap.Reason); reason != "" {
+			return base + " — " + reason
+		}
+	}
+	return base
 }
 
 // monitorNotRunningText adds the second line for a host whose history range

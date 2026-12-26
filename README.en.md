@@ -87,7 +87,7 @@ hufu-ssh ping <host>
 hufu-ssh monitor <host>       # health snapshot (same JSON as ssh_health)
 hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge]
-                              # read the history saved under ~/.hufu-ssh/monitor
+                              # read the history saved under ~/.hufu-ssh/monitor; --purge deletes it (approval-gated)
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]

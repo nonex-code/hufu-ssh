@@ -19,6 +19,19 @@ func TestMonitorEmptyText(t *testing.T) {
 	if got := monitorEmptyText(nil); got != "这台主机还没有采样记录；连接后开始记录" {
 		t.Fatalf("empty text = %q", got)
 	}
+	// With a snapshot the base line stays and the daemon's reason is appended,
+	// so the panel says why there is nothing (no session, monitoring off).
+	snap := health.NoSessionSnapshot("prod", "", time.Now(), health.DefaultThresholds())
+	got := monitorEmptyText(&snap)
+	if !strings.HasPrefix(got, "这台主机还没有采样记录；连接后开始记录") {
+		t.Fatalf("empty text with a reason = %q", got)
+	}
+	if !strings.Contains(got, "no active session") {
+		t.Fatalf("the reason must be shown: %q", got)
+	}
+	if got := monitorEmptyText(&proto.HealthSnapshot{}); got != "这台主机还没有采样记录；连接后开始记录" {
+		t.Fatalf("a snapshot without a reason = %q", got)
+	}
 	if got := monitorNotRunningText(); got != "尚未开启记录" {
 		t.Fatalf("not-running text = %q", got)
 	}

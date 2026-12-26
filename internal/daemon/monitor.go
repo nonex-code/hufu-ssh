@@ -99,20 +99,69 @@ func (w *monitorWriter) closeRun(id string, at time.Time) {
 
 // ── protocol handler and the window's in-process entry point ───────────────
 
-// handleMonitorHistory answers OpMonitorHistory. It reads the disk, so the
-// dispatch path runs it on the request goroutine and the window calls
-// monitorHistory from its own goroutine (never the UI thread).
+// handleMonitorHistory answers OpMonitorHistory. It is read-only and needs no
+// approval (like OpHealth). It reads the disk, so the dispatch path runs it
+// on the request goroutine and the window calls monitorHistory from its own
+// goroutine (never the UI thread).
 func (s *Server) handleMonitorHistory(ctx context.Context, req proto.Request) proto.Response {
 	if _, err := s.hostFor(req.Host); err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}
-	hist, err := s.monitorHistory(ctx, req.Host, req.Range, req.SinceS, req.UntilS, req.StepS, req.MonitorPurge)
+	hist, err := s.monitorHistory(ctx, req.Host, req.Range, req.SinceS, req.UntilS, req.StepS)
 	if err != nil {
 		code, msg := codeOf(err)
 		return fail(code, msg, req.Host)
 	}
 	monitor.TrimHistory(&hist, health.MaxToolBytes)
 	return proto.Response{OK: true, Host: req.Host, Monitor: &hist}
+}
+
+// handleMonitorPurge answers OpMonitorPurge: it deletes the host's stored
+// history. Deleting data is a state-changing action, so it goes through the
+// same approval gate as OpSample and is audited like any explicit call — the
+// read-only OpMonitorHistory cannot delete anything.
+func (s *Server) handleMonitorPurge(ctx context.Context, req proto.Request) proto.Response {
+	h, err := s.hostFor(req.Host)
+	if err != nil {
+		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
+	}
+	approval, denied := s.gate(ctx, h, proto.Approval{
+		Op:      proto.OpMonitorPurge,
+		Command: "delete the stored monitoring history of " + h.Alias,
+	}, gateForce(req, false), req.SourceOrDefault())
+	if denied != nil {
+		return *denied
+	}
+	cov, err := s.purgeMonitor(h.Alias)
+	if err != nil {
+		code, msg := codeOf(err)
+		return fail(code, msg, req.Host)
+	}
+	hist := monitor.History{Host: h.Alias, Range: "all", Coverage: cov}
+	return proto.Response{OK: true, Host: req.Host, Monitor: &hist, Approval: approval}
+}
+
+// purgeMonitor deletes the stored history of host and answers the now empty
+// coverage. It is the one implementation behind OpMonitorPurge and the
+// window's clear button (the window calls it in-process: the click is the
+// human decision, so it needs no approval dialog).
+func (s *Server) purgeMonitor(host string) (monitor.Coverage, error) {
+	policy := s.config().MonitorFor(host)
+	if policy.Dir == "" {
+		return monitor.Coverage{State: monitor.StateNotRunning}, nil
+	}
+	st, ok := monitor.OpenRead(policy.Dir, host)
+	if !ok {
+		return monitor.Coverage{State: monitor.StateNotRunning}, nil
+	}
+	if err := st.Purge(); err != nil {
+		return monitor.Coverage{}, err
+	}
+	cov, err := st.Coverage()
+	if err != nil {
+		return monitor.Coverage{State: monitor.StateNotRunning}, nil
+	}
+	return cov, nil
 }
 
 // maxHistoryPoints is the bucket count the default step aims for.
@@ -176,8 +225,13 @@ func historyRange(rng string, sinceS, untilS int64, now time.Time) (string, time
 
 // monitorHistory is the one implementation behind OpMonitorHistory and the
 // window's Shell.MonitorHistory. It never errors because a host has no
-// history: an empty store answers ok with coverage.state "not_running".
-func (s *Server) monitorHistory(_ context.Context, host, rng string, sinceS, untilS int64, stepS int, purge bool) (monitor.History, error) {
+// history: an empty store answers ok with coverage.state "not_running". The
+// scan stops when ctx is cancelled: a year of shards is a lot of lines to
+// parse for a caller that is already gone.
+func (s *Server) monitorHistory(ctx context.Context, host, rng string, sinceS, untilS int64, stepS int) (monitor.History, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	now := time.Now()
 	name, from, to := historyRange(rng, sinceS, untilS, now)
 	policy := s.config().MonitorFor(host)
@@ -192,21 +246,11 @@ func (s *Server) monitorHistory(_ context.Context, host, rng string, sinceS, unt
 	if !ok {
 		return empty, nil
 	}
-	if purge {
-		if err := st.Purge(); err != nil {
-			return monitor.History{}, err
-		}
-		cov, err := st.Coverage()
-		if err != nil {
-			cov = monitor.Coverage{State: monitor.StateNotRunning}
-		}
-		return monitor.History{Host: host, Range: name, From: from, To: to, Coverage: cov}, nil
-	}
-	samples, err := st.ReadRange(from, to)
+	samples, err := st.ReadRangeContext(ctx, from, to)
 	if err != nil {
 		return monitor.History{}, err
 	}
-	cov, err := st.Coverage()
+	cov, err := st.CoverageContext(ctx)
 	if err != nil {
 		return monitor.History{}, err
 	}
@@ -237,15 +281,20 @@ func (sh *Shell) MonitorHistory(ctx context.Context, rng string, sinceS, untilS 
 	if sh == nil || sh.srv == nil {
 		return proto.MonitorHistory{}, errf(proto.ErrUnknownHost, "no daemon")
 	}
-	return sh.srv.monitorHistory(ctx, sh.host, rng, sinceS, untilS, stepS, false)
+	return sh.srv.monitorHistory(ctx, sh.host, rng, sinceS, untilS, stepS)
 }
 
 // PurgeMonitor deletes the host's stored history (the panel's clear button).
-// It is the only caller of the store's purge: nothing deletes automatically.
+// It is the only caller of the store's purge besides OpMonitorPurge, and it
+// needs no approval dialog: the human clicked the button. Nothing deletes
+// automatically.
 func (sh *Shell) PurgeMonitor(ctx context.Context) error {
 	if sh == nil || sh.srv == nil {
 		return errf(proto.ErrUnknownHost, "no daemon")
 	}
-	_, err := sh.srv.monitorHistory(ctx, sh.host, "all", 0, 0, 0, true)
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	_, err := sh.srv.purgeMonitor(sh.host)
 	return err
 }

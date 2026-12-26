@@ -11,12 +11,12 @@ import (
 )
 
 func TestMonitorHistoryRequestRoundTrip(t *testing.T) {
-	req := Request{Op: OpMonitorHistory, Host: "web", Range: "24h", SinceS: 1700000000, UntilS: 1700086400, StepS: 300, MonitorPurge: true}
+	req := Request{Op: OpMonitorHistory, Host: "web", Range: "24h", SinceS: 1700000000, UntilS: 1700086400, StepS: 300}
 	b, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"range":"24h"`, `"since_s":1700000000`, `"until_s":1700086400`, `"step_s":300`, `"monitor_purge":true`} {
+	for _, key := range []string{`"range":"24h"`, `"since_s":1700000000`, `"until_s":1700086400`, `"step_s":300`} {
 		if !strings.Contains(string(b), key) {
 			t.Fatalf("request JSON is missing %s: %s", key, b)
 		}
@@ -25,8 +25,23 @@ func TestMonitorHistoryRequestRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back.Op != OpMonitorHistory || back.Range != "24h" || back.SinceS != 1700000000 || back.StepS != 300 || !back.MonitorPurge {
+	if back.Op != OpMonitorHistory || back.Range != "24h" || back.SinceS != 1700000000 || back.StepS != 300 {
 		t.Fatalf("round trip lost fields: %+v", back)
+	}
+	// Deleting history is its own op, not a flag smuggled into the read-only
+	// request: a history request has no field that can purge.
+	if strings.Contains(string(b), "purge") {
+		t.Fatalf("a history request must not carry a purge flag: %s", b)
+	}
+	if OpMonitorPurge == OpMonitorHistory || OpMonitorPurge == "" {
+		t.Fatalf("OpMonitorPurge = %q", OpMonitorPurge)
+	}
+	purge, err := json.Marshal(Request{Op: OpMonitorPurge, Host: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(purge), `"op":"monitor_purge"`) {
+		t.Fatalf("purge request = %s", purge)
 	}
 }
 

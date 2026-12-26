@@ -548,6 +548,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleHealth(ctx, req)
 	case proto.OpMonitorHistory:
 		return s.handleMonitorHistory(ctx, req)
+	case proto.OpMonitorPurge:
+		return s.handleMonitorPurge(ctx, req)
 	case proto.OpSample:
 		return s.handleSample(ctx, req)
 	case proto.OpLock:
