@@ -193,12 +193,23 @@ var (
 // listen); `ss -s` is the fallback when /proc is not readable, and it only
 // knows established and timewait. ok is false when neither answered, so the
 // caller reports the block as unsupported rather than 0.
+//
+// A host with no TCP sockets still prints the two-line header of /proc/net/tcp
+// and /proc/net/tcp6 (`sl local_address rem_address st ...`). That header is an
+// answer -- zero connections -- so it counts as seen; only a host that printed
+// nothing at all (no ss, no /proc) is unsupported. (issue #17 D-4)
 func parseTCP(lines []string) (TCPCounts, bool) {
 	var c TCPCounts
 	seen := false
+	header := false
 	for _, line := range lines {
 		f := strings.Fields(line)
 		if len(f) < 4 {
+			continue
+		}
+		// The /proc/net/tcp header: "sl local_address rem_address st ...".
+		if f[0] == "sl" && strings.HasPrefix(f[1], "local_address") {
+			header = true
 			continue
 		}
 		// The sl column is "0:" (index and a colon).
@@ -223,6 +234,10 @@ func parseTCP(lines []string) (TCPCounts, bool) {
 	}
 	if seen {
 		return c, true
+	}
+	if header {
+		// /proc/net/tcp answered and holds no rows: no connections.
+		return TCPCounts{}, true
 	}
 	for _, line := range lines {
 		trim := strings.TrimSpace(line)
@@ -491,6 +506,17 @@ func parseDF(lines []string) []Disk {
 }
 
 // parseDFI reads `df -iP`: Filesystem Inodes IUsed IFree IUse% Mounted.
+//
+// Not every mount has an inode table. WSL's drvfs and 9p mounts print a
+// placeholder row instead of an answer:
+//
+//	drivers  999 -999001  1000000  -  /usr/lib/wsl/drivers
+//	C:\      999 -999001  1000000  -  /mnt/c
+//
+// A negative or overflowing IUsed, or an IUse% that is not a percentage ("-"),
+// therefore means "this mount cannot answer" rather than a number: the row is
+// dropped, so the disk keeps its byte counters and reports no inode usage
+// instead of inodes_used=-999001 / inode_pct=-100000. (issue #17 D-3)
 func parseDFI(lines []string) map[string]Disk {
 	out := map[string]Disk{}
 	for i, line := range lines {
@@ -505,10 +531,14 @@ func parseDFI(lines []string) map[string]Disk {
 		if inodes <= 0 {
 			continue
 		}
+		used := atoi64(f[2])
+		if used < 0 || used > inodes || !strings.HasSuffix(f[4], "%") {
+			continue
+		}
 		mount := strings.Join(f[5:], " ")
 		out[mount] = Disk{
-			Mount: mount, Inodes: inodes, InodesUsed: atoi64(f[2]),
-			InodePct: pctOf(atoi64(f[2]), inodes),
+			Mount: mount, Inodes: inodes, InodesUsed: used,
+			InodePct: pctOf(used, inodes),
 		}
 	}
 	return out
@@ -548,6 +578,20 @@ func skipMount(fs, mount string) bool {
 		if mount == prefix || strings.HasPrefix(mount, prefix+"/") {
 			return true
 		}
+	}
+	// Docker's overlay2 merged directories are views of the host filesystem and
+	// repeat its numbers verbatim (four of them on a host with four containers);
+	// only the merged directories are dropped, so a real /var/lib/docker mount
+	// still counts. (issue #17 D-8)
+	if strings.Contains(mount, "/overlay2/") && strings.HasSuffix(mount, "/merged") {
+		return true
+	}
+	// The single files the container runtime bind-mounts into a container. Each
+	// is a file on the host filesystem, so df reports the host's numbers again
+	// under a path that is not a disk. (issue #17 D-8)
+	switch mount {
+	case "/etc/hosts", "/etc/hostname", "/etc/resolv.conf":
+		return true
 	}
 	return false
 }

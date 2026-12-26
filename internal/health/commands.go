@@ -30,7 +30,7 @@ Linux)
   printf '## hufu:df\n'; df -kP -x tmpfs -x devtmpfs 2>/dev/null
   printf '## hufu:dfi\n'; df -iP -x tmpfs -x devtmpfs 2>/dev/null
   printf '## hufu:services\n'
-  for s in sshd ssh; do printf '%s=%s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || echo unknown)"; done
+  for s in sshd ssh; do st=$(systemctl is-active "$s" 2>/dev/null); printf '%s=%s\n' "$s" "${st:-unknown}"; done
   printf '## hufu:netdev\n'
   for d in /sys/class/net/*; do
     [ -d "$d" ] || continue
