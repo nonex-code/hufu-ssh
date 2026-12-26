@@ -167,3 +167,34 @@ func TestTrackerPasteBlockIsNotUnknownForever(t *testing.T) {
 		t.Fatal("an arrow key must still make the line unknown")
 	}
 }
+
+// TestTrackerForgetsPrintableKeysAfterUnknown is plan §5 T1 ①: once the line is
+// unknown, printable keys must not build a line in the buffer. Before, a key
+// typed after an arrow key (or a paste block) was appended to whatever was
+// there, so a "line" could be assembled out of what was never mirrored.
+func TestTrackerForgetsPrintableKeysAfterUnknown(t *testing.T) {
+	var tr Tracker
+	tr.Typed([]byte("ls"))
+	tr.Typed([]byte("\x1b[A")) // an arrow: from here the line is unknown
+	tr.Typed([]byte(" -la"))
+	if _, ok := tr.Line(); ok {
+		t.Fatal("an unknown line must stay unknown")
+	}
+	if got := string(tr.buf); got != "ls" {
+		t.Fatalf("buffer grew after the line became unknown: %q", got)
+	}
+	// Enter still starts a fresh line.
+	tr.Typed([]byte("\r"))
+	tr.Typed([]byte("pwd"))
+	if line, ok := tr.Line(); !ok || line != "pwd" {
+		t.Fatalf("line after Enter = %q %v", line, ok)
+	}
+
+	// The same after a paste block, which marks the line unknown too.
+	var paste Tracker
+	paste.Typed([]byte("\x1b[200~ls\x1b[201~"))
+	paste.Typed([]byte(" -la"))
+	if got := string(paste.buf); got != "" {
+		t.Fatalf("buffer grew after a paste block: %q", got)
+	}
+}
