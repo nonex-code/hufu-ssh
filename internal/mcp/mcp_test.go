@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,9 +21,13 @@ import (
 
 // --- a fake agent on the other end of the socket -----------------------------
 
+// testEndpointSeq disambiguates the test endpoint names: two endpoints built
+// within the same clock tick would collide on a Windows pipe name.
+var testEndpointSeq atomic.Uint64
+
 func testEndpoint(t *testing.T) ipc.Endpoint {
 	t.Helper()
-	unique := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	unique := fmt.Sprintf("%d-%d-%d", os.Getpid(), time.Now().UnixNano(), testEndpointSeq.Add(1))
 	if runtime.GOOS == "windows" {
 		return ipc.FromAddr(`\\.\pipe\hufu-ssh-mcptest-` + unique)
 	}
@@ -182,8 +187,16 @@ func TestToolsList(t *testing.T) {
 		// Operations platform (issue #3).
 		"facts_get": false, "check_run": false,
 		"runbook_list": false, "runbook_show": false, "runbook_run": false,
-		// Containers, read-only (issue #12, M1).
+		// Containers (issue #12): M1 read-only trio, M2 write tools and the
+		// read-only cluster get.
 		"ssh_container_list": false, "ssh_container_logs": false, "ssh_container_images": false,
+		"ssh_container_start": false, "ssh_container_stop": false,
+		"ssh_container_restart": false, "ssh_container_rm": false,
+		"ssh_k8s_get": false, "ssh_k8s_logs": false, "ssh_k8s_describe": false,
+		"ssh_k8s_scale": false, "ssh_k8s_rollout_restart": false, "ssh_k8s_delete": false,
+		// docker-compose (#264 item 2).
+		"ssh_compose_ls": false, "ssh_compose_ps": false, "ssh_compose_logs": false,
+		"ssh_compose_up": false, "ssh_compose_down": false, "ssh_compose_restart": false,
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)

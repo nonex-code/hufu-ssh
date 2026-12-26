@@ -14,6 +14,9 @@ var iconSet = map[string]*ui.SVG{
 	// Servers: a rack beside their list.
 	"server": svg(`<rect x="3" y="4.5" width="9" height="15" rx="2"/><path d="M6 8h3M6 12h3M6 16h3"/><path d="M16 8h5M16 12h5M16 16h5"/>`),
 
+	// Containers: an isometric box (#264: its own icon instead of "server").
+	"cube": svg(`<path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6Z"/><path d="M4 7.6 12 12l8-4.4"/><path d="M12 12v8.8"/>`),
+
 	// A new tab: a page with a plus.
 	"newtab": svg(`<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.6v6.8M8.6 12h6.8"/>`),
 

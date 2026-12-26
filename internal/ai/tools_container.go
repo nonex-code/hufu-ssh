@@ -27,6 +27,24 @@ func containerToolProvider(ep ipc.Endpoint) []extension.Callable {
 		&sshContainerListCallable{ep: ep},
 		&sshContainerLogsCallable{ep: ep},
 		&sshContainerImagesCallable{ep: ep},
+		// M2: the four changing actions, plan-first, and the one read-only
+		// cluster command.
+		&containerWriteCallable{ep: ep, name: "ssh_container_start", action: "start"},
+		&containerWriteCallable{ep: ep, name: "ssh_container_stop", action: "stop"},
+		&containerWriteCallable{ep: ep, name: "ssh_container_restart", action: "restart"},
+		&containerWriteCallable{ep: ep, name: "ssh_container_rm", action: "rm"},
+		&sshK8sGetCallable{ep: ep},
+		&sshK8sLogsCallable{ep: ep},
+		&sshK8sDescribeCallable{ep: ep},
+		&k8sWriteCallable{ep: ep, name: "ssh_k8s_scale", action: "scale"},
+		&k8sWriteCallable{ep: ep, name: "ssh_k8s_rollout_restart", action: "rollout_restart"},
+		&k8sWriteCallable{ep: ep, name: "ssh_k8s_delete", action: "delete"},
+		&composeCallable{ep: ep, name: "ssh_compose_ls", action: "ls"},
+		&composeCallable{ep: ep, name: "ssh_compose_ps", action: "ps"},
+		&composeCallable{ep: ep, name: "ssh_compose_logs", action: "logs"},
+		&composeCallable{ep: ep, name: "ssh_compose_up", action: "up"},
+		&composeCallable{ep: ep, name: "ssh_compose_down", action: "down"},
+		&composeCallable{ep: ep, name: "ssh_compose_restart", action: "restart"},
 	}
 }
 
@@ -63,10 +81,11 @@ func containerJSON(v any) (string, error) {
 }
 
 // noBackendNote explains an empty probe without pretending the host has no
-// containers: kubectl counts as found, it is just not picked in M1.
+// containers: kubectl counts as found, it is just not picked for the
+// container list (the cluster has its own read tool now).
 func noBackendNote(res container.ProbeResult) string {
 	if res.Available[container.BackendKubectl] {
-		return "这台主机上有 kubectl，但 M1 的容器列表只支持 docker / podman（k8s 命令在后续阶段）"
+		return "这台主机上有 kubectl，但容器列表只支持 docker / podman；集群读取请用 ssh_k8s_get"
 	}
 	return "这台主机上没有发现 docker / podman / kubectl"
 }
@@ -100,27 +119,52 @@ const (
 	containerOutputMaxBytes = 1 << 20
 )
 
+// containerRun is what one container command came back with, including the
+// approval label the daemon attached (empty when no approval was asked).
+type containerRun struct {
+	sshRun
+	Approval string
+}
+
+// containerRunOpts are the per-call knobs of one container command. A struct
+// keeps the two switches (Tail, RequireApproval) and the byte cap from being
+// passed positionally: two bare falses in one call read as the wrong one.
+type containerRunOpts struct {
+	Tail            bool
+	MaxBytes        int64
+	RequireApproval bool
+	// AllowNonZero returns a non-zero exit as a result instead of an error: a
+	// read-only guard asking "does this object exist" treats exit 1 as the
+	// answer "no", not as a tool failure.
+	AllowNonZero bool
+}
+
 // runContainerCommand sends one built command as an ordinary OpExec with the
 // same Source, Tool and SessionID runSSHCommandMeta sets, and turns a
 // non-zero exit into an error that carries what the tool said (a stopped
 // docker daemon explains itself on stderr, which is appended to Out). The
 // request is built here rather than through runSSHCommandMeta because the
-// container tools need MaxBytes and Tail, and a log read must keep its tail.
-func runContainerCommand(ctx context.Context, ep ipc.Endpoint, tool, host, command, sid string, tail bool, maxBytes int64) (sshRun, error) {
+// container tools need MaxBytes, Tail and RequireApproval: a log read must
+// keep its tail, and a changing command must force a human approval.
+func runContainerCommand(ctx context.Context, ep ipc.Endpoint, tool, host, command, sid string, opts containerRunOpts) (containerRun, error) {
 	resp := callAI(ctx, ep, proto.Request{
-		Op:        proto.OpExec,
-		Source:    proto.SourceAI,
-		Tool:      tool,
-		SessionID: sid,
-		Host:      host,
-		Command:   []string{command},
-		MaxBytes:  maxBytes,
-		Tail:      tail,
+		Op:              proto.OpExec,
+		Source:          proto.SourceAI,
+		Tool:            tool,
+		SessionID:       sid,
+		Host:            host,
+		Command:         []string{command},
+		MaxBytes:        opts.MaxBytes,
+		Tail:            opts.Tail,
+		RequireApproval: opts.RequireApproval,
 	})
-	run := sshRun{
-		Out:        resp.Stdout,
-		Truncated:  resp.Truncated,
-		DurationMs: resp.DurationMs,
+	run := containerRun{
+		sshRun: sshRun{
+			Out:        resp.Stdout,
+			Truncated:  resp.Truncated,
+			DurationMs: resp.DurationMs,
+		},
+		Approval: resp.Approval,
 	}
 	if resp.ExitCode != nil {
 		run.ExitCode = *resp.ExitCode
@@ -134,7 +178,7 @@ func runContainerCommand(ctx context.Context, ep ipc.Endpoint, tool, host, comma
 	if resp.Stderr != "" {
 		run.Out = strings.TrimRight(run.Out, "\n") + "\n" + resp.Stderr
 	}
-	if run.ExitCode != 0 {
+	if run.ExitCode != 0 && !opts.AllowNonZero {
 		return run, fmt.Errorf("%s: %s exited %d: %s", tool, firstWord(command), run.ExitCode, strings.TrimSpace(run.Out))
 	}
 	return run, nil
@@ -202,7 +246,7 @@ func (c *sshContainerListCallable) Run(ctx context.Context, env extension.Run, a
 	if err != nil {
 		return "", fmt.Errorf("ssh_container_list: %w", err)
 	}
-	run, err := runContainerCommand(ctx, c.ep, "ssh_container_list", a.Host, cmd, sid, false, containerOutputMaxBytes)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_container_list", a.Host, cmd, sid, containerRunOpts{MaxBytes: containerOutputMaxBytes})
 	if err != nil {
 		return "", err
 	}
@@ -268,7 +312,7 @@ func (c *sshContainerLogsCallable) Run(ctx context.Context, env extension.Run, a
 	if err != nil {
 		return "", fmt.Errorf("ssh_container_logs: %w", err)
 	}
-	run, err := runContainerCommand(ctx, c.ep, "ssh_container_logs", a.Host, cmd, sid, true, containerLogMaxBytes)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_container_logs", a.Host, cmd, sid, containerRunOpts{Tail: true, MaxBytes: containerLogMaxBytes})
 	if err != nil {
 		return "", err
 	}
@@ -327,7 +371,7 @@ func (c *sshContainerImagesCallable) Run(ctx context.Context, env extension.Run,
 	if err != nil {
 		return "", fmt.Errorf("ssh_container_images: %w", err)
 	}
-	run, err := runContainerCommand(ctx, c.ep, "ssh_container_images", a.Host, cmd, sid, false, containerOutputMaxBytes)
+	run, err := runContainerCommand(ctx, c.ep, "ssh_container_images", a.Host, cmd, sid, containerRunOpts{MaxBytes: containerOutputMaxBytes})
 	if err != nil {
 		return "", err
 	}

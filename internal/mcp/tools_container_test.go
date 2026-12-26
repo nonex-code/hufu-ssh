@@ -50,7 +50,14 @@ func TestContainerToolDefs(t *testing.T) {
 	for _, d := range defs {
 		byName[d.Name] = d
 	}
-	for _, want := range []string{"ssh_container_list", "ssh_container_logs", "ssh_container_images"} {
+	for _, want := range []string{
+		"ssh_container_list", "ssh_container_logs", "ssh_container_images",
+		"ssh_container_start", "ssh_container_stop", "ssh_container_restart", "ssh_container_rm",
+		"ssh_k8s_get", "ssh_k8s_logs", "ssh_k8s_describe",
+		"ssh_k8s_scale", "ssh_k8s_rollout_restart", "ssh_k8s_delete",
+		"ssh_compose_ls", "ssh_compose_ps", "ssh_compose_logs",
+		"ssh_compose_up", "ssh_compose_down", "ssh_compose_restart",
+	} {
 		d, ok := byName[want]
 		if !ok {
 			t.Fatalf("missing tool %q", want)
@@ -63,7 +70,7 @@ func TestContainerToolDefs(t *testing.T) {
 			t.Fatalf("%s schema = %v", want, d.InputSchema)
 		}
 	}
-	if len(defs) != 3 {
+	if len(defs) != 19 {
 		t.Fatalf("containerToolDefs has %d tools", len(defs))
 	}
 }
@@ -75,7 +82,7 @@ func TestCallContainerToolDeclinesOtherTools(t *testing.T) {
 	}
 }
 
-const mcpContainerFixture = "3f8a1b2c9d0e\tweb-app\tnginx:1.25\trunning\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
+const mcpContainerFixture = "3f8a1b2c9d0e\tweb-app\tnginx:1.25\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
 
 func TestContainerListMCP(t *testing.T) {
 	ep, requests := startHealthAgent(t, func(req proto.Request) proto.Response {

@@ -6,14 +6,44 @@ import (
 )
 
 const (
-	listFields  = 7
+	listFields  = 6
 	imageFields = 3
 )
+
+// StateFromStatus derives a container state from docker's Status column. The
+// ps formatter writes one of a few leading words there, and that column exists
+// on every docker version (18.09 has no {{.State}}, #17 D-1). It reads only
+// the first word: a status it does not recognise stays "unknown" rather than
+// guessing.
+func StateFromStatus(status string) string {
+	fields := strings.Fields(strings.TrimSpace(status))
+	if len(fields) == 0 {
+		return ""
+	}
+	switch strings.ToLower(fields[0]) {
+	case "up":
+		return "running"
+	case "exited":
+		return "exited"
+	case "restarting":
+		return "restarting"
+	case "created":
+		return "created"
+	case "paused":
+		return "paused"
+	case "dead":
+		return "dead"
+	case "removal":
+		return "removing"
+	}
+	return "unknown"
+}
 
 // ParseList splits the tab separated output of ListCommand into containers.
 // A line with the wrong number of fields is an error, not a container with
 // empty columns: silently inventing Image="" would show data the host never
 // sent. The offending line goes into the error so the raw answer is not lost.
+// State comes from Status (see StateFromStatus), not from the host.
 func ParseList(b Backend, out string) ([]Container, error) {
 	if _, err := commandExe(b); err != nil {
 		return nil, err
@@ -28,10 +58,10 @@ func ParseList(b Backend, out string) ([]Container, error) {
 			ID:      f[0],
 			Name:    f[1],
 			Image:   f[2],
-			State:   f[3],
-			Status:  f[4],
-			Ports:   f[5],
-			Created: f[6],
+			State:   StateFromStatus(f[3]),
+			Status:  f[3],
+			Ports:   f[4],
+			Created: f[5],
 		})
 	}
 	return list, nil

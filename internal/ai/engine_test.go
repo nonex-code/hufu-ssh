@@ -79,9 +79,13 @@ func TestEngineOffersSSHAndReadOnlyLocalTools(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"find", "grep", "read",
+		"ssh_compose_down", "ssh_compose_logs", "ssh_compose_ls",
+		"ssh_compose_ps", "ssh_compose_restart", "ssh_compose_up",
 		"ssh_container_images", "ssh_container_list", "ssh_container_logs",
+		"ssh_container_restart", "ssh_container_rm", "ssh_container_start", "ssh_container_stop",
 		"ssh_disk", "ssh_download", "ssh_exec",
-		"ssh_health", "ssh_hosts", "ssh_ping",
+		"ssh_health", "ssh_hosts", "ssh_k8s_delete", "ssh_k8s_describe", "ssh_k8s_get",
+		"ssh_k8s_logs", "ssh_k8s_rollout_restart", "ssh_k8s_scale", "ssh_ping",
 		"ssh_process", "ssh_read", "ssh_safe_account",
 		"ssh_safe_chmod", "ssh_safe_chown", "ssh_safe_config_set",
 		"ssh_safe_cron",

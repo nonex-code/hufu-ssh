@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,11 +19,17 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
+// containerAgentSeq disambiguates the test pipe names.
+var containerAgentSeq atomic.Uint64
+
 // containerAgent is a minimal daemon that answers OpExec with the canned
 // response the test wants and records every request.
 func containerAgent(t *testing.T, handler func(proto.Request) proto.Response) (ipc.Endpoint, func() []proto.Request) {
 	t.Helper()
-	unique := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	// The sequence number keeps two agents built within the same clock tick
+	// apart: on Windows a repeated pipe name is refused with access denied
+	// while the first listener is still open.
+	unique := fmt.Sprintf("%d-%d-%d", os.Getpid(), time.Now().UnixNano(), containerAgentSeq.Add(1))
 	if runtime.GOOS == "windows" {
 		return containerAgentAt(t, ipc.FromAddr(`\\.\pipe\hufu-ssh-ai-cont-`+unique), handler)
 	}
@@ -70,19 +77,26 @@ func execOK(stdout string) proto.Response {
 	return proto.Response{OK: true, Action: proto.OpExec, Stdout: stdout, ExitCode: &code}
 }
 
-const aiContainerFixture = "3f8a1b2c9d0e\tweb-app\tnginx:1.25\trunning\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
+const aiContainerFixture = "3f8a1b2c9d0e\tweb-app\tnginx:1.25\tUp 2 hours\t0.0.0.0:80->80/tcp\t2024-05-01 10:11:12 +0000 UTC\n"
 
 func TestContainerToolsAreRegistered(t *testing.T) {
 	names := map[string]bool{}
 	for _, c := range containerToolProvider(ipc.Endpoint{}) {
 		names[c.Name()] = true
 	}
-	for _, want := range []string{"ssh_container_list", "ssh_container_logs", "ssh_container_images"} {
+	for _, want := range []string{
+		"ssh_container_list", "ssh_container_logs", "ssh_container_images",
+		"ssh_container_start", "ssh_container_stop", "ssh_container_restart", "ssh_container_rm",
+		"ssh_k8s_get", "ssh_k8s_logs", "ssh_k8s_describe",
+		"ssh_k8s_scale", "ssh_k8s_rollout_restart", "ssh_k8s_delete",
+		"ssh_compose_ls", "ssh_compose_ps", "ssh_compose_logs",
+		"ssh_compose_up", "ssh_compose_down", "ssh_compose_restart",
+	} {
 		if !names[want] {
 			t.Fatalf("missing %s", want)
 		}
 	}
-	if len(names) != 3 {
+	if len(names) != 19 {
 		t.Fatalf("provider has %d tools: %v", len(names), names)
 	}
 }

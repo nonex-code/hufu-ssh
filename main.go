@@ -156,12 +156,45 @@ func usage(w *os.File) {
   hufu-ssh container logs <host> <name> [--tail 200] [--backend docker|podman]
                           [--endpoint ADDR]
   hufu-ssh container images <host> [--backend docker|podman] [--endpoint ADDR]
-        Read-only container view (issue #12, M1): list containers, the last N
-        log lines of one container, and the local images. Every command is an
-        ordinary exec on the host (docker or podman, probed once when --backend
-        is omitted), so policy, approval and the audit trail still apply; the
-        raw tab separated output arrives in the JSON reply's stdout. Nothing is
-        started, stopped or removed.
+  hufu-ssh container start|stop|restart|rm <host> <name> [--backend docker|podman]
+                          [--confirm] [--dry-run] [--endpoint ADDR]
+  hufu-ssh container k8s get <host> <resource> [--namespace NS] [--name N]
+                          [--kubeconfig PATH] [--endpoint ADDR]
+  hufu-ssh container k8s logs <host> <pod> [--namespace NS] [--container C]
+                          [--tail 200] [--kubeconfig PATH] [--endpoint ADDR]
+  hufu-ssh container k8s describe <host> <resource> <name> [--namespace NS]
+                          [--kubeconfig PATH] [--endpoint ADDR]
+  hufu-ssh container k8s scale <host> <resource> <name> --replicas N
+                          [--namespace NS] [--kubeconfig PATH] [--confirm] [--dry-run] [--endpoint ADDR]
+  hufu-ssh container k8s rollout restart <host> <resource> <name>
+                          [--namespace NS] [--kubeconfig PATH] [--confirm] [--dry-run] [--endpoint ADDR]
+  hufu-ssh container k8s delete <host> <resource> <name> [--namespace NS]
+                          [--kubeconfig PATH] [--confirm] [--dry-run] [--endpoint ADDR]
+        Container and cluster view (issue #12). The container reads (ps, logs,
+        images) are read-only; start/stop/restart/rm are plan-first: without
+        --confirm they print the plan and run only a read-only guard (does the
+        container exist, what state); --confirm sends the real command with
+        RequireApproval, so a human approves it and a denied approval exits 5.
+        rm never carries -f. The k8s subcommands: get/logs/describe are
+        read-only kubectl; scale/rollout restart/delete are plan-first with the
+        same --confirm/RequireApproval rule. The resource allowlists keep
+        secrets and configmaps out (namespaces and nodes are not deletable);
+        --kubeconfig is a path only (hufu-ssh never reads, stores or uploads
+        its content). Every command is an ordinary exec on the host (docker or
+        podman, probed once when --backend is omitted), so policy, approval and
+        the audit trail still apply; the raw remote output arrives in the JSON
+        reply's stdout.
+
+  hufu-ssh container compose ls <host> [--dir D] [--backend docker|podman] [--endpoint ADDR]
+  hufu-ssh container compose ps <host> <project> [--dir D] [--backend ...]
+  hufu-ssh container compose logs <host> <project> [--tail 200] [--dir D] [--backend ...]
+  hufu-ssh container compose up|down|restart <host> <project> [--dir D]
+                          [--confirm] [--dry-run] [--backend docker|podman] [--endpoint ADDR]
+        docker-compose support: list the projects (docker compose ls, falling
+        back to docker-compose ls), then ps/logs (read-only) or up/down/restart
+        (plan-first: without --confirm only a compose ls guard and the plan;
+        --confirm sends the verb with RequireApproval; down never passes -v).
+        up needs --dir (the directory holding the compose file).
 
   hufu-ssh facts <host> [--refresh|--last] [--endpoint ADDR]
         Collect one snapshot of operational facts (OS, sshd version and

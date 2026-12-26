@@ -10,13 +10,14 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// containerToolDefs is the MCP side of the read-only container tools (issue
-// #12, M1). Every call is an ordinary OpExec with Source=mcp and the tool name
-// in the audit trail, built by internal/container, so the daemon's policy,
-// approval gate and audit trail see exactly what the CLI and the AI panel
-// produce. Nothing here starts, stops or removes a container.
+// containerToolDefs is the MCP side of the container tools (issue #12): the
+// M1 read-only trio here, the M2 write tools and ssh_k8s_get from
+// containerWriteToolDefs. Every call is an ordinary OpExec with Source=mcp and
+// the tool name in the audit trail, built by internal/container, so the
+// daemon's policy, approval gate and audit trail see exactly what the CLI and
+// the AI panel produce.
 func containerToolDefs() []tool {
-	return []tool{
+	return append([]tool{
 		{
 			Name: "ssh_container_list",
 			Description: "List the containers on a configured server (the equivalent of docker ps -a, read-only). " +
@@ -52,24 +53,54 @@ func containerToolDefs() []tool {
 				"backend": str("Container backend: docker | podman | auto (default auto)."),
 			}, "host"),
 		},
-	}
+	}, append(append(containerWriteToolDefs(), k8sToolDefs()...), composeToolDefs()...)...)
 }
 
-// callContainerTool handles the three container tools. handled is false for
-// every other name, so the server's dispatch can delegate.
+// callContainerTool handles the container tools. handled is false for every
+// other name, so the server's dispatch can delegate.
 func (s *Server) callContainerTool(ctx context.Context, name string, raw json.RawMessage) (any, *rpcError, bool) {
+	var action, composeAction string
 	switch name {
-	case "ssh_container_list", "ssh_container_logs", "ssh_container_images":
+	case "ssh_container_list", "ssh_container_logs", "ssh_container_images", "ssh_k8s_get",
+		"ssh_k8s_logs", "ssh_k8s_describe", "ssh_k8s_scale", "ssh_k8s_rollout_restart", "ssh_k8s_delete":
+	case "ssh_compose_ls":
+		composeAction = "ls"
+	case "ssh_compose_ps":
+		composeAction = "ps"
+	case "ssh_compose_logs":
+		composeAction = "logs"
+	case "ssh_compose_up":
+		composeAction = "up"
+	case "ssh_compose_down":
+		composeAction = "down"
+	case "ssh_compose_restart":
+		composeAction = "restart"
+	case "ssh_container_start":
+		action = "start"
+	case "ssh_container_stop":
+		action = "stop"
+	case "ssh_container_restart":
+		action = "restart"
+	case "ssh_container_rm":
+		action = "rm"
 	default:
 		return nil, nil, false
 	}
 	if err := s.ensure(ctx); err != nil {
 		return ensureError(err), nil, true
 	}
-	switch name {
-	case "ssh_container_list":
+	switch {
+	case action != "":
+		return s.containerWrite(ctx, name, action, raw), nil, true
+	case composeAction != "":
+		return s.composeTool(ctx, name, composeAction, raw), nil, true
+	case name == "ssh_k8s_get":
+		return s.k8sGet(ctx, raw), nil, true
+	case strings.HasPrefix(name, "ssh_k8s_"):
+		return s.k8sTool(ctx, name, raw), nil, true
+	case name == "ssh_container_list":
 		return s.containerList(ctx, raw), nil, true
-	case "ssh_container_logs":
+	case name == "ssh_container_logs":
 		return s.containerLogs(ctx, raw), nil, true
 	default:
 		return s.containerImages(ctx, raw), nil, true
@@ -124,7 +155,7 @@ func (s *Server) containerPick(ctx context.Context, tool, host, want string) (co
 
 func containerNoBackendNote(probe container.ProbeResult) string {
 	if probe.Available[container.BackendKubectl] {
-		return "this host has kubectl, but the M1 container list only reads docker and podman (cluster commands come later)"
+		return "this host has kubectl; the container list reads docker and podman only (use ssh_k8s_get for the cluster)"
 	}
 	return "no docker / podman / kubectl found on this host"
 }
