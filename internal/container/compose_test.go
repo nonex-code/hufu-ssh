@@ -139,6 +139,37 @@ func TestComposeProjectListed(t *testing.T) {
 	}
 }
 
+// ParseComposeProjects is what the GUI's Compose tab lists.
+func TestParseComposeProjects(t *testing.T) {
+	out := "NAME                STATUS              CONFIG FILES\n" +
+		"web-admin           running(2)          /srv/admin/compose.yaml\n" +
+		"web                 running(3)          /srv/web/compose.yaml\n" +
+		"blog                exited(1)           /srv/blog/docker-compose.yml\n" +
+		"warning: no config  \n" +
+		"\n"
+	got := container.ParseComposeProjects(out)
+	want := []string{"web-admin", "web", "blog"}
+	if len(got) != len(want) {
+		t.Fatalf("projects = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("project %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if empty := container.ParseComposeProjects("NAME STATUS CONFIG FILES\n"); len(empty) != 0 {
+		t.Fatalf("header only = %v", empty)
+	}
+	if empty := container.ParseComposeProjects(""); len(empty) != 0 {
+		t.Fatalf("empty = %v", empty)
+	}
+	// A row with a dotted first field is not a valid project name and is
+	// skipped rather than shown.
+	if got := container.ParseComposeProjects("NAME STATUS\nBad.Project running\ngood running\n"); len(got) != 1 || got[0] != "good" {
+		t.Fatalf("dotted = %v", got)
+	}
+}
+
 func TestComposePlan(t *testing.T) {
 	lines := container.ComposePlan("down", "docker compose -p 'web' down", true, true)
 	joined := strings.Join(lines, "\n")

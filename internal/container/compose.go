@@ -177,6 +177,25 @@ func ComposeProjectListed(out, project string) bool {
 	return false
 }
 
+// ParseComposeProjects returns the project names from a `compose ls` output:
+// the first column of every data row, header row (NAME ...) skipped. A line
+// whose first field is not a valid project name (a banner, a warning) is
+// skipped rather than shown as a project.
+func ParseComposeProjects(out string) []string {
+	var names []string
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 || strings.EqualFold(f[0], "NAME") {
+			continue
+		}
+		if ValidateComposeProject(f[0]) != nil {
+			continue
+		}
+		names = append(names, f[0])
+	}
+	return names
+}
+
 // ComposePlan is the plan the AI tool, the MCP tool and the CLI show before a
 // changing compose verb runs. checked says whether the read-only guard (the
 // project list) ran and found says whether the project is listed.
