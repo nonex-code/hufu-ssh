@@ -204,21 +204,207 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 		})
 	})
 
-	// Row 2 holds the tabs and spans the whole window: a crowd of them scrolls
-	// sideways inside the row and can never squeeze the menu above it.
+	// Row 2 holds the pinned home tab and the sessions: the tabs shrink to fit
+	// the window; past their narrowest the row scrolls, with an arrow at each
+	// end that overflows and an all-tabs menu to jump straight to any of them
+	// (issue #33).
+	rowW, _ := c.Size()
+	if rowW <= 0 {
+		rowW = 1200
+	}
+	n := len(a.tabs)
+	cols := tabLabelMaxCols
+	maxNat := tabMinW
+	for i := range a.tabs {
+		if w := tabNaturalW(tabTitle(a.groupAt(i)), cols); w > maxNat {
+			maxNat = w
+		}
+	}
+	l := tabRowLayoutFor(rowW, n, maxNat)
+	a.tabRow = l
+	// Bring the active tab into view when what is shown changes (another tab,
+	// another count, a resized window); the user's own scrolling is left alone.
+	shown := tabRowShown{tab: a.activeTab, n: n, w: rowW}
+	changed := shown != a.tabShown
+	a.tabShown = shown
+	x := a.tabScroll.X
+	if changed && a.activeTab >= 0 {
+		x0 := float32(a.activeTab) * (l.tabW + tabGap)
+		x1 := x0 + l.tabW
+		if x1 > x+l.viewportW {
+			x = x1 - l.viewportW
+		}
+		if x0 < x {
+			x = x0
+		}
+	}
+	x = min(max(x, 0), l.maxScroll)
+	a.tabScroll.X = x
 	ui.Row(c.Key("strip:tabs")).FillWidth().Height(controlH+8).
-		Padding(0, 10, 0, 10).AlignItems(ui.Center).Children(func() {
-		tabs := ui.ScrollHorizontal(c).Grow(1).Height(controlH).Scrollbars(false).Gap(4)
+		Padding(0, 10, 0, 10).Gap(tabGap).AlignItems(ui.Center).Children(func() {
+		a.homeTab(c, t)
+		if l.overflow {
+			a.tabNavButton(c, t, "tab:left", "chevron-left", tr("向左滚动标签"), x > 0, func() { a.scrollTabRow(-1) })
+		}
+		tabs := ui.ScrollHorizontal(c).Grow(1).Height(controlH).Scrollbars(false).Gap(tabGap).
+			TrackScroll(&a.tabScroll)
 		tabs.Children(func() {
-			a.homeTab(c, t)
 			for i := range a.tabs {
-				a.sessionTab(c, t, i)
+				a.sessionTab(c, t, i, l.tabW)
 			}
 			a.newTabButton(c, t, s)
 		})
+		if l.overflow {
+			a.tabNavButton(c, t, "tab:right", "chevron-right", tr("向右滚动标签"), x < l.maxScroll, func() { a.scrollTabRow(1) })
+			a.allTabsButton(c, t)
+		}
 	})
 	// The one hairline under the whole strip.
 	ui.Divider(c)
+}
+
+// Tab row metrics (issue #33): the tabs shrink from what they want down to
+// tabMinW to stay in the window; when even that does not fit, the row overflows
+// and scrolls, and its arrows and the all-tabs menu take their room out of the
+// viewport.
+const (
+	tabMinW         float32 = 56           // narrowest a session tab gets before the row scrolls
+	tabMaxW         float32 = 180          // widest a session tab grows
+	tabGap          float32 = 4            // between tabs, and between the row's parts
+	tabHomeW        float32 = 36           // the pinned home tab at the left
+	tabRowPad       float32 = 20           // the row's own left + right padding
+	tabNewW         float32 = controlH     // the "+" at the end of the tabs
+	tabNavW         float32 = controlH     // one overflow arrow
+	tabAllW         float32 = controlH + 4 // the all-tabs menu
+	tabLabelMaxCols         = 14           // labels are capped at this many columns, as before
+)
+
+// tabNaturalW is the width a tab wants for a label drawn in at most cols columns:
+// its padding, the status dot, the text (about 7.4 DIPs a column) and the room
+// the active tab's close button needs, so switching tabs never shifts the row.
+func tabNaturalW(label string, cols int) float32 {
+	c := labelCols(label)
+	if c > cols {
+		c = cols
+	}
+	return 16 + 11 + float32(c)*7.4 + 17
+}
+
+// tabRowShown is what the tab row last showed: which tab was active, how many
+// there were and how wide the window was. A change in any of them brings the
+// active tab back into view.
+type tabRowShown struct {
+	tab int
+	n   int
+	w   float32
+}
+
+// tabRowLayout is one frame's tab row: how wide a session tab is, whether the
+// row overflows, and how far it can scroll.
+type tabRowLayout struct {
+	tabW      float32
+	overflow  bool
+	viewportW float32
+	contentW  float32
+	maxScroll float32
+}
+
+// tabRowLayoutFor works out the tab row for a window w DIPs wide with n session
+// tabs whose widest natural width is maxNat. The tabs compress down to tabMinW;
+// when even that leaves no room, the row overflows: it scrolls, with two arrows
+// and the all-tabs menu taking their width from the viewport.
+func tabRowLayoutFor(w float32, n int, maxNat float32) tabRowLayout {
+	free := w - tabRowPad - tabHomeW - tabGap // the scrolling part, with nothing else in the row
+	var l tabRowLayout
+	if n <= 0 {
+		l.viewportW = max(free, tabMinW)
+		return l
+	}
+	fit := (free - tabNewW - float32(n)*tabGap) / float32(n)
+	l.tabW = min(max(fit, tabMinW), max(maxNat, tabMinW))
+	l.overflow = fit < tabMinW
+	l.viewportW = max(free, tabMinW)
+	if l.overflow {
+		l.viewportW = max(w-tabRowPad-tabHomeW-2*tabNavW-tabAllW-4*tabGap, tabMinW)
+	}
+	l.contentW = float32(n)*l.tabW + tabNewW + float32(n)*tabGap
+	l.maxScroll = max(l.contentW-l.viewportW, 0)
+	return l
+}
+
+// scrollTabRow scrolls the tab row one tab over, never past its ends: what the
+// row's overflow arrows do (issue #33).
+func (a *App) scrollTabRow(dir int) {
+	l := a.tabRow
+	step := l.tabW + tabGap
+	a.tabScroll.X = min(max(a.tabScroll.X+float32(dir)*step, 0), l.maxScroll)
+	a.invalidate()
+}
+
+// tabNavButton is one of the tab row's overflow arrows. The side with nothing
+// more to show is drawn faint and does nothing.
+func (a *App) tabNavButton(c *ui.Context, t *ui.Theme, key, name, label string, enabled bool, on func()) {
+	color := t.TextMuted
+	if !enabled {
+		color = t.Border
+	}
+	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
+		Width(tabNavW).Height(controlH).Radius(radiusTab)
+	el.Children(func() {
+		ui.Icon(c, icon(name)).Size(iconSize, iconSize).TextColor(color)
+	})
+	if el.Hovered() && enabled {
+		el.Background(t.SurfaceHover)
+	}
+	if el.Clicked() && enabled {
+		on()
+	}
+}
+
+// allTabsButton is the all-tabs menu at the right of an overflowing row: every
+// open tab with its status dot, name and host, the active one checked, and a
+// click switches to it (issue #33).
+func (a *App) allTabsButton(c *ui.Context, t *ui.Theme) {
+	label := tr("全部标签")
+	btn := ui.ButtonBase(c.Key("tab:all")).Label(label).Tooltip(label).
+		Width(tabAllW).Height(controlH).Radius(radiusTab)
+	btn.Children(func() {
+		ui.Icon(c, icon("audit")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+		ui.Icon(c, icon("chevron-down")).Size(7, 7).TextColor(t.TextMuted)
+	})
+	if btn.Hovered() {
+		btn.Background(t.SurfaceHover)
+	}
+	btn.PopoverMenuButton(func(m *ui.Menu) {
+		for i := range a.tabs {
+			g := a.groupAt(i)
+			if g == nil || g.active == nil {
+				continue
+			}
+			title := tabTitle(g)
+			text := "● " + title
+			if g.active.host != "" && g.active.host != title {
+				text += " · " + g.active.host
+			}
+			if m.Item(text).Checked(a.activeTab == i).Chosen() {
+				a.activeTab = i
+				a.askTerminalFocus()
+				a.invalidate()
+			}
+		}
+	})
+}
+
+// tabTitle is the name a tab goes by: the remote title when the shell set one,
+// else the host alias (the same rule the strip and the all-tabs menu use).
+func tabTitle(g *tabGroup) string {
+	if g == nil || g.active == nil {
+		return ""
+	}
+	if g.active.label != "" {
+		return g.active.label
+	}
+	return g.active.host
 }
 
 // addServerButton is the + right after the quick connect field. With nothing
@@ -355,14 +541,15 @@ func (a *App) stripButton(c *ui.Context, t *ui.Theme, id, name, label string, co
 }
 
 // homeTab is the pinned first tab: it always exists, cannot be closed, and
-// clicks back to the home page from any session.
+// clicks back to the home page from any session. It sits outside the scrolling
+// part of the row, so it never scrolls away (issue #33).
 func (a *App) homeTab(c *ui.Context, t *ui.Theme) {
 	color := t.TextMuted
 	if a.activeTab < 0 {
 		color = t.Text
 	}
 	row := ui.Row(c.Key("tab:home")).Label(tr("主页")).Tooltip(withShortcut(tr("主页"), "tab:home")).Gap(4).
-		Height(controlH).Padding(9, 0).Radius(3).
+		Width(tabHomeW).Height(controlH).Padding(9, 0).AlignItems(ui.Center).Radius(3).
 		BorderWidth(0, 0, 2, 0).BorderColor(ui.Transparent)
 	row.Children(func() {
 		ui.Icon(c, icon("home")).Size(iconSize, iconSize).TextColor(color)
@@ -382,20 +569,20 @@ func (a *App) homeTab(c *ui.Context, t *ui.Theme) {
 
 // sessionTab is one open tab: click to switch, × to close every pane in it.
 // The tab is its group (issue #26): its label is the active pane's, its drag id
-// is the group's, and closing it closes the whole tab.
-func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int) {
+// is the group's, and closing it closes the whole tab. It is tabW wide (issue
+// #33): narrow rows compress every tab to the same width and the label elides
+// with it, while the tooltip and the accessible name keep the whole name.
+func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tabW float32) {
 	g := a.groupAt(idx)
 	if g == nil {
 		return
 	}
 	tb := g.active
-	label := tb.label
-	if label == "" {
-		label = tb.host
-	}
+	label := tabTitle(g)
 	var labelEl ui.Element
-	row := ui.Row(c.Key(tabKey(g))).Label(tr("切换到 ")+label).Tooltip(tr("拖动可排序；右键可断开")).
-		Gap(3).Height(controlH).Padding(8, 0).Radius(3).
+	row := ui.Row(c.Key(tabKey(g))).Label(tr("切换到 ")+label).
+		Tooltip(label+" · "+tr("拖动可排序；右键可断开")).
+		Gap(3).Width(tabW).Height(controlH).Padding(8, 0).Radius(3).
 		BorderWidth(0, 0, 2, 0).BorderColor(ui.Transparent)
 	// The tab is a drag source carrying its stable id, and every other tab is
 	// a drop target: the half the pointer is on chooses before or after it.
@@ -429,7 +616,10 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int) {
 			dot = t.Danger
 		}
 		ui.Text(c, "●").FontSize(7).TextColor(dot)
-		labelEl = ui.Text(c, shortLabel(label, 14)).FontSize(fontBody).SingleLine()
+		// The text keeps the whole (shortened) label string — the tooltip and
+		// the tests read it — and SingleLine clips it with an ellipsis when the
+		// compressed tab is too narrow for it (issue #33).
+		labelEl = ui.Text(c, shortLabel(label, tabLabelMaxCols)).FontSize(fontBody).SingleLine().Grow(1).Shrink(1)
 		if a.activeTab == idx {
 			labelEl = labelEl.Bold().TextColor(t.Text)
 		} else {
@@ -478,6 +668,20 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int) {
 		a.askTerminalFocus()
 		a.invalidate()
 	}
+}
+
+// labelCols is how many terminal columns s takes: wide (CJK) runes are two,
+// the rest one. It is what shortLabel cuts with.
+func labelCols(s string) int {
+	width := 0
+	for _, r := range s {
+		if r >= 0x1100 {
+			width += 2
+		} else {
+			width++
+		}
+	}
+	return width
 }
 
 // shortLabel keeps a tab narrow: labels longer than maxCols columns (CJK counts

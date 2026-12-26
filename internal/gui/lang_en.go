@@ -555,6 +555,9 @@ var enCatalog = map[string]string{
 	"容器面板":          "Containers pane",
 	"刷新当前面板":        "Refresh the current pane",
 	"AI Copilot 面板": "AI Copilot panel",
+	"全部标签":          "All tabs",
+	"向左滚动标签":        "Scroll tabs left",
+	"向右滚动标签":        "Scroll tabs right",
 	"这些键在窗口级生效，焦点在哪里都管用；终端聚焦时也能用，但不占用 shell 和全屏程序需要的键（Ctrl+C / Ctrl+R / Ctrl+W / Ctrl+L、Esc、F5 等）。": "These keys work at the window level wherever the focus is, and they work with the terminal focused too — without taking a key a shell or a full-screen program needs (Ctrl+C / Ctrl+R / Ctrl+W / Ctrl+L, Esc, F5 and the like).",
 
 	// Split panes (#26).
