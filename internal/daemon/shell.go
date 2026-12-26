@@ -54,19 +54,23 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 	}
 	s.startConnKeepAlive(client, h.Alias, s.config().KeepAlive(h))
 
+	// The init line is asked for before the PTY is opened, because whether it is
+	// written decides whether the PTY gets echo: a line written to a PTY with
+	// echo off is not echoed by the shell's line editor either, so nothing of it
+	// reaches the screen (issue #18). When there is no init line the PTY gets
+	// echo on, as any terminal does.
+	init := ""
+	if s.sessionInit {
+		init = s.shellInit(h.Alias, client.Client)
+	}
+
 	sess, err := client.NewSession()
 	if err != nil {
 		_ = client.Close()
 		return nil, errf(proto.ErrRemote, "open session: %v", err)
 	}
 
-	// ECHO on: the remote shell owns echo, as in any terminal.
-	modes := ssh.TerminalModes{
-		ssh.ECHO:          1,
-		ssh.TTY_OP_ISPEED: 14400,
-		ssh.TTY_OP_OSPEED: 14400,
-	}
-	if err := sess.RequestPty("xterm-256color", rows, cols, modes); err != nil {
+	if err := sess.RequestPty("xterm-256color", rows, cols, shellPTYModes(init)); err != nil {
 		_ = sess.Close()
 		_ = client.Close()
 		return nil, errf(proto.ErrRemote, "request pty: %v", err)
@@ -92,10 +96,12 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 
 	// Give ls its colours. The remote shell owns this, so the client can
 	// only add the alias the user's rc did not; it goes in before the shell
-	// reads, and clears the line it was echoed on.
-	if s.sessionInit {
-		if init := s.shellInit(h.Alias, client.Client); init != "" {
-			_, _ = io.WriteString(stdin, init)
+	// reads, with the PTY's echo off, and the line turns echo back on.
+	if init != "" {
+		if _, err := io.WriteString(stdin, init); err != nil {
+			// Echo is off on this PTY: a human who cannot see what they type is
+			// worse than a shell without the alias, so ask for it back.
+			_, _ = io.WriteString(stdin, "stty echo 2>/dev/null\n")
 		}
 	}
 
@@ -205,22 +211,55 @@ func parseShellProbe(out string) (shell, osName string) {
 	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 }
 
-// sessionInitFor is the setup line: only shells whose alias syntax this
-// understands, only when ls has no alias yet (so eza/lsd setups are left
-// alone), and with the right colour flag for GNU and BSD ls. It clears its
-// own echoed line, so the scrollback stays clean.
+// shellPTYModes is what the terminal is requested with. Echo is off exactly
+// when an init line is about to be written into it: a shell whose PTY has echo
+// off does not paint the line it reads from the tty on the screen (issue #18),
+// and the init line's own first command turns echo back on for the human. Any
+// other session gets the ordinary terminal with echo on.
+func shellPTYModes(init string) ssh.TerminalModes {
+	echo := uint32(1)
+	if init != "" {
+		echo = 0
+	}
+	return ssh.TerminalModes{
+		ssh.ECHO:          echo,
+		ssh.TTY_OP_ISPEED: 14400,
+		ssh.TTY_OP_OSPEED: 14400,
+	}
+}
+
+// initMarker is the word the init line ends its comment with. The line looks
+// for it in `history 1` to tell whether the shell really recorded the line
+// before deleting that entry, so a shell with history off never loses a
+// keystroke of the user's.
+const initMarker = "hufu-init"
+
+// sessionInitFor is the setup line: the ls colour alias, only when ls has no
+// alias yet (so eza/lsd setups are left alone), with the right colour flag for
+// GNU and BSD ls, and with no trace left on the screen or in the shell's
+// history (issue #18).
+//
+// The line is written while the PTY has echo off (see shellPTYModes), so bash's
+// readline neither echoes it nor draws it and it cannot wrap into visible
+// residue at any terminal width; the line itself turns echo back on, removes
+// its own history entry, and clears the prompt row it was read at so the next
+// prompt is drawn there.
+//
+// Only bash is handled: a shell whose line editor redraws its own buffer (zsh's
+// zle) would show the line whatever the PTY's echo flag, and with echo on a line
+// this long wraps and cannot be erased without knowing the prompt's width. Those
+// shells are left alone rather than left dirty.
 func sessionInitFor(shell, osName string) string {
-	switch strings.ToLower(filepath.Base(strings.TrimSpace(shell))) {
-	case "bash", "zsh", "sh", "dash", "ksh", "ash", "mksh", "pdksh":
-	default:
+	if strings.ToLower(filepath.Base(strings.TrimSpace(shell))) != "bash" {
 		return ""
 	}
 	flag := "--color=auto"
 	if osName == "Darwin" || strings.Contains(osName, "BSD") {
 		flag = "-G"
 	}
-	return " alias ls >/dev/null 2>&1 || alias ls='ls " + flag +
-		"'; printf '\\r\\033[1A\\033[2K'\n"
+	return "stty echo 2>/dev/null; [ -z \"$BASH_VERSION\" ] || case \"$(history 1)\" in *" + initMarker +
+		"*) history -d $HISTCMD 2>/dev/null;; esac; alias ls >/dev/null 2>&1 || alias ls='ls " + flag +
+		"'; printf '\\033[1A\\033[2K' # " + initMarker + "\n"
 }
 
 func (sh *Shell) Read(p []byte) (int, error) {
