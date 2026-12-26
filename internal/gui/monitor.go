@@ -70,6 +70,7 @@ func (a *App) showMonitor(tb *terminalTab) {
 	mp := &tb.monitorPane
 	tb.filesPane.open = false
 	tb.forwardPane.open = false
+	tb.containerPane.open = false
 	mp.open = true
 	a.refreshHealth(tb)
 	if a.monitorRangeName() != monRangeRealtime {

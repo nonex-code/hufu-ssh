@@ -92,7 +92,7 @@ func toolDefs() []tool {
 			}, "host"),
 		},
 	}
-	return append(append(append(append(defs, healthToolDefs()...), monitorToolDefs()...), safeToolDefs()...), opsToolDefs()...)
+	return append(append(append(append(append(defs, healthToolDefs()...), monitorToolDefs()...), safeToolDefs()...), opsToolDefs()...), containerToolDefs()...)
 }
 
 func decodeArgs(raw json.RawMessage, into any) *rpcError {
@@ -139,6 +139,9 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 		return content, rerr
 	}
 	if content, rerr, handled := s.callOpsTool(ctx, p.Name, p.Arguments); handled {
+		return content, rerr
+	}
+	if content, rerr, handled := s.callContainerTool(ctx, p.Name, p.Arguments); handled {
 		return content, rerr
 	}
 

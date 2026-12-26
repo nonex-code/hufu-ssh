@@ -38,6 +38,7 @@ const (
 	modeFiles
 	modeForward
 	modeMonitor
+	modeContainer
 )
 
 type terminalTab struct {
@@ -72,9 +73,10 @@ type terminalTab struct {
 	// remote panes. host then carries the shell's label.
 	localShell *localshell.Shell
 
-	filesPane   filePane
-	forwardPane forwardPane
-	monitorPane monitorPane
+	filesPane     filePane
+	forwardPane   forwardPane
+	monitorPane   monitorPane
+	containerPane containerPane
 
 	// health is the session sampler's last snapshot, refreshed by the watcher
 	// in app_health.go; healthStop ends that watcher with the tab.
@@ -340,6 +342,8 @@ func (tb *terminalTab) mode() tabMode {
 	switch {
 	case tb.monitorPane.open:
 		return modeMonitor
+	case tb.containerPane.open:
+		return modeContainer
 	case tb.forwardPane.open:
 		return modeForward
 	case tb.filesPane.open:
@@ -367,6 +371,8 @@ func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		switch {
 		case tb.monitorPane.open:
 			a.monitorView(c, t, tb)
+		case tb.containerPane.open:
+			a.containerView(c, t, tb)
 		case tb.forwardPane.open:
 			a.forwardView(c, t, tb)
 		case tb.filesPane.open:
@@ -388,6 +394,7 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			a.modeButton(c, t, "folder", tr("文件"), "mode:files", tb.mode() == modeFiles, func() { a.showFiles(tb) })
 			a.modeButton(c, t, "forward", tr("转发"), "mode:fw", tb.mode() == modeForward, func() { a.showForward(tb) })
 			a.modeButton(c, t, "gauge", tr("详情"), "mode:mon", tb.mode() == modeMonitor, func() { a.showMonitor(tb) })
+			a.modeButton(c, t, "server", tr("容器"), "mode:ct", tb.mode() == modeContainer, func() { a.showContainer(tb) })
 		}
 		a.stripButton(c, t, "duplicate", "duplicate", tr("新会话（复制标签）"), t.TextMuted, func() {
 			a.duplicateTab(tb)
@@ -407,7 +414,7 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// modeButton keeps all four modes in place, with the active one highlighted, so
+// modeButton keeps every mode in place, with the active one highlighted, so
 // the toolbar never jumps as panes open and close.
 func (a *App) modeButton(c *ui.Context, t *ui.Theme, name, label, key string, active bool, on func()) {
 	color := t.TextMuted

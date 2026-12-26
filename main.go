@@ -71,6 +71,8 @@ func run(args []string) int {
 		return cmdPing(rest)
 	case "monitor":
 		return cmdMonitor(rest)
+	case "container":
+		return cmdContainer(rest)
 	case "facts":
 		return cmdFacts(rest)
 	case "check":
@@ -150,6 +152,17 @@ func usage(w *os.File) {
   hufu-ssh monitor <host> [--endpoint ADDR]
         Print the host's health snapshot as JSON (CPU, load, memory, disk,
         network, TCP, processes; the same payload as the ssh_health tool).
+  hufu-ssh container ps <host> [--all] [--backend docker|podman] [--endpoint ADDR]
+  hufu-ssh container logs <host> <name> [--tail 200] [--backend docker|podman]
+                          [--endpoint ADDR]
+  hufu-ssh container images <host> [--backend docker|podman] [--endpoint ADDR]
+        Read-only container view (issue #12, M1): list containers, the last N
+        log lines of one container, and the local images. Every command is an
+        ordinary exec on the host (docker or podman, probed once when --backend
+        is omitted), so policy, approval and the audit trail still apply; the
+        raw tab separated output arrives in the JSON reply's stdout. Nothing is
+        started, stopped or removed.
+
   hufu-ssh facts <host> [--refresh|--last] [--endpoint ADDR]
         Collect one snapshot of operational facts (OS, sshd version and
         effective configuration, package version, reboot state, accounts,
