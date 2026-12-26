@@ -14,20 +14,52 @@ func Parse(out string, now time.Time) Facts {
 
 	parseOS(sections["os"], &f)
 	parseSSHd(sections, &f)
-	parsePackages(sections["pkg"], &f)
+	parsePackages(sections, &f)
 	parseReboot(sections["reboot"], &f)
-	parseUsers(sections["users"], &f)
+	parseUsers(sections, &f)
 	parseKeys(sections["keys"], &f)
 	parseAudit(sections["audit"], &f)
-	if lines := sections["listen"]; len(lines) > 0 {
-		f.Net.Listening = append([]string(nil), lines...)
-	} else if len(sections) > 0 {
+	parseNet(sections, &f)
+	return f
+}
+
+// parseNet reads the two network blocks. Both are named in Unsupported when
+// the host did not answer, the same way every other block is (issue #17
+// D-11): an empty block is a gap to report, not an empty result.
+func parseNet(sections map[string][]string, f *Facts) {
+	lines, present := sections["listen"]
+	switch {
+	case len(lines) > 0:
+		// ss prints its header whenever it answers, even with nothing
+		// listening; the header is not a socket. (issue #17 D-5)
+		if rows := dropSSHeader(lines); len(rows) > 0 {
+			f.Net.Listening = rows
+		}
+	case present || len(sections) > 0:
 		f.Unsupported = append(f.Unsupported, "net: `ss -lntup` returned nothing")
 	}
 	if lines := sections["firewall"]; len(lines) > 0 {
 		f.Net.Firewall = append([]string(nil), lines...)
+	} else if len(sections) > 0 {
+		f.Unsupported = append(f.Unsupported, "net: neither nft, iptables nor firewall-cmd printed anything")
 	}
-	return f
+}
+
+// dropSSHeader removes the `ss -lntup` header row. It is the first field of
+// the row ("Netid ...") that identifies it, so a host whose ss adds columns
+// still loses only the header.
+func dropSSHeader(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if f := strings.Fields(line); len(f) > 0 && f[0] == "Netid" {
+			continue
+		}
+		out = append(out, line)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // splitSections cuts the output at the "## hufu-facts:<name>" headers. It is
@@ -66,7 +98,11 @@ func parseOS(lines []string, f *Facts) {
 		}
 		switch strings.TrimSpace(k) {
 		case "id":
-			f.OS.ID = strings.TrimSpace(v)
+			// /etc/os-release says ID is lower case, but openEuler ships
+			// `ID=openEuler` and check packs match this value against a
+			// distribution pattern; normalising here keeps that pattern a
+			// plain lower-case list. (issue #17 D-2)
+			f.OS.ID = strings.ToLower(strings.TrimSpace(v))
 		case "version_id":
 			f.OS.VersionID = strings.TrimSpace(v)
 		case "kernel":
@@ -79,7 +115,16 @@ func parseOS(lines []string, f *Facts) {
 
 func parseSSHd(sections map[string][]string, f *Facts) {
 	if lines := sections["sshd-ver"]; len(lines) > 0 {
-		f.SSHd.Version = strings.TrimSpace(lines[0])
+		for _, line := range lines {
+			// `sshd -V` writes its banner to stderr, so the collector has
+			// to capture stderr; on a host without sshd that stderr is the
+			// shell's "command not found" message. Only a version banner
+			// may become sshd.version. (issue #17 D-12)
+			if strings.Contains(line, "OpenSSH_") {
+				f.SSHd.Version = strings.TrimSpace(line)
+				break
+			}
+		}
 	}
 	if lines := sections["sshd-conf"]; len(lines) > 0 {
 		eff := map[string]string{}
@@ -132,7 +177,24 @@ func parseSSHd(sections map[string][]string, f *Facts) {
 	}
 }
 
-func parsePackages(lines []string, f *Facts) {
+// parsePackages reads the pkg block. A package that is not installed is not a
+// package: the collector prints `<name> not-installed` (a package manager
+// answered and does not know the package) or `<name> unknown` (no rpm and no
+// dpkg-query on this host, so the name cannot be looked up at all), and neither
+// line becomes a Package entry. Recording `{name, version:""}` made
+// pkg.openssh-server-installed (`packages[?name=='openssh-server'].count == 1`)
+// pass on a host without openssh-server. (issue #17 D-13)
+//
+// When the block did answer, Packages is written as an empty array, so
+// `...count == 1` is a FAIL (the package really is not installed) instead of
+// disappearing into a SKIP; when the block is absent the field stays null and
+// the checks stay SKIP, the same rule the account checks follow.
+func parsePackages(sections map[string][]string, f *Facts) {
+	lines, present := sections["pkg"]
+	if !present {
+		return
+	}
+	f.Packages = []Package{}
 	for _, line := range lines {
 		name, ver, _ := strings.Cut(strings.TrimSpace(line), " ")
 		name = strings.TrimSpace(name)
@@ -140,9 +202,16 @@ func parsePackages(lines []string, f *Facts) {
 			continue
 		}
 		ver = strings.TrimSpace(ver)
-		if ver == "unknown" {
-			ver = ""
+		switch ver {
+		case "":
 			f.Unsupported = append(f.Unsupported, "pkg: "+name+" version not reported (no rpm/dpkg-query?)")
+			continue
+		case "not-installed":
+			f.Unsupported = append(f.Unsupported, "pkg: "+name+" is not installed")
+			continue
+		case "unknown":
+			f.Unsupported = append(f.Unsupported, "pkg: "+name+" presence unknown (neither rpm nor dpkg-query on this host)")
+			continue
 		}
 		f.Packages = append(f.Packages, Package{Name: name, Version: ver})
 	}
@@ -166,21 +235,49 @@ func parseReboot(lines []string, f *Facts) {
 	f.Reboot.Required = f.Reboot.Marker || f.Reboot.NeedsRestartingRC == 1
 }
 
-func parseUsers(lines []string, f *Facts) {
+// parseUsers reads the users block. Both account checks a pack asks about
+// (`users.empty_password.count == 0` and
+// `users.sudo_nopasswd.count == 0`) are array lengths, so an array that is
+// merely *missing* can only ever be SKIP -- a clean host would never get a
+// PASS. The collector therefore reports readability: it prints UNSUPPORTED:
+// when /etc/shadow or /etc/sudoers cannot be read, and says nothing when it
+// read them and found nothing. An empty array is written when the file was
+// read, and stays absent (SKIP) when it was not: an unreadable host never
+// looks compliant. (issue #17 D-7)
+func parseUsers(sections map[string][]string, f *Facts) {
+	lines, present := sections["users"]
+	if !present {
+		return // no block at all: nothing was asked, so nothing is claimed
+	}
+	shadowRead, sudoRead := true, true
+	var emptyPw, nopass []string
 	for _, line := range lines {
 		t := strings.TrimSpace(line)
 		if t == "" {
 			continue
 		}
 		if reason, ok := strings.CutPrefix(t, "UNSUPPORTED:"); ok {
-			f.Unsupported = append(f.Unsupported, "users: "+strings.TrimSpace(reason))
+			reason = strings.TrimSpace(reason)
+			f.Unsupported = append(f.Unsupported, "users: "+reason)
+			switch {
+			case strings.Contains(reason, "/etc/shadow"):
+				shadowRead = false
+			case strings.Contains(reason, "sudoers"):
+				sudoRead = false
+			}
 			continue
 		}
 		if name, ok := strings.CutPrefix(t, "empty:"); ok {
-			f.Users.EmptyPassword = append(f.Users.EmptyPassword, strings.TrimSpace(name))
+			emptyPw = append(emptyPw, strings.TrimSpace(name))
 			continue
 		}
-		f.Users.SudoNopasswd = append(f.Users.SudoNopasswd, t)
+		nopass = append(nopass, t)
+	}
+	if shadowRead {
+		f.Users.EmptyPassword = append(make([]string, 0, len(emptyPw)), emptyPw...)
+	}
+	if sudoRead {
+		f.Users.SudoNopasswd = append(make([]string, 0, len(nopass)), nopass...)
 	}
 }
 
@@ -199,6 +296,7 @@ func parseKeys(lines []string, f *Facts) {
 }
 
 func parseAudit(lines []string, f *Facts) {
+	silent := false
 	for _, line := range lines {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
@@ -219,9 +317,21 @@ func parseAudit(lines []string, f *Facts) {
 		if k == "" {
 			continue
 		}
+		// `systemctl is-active` prints nothing at all on a host without
+		// systemd (a container, or WSL without systemd), and "unknown"
+		// when it cannot answer. Neither is a service state: the entry is
+		// left out so a check on it is SKIP instead of FAIL ("= \"\""
+		// was an outright false FAIL). (issue #17 D-9)
+		if v == "" || v == "unknown" {
+			silent = true
+			continue
+		}
 		if f.Audit.Services == nil {
 			f.Audit.Services = map[string]string{}
 		}
 		f.Audit.Services[k] = v
+	}
+	if silent {
+		f.Unsupported = append(f.Unsupported, "audit: systemctl did not report a service state (no systemd on this host?)")
 	}
 }

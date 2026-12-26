@@ -3,6 +3,7 @@ package facts
 import (
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -85,7 +86,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 	// The cache file is plain JSON so a pack author can inspect it by hand.
 	b, err := json.Marshal(got)
-	if err != nil || !strings.Contains(string(b), `"schema_version":1`) {
+	if err != nil || !strings.Contains(string(b), `"schema_version":`+strconv.Itoa(SchemaVersion)) {
 		t.Fatalf("json = %s err=%v", b, err)
 	}
 	byFile, err := LoadFile(p)
