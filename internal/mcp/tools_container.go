@@ -53,16 +53,28 @@ func containerToolDefs() []tool {
 				"backend": str("Container backend: docker | podman | auto (default auto)."),
 			}, "host"),
 		},
-	}, append(containerWriteToolDefs(), k8sToolDefs()...)...)
+	}, append(append(containerWriteToolDefs(), k8sToolDefs()...), composeToolDefs()...)...)
 }
 
 // callContainerTool handles the container tools. handled is false for every
 // other name, so the server's dispatch can delegate.
 func (s *Server) callContainerTool(ctx context.Context, name string, raw json.RawMessage) (any, *rpcError, bool) {
-	var action string
+	var action, composeAction string
 	switch name {
 	case "ssh_container_list", "ssh_container_logs", "ssh_container_images", "ssh_k8s_get",
 		"ssh_k8s_logs", "ssh_k8s_describe", "ssh_k8s_scale", "ssh_k8s_rollout_restart", "ssh_k8s_delete":
+	case "ssh_compose_ls":
+		composeAction = "ls"
+	case "ssh_compose_ps":
+		composeAction = "ps"
+	case "ssh_compose_logs":
+		composeAction = "logs"
+	case "ssh_compose_up":
+		composeAction = "up"
+	case "ssh_compose_down":
+		composeAction = "down"
+	case "ssh_compose_restart":
+		composeAction = "restart"
 	case "ssh_container_start":
 		action = "start"
 	case "ssh_container_stop":
@@ -80,6 +92,8 @@ func (s *Server) callContainerTool(ctx context.Context, name string, raw json.Ra
 	switch {
 	case action != "":
 		return s.containerWrite(ctx, name, action, raw), nil, true
+	case composeAction != "":
+		return s.composeTool(ctx, name, composeAction, raw), nil, true
 	case name == "ssh_k8s_get":
 		return s.k8sGet(ctx, raw), nil, true
 	case strings.HasPrefix(name, "ssh_k8s_"):

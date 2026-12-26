@@ -185,6 +185,17 @@ func usage(w *os.File) {
         the audit trail still apply; the raw remote output arrives in the JSON
         reply's stdout.
 
+  hufu-ssh container compose ls <host> [--dir D] [--backend docker|podman] [--endpoint ADDR]
+  hufu-ssh container compose ps <host> <project> [--dir D] [--backend ...]
+  hufu-ssh container compose logs <host> <project> [--tail 200] [--dir D] [--backend ...]
+  hufu-ssh container compose up|down|restart <host> <project> [--dir D]
+                          [--confirm] [--dry-run] [--backend docker|podman] [--endpoint ADDR]
+        docker-compose support: list the projects (docker compose ls, falling
+        back to docker-compose ls), then ps/logs (read-only) or up/down/restart
+        (plan-first: without --confirm only a compose ls guard and the plan;
+        --confirm sends the verb with RequireApproval; down never passes -v).
+        up needs --dir (the directory holding the compose file).
+
   hufu-ssh facts <host> [--refresh|--last] [--endpoint ADDR]
         Collect one snapshot of operational facts (OS, sshd version and
         effective configuration, package version, reboot state, accounts,

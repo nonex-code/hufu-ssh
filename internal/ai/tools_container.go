@@ -39,6 +39,12 @@ func containerToolProvider(ep ipc.Endpoint) []extension.Callable {
 		&k8sWriteCallable{ep: ep, name: "ssh_k8s_scale", action: "scale"},
 		&k8sWriteCallable{ep: ep, name: "ssh_k8s_rollout_restart", action: "rollout_restart"},
 		&k8sWriteCallable{ep: ep, name: "ssh_k8s_delete", action: "delete"},
+		&composeCallable{ep: ep, name: "ssh_compose_ls", action: "ls"},
+		&composeCallable{ep: ep, name: "ssh_compose_ps", action: "ps"},
+		&composeCallable{ep: ep, name: "ssh_compose_logs", action: "logs"},
+		&composeCallable{ep: ep, name: "ssh_compose_up", action: "up"},
+		&composeCallable{ep: ep, name: "ssh_compose_down", action: "down"},
+		&composeCallable{ep: ep, name: "ssh_compose_restart", action: "restart"},
 	}
 }
 

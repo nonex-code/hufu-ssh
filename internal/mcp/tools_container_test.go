@@ -55,6 +55,8 @@ func TestContainerToolDefs(t *testing.T) {
 		"ssh_container_start", "ssh_container_stop", "ssh_container_restart", "ssh_container_rm",
 		"ssh_k8s_get", "ssh_k8s_logs", "ssh_k8s_describe",
 		"ssh_k8s_scale", "ssh_k8s_rollout_restart", "ssh_k8s_delete",
+		"ssh_compose_ls", "ssh_compose_ps", "ssh_compose_logs",
+		"ssh_compose_up", "ssh_compose_down", "ssh_compose_restart",
 	} {
 		d, ok := byName[want]
 		if !ok {
@@ -68,7 +70,7 @@ func TestContainerToolDefs(t *testing.T) {
 			t.Fatalf("%s schema = %v", want, d.InputSchema)
 		}
 	}
-	if len(defs) != 13 {
+	if len(defs) != 19 {
 		t.Fatalf("containerToolDefs has %d tools", len(defs))
 	}
 }

@@ -194,6 +194,9 @@ func TestToolsList(t *testing.T) {
 		"ssh_container_restart": false, "ssh_container_rm": false,
 		"ssh_k8s_get": false, "ssh_k8s_logs": false, "ssh_k8s_describe": false,
 		"ssh_k8s_scale": false, "ssh_k8s_rollout_restart": false, "ssh_k8s_delete": false,
+		// docker-compose (#264 item 2).
+		"ssh_compose_ls": false, "ssh_compose_ps": false, "ssh_compose_logs": false,
+		"ssh_compose_up": false, "ssh_compose_down": false, "ssh_compose_restart": false,
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)

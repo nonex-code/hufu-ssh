@@ -33,6 +33,9 @@ func cmdContainer(args []string) int {
 	if args[0] == "k8s" {
 		return cmdContainerK8s(args[1:])
 	}
+	if args[0] == "compose" {
+		return cmdContainerCompose(args[1:])
+	}
 	action := args[0]
 	// Each action accepts only its own flags: a read-only flag on a write
 	// action (or the other way round) is a usage error, not silently ignored.
