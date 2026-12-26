@@ -447,3 +447,103 @@ func TestCompleterInsertKeepsTheTrackerInStep(t *testing.T) {
 		t.Fatalf("args = %q, want the completed line's operands", args)
 	}
 }
+
+// resizeShell is a fakeShell that also records what a Conn forwards to the
+// remote PTY (issue #19). Its Read blocks while block is open so the widget's
+// reader does not see EOF and close the terminal while the test resizes it.
+type resizeShell struct {
+	fakeShell
+	mu    sync.Mutex
+	sizes [][2]int
+	block chan struct{}
+}
+
+func (s *resizeShell) Read(p []byte) (int, error) {
+	if s.block != nil {
+		<-s.block
+	}
+	return s.fakeShell.Read(p)
+}
+
+func (s *resizeShell) Resize(cols, rows int) error {
+	s.mu.Lock()
+	s.sizes = append(s.sizes, [2]int{cols, rows})
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *resizeShell) sizesSeen() [][2]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([][2]int(nil), s.sizes...)
+}
+
+// TestShellConnForwardsResizeFromTheWidget is issue #19: the widget looks for
+// Resize on its Conn by type assertion and calls it on every layout; before
+// this the Conn had no such method, so the remote PTY kept the 80x24 it was
+// opened with however the window was resized.
+func TestShellConnForwardsResizeFromTheWidget(t *testing.T) {
+	if _, err := terminal.LibraryPath(); err != nil {
+		t.Skipf("terminal library unavailable: %v", err)
+	}
+	a := completerTestApp(t)
+	a.cmdHandlers = []termcmd.Handler{&fakeCmdHandler{name: "xdn"}}
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	sh := &resizeShell{block: make(chan struct{})}
+	var opts terminal.Options
+	a.wireCommands(tb, sh, &opts)
+
+	term, err := terminal.New(terminal.Options{Conn: opts.Conn})
+	if err != nil {
+		t.Fatalf("terminal: %v", err)
+	}
+	t.Cleanup(func() {
+		close(sh.block)
+		term.Close()
+	})
+
+	// The widget's own layout resize reaches the shell.
+	term.Resize(100, 40)
+	waitTrue(t, "the widget's resize to reach the shell", func() bool {
+		sz := sh.sizesSeen()
+		return len(sz) >= 1 && sz[len(sz)-1] == [2]int{100, 40}
+	})
+	term.Resize(132, 50)
+	waitTrue(t, "the second resize to reach the shell", func() bool {
+		sz := sh.sizesSeen()
+		return len(sz) >= 1 && sz[len(sz)-1] == [2]int{132, 50}
+	})
+}
+
+// TestShellConnResizeWithoutAResizableShell: a Conn with nothing behind it that
+// knows how to resize (a fake, a local shell, a nil session) still offers
+// Resize — the widget only asks a Conn that has the method — and ignores the
+// size instead of panicking.
+func TestShellConnResizeWithoutAResizableShell(t *testing.T) {
+	a := completerTestApp(t)
+	type resizable interface {
+		Resize(cols, rows int) error
+	}
+	for _, tc := range []struct {
+		name  string
+		shell io.ReadWriter
+	}{
+		{"a shell without Resize", &fakeShell{}},
+		{"no shell at all", nil},
+	} {
+		tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+		var opts terminal.Options
+		a.wireCommands(tb, tc.shell, &opts)
+		r, ok := opts.Conn.(resizable)
+		if !ok {
+			t.Fatalf("%s: the Conn has no Resize, the widget would never tell it the size", tc.name)
+		}
+		if err := r.Resize(100, 40); err != nil {
+			t.Fatalf("%s: Resize = %v, want nil", tc.name, err)
+		}
+		// A size that is not a size is ignored, not passed on.
+		if err := r.Resize(0, 40); err != nil {
+			t.Fatalf("%s: Resize(0, 40) = %v, want nil", tc.name, err)
+		}
+	}
+}
