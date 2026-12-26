@@ -92,6 +92,11 @@ func normKey(line string, isClient func(string) bool) string {
 	return words[0] + " " + words[1]
 }
 
+// NormKey is normKey for callers outside this package (the window's tests, a
+// tool that wants to know what a line would aggregate as): the Record.K a
+// line gets, or "" when it does not aggregate. isClient may be nil.
+func NormKey(line string, isClient func(string) bool) string { return normKey(line, isClient) }
+
 // isEnvAssign reports whether a word is a shell variable assignment
 // (NAME=value) rather than a command.
 func isEnvAssign(w string) bool {

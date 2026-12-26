@@ -166,7 +166,15 @@ func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.
 		}
 		switch {
 		case key == ui.KeyEnter:
-			return sess.OnKey(termcmd.KeyEnter)
+			taken := sess.OnKey(termcmd.KeyEnter)
+			if taken && comp != nil {
+				// The session took Enter — a client-side command, or one still
+				// running: the line never reached the shell, so no "\r" comes
+				// down the write path and the draft the completer mirrored is
+				// stale.
+				comp.ResetLine()
+			}
+			return taken
 		case key == ui.KeyC && mods&ui.Ctrl != 0:
 			return sess.OnKey(termcmd.KeyCtrlC)
 		default:

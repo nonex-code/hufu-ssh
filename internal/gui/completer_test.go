@@ -41,21 +41,19 @@ func wiredCompleterTab(t *testing.T, h *fakeCmdHandler) (*App, *terminalTab, *fa
 	return a, tb, sh, scr, opts
 }
 
+// seedRecord writes one history line the way the completer would, with the
+// aggregation key the completer's own NormKey gives it.
 func seedRecord(t *testing.T, a *App, host, text string) {
 	t.Helper()
-	rec := completer.Record{Text: text, K: normKeyForTest(text), T: time.Now().UnixMilli(), H: host}
+	rec := completer.Record{
+		Text: text,
+		K:    completer.NormKey(text, func(w string) bool { return w == "xup" || w == "xdn" }),
+		T:    time.Now().UnixMilli(),
+		H:    host,
+	}
 	if err := a.complete.Append(rec); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// normKeyForTest is how the completer would key the line (K in Record).
-func normKeyForTest(text string) string {
-	switch {
-	case len(text) >= 7 && text[:7] == "kubectl":
-		return "kubectl get"
-	}
-	return ""
 }
 
 // TestCompleterOnKeyTabInserts is acceptance §6 #10: with a candidate in the
@@ -216,6 +214,84 @@ func TestCompleterPanelShowsTopKeysAndAbbreviations(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("the panel is missing %q: %v", want, tt.Texts())
 		}
+	}
+}
+
+// waitTrue polls until cond holds (the quiet timer in the completer is a real
+// timer).
+func waitTrue(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// TestCompleterRecordsALineThroughTheWiring drives one plain line through the
+// real wiring: typed bytes on the Conn, the widget's Enter, the screen text the
+// prompt cross-check reads — and expects the record on disk (S2).
+func TestCompleterRecordsALineThroughTheWiring(t *testing.T) {
+	a, tb, _, scr, opts := wiredCompleterTab(t, &fakeCmdHandler{name: "xup"})
+	if _, err := opts.Conn.Write([]byte("ls -l")); err != nil {
+		t.Fatal(err)
+	}
+	scr.setText("user@host:~$ ls -l")
+	if opts.OnKey(0, ui.KeyEnter) {
+		t.Fatal("Enter on a plain line belongs to the shell")
+	}
+	// What the widget does when OnKey passes: the Enter goes down the write
+	// path, which is how the completer hears that the line was submitted.
+	if _, err := opts.Conn.Write([]byte("\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitTrue(t, "the record in the store", func() bool {
+		cands := a.complete.Complete("prod", "ls")
+		return len(cands) == 1 && cands[0].Text == "ls -l"
+	})
+	if keys := a.complete.TopKeys("prod", 5); len(keys) != 1 || keys[0].Key != "ls" || keys[0].Uses != 1 {
+		t.Fatalf("TopKeys = %+v", keys)
+	}
+	if tb.completer == nil {
+		t.Fatal("no completer on the tab")
+	}
+}
+
+// TestCompleterRecoversAfterAClientCommand is C1: when termcmd takes Enter for
+// a client-side command, the completer's draft line must be forgotten, or the
+// next line typed would read "xup a.txtkub" and offer nothing.
+func TestCompleterRecoversAfterAClientCommand(t *testing.T) {
+	h := &fakeCmdHandler{name: "xup", done: make(chan struct{}, 1)}
+	a, tb, fsh, scr, opts := wiredCompleterTab(t, h)
+	seedRecord(t, a, "prod", "kubectl get pods")
+
+	// A client-side command: termcmd takes the Enter and runs the handler.
+	if _, err := opts.Conn.Write([]byte("xup a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	scr.setText("user@host:~$ xup a.txt")
+	if !opts.OnKey(0, ui.KeyEnter) {
+		t.Fatal("Enter should be taken for the handler line")
+	}
+	fsh.pushChunk("user@host:~$ ")
+	buf := make([]byte, 64)
+	opts.Conn.Read(buf)
+	scr.setText("user@host:~$ ")
+	opts.Conn.Read(buf) // begins the handler
+	<-h.done
+	waitTrue(t, "the session to go idle", func() bool { return !tb.cmds.Busy() })
+
+	// The line after it completes again.
+	if _, err := opts.Conn.Write([]byte("kub")); err != nil {
+		t.Fatal(err)
+	}
+	tb.completer.Refresh()
+	cands := tb.completer.Suggest()
+	if len(cands) != 1 || cands[0].Text != "kubectl get pods" || cands[0].Insert != "ectl get pods" {
+		t.Fatalf("no candidates after a client-side command (draft line stale): %+v", cands)
 	}
 }
 

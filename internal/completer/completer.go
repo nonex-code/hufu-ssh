@@ -63,7 +63,10 @@ type Config struct {
 	// cached (plan §3 R2): a password saved a minute ago must be masked too.
 	Secrets func() []string
 	// Busy reports whether a client-side command is running; while it is,
-	// nothing is suggested and no key is taken.
+	// nothing is suggested and no key is taken. Bytes typed meanwhile are held
+	// as typeahead by termcmd and replayed through Send, never through
+	// OnTyped: they neither enter the history nor move the draft line here
+	// (plan §2.4 — known limit, not a bug).
 	Busy func() bool
 	// IsClient reports whether a word is a client-side command (xup/xdn): such
 	// a line never enters the history and no abbreviation expands in it.
@@ -359,6 +362,28 @@ func (c *Completer) refreshLocked() {
 	c.cands = cands
 	if c.sel >= len(c.cands) {
 		c.sel = 0
+	}
+}
+
+// ResetLine forgets the draft line. The window calls it when termcmd took
+// Enter: a client-side command (xup/xdn) or a handler still running means the
+// line never reached the shell, so no "\r" arrives here through the write
+// path — without this the draft mirrored in c.line would stand in front of the
+// next line typed (and `xup a.txt` followed by `kub` would read `xup a.txtkub`,
+// leaving the bar empty until the next Enter).
+//
+// A pending capture is deliberately left alone: it belongs to the line
+// submitted just before, already confirmed against the screen, and still has
+// to be written down when the shell goes quiet.
+func (c *Completer) ResetLine() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.line.Reset()
+	c.cands = nil
+	c.sel = 0
+	if c.debounceT != nil {
+		c.debounceT.Stop()
+		c.debounceT = nil
 	}
 }
 

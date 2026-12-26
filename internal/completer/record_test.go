@@ -43,6 +43,10 @@ func TestNormKeyWithoutClientCommands(t *testing.T) {
 	if got := normKey("xup a", nil); got != "xup a" {
 		t.Fatalf("normKey(xup a, nil) = %q, want %q", got, "xup a")
 	}
+	// The exported wrapper is the same function.
+	if got := NormKey("kubectl get pods -n x", nil); got != "kubectl get" {
+		t.Fatalf("NormKey = %q, want %q", got, "kubectl get")
+	}
 }
 
 func TestIsEnvAssign(t *testing.T) {
