@@ -63,8 +63,9 @@ func RemoveCommand(b Backend, ref string) (string, error)  { return WriteCommand
 
 // WritePlan is the plan the AI tool, the MCP tool and the CLI show before a
 // changing command runs. The words live here so the three front ends cannot
-// describe the same action differently.
-func WritePlan(action, cmd string, found bool, state, status string) []string {
+// describe the same action differently. checked says whether the read-only
+// guard ran, and target is what it found (the zero value when found is false).
+func WritePlan(action, cmd string, checked, found bool, target Container) []string {
 	lines := []string{cmd}
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "rm":
@@ -72,16 +73,18 @@ func WritePlan(action, cmd string, found bool, state, status string) []string {
 	default:
 		lines = append(lines, "只读检查：先确认容器存在并回报当前状态；执行需要人工审批")
 	}
-	if found {
-		line := "当前状态: " + state
-		if strings.TrimSpace(status) != "" {
-			line += " (" + status + ")"
-		}
-		lines = append(lines, line)
-	} else {
-		lines = append(lines, "只读检查没有找到这个名字的容器")
+	if !checked {
+		return lines
 	}
-	return lines
+	if !found {
+		lines = append(lines, "只读检查没有找到这个名字的容器")
+		return lines
+	}
+	line := "当前状态: " + target.State
+	if strings.TrimSpace(target.Status) != "" {
+		line += " (" + target.Status + ")"
+	}
+	return append(lines, line)
 }
 
 // Find looks a container up by exact name first, then by id prefix (a short

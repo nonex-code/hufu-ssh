@@ -158,7 +158,8 @@ func TestFind(t *testing.T) {
 }
 
 func TestWritePlan(t *testing.T) {
-	lines := container.WritePlan("restart", "docker restart 'web'", true, "running", "Up 2 hours")
+	found := container.Container{Name: "web", State: "running", Status: "Up 2 hours"}
+	lines := container.WritePlan("restart", "docker restart 'web'", true, true, found)
 	if len(lines) < 3 || lines[0] != "docker restart 'web'" {
 		t.Fatalf("plan = %v", lines)
 	}
@@ -170,18 +171,21 @@ func TestWritePlan(t *testing.T) {
 		t.Fatalf("plan must say it needs approval: %q", joined)
 	}
 
-	missing := container.WritePlan("start", "docker start 'web'", false, "", "")
+	missing := container.WritePlan("start", "docker start 'web'", true, false, container.Container{})
 	if !strings.Contains(strings.Join(missing, "\n"), "没有找到") {
 		t.Fatalf("plan must say the guard found nothing: %v", missing)
 	}
 
-	rm := container.WritePlan("rm", "docker rm 'web'", true, "exited", "Exited (0) 3 hours ago")
+	// The execute path does not run the guard: the plan is the command and
+	// its note, with no invented state line.
+	exec := container.WritePlan("restart", "docker restart 'web'", false, false, container.Container{})
+	joined = strings.Join(exec, "\n")
+	if strings.Contains(joined, "当前状态: ") || strings.Contains(joined, "没有找到") {
+		t.Fatalf("an unchecked plan must not claim a state: %v", exec)
+	}
+
+	rm := container.WritePlan("rm", "docker rm 'web'", true, true, found)
 	if !strings.Contains(strings.Join(rm, "\n"), "不带 -f") {
 		t.Fatalf("rm plan must mention the missing force flag: %v", rm)
-	}
-	if strings.Contains(strings.Join(rm, "\n"), "人工审批") {
-		// rm has its own line instead; both are fine as long as the plan is
-		// honest. This only pins that the rm wording is the one we wrote.
-		_ = rm
 	}
 }
