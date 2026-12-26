@@ -141,6 +141,16 @@ diagnostics go to stderr.
   shown with their status and errors.
 - **Monitor**: load, memory, disk, processes and logged-in users with
   80%/90% warning colours.
+- **Operations window**: the 「运维」 button on the title bar menu row (or
+  `Ctrl+Shift+6`) opens a window of its own — it is not a mode of the session
+  toolbar. It picks a host at the top (the active session's host by default,
+  else the first configured host), then shows the pages Scenes / Checks /
+  Facts / Safe actions / Runbook. The Scenes page lists six built-in cards
+  (Dengbao 2.0 level-3 checks, SSH security baseline checks, SSH hardening,
+  OpenSSH upgrade, CVE remediation, account password rotation): each carries
+  its name, one sentence, a 「内置」 ("built in") badge and a button, and a
+  click switches to the page that runs it with the pack or runbook already
+  selected. See the 「运维」 section of `internal/gui/help/help.html`.
 - **Host keys**: TOFU by default, with no `~/.ssh/known_hosts` needed. In the
   window the first connection shows a SHA256 fingerprint to pin; an AI, MCP or
   script has nobody to ask, so it trusts the key on first use, records it in the

@@ -11,7 +11,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/checks"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/facts"
+	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
 	"github.com/nonex-code/hufu-ssh/internal/safeops"
@@ -79,12 +81,10 @@ func opsApp(tb *terminalTab) *App {
 // stubOpsCall replaces the daemon with a canned answer and records every
 // request, so a test can assert what would have been sent (and with which
 // RequireApproval).
-func stubOpsCall(tb *terminalTab, answer func(proto.Request) opsResult) *[]proto.Request {
-	if tb.opsPane == nil {
-		tb.opsPane = newOpsPane()
-	}
+func stubOpsCall(a *App, answer func(proto.Request) opsResult) *[]proto.Request {
+	st := a.ensureOps()
 	seen := &[]proto.Request{}
-	tb.opsPane.hooks = &opsHooks{call: func(_ context.Context, req proto.Request) opsResult {
+	st.hooks = &opsHooks{call: func(_ context.Context, req proto.Request) opsResult {
 		*seen = append(*seen, req)
 		if answer == nil {
 			return opsResult{}
@@ -103,69 +103,100 @@ func opsAnswerFacts(req proto.Request) opsResult {
 	return opsResult{stdout: "ok\n"}
 }
 
-// A6: the ops pane is one more mode of the tab, and every pane switch closes
-// the others. The container pane cannot close ops yet (containers.go belongs to
-// another issue), so container wins by priority in mode().
-func TestOpsPaneMutualExclusion(t *testing.T) {
+// #37: 运维 is a window of its own, opened from the title bar menu's tool
+// group. The session toolbar has no sixth mode button any more, the tab has no
+// 运维 pane to switch to, and the window opens on the host of the session in
+// front.
+func TestOpsWindowOpensFromTheTitleBarMenu(t *testing.T) {
 	opsHome(t)
 	tb := opsTab()
 	a := opsApp(tb)
-	a.showOps(tb)
-	if !tb.opsOpen() || tb.mode() != modeOps {
-		t.Fatalf("showOps left mode = %v open = %v", tb.mode(), tb.opsOpen())
-	}
-	if tb.monitorPane.open || tb.forwardPane.open || tb.filesPane.open || tb.containerPane.open {
-		t.Fatal("showOps left another pane open")
-	}
+	a.showTerminal(tb)
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
 
-	tt := ui.NewTester(a.view, 1100, 700)
-	if !tt.HasText("运维 · prod") {
-		t.Fatalf("ops pane title missing: %v", tt.Texts())
+	// The button reads 运维, exactly once in the window: on the menu row.
+	n := 0
+	for _, txt := range tt.Texts() {
+		if txt == tr("运维") {
+			n++
+		}
 	}
-	for _, other := range []string{"文件传输", "主机概览", "容器 · prod"} {
-		if tt.HasText(other) {
-			t.Fatalf("another pane leaked into the ops view (%q)", other)
+	if n != 1 {
+		t.Fatalf("运维 appears %d times in the window, want 1 (the title bar button): %v", n, tt.Texts())
+	}
+	r, ok := tt.Find("运维")
+	if !ok {
+		t.Fatalf("no 运维 button in the title bar menu: %v", tt.Texts())
+	}
+	if r.Y+r.H > titleBarH {
+		t.Fatalf("the 运维 button is at y=%.0f..%.0f, not on the menu row (%.0f)", r.Y, r.Y+r.H, titleBarH)
+	}
+	// The session toolbar still has its five modes; 运维 is not one of them.
+	for _, mode := range []string{"终端", "文件", "转发", "详情", "容器"} {
+		if _, ok := tt.Find(mode); !ok {
+			t.Fatalf("the session toolbar lost %q: %v", mode, tt.Texts())
 		}
 	}
 
-	// Every other pane's switch closes ops.
+	// A click opens the window on the active tab's host and leaves the tab
+	// showing its terminal: 运维 is not a pane of the tab any more.
+	if err := tt.Click("运维"); err != nil {
+		t.Fatalf("click 运维: %v", err)
+	}
+	tt.Frame()
+	if a.ops == nil || !a.ops.open {
+		t.Fatal("clicking the title bar 运维 button did not open the window")
+	}
+	if a.ops.host != "prod" {
+		t.Fatalf("the window opened on host %q, want the active tab's prod", a.ops.host)
+	}
+	if a.opsWin != nil {
+		t.Fatal("headless must not create an ops window")
+	}
+	if tb.mode() != modeTerminal {
+		t.Fatalf("the click switched the tab to %v: 运维 is not a tab pane", tb.mode())
+	}
+	// The other panes keep working and are unaffected by the open window.
 	for name, show := range map[string]func(*terminalTab){
 		"monitor":  a.showMonitor,
 		"forward":  a.showForward,
 		"files":    a.showFiles,
 		"terminal": a.showTerminal,
 	} {
-		tb.opsPane.open = true
 		show(tb)
-		if tb.opsOpen() {
-			t.Fatalf("show%s left the ops pane open", name)
-		}
-		if tb.mode() == modeOps {
-			t.Fatalf("mode is still ops after show%s", name)
+		if a.ops == nil || !a.ops.open {
+			t.Fatalf("show%s closed the ops window", name)
 		}
 	}
+}
 
-	// The toolbar's 6th mode button opens it, from the terminal.
-	a.showTerminal(tb)
+// A window of its own: the toolbar button is gone for a local shell tab too,
+// and the window still opens there (on the first configured host, since a
+// local shell has none).
+func TestOpsWindowOpensWithoutARemoteSession(t *testing.T) {
+	opsHome(t)
+	a := readyApp(demoHosts...)
+	sh := localshell.Shell{Key: "cmd", Label: "命令提示符 (cmd)"}
+	lt := &terminalTab{
+		id: 1, host: sh.Label, label: sh.Label, status: tabLive,
+		forwardPane: newForwardPane(), localShell: &sh,
+	}
+	a.tabs = []*terminalTab{lt}
+	a.activeTab = 0
+	tt := ui.NewTester(a.view, 1200, 700)
 	tt.Frame()
 	if err := tt.Click("运维"); err != nil {
-		t.Fatalf("click 运维: %v", err)
+		t.Fatalf("click 运维 from a local shell tab: %v", err)
 	}
 	tt.Frame()
-	if !tb.opsOpen() || tb.mode() != modeOps {
-		t.Fatalf("clicking 运维 did not open the pane (mode %v)", tb.mode())
+	if a.ops == nil || !a.ops.open || a.ops.host != "prod" {
+		t.Fatalf("ops window state = %+v, want open on the first configured host", a.ops)
 	}
-
-	// container wins over a stale ops flag: clicking 容器 from the ops pane
-	// must not be shadowed by it, and 终端 then really reaches the terminal.
-	tb.containerPane.open = true
-	tb.opsPane.open = true
-	if tb.mode() != modeContainer {
-		t.Fatalf("mode = %v, want container to win over ops", tb.mode())
-	}
-	a.showTerminal(tb)
-	if tb.mode() != modeTerminal || tb.opsOpen() {
-		t.Fatalf("showTerminal left mode = %v opsOpen = %v", tb.mode(), tb.opsOpen())
+	// The local shell's toolbar only offers the terminal; 运维 did not appear
+	// in it.
+	if lt.mode() != modeTerminal {
+		t.Fatalf("the local tab switched to %v", lt.mode())
 	}
 }
 
@@ -175,16 +206,16 @@ func TestOpsFactsTabCollectsAndReadsTheCache(t *testing.T) {
 	opsHome(t)
 	tb := opsTab()
 	a := opsApp(tb)
-	seen := stubOpsCall(tb, opsAnswerFacts)
-	a.showOps(tb)
-	tb.opsPane.tab = opsTabFacts
+	seen := stubOpsCall(a, opsAnswerFacts)
+	a.openOps()
+	a.ops.tab = opsTabFacts
 
-	tt := ui.NewTester(a.view, 1100, 700)
+	tt := ui.NewTester(a.opsWindowView, 1100, 700)
 	if !tt.HasText("还没有这台主机的事实快照") {
 		t.Fatalf("facts empty state missing: %v", tt.Texts())
 	}
 
-	a.collectFacts(tb)
+	a.collectFacts()
 	if len(*seen) != 1 {
 		t.Fatalf("collect sent %d requests, want 1", len(*seen))
 	}
@@ -198,7 +229,7 @@ func TestOpsFactsTabCollectsAndReadsTheCache(t *testing.T) {
 	if req.RequireApproval {
 		t.Fatal("collecting facts is read-only and must not ask for approval")
 	}
-	op := tb.opsPane
+	op := a.ops
 	if op.facts == nil || op.factsFromCache {
 		t.Fatalf("facts = %v fromCache = %v", op.facts != nil, op.factsFromCache)
 	}
@@ -232,16 +263,16 @@ func TestOpsFactsTabCollectsAndReadsTheCache(t *testing.T) {
 	// A fresh tab reads the snapshot from the cache and says so.
 	tb2 := opsTab()
 	a2 := opsApp(tb2)
-	seen2 := stubOpsCall(tb2, nil)
-	a2.showOps(tb2)
-	if tb2.opsPane.facts == nil || !tb2.opsPane.factsFromCache {
+	seen2 := stubOpsCall(a2, nil)
+	a2.openOps()
+	if a2.ops.facts == nil || !a2.ops.factsFromCache {
 		t.Fatal("showOps did not load the cached snapshot")
 	}
 	if len(*seen2) != 0 {
 		t.Fatalf("opening the pane touched the host: %+v", *seen2)
 	}
-	tb2.opsPane.tab = opsTabFacts
-	tt2 := ui.NewTester(a2.view, 1100, 700)
+	a2.ops.tab = opsTabFacts
+	tt2 := ui.NewTester(a2.opsWindowView, 1100, 700)
 	if !tt2.HasText("来自缓存") {
 		t.Fatalf("cached snapshot is not marked: %v", tt2.Texts())
 	}
@@ -254,21 +285,22 @@ func TestOpsChecksRunsAndRerunsOffline(t *testing.T) {
 	opsHome(t)
 	tb := opsTab()
 	a := opsApp(tb)
-	seen := stubOpsCall(tb, opsAnswerFacts)
-	a.showOps(tb)
+	seen := stubOpsCall(a, opsAnswerFacts)
+	a.openOps()
+	a.ops.tab = opsTabChecks
 
 	// Nothing picked yet: the pane says so and sends nothing.
-	a.runChecks(tb, true)
-	if len(*seen) != 0 || tb.opsPane.err == "" {
-		t.Fatalf("runChecks without a target sent %d requests, err = %q", len(*seen), tb.opsPane.err)
+	a.runChecks(true)
+	if len(*seen) != 0 || a.ops.err == "" {
+		t.Fatalf("runChecks without a target sent %d requests, err = %q", len(*seen), a.ops.err)
 	}
 
-	a.opsSelectTarget(tb, "ssh-baseline", false)
-	a.runChecks(tb, true)
+	a.opsSelectTarget("ssh-baseline", false)
+	a.runChecks(true)
 	if len(*seen) != 1 {
 		t.Fatalf("collect-and-check sent %d requests, want 1", len(*seen))
 	}
-	op := tb.opsPane
+	op := a.ops
 	if op.counts == nil || len(op.findings) == 0 {
 		t.Fatalf("no findings: counts = %v", op.counts)
 	}
@@ -285,7 +317,7 @@ func TestOpsChecksRunsAndRerunsOffline(t *testing.T) {
 		t.Fatalf("the baseline pack found no FAIL for the root login: %+v", op.findings)
 	}
 
-	tt := ui.NewTester(a.view, 1100, 700)
+	tt := ui.NewTester(a.opsWindowView, 1100, 700)
 	for _, want := range []string{"FAIL", "ssh.no-root-login", opsCountsText(*op.counts), "策略：ssh-baseline"} {
 		if !tt.HasText(want) {
 			t.Fatalf("findings view is missing %q: %v", want, tt.Texts())
@@ -295,49 +327,50 @@ func TestOpsChecksRunsAndRerunsOffline(t *testing.T) {
 	// The offline rerun: a fresh tab, the facts file on disk, no request.
 	tb2 := opsTab()
 	a2 := opsApp(tb2)
-	seen2 := stubOpsCall(tb2, nil)
-	a2.showOps(tb2)
-	a2.opsSelectTarget(tb2, "ssh-baseline", false)
-	a2.runChecks(tb2, false)
+	seen2 := stubOpsCall(a2, nil)
+	a2.openOps()
+	a2.ops.tab = opsTabChecks
+	a2.opsSelectTarget("ssh-baseline", false)
+	a2.runChecks(false)
 	if len(*seen2) != 0 {
 		t.Fatalf("the cached rerun touched the host: %+v", *seen2)
 	}
-	if !tb2.opsPane.findingsCache || tb2.opsPane.findingsFor != "ssh-baseline" {
-		t.Fatalf("cached rerun = cache %v for %q", tb2.opsPane.findingsCache, tb2.opsPane.findingsFor)
+	if !a2.ops.findingsCache || a2.ops.findingsFor != "ssh-baseline" {
+		t.Fatalf("cached rerun = cache %v for %q", a2.ops.findingsCache, a2.ops.findingsFor)
 	}
-	if tb2.opsPane.counts == nil || tb2.opsPane.counts.Fail == 0 {
-		t.Fatalf("cached rerun counts = %v", tb2.opsPane.counts)
+	if a2.ops.counts == nil || a2.ops.counts.Fail == 0 {
+		t.Fatalf("cached rerun counts = %v", a2.ops.counts)
 	}
-	tb2.opsPane.tab = opsTabChecks
-	tt2 := ui.NewTester(a2.view, 1100, 700)
+	a2.ops.tab = opsTabChecks
+	tt2 := ui.NewTester(a2.opsWindowView, 1100, 700)
 	if !tt2.HasText("基于缓存事实") {
 		t.Fatalf("cached rerun is not marked: %v", tt2.Texts())
 	}
 
 	// A profile runs more than one pack.
-	a2.opsSelectTarget(tb2, "dengbao-l3", true)
-	a2.runChecks(tb2, false)
-	if tb2.opsPane.findingsFor != "dengbao-l3" || len(tb2.opsPane.findings) == 0 {
-		t.Fatalf("profile run = %q, %d findings", tb2.opsPane.findingsFor, len(tb2.opsPane.findings))
+	a2.opsSelectTarget("dengbao-l3", true)
+	a2.runChecks(false)
+	if a2.ops.findingsFor != "dengbao-l3" || len(a2.ops.findings) == 0 {
+		t.Fatalf("profile run = %q, %d findings", a2.ops.findingsFor, len(a2.ops.findings))
 	}
-	packOnly := tb.opsPane.counts
-	if got := tb2.opsPane.counts; got.Pass+got.Fail+got.Warn+got.Skip <= packOnly.Pass+packOnly.Fail+packOnly.Warn+packOnly.Skip {
+	packOnly := a.ops.counts
+	if got := a2.ops.counts; got.Pass+got.Fail+got.Warn+got.Skip <= packOnly.Pass+packOnly.Fail+packOnly.Warn+packOnly.Skip {
 		t.Fatalf("profile counts %v are not bigger than the single pack %v", *got, *packOnly)
 	}
 
 	// No snapshot and no cache: an instruction, not a silent no-op.
 	tb3 := opsTab()
 	a3 := opsApp(tb3)
-	stubOpsCall(tb3, nil)
+	stubOpsCall(a3, nil)
 	// Point the cache lookup at an empty home so tb3 really has no cache.
 	empty := t.TempDir()
 	t.Setenv("HOME", empty)
 	t.Setenv("USERPROFILE", empty)
-	a3.showOps(tb3)
-	a3.opsSelectTarget(tb3, "ssh-baseline", false)
-	a3.runChecks(tb3, false)
-	if !strings.Contains(tb3.opsPane.err, "事实缓存") {
-		t.Fatalf("err = %q, want a hint about the missing cache", tb3.opsPane.err)
+	a3.openOps()
+	a3.opsSelectTarget("ssh-baseline", false)
+	a3.runChecks(false)
+	if !strings.Contains(a3.ops.err, "事实缓存") {
+		t.Fatalf("err = %q, want a hint about the missing cache", a3.ops.err)
 	}
 }
 
@@ -348,16 +381,16 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 	opsHome(t)
 	tb := opsTab()
 	a := opsApp(tb)
-	seen := stubOpsCall(tb, func(req proto.Request) opsResult {
+	seen := stubOpsCall(a, func(req proto.Request) opsResult {
 		if !req.RequireApproval {
 			return opsResult{stdout: "guard ok\n"}
 		}
 		return opsResult{stdout: "wrote /etc/motd\n", approval: "approved"}
 	})
-	a.showOps(tb)
-	tb.opsPane.tab = opsTabSafe
-	a.opsSelectSafe(tb, "ssh_safe_write")
-	op := tb.opsPane
+	a.openOps()
+	a.ops.tab = opsTabSafe
+	a.opsSelectSafe("ssh_safe_write")
+	op := a.ops
 	if op.safeSel != "ssh_safe_write" || len(op.fields) == 0 {
 		t.Fatalf("fields = %+v", op.fields)
 	}
@@ -383,7 +416,7 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 			op.fields[i].value = ""
 		}
 	}
-	a.opsSafePlan(tb)
+	a.opsSafePlan()
 	if len(*seen) != 0 {
 		t.Fatalf("an incomplete form still reached the host: %+v", *seen)
 	}
@@ -397,7 +430,7 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 	}
 
 	// Fill the form and plan: one read-only guard request, no approval.
-	a.opsSafePlan(tb)
+	a.opsSafePlan()
 	if op.err != "" {
 		t.Fatalf("plan err = %q", op.err)
 	}
@@ -421,7 +454,7 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 		t.Fatal("the plan request carried the changing script")
 	}
 
-	tt := ui.NewTester(a.view, 1100, 700)
+	tt := ui.NewTester(a.opsWindowView, 1100, 700)
 	for _, want := range []string{"计划", "备份", "回滚", "只读 guard", "guard ok"} {
 		if !tt.HasText(want) {
 			t.Fatalf("plan view is missing %q: %v", want, tt.Texts())
@@ -429,7 +462,7 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 	}
 
 	// Nothing is sent until 确认, and 确认 carries RequireApproval.
-	a.opsSafeAskReal(tb)
+	a.opsSafeAskReal()
 	if len(*seen) != 1 {
 		t.Fatal("arming the confirmation sent a request")
 	}
@@ -440,7 +473,7 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 	if !tt.HasText("确认执行：") {
 		t.Fatalf("confirm strip missing: %v", tt.Texts())
 	}
-	a.opsSafeExecute(tb)
+	a.opsSafeExecute()
 	if len(*seen) != 2 {
 		t.Fatalf("execute sent %d requests, want 2", len(*seen))
 	}
@@ -472,17 +505,17 @@ func TestOpsSelectSafeIgnoresAClickWhileBusy(t *testing.T) {
 	opsHome(t)
 	tb := opsTab()
 	a := opsApp(tb)
-	stubOpsCall(tb, nil)
-	a.showOps(tb)
-	a.opsSelectSafe(tb, "ssh_safe_write")
-	op := tb.opsPane
+	stubOpsCall(a, nil)
+	a.openOps()
+	a.opsSelectSafe("ssh_safe_write")
+	op := a.ops
 	op.busy = true
-	a.opsSelectSafe(tb, "ssh_safe_rm")
+	a.opsSelectSafe("ssh_safe_rm")
 	if op.safeSel != "ssh_safe_write" {
 		t.Fatalf("a click while busy switched the tool to %q", op.safeSel)
 	}
 	op.busy = false
-	a.opsSelectSafe(tb, "ssh_safe_rm")
+	a.opsSelectSafe("ssh_safe_rm")
 	if op.safeSel != "ssh_safe_rm" || len(op.fields) == 0 {
 		t.Fatalf("after busy: safeSel = %q, %d fields", op.safeSel, len(op.fields))
 	}
@@ -490,10 +523,11 @@ func TestOpsSelectSafeIgnoresAClickWhileBusy(t *testing.T) {
 
 // opsSetField is the form edit a human makes: the TextInput binds &f.value, so
 // a test writes the same field the view renders.
-func opsSetField(tb *terminalTab, name, value string) bool {
-	for i := range tb.opsPane.fields {
-		if tb.opsPane.fields[i].name == name {
-			tb.opsPane.fields[i].value = value
+func opsSetField(a *App, name, value string) bool {
+	st := a.ensureOps()
+	for i := range st.fields {
+		if st.fields[i].name == name {
+			st.fields[i].value = value
 			return true
 		}
 	}
@@ -507,31 +541,31 @@ func TestOpsSafePlanIsDroppedWhenTheFormChanges(t *testing.T) {
 	opsHome(t)
 	tb := opsTab()
 	a := opsApp(tb)
-	seen := stubOpsCall(tb, func(req proto.Request) opsResult {
+	seen := stubOpsCall(a, func(req proto.Request) opsResult {
 		if !req.RequireApproval {
 			return opsResult{stdout: "guard ok\n"}
 		}
 		return opsResult{stdout: "wrote\n", approval: "approved"}
 	})
-	a.showOps(tb)
-	tb.opsPane.tab = opsTabSafe
-	a.opsSelectSafe(tb, "ssh_safe_write")
-	op := tb.opsPane
-	if !opsSetField(tb, "path", "/etc/motd") || !opsSetField(tb, "content", "first") {
+	a.openOps()
+	a.ops.tab = opsTabSafe
+	a.opsSelectSafe("ssh_safe_write")
+	op := a.ops
+	if !opsSetField(a, "path", "/etc/motd") || !opsSetField(a, "content", "first") {
 		t.Fatalf("fields = %+v", op.fields)
 	}
-	a.opsSafePlan(tb)
+	a.opsSafePlan()
 	if op.plan == nil || op.planArgs == "" {
 		t.Fatalf("plan = %v, args = %q", op.plan != nil, op.planArgs)
 	}
 	if len(*seen) != 1 {
 		t.Fatalf("plan sent %d requests, want 1", len(*seen))
 	}
-	a.opsSafeAskReal(tb)
+	a.opsSafeAskReal()
 
 	// Edit the form: the old plan is no longer a plan for these arguments.
-	opsSetField(tb, "content", "second")
-	a.opsSafeExecute(tb)
+	opsSetField(a, "content", "second")
+	a.opsSafeExecute()
 	if len(*seen) != 1 {
 		t.Fatalf("a changed form ran the old plan: %+v", *seen)
 	}
@@ -540,8 +574,8 @@ func TestOpsSafePlanIsDroppedWhenTheFormChanges(t *testing.T) {
 	}
 
 	// Rendering the pane drops the stale plan and the armed confirmation.
-	opsSetField(tb, "content", "third")
-	tt := ui.NewTester(a.view, 1100, 700)
+	opsSetField(a, "content", "third")
+	tt := ui.NewTester(a.opsWindowView, 1100, 700)
 	if op.plan != nil {
 		t.Fatal("the view kept a plan the form no longer matches")
 	}
@@ -552,7 +586,7 @@ func TestOpsSafePlanIsDroppedWhenTheFormChanges(t *testing.T) {
 	// Planning again makes it executable, and the request carries the new
 	// arguments.
 	*seen = nil
-	a.opsSafePlan(tb)
+	a.opsSafePlan()
 	if op.plan == nil || op.err != "" {
 		t.Fatalf("re-plan: plan = %v err = %q", op.plan != nil, op.err)
 	}
@@ -561,7 +595,7 @@ func TestOpsSafePlanIsDroppedWhenTheFormChanges(t *testing.T) {
 			t.Fatalf("the guard did not carry the plan's path: %q", (*seen)[0].Command[0])
 		}
 	}
-	a.opsSafeExecute(tb)
+	a.opsSafeExecute()
 	if len(*seen) != 2 || !(*seen)[1].RequireApproval {
 		t.Fatalf("the re-planned run = %+v", *seen)
 	}
@@ -681,16 +715,16 @@ func TestOpsRunbookDryRunThenReal(t *testing.T) {
 
 	tb := opsTab()
 	a := opsApp(tb)
-	seen := stubOpsCall(tb, func(req proto.Request) opsResult {
+	seen := stubOpsCall(a, func(req proto.Request) opsResult {
 		if len(req.Command) > 0 && req.Command[0] == facts.CollectCommand {
 			return opsResult{stdout: opsFactsGolden}
 		}
 		return opsResult{stdout: "backup: /var/backups/hufu-ssh/motd.20260101-000000\n"}
 	})
-	a.showOps(tb)
-	tb.opsPane.tab = opsTabRunbook
+	a.openOps()
+	a.ops.tab = opsTabRunbook
 
-	tt := ui.NewTester(a.view, 1100, 700)
+	tt := ui.NewTester(a.opsWindowView, 1100, 700)
 	if !tt.HasText("选一个 runbook 预览它的步骤") {
 		t.Fatalf("runbook empty state missing: %v", tt.Texts())
 	}
@@ -698,8 +732,8 @@ func TestOpsRunbookDryRunThenReal(t *testing.T) {
 		t.Fatalf("the user runbook is not listed: %v", tt.Texts())
 	}
 
-	a.opsSelectRunbook(tb, "ops-test")
-	op := tb.opsPane
+	a.opsSelectRunbook("ops-test")
+	op := a.ops
 	if op.rb == nil || len(op.rb.Steps) != 2 {
 		t.Fatalf("preview = %+v", op.rb)
 	}
@@ -711,7 +745,7 @@ func TestOpsRunbookDryRunThenReal(t *testing.T) {
 	}
 
 	// Dry-run: one facts collect and one guard, no approval asked.
-	a.opsRunbookStart(tb, true)
+	a.opsRunbookStart(true)
 	if op.rbRunning {
 		t.Fatal("the run is still marked running")
 	}
@@ -748,7 +782,7 @@ func TestOpsRunbookDryRunThenReal(t *testing.T) {
 	// A real run needs the in-pane confirmation first, and its changing step
 	// carries RequireApproval.
 	*seen = nil
-	a.opsRunbookAskReal(tb)
+	a.opsRunbookAskReal()
 	if len(*seen) != 0 || !op.rbConfirm {
 		t.Fatalf("arming the confirmation sent %d requests, confirm = %v", len(*seen), op.rbConfirm)
 	}
@@ -756,7 +790,7 @@ func TestOpsRunbookDryRunThenReal(t *testing.T) {
 	if !tt.HasText("确认真实运行：") {
 		t.Fatalf("runbook confirm strip missing: %v", tt.Texts())
 	}
-	a.opsRunbookStart(tb, false)
+	a.opsRunbookStart(false)
 	if op.rbConfirm {
 		t.Fatal("the confirmation strip must close after the run")
 	}
@@ -780,8 +814,8 @@ func TestOpsRunbookDryRunThenReal(t *testing.T) {
 	}
 	// Cancelling the armed run sends nothing.
 	*seen = nil
-	a.opsRunbookAskReal(tb)
-	a.opsRunbookCancel(tb)
+	a.opsRunbookAskReal()
+	a.opsRunbookCancel()
 	if op.rbConfirm || len(*seen) != 0 {
 		t.Fatalf("cancel left confirm = %v and sent %d requests", op.rbConfirm, len(*seen))
 	}
@@ -844,7 +878,7 @@ func TestOpsLangCoversEveryTrInSource(t *testing.T) {
 	// The keys the view passes through tr() as a variable (the tab labels) and
 	// the confirm strips cannot be found by the scan.
 	for _, zh := range []string{
-		"运维", "巡检", "事实", "安全动作", "Runbook", "确认执行：", "确认真实运行：",
+		"运维", "场景", "巡检", "事实", "安全动作", "Runbook", "确认执行：", "确认真实运行：",
 	} {
 		if enCatalog[zh] == "" {
 			t.Errorf("missing English text for %q", zh)
@@ -862,11 +896,11 @@ func TestOpsPaneEnglishHasNoChinese(t *testing.T) {
 
 	tb := opsTab()
 	a := opsApp(tb)
-	stubOpsCall(tb, opsAnswerFacts)
-	a.showOps(tb)
+	stubOpsCall(a, opsAnswerFacts)
+	a.openOps()
 	// readyApp resets the language to zh, so switch after building it.
 	setLanguage("en")
-	op := tb.opsPane
+	op := a.ops
 	op.loadLists()
 	// ASCII fixtures so only the pane's chrome is measured.
 	snap := facts.Facts{
@@ -912,7 +946,7 @@ func TestOpsPaneEnglishHasNoChinese(t *testing.T) {
 	// it is checked by its own English labels below instead of this sweep.
 	for _, tab := range []string{opsTabChecks, opsTabFacts, opsTabSafe} {
 		op.tab = tab
-		tt := ui.NewTester(a.view, 1200, 760)
+		tt := ui.NewTester(a.opsWindowView, 1200, 760)
 		for _, text := range tt.Texts() {
 			if containsHan(text) {
 				t.Fatalf("ops tab %s leaked Chinese: %q", tab, text)
@@ -925,7 +959,7 @@ func TestOpsPaneEnglishHasNoChinese(t *testing.T) {
 	op.rb = &rb
 	op.rbSel = "rb-en"
 	op.tab = opsTabRunbook
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := ui.NewTester(a.opsWindowView, 1200, 760)
 	for _, want := range []string{
 		"dry-run", "Run for real", "Two steps", "collect", "write",
 		"Result: ok", "Rollback: none",
@@ -946,11 +980,11 @@ func TestOpsSafeViewEnglishLabels(t *testing.T) {
 
 	tb := opsTab()
 	a := opsApp(tb)
-	stubOpsCall(tb, nil)
-	a.showOps(tb)
+	stubOpsCall(a, nil)
+	a.openOps()
 	// readyApp resets the language to zh, so switch after building it.
 	setLanguage("en")
-	op := tb.opsPane
+	op := a.ops
 	op.tab = opsTabSafe
 	op.safeSel = "ssh_safe_write"
 	op.fields = []opsField{{name: "path", kind: "string", required: true, desc: "remote file"}}
@@ -967,7 +1001,7 @@ func TestOpsSafeViewEnglishLabels(t *testing.T) {
 
 	// Before the confirmation is armed, the pane offers the next step.
 	op.awaitConfirm = false
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := ui.NewTester(a.opsWindowView, 1200, 760)
 	for _, want := range []string{
 		"Plan (read-only guards)", "Prepare to run", "Plan", "Backup", "Rollback",
 		"Read-only guards", "guard ok", "Result", "Approval", "approved", "wrote /etc/motd",
@@ -983,5 +1017,271 @@ func TestOpsSafeViewEnglishLabels(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("English confirm strip is missing %q: %v", want, tt.Texts())
 		}
+	}
+}
+
+// ── the 运维 window (#37) ────────────────────────────────────────────────────
+
+// opsSceneByName finds the scene card of one name, for the click tests.
+func opsSceneByName(t *testing.T, name string) opsScene {
+	t.Helper()
+	for _, sc := range opsScenes {
+		if sc.title == name {
+			return sc
+		}
+	}
+	t.Fatalf("no scene named %q in %v", name, opsScenes)
+	return opsScene{}
+}
+
+// #37: the window opens on its scenes. Six cards in words (name, one sentence,
+// the 内置 badge and an action button), never the raw pack or runbook id; a
+// click switches to the tab that runs it and preselects the pack or runbook.
+func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
+	opsHome(t)
+	tb := opsTab()
+	a := opsApp(tb)
+	stubOpsCall(a, opsAnswerFacts)
+	a.openOps()
+	if a.ops.tab != opsTabScenes {
+		t.Fatalf("the window opened on %q, want the scene tab", a.ops.tab)
+	}
+
+	want := []struct{ name, tab string }{
+		{"等保 2.0 三级巡检", opsTabChecks},
+		{"SSH 安全基线巡检", opsTabChecks},
+		{"SSH 安全加固", opsTabRunbook},
+		{"OpenSSH 升级", opsTabRunbook},
+		{"CVE 整改", opsTabRunbook},
+		{"账号口令轮换", opsTabRunbook},
+	}
+	if len(opsScenes) != len(want) {
+		t.Fatalf("%d scenes, want %d", len(opsScenes), len(want))
+	}
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt.Frame()
+
+	badges := 0
+	for _, txt := range tt.Texts() {
+		if txt == tr("内置") {
+			badges++
+		}
+	}
+	if badges != len(want) {
+		t.Fatalf("%d 内置 badges, want one per scene (%d)", badges, len(want))
+	}
+	// The name is the title, the id stays out of the card's words.
+	for _, w := range want {
+		sc := opsSceneByName(t, w.name)
+		if sc.title == sc.id {
+			t.Errorf("scene %q uses the raw id as its title", sc.id)
+		}
+		if _, ok := tt.Find(w.name); !ok {
+			t.Fatalf("scene %q is not on the window: %v", w.name, tt.Texts())
+		}
+		if enCatalog[sc.title] == "" || enCatalog[sc.desc] == "" {
+			t.Errorf("scene %q has no English text for its title or description", sc.id)
+		}
+		// The one sentence is shown, not only the tooltip.
+		if !tt.HasText(tr(sc.desc)) {
+			t.Fatalf("scene %q does not show its description: %q", w.name, tr(sc.desc))
+		}
+	}
+	// No raw id is a card title anywhere.
+	for _, id := range []string{"dengbao-l3", "ssh-baseline", "ssh-hardening", "openssh-upgrade", "cve-remediate", "account-rotate"} {
+		if _, ok := tt.Find(id); ok {
+			t.Errorf("the raw id %q is shown as a title", id)
+		}
+	}
+
+	// Each card clicks through to the tab that runs it, with its target
+	// preselected.
+	for _, w := range want {
+		a.ops.tab = opsTabScenes
+		a.ops.target = ""
+		a.ops.rbSel = ""
+		a.ops.rb = nil
+		tt.Frame()
+		if err := tt.Click(w.name); err != nil {
+			t.Fatalf("click the card %q: %v", w.name, err)
+		}
+		tt.Frame()
+		sc := opsSceneByName(t, w.name)
+		if a.ops.tab != w.tab {
+			t.Fatalf("card %q switched to %q, want %q", w.name, a.ops.tab, w.tab)
+		}
+		if w.tab == opsTabChecks {
+			if a.ops.target != sc.target || a.ops.targetProfile != sc.profile {
+				t.Fatalf("card %q preselected target %q (profile %v), want %q", w.name, a.ops.target, a.ops.targetProfile, sc.target)
+			}
+		} else {
+			if a.ops.rbSel != sc.runbook || a.ops.rb == nil {
+				t.Fatalf("card %q preselected runbook %q (loaded %v), want %q", w.name, a.ops.rbSel, a.ops.rb != nil, sc.runbook)
+			}
+			if a.ops.rb.ID != sc.runbook {
+				t.Fatalf("card %q loaded runbook %q, want %q", w.name, a.ops.rb.ID, sc.runbook)
+			}
+		}
+	}
+	// One click on 等保 2.0 三级巡检 really runs that pack through 巡检.
+	a.ops.tab = opsTabScenes
+	tt.Frame()
+	if err := tt.Click("等保 2.0 三级巡检"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("dengbao-l3") || a.ops.target != "dengbao-l3" || a.ops.targetProfile {
+		t.Fatalf("the checks tab does not show the preselected pack: target=%q profile=%v %v",
+			a.ops.target, a.ops.targetProfile, tt.Texts())
+	}
+}
+
+// The English scenes tab says the same thing in English, with no Han left.
+func TestOpsScenesEnglishHasNoChinese(t *testing.T) {
+	t.Cleanup(func() { setLanguage("zh") })
+	opsHome(t)
+	tb := opsTab()
+	a := opsApp(tb)
+	stubOpsCall(a, opsAnswerFacts)
+	a.openOps()
+	setLanguage("en")
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt.Frame()
+	for _, text := range tt.Texts() {
+		if containsHan(text) {
+			t.Fatalf("the English scenes tab leaked Chinese: %q", text)
+		}
+	}
+	for _, want := range []string{"Scenes", "Built-in scenes", "Built in", "Run the checks", "Open the runbook", "SSH hardening", "CVE remediation"} {
+		if !tt.HasText(want) {
+			t.Fatalf("English scenes tab is missing %q: %v", want, tt.Texts())
+		}
+	}
+}
+
+// Ctrl+Shift+6 opens the 运维 window (issue #37): the key went to the window
+// when the pane became one.
+func TestOpsWindowShortcutOpensIt(t *testing.T) {
+	opsHome(t)
+	tb := opsTab()
+	a := opsApp(tb)
+	a.showTerminal(tb)
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	press(tt, ui.Ctrl|ui.Shift, ui.Key6)
+	if a.ops == nil || !a.ops.open {
+		t.Fatal("Ctrl+Shift+6 did not open the 运维 window")
+	}
+	if a.ops.host != "prod" {
+		t.Fatalf("the window opened on %q, want prod", a.ops.host)
+	}
+	if tb.mode() != modeTerminal {
+		t.Fatalf("Ctrl+Shift+6 switched the tab to %v", tb.mode())
+	}
+}
+
+// The header's host selector: the active session's host by default, otherwise
+// the first configured connection; switching hosts drops what belonged to the
+// old one and reads the new host's cached snapshot.
+func TestOpsWindowHostSelection(t *testing.T) {
+	home := opsHome(t)
+
+	// No session in front: the first configured host.
+	a := readyApp(demoHosts...)
+	a.openOps()
+	if a.ops.host != "prod" {
+		t.Fatalf("with no tab the window opened on %q, want the first configured host", a.ops.host)
+	}
+	// The selector shows it.
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt.Frame()
+	if !tt.HasText("prod") || !tt.HasText("主机") {
+		t.Fatalf("the host selector does not show the host: %v", tt.Texts())
+	}
+
+	// A session on another host wins over the configured order.
+	tb := &terminalTab{id: 1, host: "staging", forwardPane: newForwardPane()}
+	a2 := opsApp(tb)
+	a2.openOps()
+	if a2.ops.host != "staging" {
+		t.Fatalf("the window opened on %q, want the active tab's staging", a2.ops.host)
+	}
+
+	// Collecting on one host and switching drops that host's snapshot; the
+	// cache of the host switched to is read in its place, and switching back
+	// reads the first host's cache again.
+	seen := stubOpsCall(a, opsAnswerFacts)
+	a.collectFacts()
+	if a.ops.facts == nil || a.ops.factsFromCache {
+		t.Fatalf("collect left facts = %v fromCache = %v", a.ops.facts != nil, a.ops.factsFromCache)
+	}
+	if len(*seen) != 1 || (*seen)[0].Host != "prod" {
+		t.Fatalf("collect requests = %+v, want one for prod", *seen)
+	}
+	a.opsSetHost("staging")
+	if a.ops.host != "staging" || a.ops.facts != nil || a.ops.err != "" {
+		t.Fatalf("switching host left host=%q facts=%v err=%q", a.ops.host, a.ops.facts != nil, a.ops.err)
+	}
+	if len(*seen) != 1 {
+		t.Fatalf("switching host reached the host: %+v", *seen)
+	}
+	// staging has no cache under this home; prod's cache is still on disk, so
+	// switching back shows it and marks it as cached.
+	a.opsSetHost("prod")
+	if a.ops.host != "prod" {
+		t.Fatalf("host = %q after switching back", a.ops.host)
+	}
+	if a.ops.facts == nil || !a.ops.factsFromCache {
+		t.Fatal("switching back did not read prod's cached snapshot")
+	}
+	// The facts cache really lives under the home the test pointed at.
+	if _, err := facts.Load("prod"); err != nil {
+		t.Fatalf("facts cache missing under %s: %v", home, err)
+	}
+}
+
+// One host at a time is also the header's drop-down: building the option list
+// keeps the chosen host first when it is a temporary connection (no saved
+// entry), so the selector never shows a value it does not offer.
+func TestOpsWindowHostListKeepsATemporaryHost(t *testing.T) {
+	opsHome(t)
+	a := readyApp(demoHosts...)
+	tb := &terminalTab{id: 1, host: "user@10.9.9.9:22", forwardPane: newForwardPane(), temp: &config.Host{Alias: "user@10.9.9.9:22"}}
+	a.tabs = []*terminalTab{tb}
+	a.activeTab = 0
+	a.openOps()
+	if a.ops.host != "user@10.9.9.9:22" {
+		t.Fatalf("host = %q, want the temporary connection", a.ops.host)
+	}
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt.Frame()
+	if !tt.HasText("user@10.9.9.9:22") {
+		t.Fatalf("the selector does not show the temporary host: %v", tt.Texts())
+	}
+}
+
+// Nothing to act on: no saved connection and no session is the window's empty
+// state, one sentence saying what to do.
+func TestOpsWindowEmptyStateWithoutHosts(t *testing.T) {
+	opsHome(t)
+	a := readyApp()
+	a.openOps()
+	if a.ops.host != "" {
+		t.Fatalf("host = %q with no hosts at all", a.ops.host)
+	}
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt.Frame()
+	if !tt.HasText("先添加或连接主机") {
+		t.Fatalf("the empty state is missing: %v", tt.Texts())
+	}
+	if tt.HasText("等保 2.0 三级巡检") || tt.HasText("采集事实") {
+		t.Fatalf("the empty state still shows the controls: %v", tt.Texts())
+	}
+	// Nothing is sent anywhere with no host.
+	seen := stubOpsCall(a, opsAnswerFacts)
+	a.collectFacts()
+	a.runChecks(true)
+	if len(*seen) != 0 {
+		t.Fatalf("the empty window reached a host: %+v", *seen)
 	}
 }

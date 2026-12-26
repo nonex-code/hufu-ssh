@@ -51,6 +51,7 @@ var (
 	shortcutOpenServers   = func(a *App) { a.openServers() }
 	shortcutOpenActivity  = func(a *App) { a.openActivity() }
 	shortcutOpenCompleter = func(a *App) { a.openCompleterPanel() }
+	shortcutOpenOps       = func(a *App) { a.openOps() }
 )
 
 // guiShortcutList is the table. It is built once: labels are translated when
@@ -87,9 +88,11 @@ func buildGuiShortcuts() []guiShortcut {
 		})
 	}
 
-	// The panes of the session in front, in toolbar order. The sixth slot,
-	// Ctrl+Shift+6, is the ops pane (issue #14); its button's mode key is
-	// "mode:ops", so withShortcut puts the key in its tooltip too.
+	// The panes of the session in front, in toolbar order: Ctrl+Shift+1..5.
+	// The sixth slot, Ctrl+Shift+6, is the 运维 window (issue #37): it is
+	// opened from the title bar menu, so its shortcut lives with the global
+	// windows below, under the strip button's id "strip:ops" — withShortcut
+	// then puts the key in the button's tooltip too.
 	panes := []struct {
 		id, what, keys string
 		key            ui.Key
@@ -101,7 +104,6 @@ func buildGuiShortcuts() []guiShortcut {
 		{"mode:fw", "转发面板", "Ctrl+Shift+3", ui.Key3, modeForward, func(a *App, tb *terminalTab) { a.showForward(tb) }},
 		{"mode:mon", "详情面板", "Ctrl+Shift+4", ui.Key4, modeMonitor, func(a *App, tb *terminalTab) { a.showMonitor(tb) }},
 		{"mode:ct", "容器面板", "Ctrl+Shift+5", ui.Key5, modeContainer, func(a *App, tb *terminalTab) { a.showContainer(tb) }},
-		{"mode:ops", "运维面板", "Ctrl+Shift+6", ui.Key6, modeOps, func(a *App, tb *terminalTab) { a.showOps(tb) }},
 	}
 	for _, p := range panes {
 		p := p
@@ -141,6 +143,10 @@ func buildGuiShortcuts() []guiShortcut {
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyS, run: func(a *App) { shortcutOpenServers(a) }})
 	add(guiShortcut{id: "strip:audit", what: "活动日志", keys: "Ctrl+Shift+L",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyL, run: func(a *App) { shortcutOpenActivity(a) }})
+	// 运维 is the sixth slot of the Ctrl+Shift digits (issue #37): the window
+	// took over the key the ops pane used to hold.
+	add(guiShortcut{id: "strip:ops", what: "运维", keys: "Ctrl+Shift+6",
+		mods: ui.Ctrl | ui.Shift, key: ui.Key6, run: func(a *App) { shortcutOpenOps(a) }})
 	// H for history: K is the terminal's clear-screen, C its copy, V its paste.
 	add(guiShortcut{id: "strip:complete", what: "命令补全", keys: "Ctrl+Shift+H",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyH, run: func(a *App) { shortcutOpenCompleter(a) }})
@@ -264,7 +270,6 @@ var shortcutGroups = []struct {
 		{"转发面板", "Ctrl+Shift+3"},
 		{"详情面板", "Ctrl+Shift+4"},
 		{"容器面板", "Ctrl+Shift+5"},
-		{"运维面板", "Ctrl+Shift+6"},
 		{"刷新当前面板", "Ctrl+Shift+R"},
 	}},
 	{"分屏", [][2]string{
@@ -281,6 +286,7 @@ var shortcutGroups = []struct {
 		{"设置", "Ctrl+Shift+E"},
 		{"服务器管理", "Ctrl+Shift+S"},
 		{"活动日志", "Ctrl+Shift+L"},
+		{"运维", "Ctrl+Shift+6"},
 		{"命令补全", "Ctrl+Shift+H"},
 		{"AI Copilot 面板", "Ctrl+Shift+A"},
 	}},

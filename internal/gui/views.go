@@ -166,6 +166,10 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			// without an open session, so it lives here and not in a tab's
 			// toolbar.
 			a.stripButton(c, t, "complete", "history", tr("命令补全"), t.TextMuted, func() { a.openCompleterPanel() })
+			// The 运维 window (issue #37) sits beside the other window-wide
+			// tools on the title bar menu, not in a session's toolbar: it has
+			// its own host selector and acts on whichever host it names.
+			a.stripButton(c, t, "ops", "wrench", tr("运维"), t.TextMuted, func() { a.openOps() })
 			if a.aiEng != nil {
 				clr := t.TextMuted
 				if a.aiPanel.open {
