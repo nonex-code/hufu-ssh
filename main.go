@@ -75,6 +75,8 @@ func run(args []string) int {
 		return cmdFacts(rest)
 	case "check":
 		return cmdCheck(rest)
+	case "safe":
+		return cmdSafe(rest)
 	case "agent":
 		return cmdAgent(rest)
 	case "daemon":
@@ -163,6 +165,13 @@ func usage(w *os.File) {
         check is a file, not a rebuild. --facts FILE evaluates a saved snapshot
         offline and never dials the host. A failing finding is a result, not a
         process error: the exit code is 0 once the check ran.
+
+  hufu-ssh safe list
+  hufu-ssh safe <name> --host H --args '{...}' [--confirm] [--dry-run] [--endpoint ADDR]
+        Plan (and, with --confirm, execute) one ssh_safe_* action. Without
+        --confirm the dry-run prints the plan and runs only the read-only guard
+        on the host; --confirm sends the real script with RequireApproval, so a
+        human still approves it and a policy block or a denied approval exits 5.
 
   hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge] [--endpoint ADDR]
