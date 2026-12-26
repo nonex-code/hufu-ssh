@@ -717,6 +717,78 @@ func (a *App) activeTerminal() *terminalTab {
 
 // --- view --------------------------------------------------------------------
 
+// groupView draws one tab (issue #26): a single pane draws exactly as it did
+// before, no border; a split lays its tree out with mygo's split boxes (whose
+// dividers drag, and double-click resets to half); the pane with the keyboard
+// carries a 2px accent border. While one pane is zoomed, only that one is drawn.
+func (a *App) groupView(c *ui.Context, t *ui.Theme, g *tabGroup) {
+	if g == nil {
+		return
+	}
+	panes := g.panes()
+	if g.zoom != nil && g.contains(g.zoom) {
+		a.paneView(c, t, g, g.zoom)
+		return
+	}
+	switch {
+	case len(panes) == 0:
+		return
+	case len(panes) == 1:
+		a.paneView(c, t, g, panes[0])
+	default:
+		a.nodeView(c, t, g, g.root)
+	}
+}
+
+// nodeView lays out one node of the split tree: a leaf is a pane; an inner node
+// splits its area between its two children, share being the first's percentage.
+func (a *App) nodeView(c *ui.Context, t *ui.Theme, g *tabGroup, n *splitNode) {
+	if n == nil {
+		return
+	}
+	if n.leaf != nil {
+		a.paneView(c, t, g, n.leaf)
+		return
+	}
+	if n.share == 0 {
+		n.share = 50
+	}
+	first := func() { a.nodeView(c, t, g, n.first) }
+	second := func() { a.nodeView(c, t, g, n.second) }
+	if n.dir == splitTB {
+		ui.SplitVerticalPercent(c, &n.share, first, second).Grow(1).FillWidth().SplitReset(50)
+		return
+	}
+	ui.SplitPercent(c, &n.share, first, second).Grow(1).FillWidth().SplitReset(50)
+}
+
+// paneView draws one pane inside its tab: the toolbar (the pane's own title
+// bar: its host and mode buttons) and the pane's body, wrapped in a column that
+// carries the active-pane border when the tab is split.
+func (a *App) paneView(c *ui.Context, t *ui.Theme, g *tabGroup, pane *terminalTab) ui.Element {
+	multi := len(g.panes()) > 1
+	el := ui.Column(c.Key("pane:body")).Grow(1).FillHeight()
+	if multi {
+		if g.active == pane {
+			el = el.BorderWidth(2).BorderColor(t.Accent)
+		} else {
+			el = el.BorderWidth(1).BorderColor(t.Border)
+		}
+	}
+	el.Children(func() { a.terminalPane(c, t, pane) })
+	// Clicking a pane's terminal focuses that terminal (mygo's own click
+	// focus), which makes it the active pane (issue #26, review M2). The
+	// check is FocusWithin, not Focused: the focused element is the terminal
+	// box inside this column, not the column. The keyboard is already there,
+	// so the switch does not ask for it again.
+	if multi && pane != g.active && el.FocusWithin() {
+		if a.setActivePane(g, pane) {
+			a.invalidate()
+		}
+	}
+	return el
+}
+
 func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	ui.Column(c).Grow(1).FillHeight().Children(func() {
 		a.terminalToolbar(c, t, tb)
@@ -800,7 +872,9 @@ func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		// terminal keeps its place (and its key) whatever the strip does.
 		ui.Column(c.Key("term-body")).Grow(1).FillWidth().Children(func() {
 			el := terminal.View(c.Key("term"), tb.term).Grow(1).FillWidth().AutoFocus()
-			if a.refocusTerm {
+			// Only the active pane takes the requested keyboard: in a split
+			// every pane is built, and the last one to call Focus would win.
+			if a.refocusTerm && a.activeTerminal() == tb {
 				el.Focus()
 			}
 			// The candidate strip sits under the terminal (plan §2.4): it does

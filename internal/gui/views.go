@@ -30,8 +30,8 @@ func (a *App) view(c *ui.Context) {
 		// When the AI panel is open, split the main area.
 		aiOpen := a.aiPanel.open && a.aiEng != nil
 		mainArea := func() {
-			if tb := a.activeTerminal(); tb != nil {
-				a.terminalPane(c, t, tb)
+			if g := a.activeGroup(); g != nil {
+				a.groupView(c, t, g)
 			} else {
 				a.startPage(c, t, s)
 			}
