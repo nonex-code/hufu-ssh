@@ -41,6 +41,12 @@ type healthSampler struct {
 	source     string
 	notify     bool
 
+	// Monitoring extras: deepInterval 0 means deep sampling is off, and the
+	// writer is nil unless the host opted into persistence (monitor.save).
+	deepInterval time.Duration
+	writer       *monitorWriter
+	runID        string
+
 	created time.Time
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -54,6 +60,9 @@ type healthSampler struct {
 	at     time.Time
 	alerts []health.Alert
 	fresh  []health.Alert
+	// deep is the latest deep sample (nil until one ran, or always when deep
+	// sampling is off); it is attached to the current sample.
+	deep *health.Deep
 }
 
 // startHealthSampler starts sampling a freshly opened shell. It is called from
@@ -64,23 +73,34 @@ func (s *Server) startHealthSampler(sh *Shell) *healthSampler {
 		return nil
 	}
 	policy := s.config().HealthFor(sh.host)
+	mon := s.config().MonitorFor(sh.host)
+	if !mon.Enabled {
+		// Monitoring is switched off for this host: no sampler, no samples.
+		// ssh_health then answers "no_session", which is the truth.
+		return nil
+	}
+	interval := policy.Interval
+	if mon.Interval > 0 {
+		interval = mon.Interval
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	hs := &healthSampler{
-		id:         fmt.Sprintf("%s#%d", sh.host, s.healthSeq.Add(1)),
-		host:       sh.host,
-		sh:         sh,
-		interval:   policy.Interval,
-		thresholds: health.Thresholds{Warn: policy.Warn, Crit: policy.Crit},
-		alerter:    health.NewAlerter(policy.Cooldown, policy.Services).WithThresholds(policy.Warn, policy.Crit),
-		source:     healthSource,
-		notify:     policy.Notify,
-		created:    time.Now(),
-		ctx:        ctx,
-		cancel:     cancel,
-		wake:       make(chan struct{}, 1),
-		done:       make(chan struct{}),
-		state:      health.StateSampling,
-		status:     health.StatusSampling,
+		id:           fmt.Sprintf("%s#%d", sh.host, s.healthSeq.Add(1)),
+		host:         sh.host,
+		sh:           sh,
+		interval:     interval,
+		thresholds:   health.Thresholds{Warn: policy.Warn, Crit: policy.Crit},
+		alerter:      health.NewAlerter(policy.Cooldown, policy.Services).WithThresholds(policy.Warn, policy.Crit),
+		source:       healthSource,
+		notify:       policy.Notify,
+		created:      time.Now(),
+		ctx:          ctx,
+		cancel:       cancel,
+		wake:         make(chan struct{}, 1),
+		done:         make(chan struct{}),
+		state:        health.StateSampling,
+		status:       health.StatusSampling,
+		deepInterval: mon.DeepInterval,
 	}
 	col := health.NewCollector(sh.host, sh.execHealth)
 	col.Services = policy.Services
@@ -88,6 +108,13 @@ func (s *Server) startHealthSampler(sh *Shell) *healthSampler {
 	col.Retries = policy.Retries
 	col.Ring = health.NewRing(policy.Retain)
 	hs.collector = col
+
+	// Persistence is opt-in (monitor.save); a temporary connection never gets
+	// a store. The run interval stays open while this session lives.
+	if w := s.monitorWriterFor(sh.host); w != nil {
+		hs.writer = w
+		hs.runID = w.openRun("agent", time.Now())
+	}
 
 	s.healthMu.Lock()
 	s.healthByID[hs.id] = hs
@@ -115,6 +142,11 @@ func (s *Server) stopHealthSampler(sh *Shell) {
 		// Cancelling stops the loop; dropping the registry entry is what
 		// releases the ring buffer (the goroutine holds the last reference).
 		hs.cancel()
+		// Close the recording interval: the client is no longer recording
+		// this host, which is what the panel reads as "not running".
+		if hs.writer != nil {
+			hs.writer.closeRun(hs.runID, time.Now())
+		}
 	}
 }
 
@@ -158,21 +190,49 @@ func transportClosed(err error) bool {
 }
 
 // loop samples immediately (so the panel has data at once) and then on the
-// configured interval or when a manual refresh asks.
+// configured interval or when a manual refresh asks. Deep sampling, when
+// configured, ticks on its own slower timer.
 func (hs *healthSampler) loop() {
 	defer close(hs.done)
 	hs.capture()
+	if hs.deepInterval > 0 {
+		hs.captureDeep()
+	}
 	ticker := time.NewTicker(hs.interval)
 	defer ticker.Stop()
+	var deepC <-chan time.Time
+	if hs.deepInterval > 0 {
+		deepTicker := time.NewTicker(hs.deepInterval)
+		defer deepTicker.Stop()
+		deepC = deepTicker.C
+	}
 	for {
 		select {
 		case <-hs.ctx.Done():
 			return
 		case <-ticker.C:
+		case <-deepC:
+			hs.captureDeep()
+			continue
 		case <-hs.wake:
 		}
 		hs.capture()
 	}
+}
+
+// captureDeep runs one deep round (top processes, disk IO, open files). It is
+// best effort: a failed deep round leaves the previous one in place.
+func (hs *healthSampler) captureDeep() {
+	if hs.collector == nil {
+		return
+	}
+	deep, err := hs.collector.DeepCollect(hs.ctx)
+	if err != nil {
+		return
+	}
+	hs.mu.Lock()
+	hs.deep = &deep
+	hs.mu.Unlock()
 }
 
 // capture runs one collection round and updates the state the snapshot serves.
@@ -181,10 +241,10 @@ func (hs *healthSampler) capture() {
 	now := time.Now()
 
 	hs.mu.Lock()
-	defer hs.mu.Unlock()
 	hs.at = now
 	if err != nil {
 		if hs.ctx.Err() != nil {
+			hs.mu.Unlock()
 			return // the session is closing; not a connection failure
 		}
 		hs.state = health.StateDisconnected
@@ -192,8 +252,10 @@ func (hs *healthSampler) capture() {
 		hs.reason = err.Error()
 		hs.fresh = hs.alerter.ConnectionLost(now, hs.source)
 		hs.alerts = hs.alerter.Active()
+		sh := hs.sh
+		hs.mu.Unlock()
 		if transportClosed(err) {
-			go hs.sh.srv.stopHealthSampler(hs.sh)
+			go sh.srv.stopHealthSampler(sh)
 		}
 		return
 	}
@@ -202,6 +264,18 @@ func (hs *healthSampler) capture() {
 	hs.reason = res.Reason
 	hs.fresh = hs.alerter.Evaluate(res.Sample, hs.state, hs.source)
 	hs.alerts = hs.alerter.Active()
+	sample := res.Sample
+	if hs.deep != nil {
+		sample.Deep = hs.deep
+	}
+	writer := hs.writer
+	hs.mu.Unlock()
+
+	// Persisting goes after the lock is released: a slow disk must not block
+	// the window's snapshot read. Off unless the host opted in.
+	if writer != nil {
+		writer.append(sample)
+	}
 }
 
 // snapshot assembles the unified structure from the ring plus the sampler
@@ -212,6 +286,7 @@ func (hs *healthSampler) snapshot() proto.HealthSnapshot {
 	state, status, reason := hs.state, hs.status, hs.reason
 	alerts := append([]health.Alert{}, hs.alerts...)
 	fresh := append([]health.Alert{}, hs.fresh...)
+	deep := hs.deep
 	hs.mu.Unlock()
 
 	if state == "" {
@@ -222,6 +297,13 @@ func (hs *healthSampler) snapshot() proto.HealthSnapshot {
 		snap.TS = samples[len(samples)-1].Time
 	} else {
 		snap.TS = time.Now()
+	}
+	// The ring holds the heartbeat samples; the latest deep round rides along
+	// on the current sample so the panel can show it without a second query.
+	if snap.Current != nil && snap.Current.Deep == nil && deep != nil {
+		cur := *snap.Current
+		cur.Deep = deep
+		snap.Current = &cur
 	}
 
 	// Mark the alerts that just fired and append the recoveries, which are

@@ -94,6 +94,11 @@ type Server struct {
 	healthByID map[string]*healthSampler
 	healthBySh map[*Shell]*healthSampler
 
+	// Monitor writers: one per host that opted into persistence
+	// (monitor.save). Nil until the first such host opens a session.
+	monitorMu      sync.Mutex
+	monitorWriters map[string]*monitorWriter
+
 	// Temporary connections the window opened without saving them. They are
 	// resolved by hostFor alongside the catalogue, and are never written to it.
 	temp tempHosts
@@ -541,6 +546,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handlePing(ctx, req)
 	case proto.OpHealth:
 		return s.handleHealth(ctx, req)
+	case proto.OpMonitorHistory:
+		return s.handleMonitorHistory(ctx, req)
 	case proto.OpSample:
 		return s.handleSample(ctx, req)
 	case proto.OpLock:

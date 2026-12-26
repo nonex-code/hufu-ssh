@@ -84,6 +84,16 @@ type Request struct {
 	// Interval is the spacing between OpSample points, in seconds (default
 	// 10).
 	Interval int `json:"interval,omitempty"`
+
+	// OpMonitorHistory query: a named range (realtime | 1h | 24h | 7d | all)
+	// or explicit seconds; step_s is the bucket width (0 = chosen from the
+	// range). MonitorPurge asks the daemon to delete the host's stored
+	// history first (the panel's clear button is the only caller).
+	Range        string `json:"range,omitempty"`
+	SinceS       int64  `json:"since_s,omitempty"`
+	UntilS       int64  `json:"until_s,omitempty"`
+	StepS        int    `json:"step_s,omitempty"`
+	MonitorPurge bool   `json:"monitor_purge,omitempty"`
 }
 
 // SourceOrDefault maps an empty source to cli.
@@ -224,6 +234,8 @@ type Response struct {
 
 	Hosts  []HostInfo      `json:"hosts,omitempty"`
 	Health *HealthSnapshot `json:"health,omitempty"`
+	// Monitor is the answer to OpMonitorHistory only; other ops leave it nil.
+	Monitor *MonitorHistory `json:"monitor,omitempty"`
 
 	DurationMs int64  `json:"duration_ms"`
 	Error      *Error `json:"error,omitempty"`

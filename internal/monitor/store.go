@@ -77,6 +77,21 @@ func Open(root, hostKey string) (*Store, error) {
 // Dir is the host's directory.
 func (s *Store) Dir() string { return s.dir }
 
+// OpenRead opens an existing host store for reading without creating
+// anything. A host that never saved has no directory, and asking for its
+// history must not create one; ok is false then.
+func OpenRead(root, hostKey string) (*Store, bool) {
+	if strings.TrimSpace(root) == "" {
+		return nil, false
+	}
+	dir := filepath.Join(root, SanitizeHostKey(hostKey))
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return nil, false
+	}
+	return &Store{dir: dir, alias: hostKey, pid: os.Getpid(), openRuns: map[string]Run{}}, true
+}
+
 // writeMeta records the alias the directory was created for. An existing
 // meta.json is kept: the directory's name is the stable key, and the alias is
 // only informational.
