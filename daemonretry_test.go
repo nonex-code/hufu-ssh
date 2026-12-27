@@ -136,21 +136,47 @@ func TestCallAgentDoesNotRetryAnAgentThatAnswered(t *testing.T) {
 	}
 }
 
-func TestDaemonGoneClassification(t *testing.T) {
-	cases := []struct {
-		name string
-		resp proto.Response
-		want bool
-	}{
-		{"ok", proto.Response{OK: true}, false},
-		{"agent answered with an error", proto.Response{Error: &proto.Error{Code: proto.ErrUnlockRequired, Message: "locked"}}, false},
-		{"never reached an agent", proto.Response{Error: &proto.Error{Code: proto.ErrDaemonDown, Message: "hufu-ssh daemon is not running: open ..."}}, true},
-		{"no error", proto.Response{}, false},
+// A request the agent already received must never be sent again: its answer
+// may just have been lost when the connection broke. exec and container ops
+// are not idempotent, so a broken read is reported, not retried.
+func TestCallAgentDoesNotResendARequestWhoseAnswerWasLost(t *testing.T) {
+	ep := testEndpoint(t)
+	t.Setenv("HUFU_NO_AUTOSTART", "1")
+	t.Setenv("HUFU_VAULT", filepath.Join(t.TempDir(), "vault"))
+
+	ln, err := ep.Listen()
+	if err != nil {
+		t.Skipf("listen: %v", err)
 	}
-	for _, c := range cases {
-		if got := daemonGone(c.resp); got != c.want {
-			t.Errorf("%s: daemonGone = %v, want %v", c.name, got, c.want)
+	t.Cleanup(func() { _ = ln.Close() })
+	var seen atomic.Int64
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				var req proto.Request
+				if err := json.NewDecoder(conn).Decode(&req); err != nil {
+					return // a bare probe: connect and close
+				}
+				seen.Add(1)
+				// The agent stopped after taking the request and never
+				// answered: the read on the client breaks off.
+			}(conn)
 		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp := callAgent(ctx, ep, proto.Request{Op: proto.OpHosts})
+	if resp.Error == nil || resp.Error.Code != proto.ErrDaemonDown {
+		t.Fatalf("resp = %+v, want daemon_unavailable", resp.Error)
+	}
+	if got := seen.Load(); got != 1 {
+		t.Fatalf("the request reached the agent %d time(s); a lost answer must not be resent", got)
 	}
 }
 

@@ -343,20 +343,30 @@ func ensureAgent(ctx context.Context, ep ipc.Endpoint) error {
 // the idle lock fires, or the agent exits. Reporting "daemon is not running"
 // there is wrong: the endpoint comes back on its own a moment later, or a
 // fresh Ensure names the real reason (vault locked, no prompt channel, ...).
-// Both waits below are bounded.
+// Both waits below are bounded, and only a request that was never sent is
+// retried: a request whose answer was lost may already have run.
 func callAgent(ctx context.Context, ep ipc.Endpoint, req proto.Request) proto.Response {
 	if err := ensureAgent(ctx, ep); err != nil {
 		return unlockRequired(req, err)
 	}
-	resp := client.Call(ctx, ep, req)
-	if !daemonGone(resp) {
+	resp, err := callOnce(ctx, ep, req)
+	if err == nil {
 		return resp
+	}
+	// Only a dial that reached nobody is retried: no byte was sent, so the
+	// request cannot have run. A send or read that broke off may already have
+	// been executed by the agent, and exec and container ops are not
+	// idempotent, so that answer is reported instead of resent.
+	if !errors.Is(err, ipc.ErrNoDaemon) {
+		return daemonUnreachable(ep, req, err)
 	}
 	// Wait the handover out without starting anything: a second agent started
 	// now would open a second unlock prompt and lose the bind.
 	if waitEndpoint(ctx, ep, takeoverWait) {
-		if again := client.Call(ctx, ep, req); !daemonGone(again) {
+		if again, err := callOnce(ctx, ep, req); err == nil {
 			return again
+		} else if !errors.Is(err, ipc.ErrNoDaemon) {
+			return daemonUnreachable(ep, req, err)
 		}
 	}
 	// Still nothing listening: treat this as a fresh call. Starting an agent
@@ -364,13 +374,51 @@ func callAgent(ctx context.Context, ep ipc.Endpoint, req proto.Request) proto.Re
 	if err := ensureAgent(ctx, ep); err != nil {
 		return unlockRequired(req, err)
 	}
-	return client.Call(ctx, ep, req)
+	resp, err = callOnce(ctx, ep, req)
+	if err != nil {
+		return daemonUnreachable(ep, req, err)
+	}
+	return resp
 }
 
 // takeoverWait bounds how long callAgent waits for an endpoint that answered
 // the probe and then vanished. A handover (see daemon's OpLock) leaves the
 // pipe absent for a few milliseconds; a restarted agent is slower but close.
 const takeoverWait = time.Second
+
+// callOnce is client.Call with the transport error kept separate, so the
+// caller can tell a dial that reached nobody (ipc.ErrNoDaemon) from a send or
+// read that broke off after the request may already have run.
+func callOnce(ctx context.Context, ep ipc.Endpoint, req proto.Request) (proto.Response, error) {
+	if req.Source == "" {
+		req.Source = proto.SourceCLI
+	}
+	resp, err := ipc.RoundTrip(ctx, ep, req)
+	if err != nil {
+		return proto.Response{}, err
+	}
+	if resp.Action == "" {
+		resp.Action = req.Op
+	}
+	if resp.Host == "" {
+		resp.Host = req.Host
+	}
+	return resp, nil
+}
+
+// daemonUnreachable is client.Call's reply for a request that got no answer.
+func daemonUnreachable(ep ipc.Endpoint, req proto.Request, err error) proto.Response {
+	return proto.Response{
+		OK:     false,
+		Action: req.Op,
+		Host:   req.Host,
+		Error: &proto.Error{
+			Code:    proto.ErrDaemonDown,
+			Message: fmt.Sprintf("%v (endpoint %s)", err, ep),
+			Host:    req.Host,
+		},
+	}
+}
 
 // unlockRequired is the reply for a request that could reach no agent and
 // could start none: the human has to unlock the vault first.
@@ -385,12 +433,6 @@ func unlockRequired(req proto.Request, err error) proto.Response {
 			Host:    req.Host,
 		},
 	}
-}
-
-// daemonGone reports whether the request never reached an agent at all, as
-// opposed to an agent answering with an error (a locked vault, say).
-func daemonGone(resp proto.Response) bool {
-	return resp.Error != nil && resp.Error.Code == proto.ErrDaemonDown
 }
 
 // waitEndpoint polls until the endpoint answers or d elapses. It starts
