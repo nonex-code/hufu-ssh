@@ -40,14 +40,15 @@ const defaultVerifyWait = 300 * time.Millisecond
 // is never skipped, so a chunk folded into the gap still decides the line.
 const defaultVerifyGap = 25 * time.Millisecond
 
-// Key is the named key the terminal hands over. Only named keys arrive here:
-// the terminal widget does not see plain text on every platform, which is why
-// the line is followed from the bytes sent to the shell, not from keys.
+// Key is the named key the terminal hands over. Only the two keys the session
+// acts on itself arrive here: Enter and Ctrl-C. Every other key is the shell's,
+// and the session sees it as the bytes the widget typed for it
+// (Conn.Write → Typed): forwarded while it is idle, held as typeahead while a
+// handler runs.
 type Key int
 
 const (
-	KeyOther Key = iota
-	KeyEnter
+	KeyEnter Key = iota
 	KeyCtrlC
 )
 
@@ -361,6 +362,12 @@ func (s *Session) Output(p []byte) {
 
 // OnKey is what the terminal calls for a named key. It reports whether the
 // key was taken, in which case nothing is sent to the remote shell.
+//
+// It knows only the two keys the session acts on itself, KeyEnter and
+// KeyCtrlC. Every other key is the shell's: its bytes reach the session
+// through the write path instead (Conn.Write → Typed), which forwards them
+// while the session is idle and holds them as typeahead while a handler runs.
+// A key OnKey does not know is not taken.
 func (s *Session) OnKey(k Key) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -405,12 +412,8 @@ func (s *Session) OnKey(k Key) bool {
 			return true
 		}
 		return s.enterLocked()
-	default:
-		if s.state != stIdle {
-			return true
-		}
-		return false
 	}
+	return false
 }
 
 // Busy reports whether a handler is running or about to.
