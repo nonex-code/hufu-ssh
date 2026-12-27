@@ -1272,37 +1272,6 @@ func ctOutputCard(c *ui.Context, t *ui.Theme, title, out string) {
 	})
 }
 
-// containerImagesTable is the 镜像 tab: repo:tag, size, id.
-func (a *App) containerImagesTable(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	cp := &tb.containerPane
-	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
-		if len(cp.images) == 0 {
-			ctEmptyState(c, t, "cube", tr("没有镜像"),
-				tr("点右上『刷新』重新读取；列表来自 docker images / podman images"))
-			return
-		}
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ctColHeader(c, t, tr("镜像"), ctImageW, true)
-			ctColHeader(c, t, tr("大小"), 90, false)
-			ctColHeader(c, t, "ID", 140, false)
-		})
-		ui.Divider(c)
-		ui.Scroll(c).Grow(1).Children(func() {
-			for i, img := range cp.images {
-				ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, img.RepoTag).Grow(1).Font(mono).FontSize(fontSmall).SingleLine()
-					ui.Text(c, img.Size).Width(90).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
-					ui.Text(c, shortID(img.ID)).Width(140).Font(mono).FontSize(fontMicro).
-						TextColor(t.TextMuted).SingleLine()
-				})
-				if i < len(cp.images)-1 {
-					ui.Divider(c)
-				}
-			}
-		})
-	})
-}
-
 // shortID shows the 12 character id a docker user is used to. Images now ask
 // for --no-trunc (full sha256:...), so the algorithm prefix is dropped first;
 // a value without it is shortened as it is.
