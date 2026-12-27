@@ -121,7 +121,15 @@ func opsEditRestart() []opsChoice {
 func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ops := cp.opsState()
-	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
+	open := ops.create || ops.importOpen || ops.forName != ""
+	card := ctCard(c, t, 0).Gap(gapSmall)
+	if open {
+		// An open form is capped at half the page and scrolls inside itself:
+		// the 创建容器 form is taller than a 600 tall window and used to push
+		// the list below it off the bottom of the window.
+		card = card.MaxHeightPercent(ctFormMaxPct)
+	}
+	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ctButton(c, t, "ct:ops:create-toggle", tr("创建容器"), ctButtonPlain,
 				tr("run -d：填镜像和选项，确认后执行"), func() {
@@ -143,15 +151,20 @@ func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				})
 			}
 		})
-		if ops.create {
-			a.containerCreateForm(c, t, tb)
+		if !open {
+			return
 		}
-		if ops.importOpen {
-			a.containerImportForm(c, t, tb)
-		}
-		if ops.forName != "" {
-			a.containerOpsPanel(c, t, tb)
-		}
+		ui.Scroll(c).Grow(1).Gap(gapSmall).Children(func() {
+			if ops.create {
+				a.containerCreateForm(c, t, tb)
+			}
+			if ops.importOpen {
+				a.containerImportForm(c, t, tb)
+			}
+			if ops.forName != "" {
+				a.containerOpsPanel(c, t, tb)
+			}
+		})
 	})
 }
 

@@ -106,6 +106,7 @@ func (a *App) refreshOverviewDocker(tb *terminalTab) {
 		ov.dockerDFErr = res.dfErr
 		ov.dockerBackend = res.backend
 		ov.dockerAt = time.Now()
+		cp.lastRefresh = time.Now()
 		a.invalidate()
 	}
 	if a.window() == nil {
@@ -217,6 +218,7 @@ func (a *App) refreshOverviewK8s(tb *terminalTab) {
 		ov.pods = res.pods
 		ov.podsErr = res.podsErr
 		ov.k8sAt = time.Now()
+		cp.lastRefresh = time.Now()
 		a.invalidate()
 	}
 	if a.window() == nil {

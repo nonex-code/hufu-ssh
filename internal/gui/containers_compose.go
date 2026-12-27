@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -41,6 +42,7 @@ func (a *App) refreshCompose(tb *terminalTab) {
 
 	apply := func(out string, err error) {
 		ex.composeBusy = false
+		cp.lastRefresh = time.Now()
 		if err != nil {
 			// The compose plugin and the standalone binary both failed: on a
 			// host without docker-compose that is the normal answer.
@@ -210,6 +212,9 @@ func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 	}
 	projects := parseComposeProjects(ex.composeOut)
 	a.composeCreateBar(c, t, tb)
+	if composeCreateTakesPage(c, cp) {
+		return
+	}
 	grow := float32(1)
 	if ex.composeDetailFor != "" {
 		grow = 3
@@ -243,21 +248,24 @@ func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 			}
 		})
 	})
-	// 按目录操作: up -d runs in the project's directory, so the directory is
-	// its own labelled region rather than a field floating above the table.
-	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
-		ui.Text(c, tr("按目录操作")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("项目目录")).FontSize(fontMicro).TextColor(t.TextMuted)
-			ui.TextInput(c.Key("ct:compose:dir"), &ex.composeDir).
-				Placeholder(tr("含 compose 文件的目录（up 需要，其它动作可选）")).Grow(1)
-		})
-		ui.Text(c, tr("up -d 在这个目录里执行；只填项目名时只有 down / 重启 / ps / 日志可用")).
-			FontSize(fontMicro).TextColor(t.TextMuted)
-	})
+	// 按目录操作 and the directory field live in the create bar above: one card
+	// of controls above the table instead of two, so a 600 tall window still
+	// shows the project rows.
 	if ex.composeDetailFor != "" {
 		ctOutputCard(c, t, tr("输出 · ")+ex.composeDetailFor, ex.composeDetail)
 	}
+}
+
+// composeCreateTakesPage reports whether the open 新建编排 form is the page for
+// this frame: in a window shorter than ctShortFormH the form (capped at
+// ctFormMaxPct and scrolling inside itself) leaves no room for the project table,
+// so the table steps aside while the form is open.
+func composeCreateTakesPage(c *ui.Context, cp *containerPane) bool {
+	if !cp.composeCreateState().open {
+		return false
+	}
+	_, h := c.Size()
+	return h < ctShortFormH
 }
 
 // Column widths of the compose table. The config directory takes what is left

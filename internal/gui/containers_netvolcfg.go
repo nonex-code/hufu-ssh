@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -141,6 +142,7 @@ func (a *App) refreshResource(tb *terminalTab, kind resourceKind) {
 
 	apply := func(out string, rerr error) {
 		st.busy = false
+		cp.lastRefresh = time.Now()
 		if rerr != nil {
 			st.out = ""
 			// "This node is not a swarm manager" is what a single host docker
@@ -336,6 +338,10 @@ func resourceGuard(c *ui.Context, t *ui.Theme, cp *containerPane, kind resourceK
 // parser refuses, and an empty list with the in-card empty state (the next
 // step instead of a line of small print). It reports whether the caller
 // should go on and draw rows; n is the row count the caller parsed.
+//
+// A read in flight is said once, in the card's head (resourceTableHead), the
+// way 容器列表 and Compose 项目 say it: the body stays empty until the rows
+// arrive instead of printing the same line twice in one card.
 func resourceListGate(c *ui.Context, t *ui.Theme, st *resList, n int, parseErr error, iconName, emptyText, emptyHint string) bool {
 	if st.err != "" {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -345,7 +351,6 @@ func resourceListGate(c *ui.Context, t *ui.Theme, st *resList, n int, parseErr e
 		return false
 	}
 	if st.busy {
-		ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
 		return false
 	}
 	if parseErr != nil {

@@ -89,6 +89,10 @@ type containerExtra struct {
 	composeDetailFor string
 	composeBusy      bool
 
+	// writeBusy is set while a confirmed write runs, so the page header can
+	// say 执行中… instead of 读取中… over it (cp.busy covers both).
+	writeBusy bool
+
 	// k8s tab
 	k8sOut        string
 	k8sNote       string
@@ -134,6 +138,16 @@ type guiPendingWrite struct {
 	// guiPendingCommand.
 	build func(container.Backend) (string, error)
 }
+
+// applying reports whether a confirmed write is on its way to the host: cp.busy
+// covers reads and writes alike, so the write flag is what tells them apart.
+func (cp *containerPane) applying() bool {
+	return cp.busy && cp.extra != nil && cp.extra.writeBusy
+}
+
+// reading reports whether the pane is reading the list (busy, but not with a
+// write in flight).
+func (cp *containerPane) reading() bool { return cp.busy && !cp.applying() }
 
 // extraState returns the M2 state, allocating it on first use. Main thread
 // only (it is called from view and event handlers).
@@ -741,9 +755,34 @@ func (a *App) containerView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			return
 		}
 		a.containerOpsBar(c, t, tb)
+		if containerOpsFormTakesPage(c, cp) {
+			return
+		}
 		a.containerListCard(c, t, tb)
 		a.containerLogCard(c, t, tb)
 	})
+}
+
+// ctShortFormH is the window height below which an open form of the 容器 pane
+// leaves no room for the table beside it: the 创建容器 form is ~330px and a 600
+// tall window has 259px for the cards (the page header, the tab strip and the
+// window chrome take the rest), so in a short window the table steps aside while
+// the form is open and returns when it is closed. The import form is one row and
+// keeps the table at every height.
+const ctShortFormH = 780
+
+// containerOpsFormTakesPage reports whether the open form of the 容器 tab is the
+// page for this frame: it is, for the two tall forms (创建容器 and the per
+// container card) in a window shorter than ctShortFormH. The form card itself is
+// capped at ctFormMaxPct and scrolls inside, so neither the form nor the page
+// runs past the bottom of the window.
+func containerOpsFormTakesPage(c *ui.Context, cp *containerPane) bool {
+	ops := cp.opsState()
+	if !ops.create && ops.forName == "" {
+		return false
+	}
+	_, h := c.Size()
+	return h < ctShortFormH
 }
 
 // containerHeader is the page's title card: what host and backend the pane is
@@ -771,7 +810,13 @@ func (a *App) containerHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					TextColor(t.TextMuted).SingleLine()
 			}
 			if cp.busy {
-				ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
+				label := tr("读取中…")
+				if cp.applying() {
+					// A confirmed write is on its way to the host: saying
+					// 读取中… over it would describe the wrong thing.
+					label = tr("执行中…")
+				}
+				ui.Text(c, label).FontSize(fontSmall).TextColor(t.TextMuted)
 			}
 			if !cp.lastRefresh.IsZero() {
 				ui.Text(c, fmt.Sprintf(tr("更新于 %s"), cp.lastRefresh.Format("15:04:05"))).
@@ -875,6 +920,37 @@ func isResourceTab(tab containerTab) bool {
 	return false
 }
 
+// containerListHead is the container table card's title line: what the card
+// shows, how many containers there are and whether a read is still going. The
+// 网络 / 存储卷 / 配置 cards carry their head the same way, so every table on the
+// page reads alike.
+func (a *App) containerListHead(c *ui.Context, t *ui.Theme, cp *containerPane) {
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tr("容器列表")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
+		if n := len(cp.containers); n > 0 {
+			ui.Text(c, fmt.Sprintf(tr("共 %d 个 · 运行中 %d 个"), n, containerRunning(cp.containers))).
+				FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		}
+		ui.Spacer(c)
+		if cp.reading() {
+			ui.Text(c, tr("读取中…")).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+	})
+}
+
+// containerRunning counts the containers docker / podman reports as running: the
+// summary line beside the table title, so a stopped container is visible without
+// reading every state pill.
+func containerRunning(list []container.Container) int {
+	n := 0
+	for _, ct := range list {
+		if strings.EqualFold(strings.TrimSpace(ct.State), "running") {
+			n++
+		}
+	}
+	return n
+}
+
 func (a *App) containerFilterRow(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -903,7 +979,17 @@ func containerMatches(ct container.Container, filter string) bool {
 // titles and one row per container.
 func (a *App) containerListCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
-	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
+	// With a log open the table keeps twice the room of the log card: the log
+	// card never grows past ctLogCardH, so a tall window leaves the table as
+	// it was, while a 600 tall one still shows rows above the log instead of
+	// losing them (the log card used to take a fixed 150 and left the table
+	// zero).
+	grow := float32(1)
+	if cp.logsName != "" {
+		grow = 2
+	}
+	ctCard(c, t, grow).Gap(gapSmall).Children(func() {
+		a.containerListHead(c, t, cp)
 		a.containerFilterRow(c, t, tb)
 		if len(cp.containers) == 0 {
 			ctEmptyState(c, t, "cube", tr("没有容器"),
@@ -971,8 +1057,12 @@ func (a *App) containerRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ct conta
 			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Ports)
 		ui.Text(c, containerCreatedShort(ct.Created)).Width(ctCreatedW).Font(mono).FontSize(fontMicro).
 			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Created)
-		// The four changing actions. A click only asks for the in-pane
-		// confirmation; the write itself carries RequireApproval, so the
+		// The four changing actions and the way into this container's card.
+		// They sit in one cell of ctActionsW: the header's 操作 column is the
+		// same width, so the columns line up, and 更多 is not squeezed out of
+		// the row on a 780 wide window (it used to be a sibling of the cell and
+		// pushed the whole row 47px off its header). A click only asks for the
+		// in-pane confirmation; the write itself carries RequireApproval, so the
 		// daemon's approval window asks too (plan-12 §4.7).
 		ui.Row(c).Width(ctActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
 			for _, act := range containerRowActions() {
@@ -985,22 +1075,17 @@ func (a *App) containerRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ct conta
 					a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
 				})
 			}
+			a.containerRowExtra(c, t, tb, ct)
 		})
-		a.containerRowExtra(c, t, tb, ct)
 	})
 }
 
 // containerCreatedShort cuts docker's creation stamp ("2024-05-02 09:00:00
-// +0800 CST") down to the date and the minute: the whole stamp goes in the
-// cell's tooltip, and the column stays narrow enough for a 900 wide window.
+// +0800 CST") down to its date: the column stays narrow enough for the five row
+// actions at a 780 wide window, and the whole stamp goes in the cell's tooltip.
 func containerCreatedShort(created string) string {
-	f := strings.Fields(created)
-	if len(f) >= 2 {
-		clock := f[1]
-		if len(clock) > 5 {
-			clock = clock[:5]
-		}
-		return f[0] + " " + clock
+	if f := strings.Fields(created); len(f) > 0 {
+		return f[0]
 	}
 	if created == "" {
 		return "—"
@@ -1010,14 +1095,17 @@ func containerCreatedShort(created string) string {
 
 // Column widths of the container table. The image column takes what is left
 // and the action cell is one fixed width, so the header above lines up with
-// the rows at 1200 and at 900 wide.
+// the rows at 1200, at 900 and at the 780 minimum: the fixed columns add up to
+// 616, the five gaps to 40, which leaves the image column 52px at 780 and 170px
+// at 900. ctActionsW fits the five buttons of a row in either language (211px
+// in Chinese, 247px in English), so 更多 is never pushed out of the row.
 const (
-	ctNameW    = 120
+	ctNameW    = 108
 	ctImageW   = 130
-	ctStateW   = 88
-	ctPortsW   = 112
-	ctCreatedW = 120
-	ctActionsW = 212
+	ctStateW   = 76
+	ctPortsW   = 100
+	ctCreatedW = 84
+	ctActionsW = 248
 )
 
 type containerRowAction struct {
@@ -1139,8 +1227,12 @@ func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(10, paddingCard).
 		Radius(radiusCard).Background(t.Surface).Border(1, t.Warning).Children(func() {
 		ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.Warning)
+		// The command wraps up to three lines (a kubeconfig path or a run
+		// command does not fit one line at 780) and the whole of it is in the
+		// tooltip as well: what the human confirms must be readable, not cut
+		// off at the right edge.
 		ui.Text(c, fmt.Sprintf(tr("确认执行：%s"), cmd)).Font(mono).FontSize(fontSmall).
-			TextColor(t.Warning).Grow(1).SingleLine()
+			TextColor(t.Warning).Grow(1).MaxLines(3).Tooltip(cmd)
 		ctButton(c, t, "ct:confirm:yes", tr("确认"), ctButtonPrimary, "", func() {
 			a.runPendingWrite(tb)
 		})
@@ -1168,6 +1260,7 @@ func (a *App) runPendingWrite(tb *terminalTab) {
 	}
 	cp.err = ""
 	cp.busy = true
+	cp.extraState().writeBusy = true
 	host := tb.host
 	hooks := a.containerHooks(tb)
 	kind := p.kind
@@ -1175,6 +1268,7 @@ func (a *App) runPendingWrite(tb *terminalTab) {
 
 	apply := func(err error) {
 		cp.busy = false
+		cp.extraState().writeBusy = false
 		if err != nil {
 			cp.err = err.Error()
 			a.invalidate()
@@ -1206,9 +1300,17 @@ func (a *App) runPendingWrite(tb *terminalTab) {
 	}()
 }
 
-// ctLogCardH is the height of the log card once a container's log is open:
-// fixed, so the table above keeps its height and the log has a scroll area.
+// ctLogCardH is the height of the log card once a container's log is open: it
+// is the cap the card grows to, so the table above keeps at least twice its
+// height however short the window is.
 const ctLogCardH float32 = 150
+
+// ctFormMaxPct is how much of the page an open form card may take before it
+// scrolls inside itself. Without it a form taller than a 600 tall window pushed
+// the table below it out of the window, where no scroll could reach it. 55%
+// keeps the tallest form (新建编排, ~390px) whole in a 900 tall window while
+// still fitting a 600 tall one (245 of the 259px the cards have there).
+const ctFormMaxPct float32 = 55
 
 // ctOutputH is the height of a read-only output card (compose ps/logs,
 // kubectl logs/describe).
@@ -1223,8 +1325,12 @@ func (a *App) containerLogCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	card := ui.Column(c).FillWidth().Padding(12, paddingCard).Radius(radiusCard).
 		Background(t.Surface).Border(1, t.Border).Gap(4)
+	// Open, the log card shares the height with the table above it (the table
+	// asks for twice the share) and never grows past ctLogCardH: a tall window
+	// keeps the 150 it always had, a 600 tall one leaves the table its rows and
+	// still shows the end of the log, each with its own scroll area.
 	if cp.logsName != "" {
-		card = card.Height(ctLogCardH)
+		card = card.Grow(1).MaxHeight(ctLogCardH)
 	}
 	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
