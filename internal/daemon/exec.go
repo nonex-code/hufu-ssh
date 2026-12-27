@@ -518,6 +518,13 @@ func isConnError(err error) bool {
 		"ssh: disconnect",
 		"ssh: handshake failed",
 		"ssh: transport",
+		// A channel open that was in flight when the transport died: the mux
+		// closes every channel's queue as it tears down, and x/crypto/ssh
+		// reads that closed queue as the answer to the open ("unexpected
+		// packet in response to channel open: <nil>"). Without it a request
+		// that lands on a connection dying under it is reported as a remote
+		// failure instead of being retried on a fresh dial (issue #16).
+		"unexpected packet in response to channel open",
 		"no route to host",
 		"network is unreachable",
 	} {

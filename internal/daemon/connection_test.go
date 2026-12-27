@@ -107,6 +107,10 @@ func TestReconnectAfterDrop(t *testing.T) {
 	before := h.ssh.acceptCount()
 	h.ssh.closeActive()
 
+	// One request, sent the moment the socket is gone: the daemon surfaces the
+	// drop as the mux teardown answer to the channel open it was in the middle
+	// of (isConnError, exec.go), which is why it redials instead of reporting
+	// the transport's own error (issue #16).
 	resp := h.call(t, proto.Request{Op: proto.OpExec, Host: "local", Command: []string{"echo", "hi"}})
 	if resp.Error != nil || !resp.OK {
 		t.Fatalf("exec after drop: %+v", resp)
@@ -284,12 +288,18 @@ func TestJumpDisconnectAndUnreachable(t *testing.T) {
 		t.Fatalf("first exec: %+v", resp.Error)
 	}
 	bastion.closeActive()
+	// Sent the moment the jump's transport is gone: the channel open lands on
+	// the connection dying under it, whose teardown error isConnError knows
+	// (exec.go, issue #16), so the daemon drops the dead jump and redials
+	// within this one request.
 	if resp := call(t, ep, proto.Request{Op: proto.OpExec, Host: "target", Command: []string{"echo", "hi"}}); resp.Error != nil {
 		t.Fatalf("exec after jump drop: %+v", resp.Error)
 	}
 
 	bastion.closeActive()
 	bastion.closeAll()
+	// The same window, now with nothing left to dial: the answer must be a
+	// connect error, not the dying connection's teardown.
 	resp := call(t, ep, proto.Request{Op: proto.OpExec, Host: "target", Command: []string{"echo", "hi"}})
 	if resp.Error == nil {
 		t.Fatal("a closed jump must fail")
