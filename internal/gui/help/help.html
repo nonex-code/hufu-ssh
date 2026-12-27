@@ -486,6 +486,7 @@
       <li>支持备用屏、鼠标上报、括号粘贴、超链接、IME、缩放与滚动缓冲。</li>
       <li>终端库首次使用时释放到 <code>~/.hufu-ssh/lib/vt/&lt;sha256&gt;/</code>；<code>MYGO_GHOSTTY_VT</code> 可指定外部库。</li>
       <li>会话通过 <code>agent.OpenSession</code> 打开，不在 AI 的协议里。</li>
+      <li>远端会话只设置 <code>TERM</code>，不设置 <code>LANG</code> / <code>LC_ALL</code>：远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确，但回显可能显示成 <code>?</code> 或乱码；请在这台主机的 shell profile（如 <code>~/.bashrc</code>）里设 <code>LANG=…UTF-8</code>。</li>
     </ul>
 
     <h3>本地 shell</h3>
@@ -1318,6 +1319,7 @@
       <li><strong>防火墙只写 firewalld / ufw</strong>：只有这两个后端有开 / 关端口表单；nftables 与 iptables 只读，本版本不提供直接写入（规则复杂、误写会断连）；启停防火墙服务在「服务」子页。</li>
       <li><strong>服务子页的 systemd 前提</strong>：列表用 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>；老版本 systemd 不认这些标志时不猜状态，只认列表里的 LOAD / ACTIVE / SUB 列（容忍表头、图例和 ● 标记）。只改 <code>.service</code> unit；主机没有 systemd（容器、sysvinit、WSL）时只显示说明。</li>
       <li><strong>发布与更新</strong>：发布包尚未做代码签名与 macOS notarization（系统可能提示未知开发者）；更新依赖 GitHub Releases 且受匿名 API 速率限制；安装后下次启动生效，需要对可执行文件目录有写权限。Windows 的 <code>windowsgui</code> 二进制在 PowerShell 里不会阻塞，脚本请用 <code>cmd /c</code> 或 <code>Start-Process -Wait</code>。</li>
+      <li><strong>远端不注入 locale</strong>：远端会话只设置 <code>TERM</code>，不设置 <code>LANG</code> / <code>LC_ALL</code>；远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 <code>?</code> 或乱码，请在远端 shell 的 profile 里设 <code>LANG=…UTF-8</code>。</li>
       <li><strong>帮助页本身</strong>：这台机器没有可用的系统 WebView（或创建失败）时，帮助会降级为原生滚动纯文本窗口——内容相同，只是没有排版。</li>
     </ol>
   </section>
