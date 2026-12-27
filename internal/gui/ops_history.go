@@ -207,7 +207,7 @@ type opsRunDiff struct {
 	First    bool     // no earlier checkup to compare with
 	Unknown  bool     // the earlier checkup recorded no counts: nothing to compare
 	NewFails []string // ids failing now that did not fail last time
-	Fixed    []string // ids that failed last time and do not fail now
+	Fixed    []string // ids that failed last time and pass now
 }
 
 // comparable reports whether there is a real comparison to draw.
@@ -235,10 +235,10 @@ func opsCompareRuns(entries []opsHistoryEntry, curAt time.Time, findings []check
 	if !last.hasCounts() || last.Verdict == "" {
 		return opsRunDiff{Unknown: true}
 	}
-	nowFails := map[string]bool{}
+	now := map[string]checks.Result{}
 	for _, f := range findings {
-		if f.Result == checks.Fail && f.ID != "" {
-			nowFails[f.ID] = true
+		if f.ID != "" {
+			now[f.ID] = f.Result
 		}
 	}
 	thenFails := map[string]bool{}
@@ -246,13 +246,17 @@ func opsCompareRuns(entries []opsHistoryEntry, curAt time.Time, findings []check
 		thenFails[id] = true
 	}
 	var d opsRunDiff
-	for id := range nowFails {
-		if !thenFails[id] {
+	for id, res := range now {
+		if res == checks.Fail && !thenFails[id] {
 			d.NewFails = append(d.NewFails, id)
 		}
 	}
+	// 已修复 means the check passes now. A failure that turned into SKIP (the
+	// facts could not be read this time) or WARN is not fixed, and a check the
+	// current pack no longer contains says nothing either — counting those as
+	// fixed would report a repair that never happened.
 	for id := range thenFails {
-		if !nowFails[id] {
+		if res, ok := now[id]; ok && res == checks.Pass {
 			d.Fixed = append(d.Fixed, id)
 		}
 	}

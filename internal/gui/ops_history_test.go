@@ -296,6 +296,31 @@ func TestOpsCompareRunsNewFailsAndFixed(t *testing.T) {
 	if strings.Join(d.NewFails, ",") != "c" || strings.Join(d.Fixed, ",") != "b" {
 		t.Fatalf("new fails = %v, fixed = %v; want [c] and [b]", d.NewFails, d.Fixed)
 	}
+	// Only a check that passes now counts as 已修复: a failure that turned into
+	// SKIP (its facts could not be read this time), into WARN, or that the
+	// current pack no longer contains is not a repair.
+	skipped := []checks.Finding{
+		opsFindID("a", checks.Fail),
+		opsFindID("b", checks.Skip),
+		opsFindID("c", checks.Fail),
+		opsFindID("e", checks.Fail),
+	}
+	prevFail := entry(now.Add(-time.Hour), "a", "b", "c", "e", "gone")
+	held := []checks.Finding{
+		opsFindID("a", checks.Fail),
+		opsFindID("b", checks.Warn),
+		opsFindID("c", checks.Pass),
+		opsFindID("e", checks.Fail),
+		// "gone" is not in this pack at all any more.
+	}
+	d = opsCompareRuns([]opsHistoryEntry{prevFail}, now.Add(time.Minute), skipped)
+	if strings.Join(d.Fixed, ",") != "" {
+		t.Fatalf("SKIP counted as 已修复: fixed = %v", d.Fixed)
+	}
+	d = opsCompareRuns([]opsHistoryEntry{prevFail}, now.Add(time.Minute), held)
+	if got := strings.Join(d.Fixed, ","); got != "c" {
+		t.Fatalf("fixed = %q, want only [c] (WARN and a check gone from the pack are not repairs)", got)
+	}
 	// An offline rerun (not appended) compares with the last recorded run.
 	d = opsCompareRuns([]opsHistoryEntry{prev}, now.Add(time.Minute), cur)
 	if got := strings.Join(d.Fixed, ","); !d.comparable() || got != "b" || strings.Join(d.NewFails, ",") != "c" {
