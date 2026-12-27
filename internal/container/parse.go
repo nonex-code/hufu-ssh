@@ -14,7 +14,9 @@ const (
 // ps formatter writes one of a few leading words there, and that column exists
 // on every docker version (18.09 has no {{.State}}, #17 D-1). It reads only
 // the first word: a status it does not recognise stays "unknown" rather than
-// guessing.
+// guessing, and a runtime that words the status differently still lands on a
+// known state. podman and nerdctl print the docker wording ("Up 2 minutes",
+// "Exited (0) 3 hours ago"), so one derivation covers all three runtimes.
 func StateFromStatus(status string) string {
 	fields := strings.Fields(strings.TrimSpace(status))
 	if len(fields) == 0 {

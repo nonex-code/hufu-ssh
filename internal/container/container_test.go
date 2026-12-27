@@ -62,7 +62,12 @@ func TestListCommand(t *testing.T) {
 	if _, err := container.ListCommand(container.BackendKubectl, true); err == nil {
 		t.Fatal("kubectl must be refused in M1")
 	}
-	if _, err := container.ListCommand(container.Backend("nerdctl"), true); err == nil {
+	// nerdctl is a runtime like docker and podman: same ps, same template.
+	nerdctl := mustCmd(t, func() (string, error) { return container.ListCommand(container.BackendNerdctl, true) })
+	if nerdctl != "nerdctl"+strings.TrimPrefix(all, "docker") {
+		t.Fatalf("nerdctl ps = %q, want the docker line with nerdctl as the exe (%q)", nerdctl, all)
+	}
+	if _, err := container.ListCommand(container.Backend("cri-o"), true); err == nil {
 		t.Fatal("an unknown backend must be refused")
 	}
 }
@@ -79,6 +84,10 @@ func TestImagesCommand(t *testing.T) {
 	podman := mustCmd(t, func() (string, error) { return container.ImagesCommand(container.BackendPodman) })
 	if !strings.HasPrefix(podman, "podman images ") {
 		t.Fatalf("podman images = %q", podman)
+	}
+	nerdctl := mustCmd(t, func() (string, error) { return container.ImagesCommand(container.BackendNerdctl) })
+	if !strings.HasPrefix(nerdctl, "nerdctl images --no-trunc ") {
+		t.Fatalf("nerdctl images = %q", nerdctl)
 	}
 	if _, err := container.ImagesCommand(container.BackendKubectl); err == nil {
 		t.Fatal("kubectl must be refused in M1")
@@ -97,6 +106,10 @@ func TestLogsCommand(t *testing.T) {
 	cmd = mustCmd(t, func() (string, error) { return container.LogsCommand(container.BackendDocker, "db", -5) })
 	if cmd != `docker logs --tail 200 -- 'db'` {
 		t.Fatalf("logs default = %q", cmd)
+	}
+	cmd = mustCmd(t, func() (string, error) { return container.LogsCommand(container.BackendNerdctl, "db", 10) })
+	if cmd != `nerdctl logs --tail 10 -- 'db'` {
+		t.Fatalf("nerdctl logs = %q", cmd)
 	}
 	if _, err := container.LogsCommand(container.BackendDocker, "   ", 100); err == nil {
 		t.Fatal("an empty reference must be refused")
@@ -197,9 +210,16 @@ func TestProbeCommandHasNoShellVariables(t *testing.T) {
 			t.Fatalf("probe command contains %q, so it would be flagged dynamic: %q", bad, cmd)
 		}
 	}
-	for _, want := range []string{"command -v docker", "have:docker", "command -v podman", "have:podman", "command -v kubectl", "have:kubectl"} {
+	for _, want := range []string{"command -v docker", "have:docker", "command -v podman", "have:podman", "command -v nerdctl", "have:nerdctl", "command -v kubectl", "have:kubectl"} {
 		if !strings.Contains(cmd, want) {
 			t.Fatalf("probe command misses %q: %q", want, cmd)
+		}
+	}
+	// One line per backend, so a runtime added to Backends cannot silently go
+	// unprobed (and then never be offered).
+	for _, b := range container.Backends {
+		if !strings.Contains(cmd, "command -v "+string(b)) || !strings.Contains(cmd, "have:"+string(b)) {
+			t.Fatalf("backend %q is in Backends but not probed: %q", b, cmd)
 		}
 	}
 	if !strings.HasSuffix(cmd, "; true") {
@@ -209,18 +229,20 @@ func TestProbeCommandHasNoShellVariables(t *testing.T) {
 
 func TestParseBackend(t *testing.T) {
 	for in, want := range map[string]container.Backend{
-		"docker":   container.BackendDocker,
-		" DOCKER ": container.BackendDocker,
-		"podman":   container.BackendPodman,
-		"kubectl":  container.BackendKubectl,
+		"docker":    container.BackendDocker,
+		" DOCKER ":  container.BackendDocker,
+		"podman":    container.BackendPodman,
+		"nerdctl":   container.BackendNerdctl,
+		" NERDCTL ": container.BackendNerdctl,
+		"kubectl":   container.BackendKubectl,
 	} {
 		got, err := container.ParseBackend(in)
 		if err != nil || got != want {
 			t.Errorf("ParseBackend(%q) = %q, %v", in, got, err)
 		}
 	}
-	for _, bad := range []string{"", "auto", "nerdctl", "docker "} {
-		if bad == "docker " {
+	for _, bad := range []string{"", "auto", "cri-o", "nerdctl "} {
+		if bad == "nerdctl " {
 			continue // trimmed on purpose: checked above
 		}
 		if _, err := container.ParseBackend(bad); err == nil {
@@ -249,5 +271,101 @@ func TestProbeSwallowsExecError(t *testing.T) {
 	}
 	if _, ok := res.Pick(); ok {
 		t.Fatal("Pick must not pick anything from a failed probe")
+	}
+}
+
+// Runnable is the one answer to "may this phase build commands for b", and it
+// must agree with every builder: a runtime listed as runnable but refused by
+// ListCommand would be a picker segment that empties the pane.
+func TestRunnableAgreesWithEveryBuilder(t *testing.T) {
+	for _, b := range append(append([]container.Backend{}, container.Backends...), container.Backend("cri-o")) {
+		runnable := container.Runnable(b)
+		for name, build := range map[string]func() (string, error){
+			"list":   func() (string, error) { return container.ListCommand(b, true) },
+			"images": func() (string, error) { return container.ImagesCommand(b) },
+			"logs":   func() (string, error) { return container.LogsCommand(b, "web", 10) },
+			"write":  func() (string, error) { return container.WriteCommand(b, "restart", "web") },
+			"compose": func() (string, error) {
+				return container.ComposeLSCommand(b)
+			},
+			"parse": func() (string, error) {
+				_, err := container.ParseList(b, "id\tname\timage\tUp 1 minute\t\t2024-05-01 10:00:00 +0000 UTC\n")
+				return "parse", err
+			},
+		} {
+			cmd, err := build()
+			if runnable && err != nil {
+				t.Errorf("%q is Runnable but %s refuses it: %v", b, name, err)
+			}
+			if !runnable && err == nil {
+				t.Errorf("%q is not Runnable but %s answered %q", b, name, cmd)
+			}
+		}
+	}
+	for _, b := range []container.Backend{container.BackendDocker, container.BackendPodman, container.BackendNerdctl} {
+		if !container.Runnable(b) {
+			t.Fatalf("%q must be runnable", b)
+		}
+	}
+	if container.Runnable(container.BackendKubectl) {
+		t.Fatal("kubectl is not a runtime: the k8s path builds its own commands")
+	}
+}
+
+// Every runnable backend gets its own exe in front of the same arguments, so
+// a command can never be built for one runtime and sent as another.
+func TestEveryRuntimePrefixesItsOwnExe(t *testing.T) {
+	for _, b := range []container.Backend{container.BackendDocker, container.BackendPodman, container.BackendNerdctl} {
+		write, err := container.WriteCommand(b, "restart", "web")
+		if err != nil {
+			t.Fatalf("%s restart: %v", b, err)
+		}
+		if want := string(b) + " restart 'web'"; write != want {
+			t.Fatalf("%s restart = %q, want %q", b, write, want)
+		}
+		ls, err := container.ComposeLSCommand(b)
+		if err != nil {
+			t.Fatalf("%s compose ls: %v", b, err)
+		}
+		if want := string(b) + " compose ls 2>/dev/null || " + string(b) + "-compose ls"; ls != want {
+			t.Fatalf("%s compose ls = %q, want %q", b, ls, want)
+		}
+	}
+}
+
+// Backends is what is probed, Preference is what is picked, and kubectl is in
+// the first but never in the second (it needs a kubeconfig; the cluster has
+// its own subcommand).
+func TestBackendsAndPreferenceAgree(t *testing.T) {
+	inBackends := map[container.Backend]bool{}
+	for _, b := range container.Backends {
+		if inBackends[b] {
+			t.Fatalf("%q is listed twice in Backends", b)
+		}
+		inBackends[b] = true
+	}
+	if !inBackends[container.BackendKubectl] {
+		t.Fatal("kubectl must be probed: the pane distinguishes a kubectl-only host")
+	}
+	for _, b := range container.Preference {
+		if !inBackends[b] {
+			t.Fatalf("Preference lists %q, which Backends never probes", b)
+		}
+	}
+	for _, b := range container.Preference {
+		if b == container.BackendKubectl {
+			t.Fatal("kubectl must never be picked automatically")
+		}
+		if !container.Runnable(b) {
+			t.Fatalf("Preference lists %q, which has no command behind it", b)
+		}
+	}
+	// docker stays first and podman second: the hosts that already work keep
+	// working, and nerdctl (a containerd CLI) only wins when neither is there.
+	if len(container.Preference) < 3 ||
+		container.Preference[0] != container.BackendDocker ||
+		container.Preference[1] != container.BackendPodman ||
+		container.Preference[2] != container.BackendNerdctl {
+		t.Fatalf("Preference = %v", container.Preference)
 	}
 }
