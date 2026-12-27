@@ -240,8 +240,9 @@ diagnostics go to stderr.
   of its own (still selectable in 巡检). Each host's last conclusion and time,
   and each scene's last run (verdict and time), survive a restart in
   `~/.hufu-ssh/ops-status.json` (file version 2). Packs, profiles and runbooks
-  accept four optional JSON fields `category`, `tags`, `applies_to` and
-  `description` (all optional; `category` only takes the eight listed values);
+  accept five optional JSON fields `category`, `tags`, `applies_to`,
+  `description` and `ai` (`allow` / `ask` / `deny`; all optional, `category`
+  only takes the eight listed values);
   custom runbooks are created / copied / edited / deleted in 整改 and saved to
   `~/.hufu-ssh/runbooks/<id>.json` (built-in and repository runbooks are
   read-only), and a selected runbook's 查看完整定义 unrolls its full definition.
