@@ -475,6 +475,12 @@ func TestConfirmStripWrapsALongCommandAtMinWidth(t *testing.T) {
 			if txt.H > 3*16+6 {
 				t.Errorf("the command is %.0f tall: more than the three lines it may wrap to", txt.H)
 			}
+			// Below 1200 the command does not fit one line: it has to wrap
+			// rather than be cut off, or the human cannot read what is run.
+			if sz.w < 1200 && txt.H < 24 {
+				t.Errorf("the command is %.0f tall at %s: it was cut to one line instead of wrapping",
+					txt.H, sz.name)
+			}
 			if no.X+no.W > float32(sz.w)-gapWide+1 || yes.X+yes.W > no.X {
 				t.Errorf("the buttons overflow the strip: 确认 %.0f..%.0f, 取消 %.0f..%.0f",
 					yes.X, yes.X+yes.W, no.X, no.X+no.W)
