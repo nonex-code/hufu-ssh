@@ -1,0 +1,476 @@
+package gui
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/hufu-ssh/internal/container"
+)
+
+// What the three resource commands answer on a normal host.
+const (
+	guiNetworksFixture = "1a2b3c4d5e6f\tapp-net\tbridge\n" +
+		"9f8e7d6c5b4a\thost-net\thost\n"
+	guiVolumesFixture = "app-data\tlocal\npgdata\tlocal\n"
+	guiConfigsFixture = "cfg111\tapp-config\t2024-05-02 09:00:00 +0000 UTC\n"
+	guiVolumeInspect  = `[{"CreatedAt":"2024-05-02T09:00:00Z","Driver":"local",` +
+		`"Mountpoint":"/var/lib/docker/volumes/app-data/_data","Name":"app-data","Scope":"local"}]`
+)
+
+// resourcePage builds the pane on the given sub view, its reads answered from
+// run. The container list and images stay empty: these tabs do not use them.
+func resourcePage(t *testing.T, tab containerTab, probe container.ProbeResult, run func(cmd string) (string, error)) (*App, *terminalTab) {
+	t.Helper()
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	stubContainerHooks(tb, probe, func(cmd string, tail bool, maxBytes int64) (string, error) {
+		return run(cmd)
+	})
+	a := containerTabApp(tb)
+	a.showContainer(tb)
+	tb.containerPane.tab = tab
+	a.refreshResources(tb)
+	return a, tb
+}
+
+// The three tabs exist in the tab bar, and each reads its own list into its
+// own table.
+func TestResourceTabsListTheirResources(t *testing.T) {
+	run := func(cmd string) (string, error) {
+		switch {
+		case strings.Contains(cmd, " network ls "):
+			return guiNetworksFixture, nil
+		case strings.Contains(cmd, " volume ls "):
+			return guiVolumesFixture, nil
+		case strings.Contains(cmd, " config ls "):
+			return guiConfigsFixture, nil
+		}
+		return "", nil
+	}
+	a, tb := resourcePage(t, containerTabNetwork, dockerProbe(), run)
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	for _, label := range []string{"网络", "存储卷", "配置"} {
+		if !tt.HasText(label) {
+			t.Fatalf("the %s tab is missing: %v", label, tt.Texts())
+		}
+	}
+	if !tt.HasText("app-net") || !tt.HasText("host-net") || !tt.HasText("bridge") {
+		t.Fatalf("the network table is empty: %v", tt.Texts())
+	}
+	if !tt.HasText("新建网络") {
+		t.Fatalf("the create form is missing: %v", tt.Texts())
+	}
+
+	if err := tt.Click("存储卷"); err != nil {
+		t.Fatalf("click 存储卷: %v", err)
+	}
+	tt.Frame()
+	if tb.containerPane.tab != containerTabVolume {
+		t.Fatalf("tab = %v", tb.containerPane.tab)
+	}
+	for _, want := range []string{"app-data", "pgdata", "清理未使用", "新建存储卷"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the volume tab misses %q: %v", want, tt.Texts())
+		}
+	}
+
+	if err := tt.Click("配置"); err != nil {
+		t.Fatalf("click 配置: %v", err)
+	}
+	tt.Frame()
+	if tb.containerPane.tab != containerTabConfig {
+		t.Fatalf("tab = %v", tb.containerPane.tab)
+	}
+	if !tt.HasText("app-config") || !tt.HasText("新建配置") {
+		t.Fatalf("the config table is empty: %v", tt.Texts())
+	}
+}
+
+// A row's 删除 only arms the confirmation strip; 确认 is what sends it, with
+// RequireApproval, and the list is read again afterwards.
+func TestNetworkDeleteIsPlanFirst(t *testing.T) {
+	var runCmds []string
+	var wrote []string
+	var approvals []bool
+	run := func(cmd string) (string, error) {
+		runCmds = append(runCmds, cmd)
+		switch {
+		case strings.Contains(cmd, " network ls "):
+			return guiNetworksFixture, nil
+		}
+		return "", nil
+	}
+	a, tb := resourcePage(t, containerTabNetwork, dockerProbe(), run)
+	tb.containerPane.hooks.write = func(ctx context.Context, host, command string, requireApproval bool) (string, string, error) {
+		wrote = append(wrote, command)
+		approvals = append(approvals, requireApproval)
+		return "approved", "", nil
+	}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+
+	// Press 删除 on the second row (host-net), not on the first one.
+	del, ok := tt.Find("删除")
+	if !ok {
+		t.Fatalf("no 删除 button on the network rows: %v", tt.Texts())
+	}
+	row, ok := tt.Find("host-net")
+	if !ok {
+		t.Fatalf("the second network row is missing: %v", tt.Texts())
+	}
+	tt.ClickAt(del.X+del.W/2, row.Y+row.H/2)
+	tt.Frame()
+	p := tb.containerPane.pendingWrite()
+	if p == nil || p.kind != "resource" || p.action != "rm" || p.name != "host-net" {
+		t.Fatalf("pending = %+v", p)
+	}
+	if !tt.HasText("确认执行：docker network rm 'host-net'") {
+		t.Fatalf("the confirm strip is missing: %v", tt.Texts())
+	}
+	if len(wrote) != 0 {
+		t.Fatalf("nothing may be sent before 确认: %v", wrote)
+	}
+	// 取消 drops it.
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if tb.containerPane.pendingWrite() != nil {
+		t.Fatalf("取消 left the pending action: %+v", tb.containerPane.pendingWrite())
+	}
+
+	// 删除 again, then 确认 sends exactly that one command.
+	tt.ClickAt(del.X+del.W/2, row.Y+row.H/2)
+	tt.Frame()
+	if err := tt.Click("确认"); err != nil {
+		t.Fatalf("click 确认: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if len(wrote) != 1 || wrote[0] != "docker network rm 'host-net'" {
+		t.Fatalf("wrote = %v", wrote)
+	}
+	if !approvals[0] {
+		t.Fatal("the resource write must carry RequireApproval")
+	}
+	lsCount := 0
+	for _, c := range runCmds {
+		if strings.Contains(c, " network ls ") {
+			lsCount++
+		}
+	}
+	if lsCount < 2 {
+		t.Fatalf("the network list was not re-read after the write: %v", runCmds)
+	}
+}
+
+// The create form builds its command from the fields and arms the strip; an
+// invalid value never arms it and says why in the page's error line.
+func TestNetworkCreateForm(t *testing.T) {
+	var wrote []string
+	run := func(cmd string) (string, error) {
+		if strings.Contains(cmd, " network ls ") {
+			return guiNetworksFixture, nil
+		}
+		return "", nil
+	}
+	a, tb := resourcePage(t, containerTabNetwork, dockerProbe(), run)
+	tb.containerPane.hooks.write = func(ctx context.Context, host, command string, requireApproval bool) (string, string, error) {
+		wrote = append(wrote, command)
+		return "", "", nil
+	}
+	nv := tb.containerPane.netVolState()
+	nv.netName = "app-net"
+	nv.netDriver = "bridge"
+	nv.netSubnet = "172.30.0.0/24"
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if err := tt.Click("创建"); err != nil {
+		t.Fatalf("click 创建: %v", err)
+	}
+	tt.Frame()
+	p := tb.containerPane.pendingWrite()
+	if p == nil || p.action != "create" || p.name != "app-net" {
+		t.Fatalf("pending = %+v", p)
+	}
+	want := "确认执行：docker network create --driver 'bridge' --subnet '172.30.0.0/24' 'app-net'"
+	if !tt.HasText(want) {
+		t.Fatalf("the confirm strip is missing %q: %v", want, tt.Texts())
+	}
+	if len(wrote) != 0 {
+		t.Fatalf("nothing may be sent before 确认: %v", wrote)
+	}
+	if err := tt.Click("确认"); err != nil {
+		t.Fatalf("click 确认: %v", err)
+	}
+	tt.Frame()
+	if len(wrote) != 1 || wrote[0] != "docker network create --driver 'bridge' --subnet '172.30.0.0/24' 'app-net'" {
+		t.Fatalf("wrote = %v", wrote)
+	}
+
+	// A name with a space cannot be built: the strip stays clear and the
+	// reason is on screen.
+	nv.netName = "app net"
+	tt.Frame()
+	if err := tt.Click("创建"); err != nil {
+		t.Fatalf("click 创建 (bad name): %v", err)
+	}
+	tt.Frame()
+	if tb.containerPane.pendingWrite() != nil {
+		t.Fatalf("an invalid name armed the strip: %+v", tb.containerPane.pendingWrite())
+	}
+	if !tt.HasText("refusing network name") {
+		t.Fatalf("the refusal is not shown: %v", tt.Texts())
+	}
+	if tt.HasText("确认执行：") {
+		t.Fatalf("no confirm strip may show for a refused command: %v", tt.Texts())
+	}
+	if len(wrote) != 1 {
+		t.Fatalf("a refused form must not write: %v", wrote)
+	}
+}
+
+// The volume tab: a name opens the inspect summary, 清理未使用 arms the prune
+// and a row's 删除 arms that volume's removal.
+func TestVolumeInspectPruneAndDelete(t *testing.T) {
+	var wrote []string
+	run := func(cmd string) (string, error) {
+		switch {
+		case strings.Contains(cmd, " volume inspect "):
+			return guiVolumeInspect, nil
+		case strings.Contains(cmd, " volume ls "):
+			return guiVolumesFixture, nil
+		}
+		return "", nil
+	}
+	a, tb := resourcePage(t, containerTabVolume, dockerProbe(), run)
+	tb.containerPane.hooks.write = func(ctx context.Context, host, command string, requireApproval bool) (string, string, error) {
+		wrote = append(wrote, command)
+		return "", "", nil
+	}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+
+	// The volume name is the inspect target.
+	name, ok := tt.Find("app-data")
+	if !ok {
+		t.Fatalf("the volume row is missing: %v", tt.Texts())
+	}
+	tt.ClickAt(name.X+name.W/2, name.Y+name.H/2)
+	tt.Frame()
+	nv := tb.containerPane.netVolState()
+	if nv.volSel != "app-data" {
+		t.Fatalf("volSel = %q", nv.volSel)
+	}
+	if !tt.HasText("卷详情 · app-data") || !tt.HasText("挂载点") ||
+		!tt.HasText("/var/lib/docker/volumes/app-data/_data") {
+		t.Fatalf("the inspect summary is missing: %v", tt.Texts())
+	}
+	if len(wrote) != 0 {
+		t.Fatalf("an inspect must not write: %v", wrote)
+	}
+
+	// 清理未使用 arms `volume prune -f` behind the strip.
+	if err := tt.Click("清理未使用"); err != nil {
+		t.Fatalf("click 清理未使用: %v", err)
+	}
+	tt.Frame()
+	p := tb.containerPane.pendingWrite()
+	if p == nil || p.action != "prune" {
+		t.Fatalf("pending = %+v", p)
+	}
+	if !tt.HasText("确认执行：docker volume prune -f") {
+		t.Fatalf("the prune strip is missing: %v", tt.Texts())
+	}
+	if len(wrote) != 0 {
+		t.Fatalf("nothing may be sent before 确认: %v", wrote)
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+
+	// A row's 删除 names that row's volume.
+	del, ok := tt.Find("删除")
+	if !ok {
+		t.Fatalf("no 删除 button on the volume rows: %v", tt.Texts())
+	}
+	second, ok := tt.Find("pgdata")
+	if !ok {
+		t.Fatalf("the second volume row is missing: %v", tt.Texts())
+	}
+	tt.ClickAt(del.X+del.W/2, second.Y+second.H/2)
+	tt.Frame()
+	p = tb.containerPane.pendingWrite()
+	if p == nil || p.action != "rm" || p.name != "pgdata" {
+		t.Fatalf("pending = %+v", p)
+	}
+	if !tt.HasText("确认执行：docker volume rm 'pgdata'") {
+		t.Fatalf("the strip does not name the row's volume: %v", tt.Texts())
+	}
+}
+
+// docker config is a swarm object: a host that is not a swarm manager answers
+// with a note, and podman has no config command at all — neither is an error,
+// and neither the form nor a read is offered in that case.
+func TestConfigTabSwarmAndPodmanNotes(t *testing.T) {
+	// docker, not a swarm manager.
+	var cmds []string
+	swarmErr := errors.New(`exit 1: Error response from daemon: This node is not a swarm manager. ` +
+		`Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.`)
+	run := func(cmd string) (string, error) {
+		cmds = append(cmds, cmd)
+		if strings.Contains(cmd, " config ls ") {
+			return "", swarmErr
+		}
+		return "", nil
+	}
+	a, tb := resourcePage(t, containerTabConfig, dockerProbe(), run)
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if !tt.HasText("没有启用 swarm manager") {
+		t.Fatalf("the swarm note is missing: %v", tt.Texts())
+	}
+	nv := tb.containerPane.netVolState()
+	if nv.cfg.err != "" || nv.cfg.note == "" {
+		t.Fatalf("a non-swarm host must be a note, not an error: %+v", nv.cfg)
+	}
+	if tt.HasText("新建配置") {
+		t.Fatalf("the config form cannot work without a swarm: %v", tt.Texts())
+	}
+
+	// podman: no `config` command, and nothing is even sent.
+	cmds = nil
+	runPodman := func(cmd string) (string, error) {
+		cmds = append(cmds, cmd)
+		if strings.Contains(cmd, "config") {
+			t.Fatalf("no config command may run on podman: %q", cmd)
+		}
+		return "", nil
+	}
+	a2, tb2 := resourcePage(t, containerTabConfig, podmanProbe(), runPodman)
+	tt2 := ui.NewTester(a2.view, 1200, 900)
+	tt2.Frame()
+	if !tt2.HasText("podman 没有 config 命令") {
+		t.Fatalf("the podman note is missing: %v", tt2.Texts())
+	}
+	if tt2.HasText("新建配置") {
+		t.Fatalf("podman must not offer the config form: %v", tt2.Texts())
+	}
+	if tb2.containerPane.netVolState().cfg.err != "" {
+		t.Fatalf("podman is not an error: %+v", tb2.containerPane.netVolState().cfg)
+	}
+}
+
+// On a swarm manager the config tab lists, creates and removes with the same
+// plan-first path as the other two.
+func TestConfigTabOnSwarmManager(t *testing.T) {
+	var wrote []string
+	run := func(cmd string) (string, error) {
+		if strings.Contains(cmd, " config ls ") {
+			return guiConfigsFixture, nil
+		}
+		return "", nil
+	}
+	a, tb := resourcePage(t, containerTabConfig, dockerProbe(), run)
+	tb.containerPane.hooks.write = func(ctx context.Context, host, command string, requireApproval bool) (string, string, error) {
+		wrote = append(wrote, command)
+		return "", "", nil
+	}
+	nv := tb.containerPane.netVolState()
+	nv.cfgName = "app-config"
+	nv.cfgPath = "/etc/nginx/nginx.conf"
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if !tt.HasText("app-config") {
+		t.Fatalf("the config list is missing: %v", tt.Texts())
+	}
+	if err := tt.Click("创建"); err != nil {
+		t.Fatalf("click 创建: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("确认执行：docker config create 'app-config' '/etc/nginx/nginx.conf'") {
+		t.Fatalf("the create strip is missing: %v", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("click 删除: %v", err)
+	}
+	tt.Frame()
+	p := tb.containerPane.pendingWrite()
+	if p == nil || p.action != "rm" || p.name != "app-config" {
+		t.Fatalf("pending = %+v", p)
+	}
+	if !tt.HasText("确认执行：docker config rm 'app-config'") {
+		t.Fatalf("the remove strip is missing: %v", tt.Texts())
+	}
+	if err := tt.Click("确认"); err != nil {
+		t.Fatalf("click 确认: %v", err)
+	}
+	tt.Frame()
+	if len(wrote) != 1 || wrote[0] != "docker config rm 'app-config'" {
+		t.Fatalf("wrote = %v", wrote)
+	}
+}
+
+// A host without docker / podman gets a note on each of the three tabs, not an
+// error and not a command that could only fail.
+func TestResourceTabsWithoutBackend(t *testing.T) {
+	cases := []struct {
+		tab  containerTab
+		want string
+	}{
+		{containerTabNetwork, "无法管理网络"},
+		{containerTabVolume, "无法管理存储卷"},
+		{containerTabConfig, "无法管理配置"},
+	}
+	for _, tc := range cases {
+		run := func(cmd string) (string, error) {
+			t.Fatalf("no command may run without a backend: %q", cmd)
+			return "", nil
+		}
+		a, _ := resourcePage(t, tc.tab, nothingProbe(), run)
+		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
+		if !tt.HasText(tc.want) {
+			t.Fatalf("tab %v: the no-backend note is missing: %v", tc.tab, tt.Texts())
+		}
+	}
+}
+
+// A resource tab opened while the probe was still running fills itself in once
+// the backend is known, without a manual 刷新.
+func TestResourceTabFillsInAfterProbe(t *testing.T) {
+	var cmds []string
+	run := func(cmd string) (string, error) {
+		cmds = append(cmds, cmd)
+		if strings.Contains(cmd, " network ls ") {
+			return guiNetworksFixture, nil
+		}
+		return "", nil
+	}
+	a, tb := resourcePage(t, containerTabNetwork, nothingProbe(), run)
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if !tt.HasText("无法管理网络") {
+		t.Fatalf("the note is missing before the backend is known: %v", tt.Texts())
+	}
+	// The probe answers: the pane now has docker.
+	tb.containerPane.backend = container.BackendDocker
+	tb.containerPane.probed = true
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("app-net") {
+		t.Fatalf("the tab did not fill in after the probe: %v (cmds=%v)", tt.Texts(), cmds)
+	}
+	if len(cmds) == 0 || !strings.Contains(cmds[len(cmds)-1], " network ls ") {
+		t.Fatalf("the network list was not read: %v", cmds)
+	}
+}
