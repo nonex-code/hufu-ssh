@@ -51,11 +51,18 @@ server) and every write tool above. Read-only tools (`facts_get`, `check_run`,
 `runbook_list`/`runbook_show`, the read-only system/container/k8s tools) are
 not restricted.
 
-The MCP process is the thin credential-free proxy and has no vault config, so
-it reads the same function with its default value `ask`: a `runbook_run` with
-`dry_run=false` from an external MCP client is refused unless the process was
-told otherwise. That is deliberate — the config it would need belongs to the
-vault the MCP proxy must never open.
+The MCP process is the thin credential-free proxy and never opens the vault, so
+it reads the same function with its default value `ask` unless the host hands it
+the configured value in the environment: `HUFU_AI_PARTICIPATION=allow|ask|deny`
+(case-insensitive), applied by `mcpcmd.go` before the server starts. The MCP
+config the window copies (`复制 MCP 配置`) already carries
+`"HUFU_AI_PARTICIPATION": "<current ai.policy.participation>"`; while the vault
+is locked the snippet carries `ask`. An unset variable leaves the default `ask`,
+and an unknown value is logged on stderr and ignored (the installed mode stays)
+— so a typo can never widen the AI's reach. A `runbook_run` with
+`dry_run=false` from an external MCP client is therefore refused under `ask`,
+allowed under `allow` (still with `RequireApproval`) and refused entirely under
+`deny`.
 
 ## Hard-coded deny (no declaration can lift it)
 

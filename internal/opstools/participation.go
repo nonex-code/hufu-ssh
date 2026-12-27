@@ -47,6 +47,20 @@ func SetAIParticipation(mode string) error {
 	return nil
 }
 
+// ParticipationFromEnv parses one HUFU_AI_PARTICIPATION value — the channel by
+// which the MCP host hands the configured global participation to the
+// credential-free MCP process (internal/mcp cannot open the vault). It is
+// case-insensitive and trimmed: a valid allow/ask/deny is returned with ok=true;
+// empty or unknown returns ok=false, so the caller keeps whatever is installed
+// (the default ask) and a typo can never widen the AI's reach.
+func ParticipationFromEnv(v string) (string, bool) {
+	m := strings.ToLower(strings.TrimSpace(v))
+	if !checks.ValidAIMode(m) {
+		return "", false
+	}
+	return m, true
+}
+
 // AIParticipation returns the effective global AI participation. The zero
 // value (nothing installed) is ask.
 func AIParticipation() string {

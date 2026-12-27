@@ -1,12 +1,15 @@
 package gui
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/checks"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/opstools"
 )
 
@@ -175,5 +178,50 @@ func TestAISettingsParticipationPersists(t *testing.T) {
 	}
 	if got := opstools.AIParticipation(); got != "deny" {
 		t.Fatalf("gate participation = %q, want deny", got)
+	}
+}
+
+// The MCP config the window copies carries HUFU_AI_PARTICIPATION so the
+// spawned `hufu-ssh mcp` process (which never opens the vault) runs with the
+// configured global participation; with the vault locked it gets the default
+// ask rather than an elevated value.
+func TestMCPSnippetCarriesParticipation(t *testing.T) {
+	setParticipation(t, "")
+	a := readyApp()
+	if got := a.mcpParticipation(); got != config.AIParticipationAsk {
+		t.Fatalf("locked mcpParticipation = %q, want ask", got)
+	}
+	s := a.mcpSnippet()
+	if !strings.Contains(s, `"HUFU_AI_PARTICIPATION": "ask"`) {
+		t.Fatalf("locked snippet does not carry the default ask: %s", s)
+	}
+
+	dir := t.TempDir()
+	ep := testEndpoint(t)
+	ag := openTestAgent(t, dir, ep)
+	if err := ag.UpdateConfig(func(cfg *config.Config) error {
+		cfg.AI.Policy.Participation = config.AIParticipationAllow
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.ag = ag
+	s = a.mcpSnippet()
+	if !strings.Contains(s, `"HUFU_AI_PARTICIPATION": "allow"`) {
+		t.Fatalf("snippet does not carry the configured participation: %s", s)
+	}
+	var doc struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(s), &doc); err != nil {
+		t.Fatalf("snippet is not valid JSON: %v (%s)", err, s)
+	}
+	ssh, ok := doc.MCPServers["ssh"]
+	if !ok || len(ssh.Args) != 1 || ssh.Args[0] != "mcp" || ssh.Env["HUFU_AI_PARTICIPATION"] != "allow" {
+		t.Fatalf("snippet server = %+v", ssh)
 	}
 }

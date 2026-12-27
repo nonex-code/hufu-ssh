@@ -97,6 +97,32 @@ func TestParticipationDefaultAndInstall(t *testing.T) {
 	}
 }
 
+// The env value came from the host, not the vault: see ParticipationFromEnv.
+func TestParticipationFromEnv(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"allow", "allow", true},
+		{"ask", "ask", true},
+		{"deny", "deny", true},
+		{"ALLOW", "allow", true},
+		{"  deny  ", "deny", true},
+		{"Ask", "ask", true},
+		{"", "", false},
+		{"   ", "", false},
+		{"always", "", false},
+		{"yes", "", false},
+		{"ask allow", "", false},
+	} {
+		got, ok := ParticipationFromEnv(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("ParticipationFromEnv(%q) = (%q, %v), want (%q, %v)", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 // DecideWrite is the three-state rule every changing AI action reads: deny
 // refuses everything, ask allows only the dry run, allow lets the caller
 // execute (still through RequireApproval).
