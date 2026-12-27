@@ -576,66 +576,103 @@ func (a *App) aiSend() {
 		return
 	}
 
-	// Consume deltas on a goroutine, apply via win.Update.
+	// Consume deltas on a goroutine, apply via win.Update. A failed turn is its
+	// own frame (delta.Err, no Done, no text): aiPanelDelta draws it wherever
+	// it arrives, Done or not.
 	go func() {
 		defer session.Close()
 		for delta := range session.Deltas() {
 			if delta.Done {
-				// Persist the full conversation (including this turn's tool
-				// traffic) so the next send restores it as context. Without
-				// this the AI chat never carries over across turns.
+				// Snapshot and Checkpoint are taken here, before Close, and
+				// only for the Done frame: it is the turn's end.
 				snap := session.Snapshot()
 				cp := session.Checkpoint()
 				a.window().Update(func() {
-					// Only adopt the transcript if the user is still on the
-					// conversation this turn belongs to; otherwise the old
-					// history would overwrite a restored/new session's.
-					if p.sessionID == sendSID {
-						p.transcript = snap
-						p.compaction = cp
-					}
-					// Only mark done if this is still the latest AI message.
-					if aiIdx == len(p.messages)-1 {
-						p.messages[aiIdx].done = true
-						p.streaming = false
-						p.activeSession = nil
-					}
-					if delta.Err != nil && aiIdx < len(p.messages) {
-						p.messages[aiIdx].appendText("\n\n❌ " + delta.Err.Error())
-					}
+					aiPanelDelta(p, aiIdx, sendSID, delta, snap, cp)
 				})
 				return
 			}
-
 			a.window().Update(func() {
-				if aiIdx >= len(p.messages) {
-					return
-				}
-				msg := &p.messages[aiIdx]
-
-				msg.appendText(delta.AppendText)
-				msg.appendReasoning(delta.Reasoning)
-				msg.appendToolOutput(delta.ToolOutput)
-				if delta.Event != nil {
-					msg.appendEvent(aiPanelEvent{
-						Kind: delta.Event.Kind,
-						Text: delta.Event.Text,
-					})
-				}
-				if delta.ToolCallStart != nil {
-					msg.appendTool(aiToolCard{
-						id:     delta.ToolCallStart.ID,
-						name:   delta.ToolCallStart.Name,
-						args:   delta.ToolCallStart.Args,
-						status: "running",
-					})
-				}
-				if delta.ToolCallEnd != nil {
-					msg.finishTool(delta.ToolCallEnd)
-				}
+				aiPanelDelta(p, aiIdx, sendSID, delta, nil, nil)
 			})
 		}
 	}()
+}
+
+// aiPanelDelta applies one frame from the session's delta channel to the
+// panel's message list: the growing answer, its tool cards and events, the end
+// of the turn (Done) and a failed turn (Err). It is a function of its own so
+// the headless tests can drive every one of those transitions without an
+// engine or a window.
+//
+// snap and cp are the session's transcript snapshot taken when the Done frame
+// arrived; they are only read for a Done frame.
+func aiPanelDelta(p *aiPanelState, aiIdx int, sendSID string, delta ai.FrameDelta, snap []*model.Message, cp *window.Compaction) {
+	if delta.Err != nil {
+		// A failed turn is reported as a frame of its own:
+		// internal/ai/session.go sends FrameDelta{Err: err} with no Done and no
+		// text, and the Done frame that follows carries no error. So the error
+		// is handled here, outside the Done branch: the message shows it, and
+		// a turn without a Done frame still ends instead of staying locked in
+		// the streaming state (issue #15).
+		if aiIdx >= len(p.messages) {
+			return
+		}
+		p.messages[aiIdx].appendText("\n\n❌ " + delta.Err.Error())
+		p.messages[aiIdx].done = true
+		// Only the latest answer owns the streaming state: an older index
+		// means the user is on another conversation now.
+		if aiIdx == len(p.messages)-1 {
+			p.streaming = false
+			p.activeSession = nil
+		}
+		return
+	}
+	if delta.Done {
+		// Persist the full conversation (including this turn's tool traffic) so
+		// the next send restores it as context. Without this the AI chat never
+		// carries over across turns.
+		//
+		// Only adopt the transcript if the user is still on the conversation
+		// this turn belongs to; otherwise the old history would overwrite a
+		// restored/new session's.
+		if p.sessionID == sendSID {
+			p.transcript = snap
+			p.compaction = cp
+		}
+		// Only mark done if this is still the latest AI message.
+		if aiIdx == len(p.messages)-1 {
+			p.messages[aiIdx].done = true
+			p.streaming = false
+			p.activeSession = nil
+		}
+		return
+	}
+	if aiIdx >= len(p.messages) {
+		return
+	}
+	msg := &p.messages[aiIdx]
+
+	msg.appendText(delta.AppendText)
+	msg.appendReasoning(delta.Reasoning)
+	msg.appendToolOutput(delta.ToolOutput)
+	if delta.Event != nil {
+		msg.appendEvent(aiPanelEvent{
+			Kind: delta.Event.Kind,
+			Text: delta.Event.Text,
+		})
+	}
+	if delta.ToolCallStart != nil {
+		msg.appendTool(aiToolCard{
+			id:     delta.ToolCallStart.ID,
+			name:   delta.ToolCallStart.Name,
+			args:   delta.ToolCallStart.Args,
+			status: "running",
+		})
+	}
+	if delta.ToolCallEnd != nil {
+		msg.finishTool(delta.ToolCallEnd)
+	}
 }
 
 func (a *App) aiStop() {

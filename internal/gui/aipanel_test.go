@@ -1,11 +1,13 @@
 package gui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/go-gocel/gocel/model"
 
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 )
@@ -184,5 +186,112 @@ func TestAIPanelFoldsAndKeepsPartOrder(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(`{"host":"dev"}`) || !tt.HasText("/dev/sda1 42%") {
 		t.Fatal("tool details did not expand")
+	}
+}
+
+// aiPanelMsgText is the prose of one panel message, for the assertions below.
+func aiPanelMsgText(m aiPanelMsg) string {
+	var b strings.Builder
+	for _, part := range m.parts {
+		if part.kind == "text" {
+			b.WriteString(part.text)
+		}
+	}
+	return b.String()
+}
+
+// issue #15: a failed turn is reported as a frame of its own —
+// internal/ai/session.go sends FrameDelta{Err: err} with no Done and no text,
+// and the Done frame that follows carries no error. The panel only looked at
+// delta.Err inside the Done branch, where it is never set, so a turn the panel
+// started that failed showed nothing and left the panel streaming.
+func TestAIPanelShowsAFailedTurn(t *testing.T) {
+	turn := func() (*App, *aiPanelState, int) {
+		a := readyApp(demoHosts...)
+		a.aiPanel.open = true
+		a.aiEng = &ai.Engine{}
+		p := &a.aiPanel
+		p.sessionID = "s1"
+		p.messages = []aiPanelMsg{
+			{role: "user", text: "看看磁盘", done: true},
+			{role: "ai"},
+		}
+		p.streaming = true
+		return a, p, len(p.messages) - 1
+	}
+	snap := []*model.Message{{Role: "user", Content: "看看磁盘"}}
+
+	// 1) An error frame on its own, with no Done frame after it: the error is
+	// on the message and the turn ends, so the panel is not left streaming.
+	a, p, idx := turn()
+	aiPanelDelta(p, idx, "s1", ai.FrameDelta{Err: errors.New("upstream 502")}, nil, nil)
+	if got := aiPanelMsgText(p.messages[idx]); !strings.Contains(got, "❌ upstream 502") {
+		t.Fatalf("the error frame did not reach the message: %q", got)
+	}
+	if !p.messages[idx].done {
+		t.Fatal("a failed turn left its message unfinished")
+	}
+	if p.streaming || p.activeSession != nil {
+		t.Fatalf("a failed turn left the panel streaming (streaming=%v session=%v)", p.streaming, p.activeSession)
+	}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if !tt.HasText("❌ upstream 502") {
+		t.Fatalf("the failed turn is not on screen: %v", tt.Texts())
+	}
+
+	// 2) Error frame then the Done frame (the order a real turn sends): the
+	// error shows once, and the transcript of the turn is adopted as usual.
+	a, p, idx = turn()
+	aiPanelDelta(p, idx, "s1", ai.FrameDelta{Err: errors.New("upstream 502")}, nil, nil)
+	aiPanelDelta(p, idx, "s1", ai.FrameDelta{Done: true}, snap, nil)
+	if got := aiPanelMsgText(p.messages[idx]); strings.Count(got, "❌ upstream 502") != 1 {
+		t.Fatalf("the error must appear once, got %q", got)
+	}
+	if len(p.transcript) != 1 || p.transcript[0].Content != "看看磁盘" {
+		t.Fatalf("the Done frame did not adopt the transcript: %+v", p.transcript)
+	}
+	if p.streaming || !p.messages[idx].done {
+		t.Fatalf("after Err then Done: streaming=%v done=%v", p.streaming, p.messages[idx].done)
+	}
+
+	// 3) Text frames still stream into the message, and a Done frame for a
+	// conversation the user has already left does not overwrite the one on
+	// screen.
+	a, p, idx = turn()
+	aiPanelDelta(p, idx, "s1", ai.FrameDelta{AppendText: "先看一下磁盘"}, nil, nil)
+	if got := aiPanelMsgText(p.messages[idx]); got != "先看一下磁盘" {
+		t.Fatalf("text frame = %q", got)
+	}
+	if p.messages[idx].done || !p.streaming {
+		t.Fatalf("a text frame ended the turn: done=%v streaming=%v", p.messages[idx].done, p.streaming)
+	}
+	p.sessionID = "s2"
+	aiPanelDelta(p, idx, "s1", ai.FrameDelta{Done: true}, snap, nil)
+	if p.transcript != nil {
+		t.Fatalf("a Done frame for another conversation overwrote the transcript: %+v", p.transcript)
+	}
+
+	// 4) An older message's failure does not unlock the turn on screen, and an
+	// index past the list (the conversation was replaced while the turn ran)
+	// is dropped instead of panicking.
+	a, p, _ = turn()
+	p.messages = []aiPanelMsg{
+		{role: "user", text: "旧问题", done: true},
+		{role: "ai"},
+		{role: "user", text: "新问题", done: true},
+		{role: "ai"},
+	}
+	p.streaming = true
+	aiPanelDelta(p, 1, "s1", ai.FrameDelta{Err: errors.New("old turn failed")}, nil, nil)
+	if got := aiPanelMsgText(p.messages[1]); !strings.Contains(got, "❌ old turn failed") {
+		t.Fatalf("the older message did not get its error: %q", got)
+	}
+	if !p.streaming || p.messages[3].done {
+		t.Fatalf("an older turn's error ended the turn on screen (streaming=%v done=%v)", p.streaming, p.messages[3].done)
+	}
+	aiPanelDelta(p, 99, "s1", ai.FrameDelta{Err: errors.New("late")}, nil, nil)
+	if len(p.messages) != 4 || !p.streaming {
+		t.Fatalf("a frame past the list changed the panel: %d messages, streaming=%v", len(p.messages), p.streaming)
 	}
 }
