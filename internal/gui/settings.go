@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -195,7 +196,7 @@ func (a *App) appearanceSettings(c *ui.Context, t *ui.Theme) {
 		FontSize(fontSmall).TextColor(t.TextMuted)
 
 	section(c, t, tr("快速切换"))
-	ui.Text(c, tr("标签条右侧的太阳 / 月亮按钮点一下就切换浅色与深色；右键可选「跟随系统」或打开设置。")).
+	ui.Text(c, tr("标签条右侧的主题按钮点一下列出全部主题（带色块预览），当前主题打勾；右键弹出同一个菜单，底部「更多主题设置…」进入这里。")).
 		FontSize(fontSmall).TextColor(t.TextMuted)
 }
 
@@ -462,41 +463,96 @@ func palettePreview(c *ui.Context, th *terminal.Theme) {
 	})
 }
 
-// themeButton is the strip's quick theme switch. A click flips light and dark
-// at once; the context menu offers "follow the system" and the settings window.
+// themeButton is the strip's theme switch (#39): a click opens a menu of every
+// theme — a color swatch beside each name, the current one checked — and the
+// same menu opens on a right click. The icon follows the current theme's side
+// (a sun on a dark theme, a moon on a light one).
 func (a *App) themeButton(c *ui.Context, t *ui.Theme) {
-	name, label := "moon", tr("切换到深色主题")
+	cur := a.prefs.normalized().Theme
+	name := "moon"
 	if t.Dark {
-		name, label = "sun", tr("切换到浅色主题")
+		name = "sun"
 	}
-	el := ui.ButtonBase(c.Key("strip:theme")).Label(label).
-		Tooltip(label + tr("（右键：主题选项与设置）")).
-		Width(controlH).Height(controlH).Radius(radiusTab)
-	el.Children(func() {
-		ui.Icon(c, icon(name)).Size(iconSize, iconSize).TextColor(t.TextMuted)
+	label := fmt.Sprintf(tr("主题：%s（点击切换）"), tr(themeSpecFor(cur).Label))
+	// The button opens the menu on a left click (PopoverMenuButton), and a
+	// wrapper around it opens the same menu on a right click: one element
+	// cannot carry both, as their panels would share a key.
+	ui.Box(c.Key("strip:theme:wrap")).Children(func() {
+		el := ui.ButtonBase(c.Key("strip:theme")).Label(label).Tooltip(label).
+			Width(controlH).Height(controlH).Radius(radiusTab)
+		el.Children(func() {
+			ui.Icon(c, icon(name)).Size(iconSize, iconSize).TextColor(t.TextMuted)
+		})
+		if el.Hovered() {
+			el.Background(t.SurfaceHover)
+		}
+		el.PopoverMenuButton(a.themeMenu)
+	}).PopoverMenu(a.themeMenu)
+}
+
+// baseTheme reports whether a key is one of the three plain appearances that
+// came before the gallery: 跟随系统, 白 and 黑.
+func baseTheme(key string) bool {
+	return key == "system" || key == "light" || key == "dark"
+}
+
+// themeMenu fills the theme button's menu: a 基础 group of the three plain
+// appearances, a 主题 group of the six gallery themes, and at the bottom a way
+// into the appearance page of the settings window. Choosing an item applies
+// the theme at once; the current one is checked.
+func (a *App) themeMenu(m *ui.Menu) {
+	cur := a.prefs.normalized().Theme
+	item := func(spec themeSpec, label string) {
+		it := m.Item(label).Radio(cur == spec.Key).
+			Tooltip(label + " · " + tr(spec.Hint)).
+			Content(func(x ui.MenuItemContent) { themeMenuRow(x, spec, label) })
+		if it.Chosen() && cur != spec.Key {
+			a.setTheme(spec.Key)
+		}
+	}
+	m.Item(tr("基础")).Disabled(true)
+	for i, key := range appearanceKeys {
+		item(themeSpecFor(key), tr(appearanceLabels[i]))
+	}
+	m.Separator()
+	m.Item(tr("主题")).Disabled(true)
+	for _, spec := range themeSpecs {
+		if !baseTheme(spec.Key) {
+			item(spec, tr(spec.Label))
+		}
+	}
+	m.Separator()
+	if m.Item(tr("更多主题设置…")).Chosen() {
+		a.settingsTab = "appearance"
+		a.openSettings()
+	}
+}
+
+// themeMenuRow is what one theme's menu item shows: its color chip, its name
+// and its hint on a smaller line beside it.
+func themeMenuRow(x ui.MenuItemContent, spec themeSpec, label string) {
+	c := x.Context
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		themeMenuSwatch(c, spec)
+		ui.Text(c, label).FontSize(fontBody).TextColor(x.Text)
+		ui.Text(c, tr(spec.Hint)).FontSize(fontMicro).TextColor(x.Muted)
 	})
-	if el.Hovered() {
-		el.Background(t.SurfaceHover)
-	}
-	el.ContextMenu(func(m *ui.Menu) {
-		for i, key := range appearanceKeys {
-			it := m.Item(appearanceLabels[i]).Radio(a.prefs.normalized().Appearance == key)
-			if it.Chosen() {
-				a.setAppearance(key)
-			}
+}
+
+// themeMenuSwatch is the color chip beside a theme's name in the menu: the
+// theme's page color with a pill of its accent on it. 跟随系统 is half light,
+// half dark, as the system decides which side shows.
+func themeMenuSwatch(c *ui.Context, spec themeSpec) {
+	pal := themePaletteOf(spec.Key)
+	ui.Box(c.Key("theme:menu:"+spec.Key)).Width(18).Height(18).Radius(5).
+		Background(pal.Background).Border(1, pal.Border).Clip().Children(func() {
+		if spec.Key == "system" {
+			ui.Box(c).Absolute().Right(0).Top(0).Bottom(0).Width(9).
+				Background(themePaletteOf("dark").Background)
 		}
-		m.Separator()
-		if m.Item(tr("打开设置…")).Chosen() {
-			a.openSettings()
-		}
+		ui.Box(c).Absolute().Left(4).Bottom(4).Width(10).Height(6).Radius(2).
+			Background(pal.Accent)
 	})
-	if el.Clicked() {
-		if t.Dark {
-			a.setAppearance("light")
-		} else {
-			a.setAppearance("dark")
-		}
-	}
 }
 
 // --- changing preferences ----------------------------------------------------

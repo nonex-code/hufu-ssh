@@ -21,12 +21,12 @@ var titleBarMenuLabels = []string{
 	"锁定",
 }
 
-// themeLabel returns the quick theme button's label, which depends on the
-// appearance in effect.
+// themeLabel returns the quick theme button's label, which names the theme in
+// effect: 主题：<name>（点击切换）.
 func themeLabel(t *testing.T, tt *ui.Tester) string {
 	t.Helper()
-	for _, l := range []string{"切换到深色主题", "切换到浅色主题"} {
-		if tt.HasText(l) {
+	for _, l := range tt.Texts() {
+		if strings.HasPrefix(l, "主题：") {
 			return l
 		}
 	}

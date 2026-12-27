@@ -391,8 +391,8 @@ func TestStripHasSettingsAndThemeButtons(t *testing.T) {
 	if !tt.HasText("设置") {
 		t.Fatalf("the strip has no settings button: %v", tt.Texts())
 	}
-	if !tt.HasText("切换到深色主题") && !tt.HasText("切换到浅色主题") {
-		t.Fatalf("the strip has no quick theme button: %v", tt.Texts())
+	if themeLabel(t, tt) == "" {
+		t.Fatalf("the strip has no theme button: %v", tt.Texts())
 	}
 	// Headless openSettings is a no-op, but the hit must land on the button.
 	if err := tt.Click("设置"); err != nil {
