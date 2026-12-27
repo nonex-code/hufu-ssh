@@ -661,3 +661,43 @@ func imageTabChinese(texts []string) []string {
 	}
 	return out
 }
+
+// One search at a time: with a search still in flight a second click must not
+// start another one, so a late answer cannot overwrite a newer one.
+func TestImagesSearchIgnoresAClickWhileBusy(t *testing.T) {
+	h := newImageTab(t)
+	h.search = "nginx\tOfficial build of Nginx.\t20137\ttrue\n"
+	st := h.st()
+	st.tool = imagesToolSearch
+	st.searchTerm = "nginx"
+	h.tt.Frame()
+
+	// A search is in flight: the click is dropped and no command is sent.
+	st.searchBusy = true
+	before := len(h.runs)
+	h.tt.Frame()
+	if err := h.tt.Click("开始搜索"); err != nil {
+		t.Fatalf("click 开始搜索: %v", err)
+	}
+	h.tt.Frame()
+	if len(h.runs) != before {
+		t.Fatalf("a click while busy started another read: %v", h.runs[before:])
+	}
+	if !h.tt.HasText("搜索中…") {
+		t.Fatalf("the busy state is not shown: %v", h.tt.Texts())
+	}
+
+	// Once it is back, the same click works.
+	st.searchBusy = false
+	h.tt.Frame()
+	if err := h.tt.Click("开始搜索"); err != nil {
+		t.Fatalf("click 开始搜索 (idle): %v", err)
+	}
+	h.tt.Frame()
+	if len(h.runs) != before+1 {
+		t.Fatalf("the search did not run after the busy state cleared: %v", h.runs[before:])
+	}
+	if len(st.searchRows) != 1 {
+		t.Fatalf("searchRows = %+v", st.searchRows)
+	}
+}

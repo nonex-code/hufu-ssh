@@ -165,6 +165,12 @@ func (a *App) imageRowWrite(tb *terminalTab, st *imagesState, ref, action string
 func (a *App) searchImages(tb *terminalTab) {
 	cp := &tb.containerPane
 	st := cp.imagesState()
+	// One search at a time: a second click while a search is in flight would
+	// let the older answer overwrite the newer one. refreshCompose and
+	// refreshK8s guard their reads the same way.
+	if st.searchBusy {
+		return
+	}
 	term := strings.TrimSpace(st.searchTerm)
 	cmd, err := container.SearchImageCommand(cp.backend, term)
 	if err != nil {
@@ -582,7 +588,7 @@ func (a *App) imageTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *co
 			ui.Text(c, tr("本地镜像")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
 			ui.Spacer(c)
 			ui.Checkbox(c.Key("ct:img:forcerm"), &st.forceRm, tr("删除时加 -f（强制）")).
-				Tooltip(tr("确认条会显示实际的 docker rmi -f"))
+				Tooltip(tr("确认条会显示实际的 rmi 命令"))
 		})
 		if len(cp.images) == 0 {
 			ctEmptyState(c, t, "cube", tr("没有镜像"),

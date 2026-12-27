@@ -80,10 +80,10 @@ func init() {
 		"清理镜像":         "Prune images",
 
 		// The list card.
-		"本地镜像":                    "Local images",
-		"删除时加 -f（强制）":             "add -f to delete (force)",
-		"确认条会显示实际的 docker rmi -f": "The confirmation strip shows the actual docker rmi -f",
-		"导出路径":                    "Save to",
+		"本地镜像":             "Local images",
+		"删除时加 -f（强制）":      "add -f to delete (force)",
+		"确认条会显示实际的 rmi 命令": "The confirmation strip shows the actual rmi command",
+		"导出路径":             "Save to",
 		"保存在主机上的『导出路径』；文件留在主机，可用文件面板下载": "Written to the Save-to path on the host; the file stays there and can be downloaded from the file pane",
 		"主机上的文件，例如 /root/nginx.tar":     "a file on the host, e.g. /root/nginx.tar",
 		"新标签":                              "New tag",
