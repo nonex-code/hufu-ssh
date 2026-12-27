@@ -27,7 +27,9 @@ func TestLocalPathMSYS(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LocalPath(%q) = %v", in, err)
 		}
-		if !strings.EqualFold(got, want) {
+		// Exactly: a drive letter is uppercased, so a mapping that kept the
+		// lowercase /c it was given would be a different Windows path.
+		if got != want {
 			t.Fatalf("LocalPath(%q) = %q, want %q", in, got, want)
 		}
 	}

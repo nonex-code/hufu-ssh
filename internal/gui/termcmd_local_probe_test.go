@@ -97,57 +97,70 @@ func TestLocalEraseCountsRowsAtEachWidth(t *testing.T) {
 	}
 }
 
-// A local shell that is not POSIX (cmd, PowerShell) is told apart before a
-// probe line is typed into it: the command still says in the terminal why a
-// relative path cannot be resolved, instead of sending the shell a line it
-// would only answer with a syntax error.
+// A local shell that is not POSIX is told apart before a probe line is typed
+// into it: the command still says in the terminal why a relative path cannot
+// be resolved, instead of sending the shell a line it would only answer with a
+// syntax error. cmd and PowerShell are the Windows pair; fish, nu, elvish,
+// xonsh and tcsh are offered by the Unix detector and are no more POSIX.
 func TestLocalTabNonPOSIXShellRefusesWithoutProbing(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("# T\n\nhello world\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := readyApp(demoHosts...)
-	tb := &terminalTab{id: 1, host: "cmd", label: "cmd", forwardPane: newForwardPane()}
-	sh := localshell.Shell{Key: "cmd", Label: "cmd", Command: []string{"cmd.exe"}}
-	tb.localShell = &sh
-	shell := &fakeShell{}
-	scr := &fakeScreen{}
-	opts := a.localPaneOptions(tb, shell)
-	tb.cmdHost.w = scr
-
-	prompt := "C:\\Users\\me> "
-	startHandlerLine(t, shell, scr, opts, prompt, "mdview AGENTS.md")
-	waitTrue(t, "the refusal in the terminal", func() bool {
-		return strings.Contains(scr.fedString(), "无法读取当前目录") &&
-			strings.Contains(scr.fedString(), "请用绝对路径")
-	})
-	if got := shell.writtenString(); got != "mdview AGENTS.md\x15" {
-		t.Fatalf("a probe was typed into a shell that cannot answer it: %q", got)
-	}
-
-	// An absolute Windows path needs no probe and is read as it stands.
 	doc := filepath.Join(dir, "AGENTS.md")
-	if !filepath.IsAbs(doc) {
-		return // a platform whose temp dir is not absolute cannot test this
+	for _, sh := range []localshell.Shell{
+		{Key: "cmd", Label: "cmd", Command: []string{"cmd.exe"}},
+		{Key: "powershell", Label: "PowerShell", Command: []string{"powershell.exe"}},
+		{Key: "fish", Label: "Fish", Command: []string{"/usr/bin/fish"}},
+		{Key: "tcsh", Label: "tcsh", Command: []string{"/bin/tcsh"}},
+		{Key: "nu", Label: "Nushell", Command: []string{"/usr/bin/nu"}},
+		{Key: "elvish", Label: "Elvish", Command: []string{"/usr/bin/elvish"}},
+		{Key: "xonsh", Label: "Xonsh", Command: []string{"/usr/bin/xonsh"}},
+	} {
+		t.Run(sh.Key, func(t *testing.T) {
+			a := readyApp(demoHosts...)
+			tb := &terminalTab{id: 1, host: sh.Label, label: sh.Label, forwardPane: newForwardPane()}
+			shellDef := sh
+			tb.localShell = &shellDef
+			shell := &fakeShell{}
+			scr := &fakeScreen{}
+			opts := a.localPaneOptions(tb, shell)
+			tb.cmdHost.w = scr
+
+			prompt := "C:\\Users\\me> "
+			startHandlerLine(t, shell, scr, opts, prompt, "mdview AGENTS.md")
+			waitTrue(t, "the refusal in the terminal", func() bool {
+				return strings.Contains(scr.fedString(), "无法读取当前目录") &&
+					strings.Contains(scr.fedString(), "请用绝对路径")
+			})
+			if got := shell.writtenString(); got != "mdview AGENTS.md\x15" {
+				t.Fatalf("a probe was typed into a shell that cannot answer it: %q", got)
+			}
+
+			// An absolute path needs no probe and is read as it stands.
+			if !filepath.IsAbs(doc) {
+				return // a platform whose temp dir is not absolute cannot test this
+			}
+			src := filepath.ToSlash(doc)
+			if _, err := opts.Conn.Write([]byte("mdview '" + src + "'")); err != nil {
+				t.Fatal(err)
+			}
+			scr.setText(prompt + "mdview '" + src + "'")
+			if !opts.OnKey(0, ui.KeyEnter) {
+				t.Fatal("the absolute-path line was not intercepted")
+			}
+			shell.pushChunk(prompt)
+			buf := make([]byte, 64)
+			if _, err := opts.Conn.Read(buf); err != nil {
+				t.Fatal(err)
+			}
+			scr.setText(prompt)
+			if _, err := opts.Conn.Read(buf); err != nil && err.Error() != "EOF" {
+				t.Fatalf("second Read = %v", err)
+			}
+			waitTrue(t, "mdview's rendering of the absolute path", func() bool {
+				return strings.Contains(scr.fedString(), "hello world")
+			})
+		})
 	}
-	src := filepath.ToSlash(doc)
-	if _, err := opts.Conn.Write([]byte("mdview '" + src + "'")); err != nil {
-		t.Fatal(err)
-	}
-	scr.setText(prompt + "mdview '" + src + "'")
-	if !opts.OnKey(0, ui.KeyEnter) {
-		t.Fatal("the absolute-path line was not intercepted")
-	}
-	shell.pushChunk(prompt)
-	buf := make([]byte, 64)
-	if _, err := opts.Conn.Read(buf); err != nil {
-		t.Fatal(err)
-	}
-	scr.setText(prompt)
-	if _, err := opts.Conn.Read(buf); err != nil && err.Error() != "EOF" {
-		t.Fatalf("second Read = %v", err)
-	}
-	waitTrue(t, "mdview's rendering of the absolute path", func() bool {
-		return strings.Contains(scr.fedString(), "hello world")
-	})
 }
