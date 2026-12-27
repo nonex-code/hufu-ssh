@@ -43,6 +43,7 @@ func parseNet(sections map[string][]string, f *Facts) {
 	} else if len(sections) > 0 {
 		f.Unsupported = append(f.Unsupported, "net: neither nft, iptables nor firewall-cmd printed anything")
 	}
+	deriveNetPorts(f)
 }
 
 // dropSSHeader removes the `ss -lntup` header row. It is the first field of

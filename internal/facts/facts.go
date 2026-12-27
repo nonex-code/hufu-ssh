@@ -20,7 +20,11 @@ import "time"
 // host gets a PASS), and left absent when it could not (a SKIP); packages is
 // always written when the pkg block answered, so an uninstalled package is a
 // FAIL instead of an empty snapshot. (#17 D-7, D-13)
-const SchemaVersion = 2
+//
+// 3: net.unfirewalled and net.ssh_unfirewalled are derived by the parser from
+// the listen and firewall blocks (issue #41). A snapshot cached before this
+// has no such arrays, so the net-firewall checks stay SKIP rather than pass.
+const SchemaVersion = 3
 
 // Facts is one parsed snapshot. Every top-level field is present on every
 // distribution; differences land in Unsupported with a reason instead.
@@ -109,7 +113,20 @@ type AuditFact struct {
 }
 
 // NetFact is what is listening and which firewall answered.
+//
+// Unfirewalled and SSHUnfirewalled are derived in Go from the two blocks by
+// the parser (netderive.go), not printed by the collector. Neither is
+// omitempty, the same rule UsersFact follows: when the parser could
+// cross-check the host the array is present (possibly empty, so a compliant
+// host reaches PASS on `.count == 0`); when it could not, the array stays
+// null and the check is SKIP -- never a false PASS.
 type NetFact struct {
 	Listening []string `json:"listening,omitempty"`
 	Firewall  []string `json:"firewall,omitempty"`
+	// Unfirewalled is every TCP port listening on a non-loopback address
+	// that no firewall rule allows, as "22/tcp".
+	Unfirewalled []string `json:"unfirewalled"`
+	// SSHUnfirewalled is every port sshd is configured to use that no
+	// firewall rule allows, as "22/tcp".
+	SSHUnfirewalled []string `json:"ssh_unfirewalled"`
 }

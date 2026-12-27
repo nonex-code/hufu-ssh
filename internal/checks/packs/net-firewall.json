@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "net-firewall",
+  "title": "端口与防火墙放行巡检",
+  "version": "1",
+  "checks": [
+    {
+      "id": "net.ssh-port-allowed",
+      "title": "SSH 端口已由防火墙放行（sshd 已配置的端口在 nft/iptables/firewalld 规则中被接受）",
+      "severity": "high",
+      "control": "network",
+      "path": "net.ssh_unfirewalled.count",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "id": "net.listening-unfirewalled",
+      "title": "正在监听的端口均已由防火墙放行（没有监听了却未放行的端口）",
+      "severity": "medium",
+      "control": "network",
+      "path": "net.unfirewalled.count",
+      "op": "eq",
+      "value": 0
+    }
+  ]
+}
