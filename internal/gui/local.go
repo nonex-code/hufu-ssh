@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
@@ -51,7 +50,10 @@ func (a *App) openLocalTerminal(sh localshell.Shell) {
 		if tb.closed {
 			return
 		}
-		a.attachTerminal(tb, terminal.Options{Command: sh.Command})
+		// The shell is started here, in a pseudo-terminal of our own, so the
+		// terminal widget can be given it as its Conn and the tab gets a
+		// termcmd session like a remote one (termcmd_local.go).
+		a.startLocalPane(tb)
 	})
 }
 

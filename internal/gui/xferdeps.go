@@ -24,12 +24,22 @@ import (
 type xferDeps struct {
 	a  *App
 	tb *terminalTab
+	// local is the per-command state of a local shell tab's file view: the
+	// shell's home and working directory, read once per command (the shell
+	// may have cd'd since the last one). Nil on a remote tab. See
+	// xferdeps_local.go.
+	local *localShellState
 }
 
 var _ xfer.Deps = (*xferDeps)(nil)
 
-// Remote opens SFTP on the shell's own connection (issue #2 §8.1).
+// Remote opens SFTP on the shell's own connection (issue #2 §8.1). For a
+// local shell tab there is no connection: the files the shell sees are this
+// machine's own, read with os.Open (see xferdeps_local.go).
 func (d *xferDeps) Remote() (xfer.Remote, error) {
+	if d.tb != nil && d.tb.isLocal() {
+		return d.localRemote(), nil
+	}
 	if d.tb == nil || d.tb.shell == nil {
 		return nil, errors.New(tr("会话尚未就绪"))
 	}
@@ -163,44 +173,80 @@ func (d *xferDeps) PickLocalFiles() ([]string, error) {
 //     that `history 1` really shows the probe, so a shell whose history is off
 //     never loses a command of the user's.
 func (d *xferDeps) RemoteCwd() (string, error) {
-	host := d.tb.cmdHost
-	if host == nil {
-		return "", errors.New(tr("会话尚未就绪"))
+	if d.tb != nil && d.tb.isLocal() {
+		return d.localCwd()
 	}
 	mark := "__HUFU_CWD_" + cwdToken() + "_"
 	line := cwdProbeLine(mark)
-	cols := host.Cols()
-	if cols <= 0 {
-		cols = 80
+	prompt := ""
+	if d.tb != nil && d.tb.cmds != nil {
+		prompt = d.tb.cmds.Prompt()
 	}
+	return d.runProbe(shellProbe{
+		line:   line,
+		mark:   mark,
+		parse:  cwdAnswer,
+		erase:  func(cwd string) []byte { return cwdErase(line, mark, cwd, prompt, d.cols()) },
+		errMsg: "取远程当前目录超时",
+	})
+}
+
+// shellProbe is one question typed into the tab's shell: parse reads the
+// answer off the screen, erase takes the probe's echo, its answer and the
+// prompt after it off the screen again by the rows they took.
+type shellProbe struct {
+	line   string
+	mark   string
+	parse  func(text, mark string) (answer, rest string, ok bool)
+	erase  func(answer string) []byte
+	errMsg string
+}
+
+// cols is the screen width the probe's rows are counted at.
+func (d *xferDeps) cols() int {
+	if d.tb != nil && d.tb.cmdHost != nil {
+		if cols := d.tb.cmdHost.Cols(); cols > 0 {
+			return cols
+		}
+	}
+	return 80
+}
+
+// runProbe sends the probe line off the write path (Send, so the line tracker
+// never sees it), waits for its answer to reach the screen and erases it.
+func (d *xferDeps) runProbe(p shellProbe) (string, error) {
+	if d.tb == nil || d.tb.cmdHost == nil {
+		return "", errors.New(tr("会话尚未就绪"))
+	}
+	host := d.tb.cmdHost
 	prompt := ""
 	if d.tb.cmds != nil {
 		prompt = d.tb.cmds.Prompt()
 	}
-	host.Send([]byte(line + "\r"))
+	host.Send([]byte(p.line + "\r"))
 	deadline := time.Now().Add(5 * time.Second)
 	seen, lastText := time.Time{}, ""
 	for time.Now().Before(deadline) {
 		text := host.Text()
-		if cwd, rest, ok := cwdAnswer(text, mark); ok {
+		if answer, rest, ok := p.parse(text, p.mark); ok {
 			// The shell prints its next prompt right after the answer; the
 			// rows to erase include it, so wait for it to reach the screen
 			// (or, if the prompt is not the one the handler's line was typed
 			// at, for a moment of silence on the screen).
 			if promptSeen(rest, prompt) {
-				host.Feed(cwdErase(line, mark, cwd, prompt, cols))
-				return cwd, nil
+				host.Feed(p.erase(answer))
+				return answer, nil
 			}
 			if lastText != text || seen.IsZero() {
 				lastText, seen = text, time.Now()
 			} else if time.Since(seen) > 200*time.Millisecond {
-				host.Feed(cwdErase(line, mark, cwd, prompt, cols))
-				return cwd, nil
+				host.Feed(p.erase(answer))
+				return answer, nil
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return "", errors.New(tr("取远程当前目录超时"))
+	return "", errors.New(tr(p.errMsg))
 }
 
 // cwdProbeLine is the one line RemoteCwd types into the shell. The answer is

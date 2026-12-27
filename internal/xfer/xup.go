@@ -460,7 +460,10 @@ func (j *xupJob) looksRemoteTarget(p string) bool {
 	if strings.HasSuffix(p, "/") {
 		return true
 	}
-	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "/") {
+	// A Windows path (C:\...) is a local file of this machine, never a remote
+	// target, so only the shell's own POSIX form counts as one here: a local
+	// shell's absolute target is /... in both WSL and Git Bash.
+	if HasTildePrefix(p) || strings.HasPrefix(p, "/") {
 		return true
 	}
 	if localExists(p) {
@@ -533,7 +536,7 @@ func (j *xupJob) resolveRemote(p string) (string, error) {
 	if p == "" {
 		p = "."
 	}
-	if strings.HasPrefix(p, "/") {
+	if IsAbsShellPath(p) {
 		return path.Clean(p), nil
 	}
 	cwd, err := j.remoteCwd()
