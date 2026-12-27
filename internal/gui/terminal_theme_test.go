@@ -1,7 +1,9 @@
 package gui
 
 import (
+	"bytes"
 	"image"
+	"image/jpeg"
 	"sync"
 	"testing"
 	"time"
@@ -138,6 +140,48 @@ func TestTerminalThemeContrast(t *testing.T) {
 					t.Fatalf("%s: palette[%d] = %v on %v is %.2f:1, want >= 1.5:1", sp.Key, i, c, th.Background, got)
 				}
 			}
+		}
+	}
+}
+
+// themePictures maps a picture theme to the embedded photograph it lays under
+// the window, for the tests that read its pixels.
+var themePictures = map[string][]byte{"forest": bgGreenTree, "night": bgNightLights}
+
+// TestPictureTerminalTextOnPhotograph holds the picture themes' terminal text to
+// a readable ratio against the photograph itself, not just against the flat
+// scrim-composited page color: every pixel the scrim dims is compared with the
+// theme's text color, so changing the scrim's alpha or replacing the picture
+// cannot silently sink the text below 4.5:1 (issue #38).
+func TestPictureTerminalTextOnPhotograph(t *testing.T) {
+	for _, key := range []string{"forest", "night"} {
+		spec := themeSpecFor(key)
+		data := themePictures[key]
+		if len(data) == 0 {
+			t.Fatalf("%s: no embedded picture", key)
+		}
+		img, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("%s: decoding the picture: %v", key, err)
+		}
+		th := terminalThemes("window", key).Light
+		scrim := spec.Palette.Scrim
+		if scrim.A == 0 {
+			t.Fatalf("%s: the picture theme has no scrim", key)
+		}
+		worst := 99.0
+		b := img.Bounds()
+		for y := b.Min.Y; y < b.Max.Y; y += 2 {
+			for x := b.Min.X; x < b.Max.X; x += 2 {
+				r, g, bl, _ := img.At(x, y).RGBA()
+				pix := ui.RGB(uint8(r>>8), uint8(g>>8), uint8(bl>>8))
+				if got := contrastRatio(th.Foreground, scrim.Over(pix)); got < worst {
+					worst = got
+				}
+			}
+		}
+		if worst < 4.5 {
+			t.Fatalf("%s: the worst terminal text contrast over the photograph is %.2f:1, want >= 4.5:1", key, worst)
 		}
 	}
 }

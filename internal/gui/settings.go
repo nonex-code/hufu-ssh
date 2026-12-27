@@ -191,7 +191,7 @@ func (a *App) appearanceSettings(c *ui.Context, t *ui.Theme) {
 		}
 	})
 	ui.Text(c, tr("跟随系统会随系统的浅色 / 深色切换；白和黑固定不变。原生标题栏按钮也跟着变。")+
-		tr("带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色；终端配色跟随主题，背景图也会透进终端。")).
+		tr("带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色；终端配色跟随主题，在带图主题下新开的终端会透出背景图。")).
 		FontSize(fontSmall).TextColor(t.TextMuted)
 
 	section(c, t, tr("快速切换"))
