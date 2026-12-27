@@ -138,7 +138,7 @@ func TestOverviewTabReadsBothHalves(t *testing.T) {
 	// Left card: `docker info`.
 	for _, want := range []string{
 		"24.0.7", "overlay2", "Ubuntu 22.04.3 LTS", "7.672GiB", "systemd v2",
-		"运行 2 · 暂停 1 · 停止 2",
+		"运行中 2 · 已暂停 1 · 已停止 2",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("the docker card misses %q: %v", want, tt.Texts())
@@ -197,7 +197,8 @@ func countCmd(cmds []string, want string) int {
 func TestOverviewCardsSitSideBySide(t *testing.T) {
 	var cmds []string
 	_, _, tt := overviewTabApp(t, bothRuntimeProbe(), &cmds, nil)
-	titleL, ok := tt.Find("Docker 概览")
+	// The card is named after the runtime that answered it, not "Docker".
+	titleL, ok := tt.Find("容器引擎概览 · docker")
 	if !ok {
 		t.Fatalf("the docker card's title is missing: %v", tt.Texts())
 	}
@@ -235,7 +236,7 @@ func TestOverviewCardsSitSideBySide(t *testing.T) {
 	}
 	// Each half has its own re-read button: the page header's 刷新 re-reads
 	// both, and a card retries just its own half.
-	for _, label := range []string{"重读 Docker", "重读集群"} {
+	for _, label := range []string{"重读引擎", "重读集群"} {
 		if !tt.HasText(label) {
 			t.Fatalf("the %s button is missing: %v", label, tt.Texts())
 		}
@@ -312,7 +313,8 @@ Local Volumes  2       1       100MB     100MB (100%)
 `
 	over := map[string]string{"podman info": podmanInfo, "podman system df": podmanDF}
 	_, _, tt := overviewTabApp(t, podmanProbe(), &cmds, over)
-	for _, want := range []string{"4.6.1", "overlay", "fedora 38", "15.4GiB", "systemd v2", "运行 1 · 暂停 0 · 停止 2"} {
+	for _, want := range []string{"4.6.1", "overlay", "fedora 38", "15.4GiB", "systemd v2", "运行中 1 · 已暂停 0 · 已停止 2",
+		"容器引擎概览 · podman"} {
 		if !tt.HasText(want) {
 			t.Fatalf("the podman card misses %q: %v", want, tt.Texts())
 		}
@@ -524,8 +526,8 @@ func TestOverviewCardButtons(t *testing.T) {
 	if !ov.k8sAt.After(before.Add(-1)) && ov.k8sAt.IsZero() {
 		t.Fatalf("k8sAt = %v", ov.k8sAt)
 	}
-	if err := tt.Click("重读 Docker"); err != nil {
-		t.Fatalf("click 重读 Docker: %v", err)
+	if err := tt.Click("重读引擎"); err != nil {
+		t.Fatalf("click 重读引擎: %v", err)
 	}
 	tt.Frame()
 	if !ov.dockerAt.After(before) && !ov.dockerAt.Equal(before) {

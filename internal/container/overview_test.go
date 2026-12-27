@@ -196,6 +196,16 @@ Containers     3       1       12.3MB    0B (0%)
 Local Volumes  2       1       100MB     100MB (100%)
 `
 
+// podmanSystemDFSpaced is the same table with the unit printed apart from the
+// number, which is what podman's go-units human sizes do ("%.*g %s"). The reader
+// has to take this shape as well: a size landing in the wrong cell would be a
+// wrong number on the card, which is worse than a missing row.
+const podmanSystemDFSpaced = `TYPE           TOTAL   ACTIVE  SIZE       RECLAIMABLE
+Images         5       1       1.234 GB   1.1 GB (89%)
+Containers     3       1       12.3 MB    0 B (0%)
+Local Volumes  2       1       100 MB     100 MB (100%)
+`
+
 func TestParseDockerInfo(t *testing.T) {
 	info, err := ParseInfo(BackendDocker, dockerInfo2407)
 	if err != nil {
@@ -328,6 +338,13 @@ func TestParseDiskUsage(t *testing.T) {
 			{Type: "Containers", Total: "3", Active: "1", Size: "12.3MB", Reclaimable: "0B", Percent: "0%"},
 			{Type: "Local Volumes", Total: "2", Active: "1", Size: "100MB", Reclaimable: "100MB", Percent: "100%"},
 		}},
+		// The unit printed apart from the number: every size cell is two fields,
+		// so a fixed cell count would shift every column after it.
+		{"podman with a spaced unit", podmanSystemDFSpaced, []DiskUsage{
+			{Type: "Images", Total: "5", Active: "1", Size: "1.234 GB", Reclaimable: "1.1 GB", Percent: "89%"},
+			{Type: "Containers", Total: "3", Active: "1", Size: "12.3 MB", Reclaimable: "0 B", Percent: "0%"},
+			{Type: "Local Volumes", Total: "2", Active: "1", Size: "100 MB", Reclaimable: "100 MB", Percent: "100%"},
+		}},
 	}
 	for _, tc := range cases {
 		got := ParseDiskUsage(tc.out)
@@ -342,16 +359,21 @@ func TestParseDiskUsage(t *testing.T) {
 	}
 }
 
-// A table this parser does not know (a warning line, a truncated row, an empty
-// output) yields no rows instead of a half-filled one.
+// A table this reader does not know (a warning line, a truncated row, an empty
+// output) yields no rows instead of a half-filled one, and a row with more cells
+// than the table has is dropped rather than read as a size in the wrong column.
 func TestParseDiskUsageSkipsWhatItCannotRead(t *testing.T) {
 	out := "WARNING: No swap limit support\n" +
 		"TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE\n" +
 		"Images          12        3\n" +
+		"Build Cache     40        0         1.5 GB    1.5 GB      0      7\n" +
 		"Containers      5         2         120.5MB   60.2MB (50%)\n"
 	rows := ParseDiskUsage(out)
 	if len(rows) != 1 || rows[0].Type != "Containers" {
 		t.Fatalf("rows = %+v, want only the Containers row", rows)
+	}
+	if rows[0].Size != "120.5MB" || rows[0].Reclaimable != "60.2MB" || rows[0].Percent != "50%" {
+		t.Fatalf("the one readable row = %+v", rows[0])
 	}
 	if got := ParseDiskUsage(""); len(got) != 0 {
 		t.Fatalf("empty output = %+v", got)

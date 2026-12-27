@@ -299,16 +299,66 @@ func ParseDiskUsage(out string) []DiskUsage {
 			continue
 		}
 		f := strings.Fields(trimmed[len(kind):])
-		if len(f) < 4 {
+		// The last cell is the share of the reclaimable size when the runtime
+		// prints one ("1.2GB (48%)"); docker's Build Cache row has none.
+		percent := ""
+		if n := len(f); n > 0 && strings.HasPrefix(f[n-1], "(") && strings.HasSuffix(f[n-1], ")") {
+			percent = strings.Trim(f[n-1], "()")
+			f = f[:n-1]
+		}
+		if len(f) < 2 {
 			continue
 		}
-		row := DiskUsage{Type: kind, Total: f[0], Active: f[1], Size: f[2], Reclaimable: f[3]}
-		if len(f) > 4 {
-			row.Percent = strings.Trim(f[4], "()")
+		size, reclaimable, ok := diskUsageSizes(f[2:])
+		if !ok {
+			continue
 		}
-		rows = append(rows, row)
+		rows = append(rows, DiskUsage{
+			Type: kind, Total: f[0], Active: f[1],
+			Size: size, Reclaimable: reclaimable, Percent: percent,
+		})
 	}
 	return rows
+}
+
+// diskUsageSizes reads the size and the reclaimable cell of a `system df` row out
+// of the fields that follow the total and the active count. The cell count is not
+// fixed: docker prints each size as one word ("2.5GB"), podman goes through
+// go-units, which prints the unit apart ("1.234 GB"). A cell therefore takes the
+// unit word following a bare number. Anything left over means the row is not the
+// shape this reads, and the row is dropped: a size in the wrong cell would be a
+// wrong number on the card, which is worse than a missing row.
+func diskUsageSizes(f []string) (size, reclaimable string, ok bool) {
+	var cells []string
+	i := 0
+	for i < len(f) && len(cells) < 2 {
+		cell := f[i]
+		i++
+		if i < len(f) && isSizeUnit(f[i]) {
+			cell += " " + f[i]
+			i++
+		}
+		cells = append(cells, cell)
+	}
+	if len(cells) < 2 || i != len(f) {
+		return "", "", false
+	}
+	return cells[0], cells[1], true
+}
+
+// isSizeUnit reports whether a field is a size unit printed on its own ("GB",
+// "MiB", "B"). A size always carries a digit, so no other cell of this table can
+// be letters only.
+func isSizeUnit(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseClusterInfo reads `kubectl cluster-info`. Every line of it has the shape
@@ -411,6 +461,12 @@ func ParsePods(out string) PodSummary {
 // kubectlCells splits a `kubectl get` listing into its header columns and one
 // cell slice per line under it. kubectl pads the columns with blanks and no cell
 // of these listings contains a blank, so Fields is enough.
+//
+// This is deliberately not the GUI's parseK8sGet (internal/gui/containers_k8s.go):
+// that one builds one map per row keyed by column name, because the K8s tab lets
+// the user pick a resource and then draws whatever columns kubectl printed. The
+// overview reads two fixed columns (STATUS, plus NAMESPACE or VERSION) and must
+// stay pure, so it takes the header positions instead of a per-row map.
 func kubectlCells(out string) (header []string, rows [][]string) {
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(strings.TrimRight(line, "\r"))

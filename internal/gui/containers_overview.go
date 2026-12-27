@@ -33,6 +33,9 @@ type overviewState struct {
 	dockerDF    []container.DiskUsage
 	dockerDFErr string
 	dockerAt    time.Time
+	// dockerBackend is which runtime answered the daemon half (docker or
+	// podman): the card's title and badge name it instead of claiming docker.
+	dockerBackend container.Backend
 
 	k8sBusy  bool
 	k8sNote  string
@@ -60,12 +63,13 @@ func (a *App) refreshOverview(tb *terminalTab) {
 // overviewDockerFetch is the daemon half of one read, gathered off the main
 // thread and applied on it.
 type overviewDockerFetch struct {
-	gen   int32
-	note  string
-	err   string
-	info  container.DockerInfo
-	df    []container.DiskUsage
-	dfErr string
+	gen     int32
+	backend container.Backend
+	note    string
+	err     string
+	info    container.DockerInfo
+	df      []container.DiskUsage
+	dfErr   string
 }
 
 // refreshOverviewDocker reads `docker info` (or `podman info`) and the disk
@@ -100,6 +104,7 @@ func (a *App) refreshOverviewDocker(tb *terminalTab) {
 		ov.dockerInfo = res.info
 		ov.dockerDF = res.df
 		ov.dockerDFErr = res.dfErr
+		ov.dockerBackend = res.backend
 		ov.dockerAt = time.Now()
 		a.invalidate()
 	}
@@ -118,7 +123,7 @@ func (a *App) refreshOverviewDocker(tb *terminalTab) {
 // is a second read whose failure only drops that table, so a runtime whose
 // `system df` needs a newer version still shows its facts.
 func collectOverviewDocker(ctx context.Context, host string, h containerHooks, backend container.Backend) overviewDockerFetch {
-	res := overviewDockerFetch{}
+	res := overviewDockerFetch{backend: backend}
 	if backend == "" {
 		probe, err := h.probe(ctx, host)
 		if err != nil {
@@ -130,7 +135,7 @@ func collectOverviewDocker(ctx context.Context, host string, h containerHooks, b
 			res.note = containerNoBackendText(probe)
 			return res
 		}
-		backend = b
+		res.backend, backend = b, b
 	}
 	cmd, err := container.InfoCommand(backend)
 	if err != nil {
@@ -268,15 +273,14 @@ func collectOverviewK8s(ctx context.Context, host string, h containerHooks, prob
 
 // --- view ─────────────────────────────────────────────────────────────────
 
-// Widths of the two cards' columns: the label column of a fact line (the
-// cluster card's labels are ASCII and longer than the daemon's), and the four
-// number columns of the disk usage table.
+// Widths of the two cards' columns: the label column of a fact line, wide
+// enough for the longest label of either card in either language ("Operating
+// system", "CrashLoopBackOff"), and the number columns of the disk usage table.
 const (
-	ovLabelW    = 76
-	ovK8sLabelW = 104
-	ovTypeW     = 88
-	ovNumW      = 40
-	ovSizeW     = 64
+	ovLabelW = 104
+	ovTypeW  = 88
+	ovNumW   = 40
+	ovSizeW  = 64
 )
 
 // containerOverviewView renders the 概览 tab as two cards side by side.
@@ -293,6 +297,17 @@ func (a *App) containerOverviewView(c *ui.Context, t *ui.Theme, tb *terminalTab)
 func ovCard(c *ui.Context, t *ui.Theme) ui.Element {
 	return ui.Column(c).Grow(1).FillHeight().Padding(paddingCard).Radius(radiusCard).
 		Background(t.Surface).Border(1, t.Border).Gap(gapSmall)
+}
+
+// overviewEngineTitle names the daemon card after the runtime that answered it.
+// The same card reads `docker info` and `podman info`, so a fixed "Docker" would
+// be wrong on a podman host.
+func overviewEngineTitle(ov *overviewState) string {
+	title := tr("容器引擎概览")
+	if ov.dockerBackend != "" {
+		return title + " · " + string(ov.dockerBackend)
+	}
+	return title
 }
 
 // overviewCardTitle is the head of a card: its icon and name, the loading and
@@ -342,12 +357,12 @@ func ovKept(rows []ovFactRow) []ovFactRow {
 }
 
 // ovFacts draws the rows a card has, in the order it lists them: the label in
-// one column of labelW so the values line up, the value in the mono face with
+// one column of ovLabelW so the values line up, the value in the mono face with
 // the whole text in its tooltip for a value the card had to cut.
-func ovFacts(c *ui.Context, t *ui.Theme, rows []ovFactRow, labelW float32) {
+func ovFacts(c *ui.Context, t *ui.Theme, rows []ovFactRow) {
 	for _, row := range rows {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, row.label).Width(labelW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, row.label).Width(ovLabelW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 			ui.Text(c, row.value).Grow(1).Font(mono).FontSize(fontSmall).TextColor(t.Text).SingleLine().
 				Tooltip(row.value)
 		})
@@ -360,8 +375,8 @@ func (a *App) overviewDockerCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ov := cp.overviewState()
 	ovCard(c, t).Children(func() {
-		overviewCardTitle(c, t, "cube", tr("Docker 概览"), ov.dockerBusy, ov.dockerAt,
-			"ct:ov:docker", tr("重读 Docker"), func() { a.refreshOverviewDocker(tb) })
+		overviewCardTitle(c, t, "cube", overviewEngineTitle(ov), ov.dockerBusy, ov.dockerAt,
+			"ct:ov:docker", tr("重读引擎"), func() { a.refreshOverviewDocker(tb) })
 		switch {
 		case ov.dockerNote != "":
 			ctEmptyState(c, t, "cube", ov.dockerNote, tr("在目标主机上安装后点『重新探测』"))
@@ -376,7 +391,7 @@ func (a *App) overviewDockerCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					FontSize(fontSmall).TextColor(t.TextMuted)
 				return
 			}
-			ovFacts(c, t, overviewDockerRows(ov), ovLabelW)
+			ovFacts(c, t, overviewDockerRows(ov))
 			if ov.dockerDFErr != "" {
 				ui.Text(c, fmt.Sprintf(tr("磁盘占用没有读到：%s"), ov.dockerDFErr)).
 					FontSize(fontMicro).TextColor(t.TextMuted)
@@ -419,12 +434,14 @@ func overviewDockerRows(ov *overviewState) []ovFactRow {
 
 // overviewContainerStates says how the containers are spread over running,
 // paused and stopped in one line, leaving out the part the output did not carry.
+// The labels are "运行中 / 已暂停 / 已停止" rather than docker's own words, which
+// the rest of the window already translates as verbs (启动 / 停止).
 func overviewContainerStates(info container.DockerInfo) string {
 	var parts []string
 	for _, p := range []ovFactRow{
-		{tr("运行"), info.Running},
-		{tr("暂停"), info.Paused},
-		{tr("停止"), info.Stopped},
+		{tr("运行中"), info.Running},
+		{tr("已暂停"), info.Paused},
+		{tr("已停止"), info.Stopped},
 	} {
 		if p.value != "" {
 			parts = append(parts, p.label+" "+p.value)
@@ -483,7 +500,7 @@ func (a *App) overviewK8sCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		}
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("集群")).Width(ovK8sLabelW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, tr("集群")).Width(ovLabelW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 				if ov.cluster.Reachable {
 					ctBadge(c, t, tr("可达"), t.Success, 0)
 				} else {
@@ -496,7 +513,7 @@ func (a *App) overviewK8sCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 						TextColor(t.Text).SingleLine().Tooltip(ov.cluster.ControlPlane)
 				}
 			})
-			ovFacts(c, t, overviewK8sRows(ov), ovK8sLabelW)
+			ovFacts(c, t, overviewK8sRows(ov))
 			if ov.nodesErr != "" {
 				overviewError(c, t, ov.nodesErr)
 			}
