@@ -3,21 +3,18 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"strings"
-	"time"
 
-	"github.com/nonex-code/hufu-ssh/internal/checks"
 	"github.com/nonex-code/hufu-ssh/internal/client"
-	"github.com/nonex-code/hufu-ssh/internal/facts"
+	"github.com/nonex-code/hufu-ssh/internal/opstools"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
-	"github.com/nonex-code/hufu-ssh/internal/runbook"
 )
 
 // opsToolDefs is the MCP face of the operations platform: one facts snapshot,
-// one compliance check, and the runbook list/show/run trio. Everything under
-// it is an ordinary ssh_exec with RequireApproval for the steps that change
-// the host, so the daemon's policy, approval gate and audit trail still apply.
+// one compliance check, and the runbook list/show/run trio. The behaviour
+// lives in internal/opstools, shared with the in-app AI engine; this file only
+// declares the tools and decodes their arguments. Everything under it is an
+// ordinary ssh_exec with RequireApproval for the steps that change the host,
+// so the daemon's policy, approval gate and audit trail still apply.
 func opsToolDefs() []tool {
 	return []tool{
 		{
@@ -73,6 +70,25 @@ func opsToolDefs() []tool {
 	}
 }
 
+// opsDeps is this server's side of the shared operations tools: the MCP
+// transport, the mcp traffic label and this session's id.
+func (s *Server) opsDeps() opstools.Deps {
+	return opstools.Deps{
+		Call: func(ctx context.Context, req proto.Request) proto.Response {
+			return client.Call(ctx, s.cfg.Endpoint, req)
+		},
+		Source:    proto.SourceMCP,
+		SessionID: s.sid,
+		Ensure:    s.ensure,
+		RunPrefix: "mcp",
+	}
+}
+
+// opsResult renders a shared result in the MCP text-result shape.
+func opsResult(r opstools.Result) any {
+	return textResult(marshal(r.Value), r.IsError)
+}
+
 // callOpsTool handles the operations tools. handled is false for every other
 // name, so the server's dispatch can delegate.
 func (s *Server) callOpsTool(ctx context.Context, name string, raw json.RawMessage) (any, *rpcError, bool) {
@@ -82,8 +98,7 @@ func (s *Server) callOpsTool(ctx context.Context, name string, raw json.RawMessa
 	case "check_run":
 		return s.opsCheckRun(ctx, raw), nil, true
 	case "runbook_list":
-		entries := runbook.List()
-		return textResult(marshal(map[string]any{"ok": true, "runbooks": entries, "count": len(entries)}), false), nil, true
+		return opsResult(opstools.RunbookList()), nil, true
 	case "runbook_show":
 		return s.opsRunbookShow(raw), nil, true
 	case "runbook_run":
@@ -109,76 +124,15 @@ func ensureError(err error) any {
 	}), true)
 }
 
-// collectFacts returns a snapshot, from the cache or by running the collector
-// over an ordinary OpExec.
-func (s *Server) collectFacts(ctx context.Context, host string, refresh bool) (facts.Facts, any, bool) {
-	if !refresh {
-		if cached, err := facts.Load(host); err == nil {
-			return cached, nil, true
-		}
-	}
-	if err := s.ensure(ctx); err != nil {
-		return facts.Facts{}, ensureError(err), false
-	}
-	resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-		Op:        proto.OpExec,
-		Host:      host,
-		Source:    proto.SourceMCP,
-		Tool:      "facts_get",
-		SessionID: s.sid,
-		Command:   []string{facts.CollectCommand},
-		Timeout:   60,
-	})
-	if resp.Error != nil {
-		return facts.Facts{}, s.render(resp), false
-	}
-	if resp.ExitCode != nil && *resp.ExitCode != 0 {
-		return facts.Facts{}, s.render(resp), false
-	}
-	snap := facts.Parse(resp.Stdout, time.Now())
-	snap.Host = host
-	if _, err := facts.Save(host, snap); err != nil {
-		// The snapshot is still valid; the cache is best effort.
-		_ = err
-	}
-	return snap, nil, true
-}
-
 func (s *Server) opsFactsGet(ctx context.Context, raw json.RawMessage) any {
 	var a struct {
 		Host    string `json:"host"`
 		Refresh bool   `json:"refresh"`
 	}
 	if rerr := decodeArgs(raw, &a); rerr != nil {
-		return textResult(marshal(map[string]any{
-			"ok":    false,
-			"error": map[string]any{"code": proto.ErrUsage, "message": rerr.Message},
-		}), true)
+		return opsResult(opstools.Usage(rerr.Message))
 	}
-	if strings.TrimSpace(a.Host) == "" {
-		return usageResult("host is required")
-	}
-	cached := false
-	var snap facts.Facts
-	if !a.Refresh {
-		if c, err := facts.Load(a.Host); err == nil {
-			snap, cached = c, true
-		}
-	}
-	if !cached {
-		got, errResult, ok := s.collectFacts(ctx, a.Host, true)
-		if !ok {
-			return errResult
-		}
-		snap = got
-	}
-	return textResult(marshal(map[string]any{
-		"ok":           true,
-		"host":         a.Host,
-		"cached":       cached,
-		"facts":        snap,
-		"collected_at": snap.CollectedAt,
-	}), false)
+	return opsResult(opstools.FactsGet(ctx, s.opsDeps(), a.Host, a.Refresh))
 }
 
 func (s *Server) opsCheckRun(ctx context.Context, raw json.RawMessage) any {
@@ -189,70 +143,11 @@ func (s *Server) opsCheckRun(ctx context.Context, raw json.RawMessage) any {
 		Refresh bool   `json:"refresh"`
 	}
 	if rerr := decodeArgs(raw, &a); rerr != nil {
-		return textResult(marshal(map[string]any{
-			"ok":    false,
-			"error": map[string]any{"code": proto.ErrUsage, "message": rerr.Message},
-		}), true)
+		return opsResult(opstools.Usage(rerr.Message))
 	}
-	if strings.TrimSpace(a.Host) == "" {
-		return usageResult("host is required")
-	}
-	switch {
-	case a.Pack == "" && a.Profile == "":
-		return usageResult("one of pack or profile is required")
-	case a.Pack != "" && a.Profile != "":
-		return usageResult("pack and profile are mutually exclusive")
-	}
-	snap, errResult, ok := s.collectFacts(ctx, a.Host, a.Refresh)
-	if !ok {
-		return errResult
-	}
-	var (
-		findings []checks.Finding
-		ran      []string
-		err      error
-	)
-	if a.Pack != "" {
-		var p checks.Pack
-		p, err = checks.LoadPack(a.Pack)
-		if err == nil {
-			findings = checks.RunPack(p, snap)
-			ran = append(ran, p.ID)
-		}
-	} else {
-		var p checks.Profile
-		p, err = checks.LoadProfile(a.Profile)
-		if err == nil {
-			findings, err = checks.RunProfile(p, snap)
-			ran = append(ran, p.Packs...)
-		}
-	}
-	if err != nil {
-		return textResult(marshal(map[string]any{
-			"ok":    false,
-			"error": map[string]any{"code": proto.ErrConfig, "message": err.Error()},
-		}), true)
-	}
-	counts := checks.Count(findings)
-	verdict := "pass"
-	if counts.Fail > 0 {
-		verdict = "fail"
-	}
-	out := map[string]any{
-		"ok":                 true,
-		"host":               a.Host,
-		"packs":              ran,
-		"verdict":            verdict,
-		"counts":             counts,
-		"findings":           findings,
-		"facts_collected_at": snap.CollectedAt,
-	}
-	if a.Pack != "" {
-		out["pack"] = a.Pack
-	} else {
-		out["profile"] = a.Profile
-	}
-	return textResult(marshal(out), false)
+	return opsResult(opstools.CheckRun(ctx, s.opsDeps(), opstools.CheckArgs{
+		Host: a.Host, Pack: a.Pack, Profile: a.Profile, Refresh: a.Refresh,
+	}))
 }
 
 func (s *Server) opsRunbookShow(raw json.RawMessage) any {
@@ -260,22 +155,9 @@ func (s *Server) opsRunbookShow(raw json.RawMessage) any {
 		ID string `json:"id"`
 	}
 	if rerr := decodeArgs(raw, &a); rerr != nil {
-		return textResult(marshal(map[string]any{
-			"ok":    false,
-			"error": map[string]any{"code": proto.ErrUsage, "message": rerr.Message},
-		}), true)
+		return opsResult(opstools.Usage(rerr.Message))
 	}
-	if strings.TrimSpace(a.ID) == "" {
-		return usageResult("id is required")
-	}
-	rb, err := runbook.Resolve(a.ID)
-	if err != nil {
-		return textResult(marshal(map[string]any{
-			"ok":    false,
-			"error": map[string]any{"code": proto.ErrConfig, "message": err.Error()},
-		}), true)
-	}
-	return textResult(marshal(map[string]any{"ok": true, "runbook": rb}), false)
+	return opsResult(opstools.RunbookShow(a.ID))
 }
 
 func (s *Server) opsRunbookRun(ctx context.Context, raw json.RawMessage) any {
@@ -285,13 +167,7 @@ func (s *Server) opsRunbookRun(ctx context.Context, raw json.RawMessage) any {
 		DryRun  *bool  `json:"dry_run"`
 	}
 	if rerr := decodeArgs(raw, &a); rerr != nil {
-		return textResult(marshal(map[string]any{
-			"ok":    false,
-			"error": map[string]any{"code": proto.ErrUsage, "message": rerr.Message},
-		}), true)
-	}
-	if strings.TrimSpace(a.Host) == "" || strings.TrimSpace(a.Runbook) == "" {
-		return usageResult("host and runbook are required")
+		return opsResult(opstools.Usage(rerr.Message))
 	}
 	// An MCP client is not a human sitting at the approval dialog: dry_run is
 	// the default so a model has to say explicitly that it wants changes, and
@@ -300,68 +176,5 @@ func (s *Server) opsRunbookRun(ctx context.Context, raw json.RawMessage) any {
 	if a.DryRun != nil {
 		dryRun = *a.DryRun
 	}
-	rb, err := runbook.Resolve(a.Runbook)
-	if err != nil {
-		return textResult(marshal(map[string]any{
-			"ok":    false,
-			"error": map[string]any{"code": proto.ErrConfig, "message": err.Error()},
-		}), true)
-	}
-	runID := fmt.Sprintf("mcp-%s-%s", rb.ID, time.Now().UTC().Format("20060102-150405"))
-	exec := func(ctx context.Context, host, script string, execute bool, tool, sessionID string) runbook.StepOutput {
-		if err := s.ensure(ctx); err != nil {
-			return runbook.StepOutput{ErrorCode: proto.ErrUnlockRequired, ErrorMessage: err.Error()}
-		}
-		resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-			Op:              proto.OpExec,
-			Host:            host,
-			Source:          proto.SourceMCP,
-			Tool:            tool,
-			SessionID:       sessionID,
-			Command:         []string{script},
-			RequireApproval: execute,
-		})
-		return opStepOutput(resp)
-	}
-	collect := func(ctx context.Context, host, tool, sessionID string) (facts.Facts, runbook.StepOutput) {
-		if err := s.ensure(ctx); err != nil {
-			return facts.Facts{}, runbook.StepOutput{ErrorCode: proto.ErrUnlockRequired, ErrorMessage: err.Error()}
-		}
-		resp := client.Call(ctx, s.cfg.Endpoint, proto.Request{
-			Op:        proto.OpExec,
-			Host:      host,
-			Source:    proto.SourceMCP,
-			Tool:      tool,
-			SessionID: sessionID,
-			Command:   []string{facts.CollectCommand},
-			Timeout:   60,
-		})
-		out := opStepOutput(resp)
-		if out.ErrorCode != "" || out.ExitCode != 0 {
-			return facts.Facts{}, out
-		}
-		snap := facts.Parse(resp.Stdout, time.Now())
-		snap.Host = host
-		return snap, out
-	}
-	ex := &runbook.Executor{Host: a.Host, RunID: runID, Exec: exec, Collect: collect}
-	rep := ex.Run(ctx, rb, runbook.Options{DryRun: dryRun})
-	return textResult(marshal(rep), rep.Result != runbook.ResultOK)
-}
-
-func opStepOutput(resp proto.Response) runbook.StepOutput {
-	out := runbook.StepOutput{
-		Stdout:     resp.Stdout,
-		Stderr:     resp.Stderr,
-		Approval:   resp.Approval,
-		DurationMs: resp.DurationMs,
-	}
-	if resp.ExitCode != nil {
-		out.ExitCode = *resp.ExitCode
-	}
-	if resp.Error != nil {
-		out.ErrorCode = resp.Error.Code
-		out.ErrorMessage = resp.Error.Message
-	}
-	return out
+	return opsResult(opstools.RunbookRun(ctx, s.opsDeps(), a.Host, a.Runbook, dryRun))
 }
