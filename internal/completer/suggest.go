@@ -18,7 +18,9 @@ type Candidate struct {
 	// replacement for an abbreviation / spelling suggestion.
 	Insert string
 	// Source says where the candidate came from: "host" for this host's own
-	// history, "global" for another host open in this window.
+	// history, "shell" for the remote shell's own history file (~/.bash_history,
+	// ~/.zsh_history: suggestions only, never a record), "global" for another
+	// host open in this window.
 	Source string
 	// Uses is how many times the candidate was used (frecency breaks ties).
 	Uses int
@@ -58,10 +60,76 @@ type scoredCandidate struct {
 	pinned bool
 }
 
-// Complete returns whole-line suggestions for what is typed so far: every
-// recorded command that starts with prefix. When nothing starts with it and
-// the prefix is a single word, near-miss spellings are offered instead (the
-// insert then backs up over the word and writes the whole command).
+// Match qualities: how well a candidate answers what was typed. What the user
+// is typing (the prefix) is the first answer; a word that starts the same
+// inside a command, the same word anywhere inside it, and a command word one
+// spelling edit away are offered behind it, never in front of a prefix hit of
+// comparable weight.
+const (
+	matchPrefix    = 1.0
+	matchWordStart = 0.6
+	matchSubstring = 0.4
+	matchTypo      = 0.2
+)
+
+const (
+	// shellHistoryWeight is what one occurrence of a line in the remote
+	// shell's own history weighs: below one recent record of the user's own
+	// (1.0), so a command run through hufu-ssh keeps its place in front of
+	// one that only the shell remembers.
+	shellHistoryWeight = 0.25
+	// maxShellHistoryUses caps how much repeats in the shell history add:
+	// even a line the file carries five times stays under one own record.
+	maxShellHistoryUses = 3
+)
+
+// bySuggestionSource orders the sources when the same text comes from more
+// than one: a record of the user's own says more than the shell's history.
+var suggestionSourceRank = map[string]int{"host": 3, "shell": 2, "global": 1}
+
+// matchQuality says how well text answers prefix, and with it how a candidate
+// made from it is inserted:
+//
+//   - matchPrefix: text starts with prefix; accepting appends the rest;
+//   - matchWordStart / matchSubstring: the typed word (one word, 3+ runes)
+//     starts a word inside text, or sits anywhere inside it; accepting backs
+//     over the typed word and writes the whole command, like an abbreviation;
+//   - matchTypo: the command word is one or two edits away from the typed
+//     word; accepting replaces it the same way.
+//
+// ok is false when text is no answer at all. A line with arguments is only
+// completed by prefix: guessing a whole command from one word inside a
+// half-typed argument list would replace what was typed with something else.
+func matchQuality(prefix, text string) (float64, bool) {
+	if text == prefix {
+		// Already typed: there is nothing to add.
+		return 0, false
+	}
+	if len(text) > len(prefix) && strings.HasPrefix(text, prefix) {
+		return matchPrefix, true
+	}
+	if strings.ContainsAny(prefix, " \t") || utf8.RuneCountInString(prefix) < 3 {
+		return 0, false
+	}
+	switch {
+	case strings.Contains(text, " "+prefix):
+		return matchWordStart, true
+	case strings.Contains(text, prefix):
+		return matchSubstring, true
+	case nearMiss(prefix, firstWord(text)):
+		return matchTypo, true
+	}
+	return 0, false
+}
+
+// Complete returns whole-line suggestions for what is typed so far, ranked by
+// how well the candidate matches and by frecency: every command that starts
+// with prefix first, then — for a one-word line — commands a word inside
+// which the typed word sits and near-miss spellings of the command word (both
+// of those replace the typed word on accept, see matchQuality). The
+// candidates come from the user's own records on this host, the shell's own
+// history for this host, and (only while there is room) the other hosts open
+// in this window.
 func (s *FileStore) Complete(host, prefix string) []Candidate {
 	if strings.TrimSpace(prefix) == "" {
 		return nil
@@ -72,107 +140,66 @@ func (s *FileStore) Complete(host, prefix string) []Candidate {
 	hidden := s.hiddenSetLocked()
 	pinned := s.pinnedSetLocked()
 
-	hostAgg := map[string]*scoredCandidate{}
-	agg := func(m map[string]*scoredCandidate, rec Record, source string) {
-		sc := m[rec.Text]
-		if sc == nil {
-			sc = &scoredCandidate{
-				cand:   Candidate{Text: rec.Text, Insert: rec.Text[len(prefix):], Source: source},
-				pinned: pinned[strings.ToLower(firstWord(rec.Text))] || pinned[strings.ToLower(rec.Text)],
-			}
-			m[rec.Text] = sc
+	backspaces := strings.Repeat("\x7f", utf8.RuneCountInString(prefix))
+	agg := map[string]*scoredCandidate{}
+	// add folds one command line into the list with its weight (the frecency
+	// of one record, or the fixed weight of a shell history line).
+	add := func(text string, weight float64, source string, uses int) {
+		if text == "" {
+			return
 		}
-		sc.cand.Uses++
-		sc.score += frecency(rec.T, now)
+		if hidden[strings.ToLower(firstWord(text))] || hidden[strings.ToLower(text)] {
+			return
+		}
+		q, ok := matchQuality(prefix, text)
+		if !ok {
+			return
+		}
+		sc := agg[text]
+		if sc == nil {
+			insert := text[len(prefix):]
+			if q != matchPrefix {
+				insert = backspaces + text
+			}
+			sc = &scoredCandidate{
+				cand:   Candidate{Text: text, Insert: insert, Source: source},
+				pinned: pinned[strings.ToLower(firstWord(text))] || pinned[strings.ToLower(text)],
+			}
+			agg[text] = sc
+		} else if suggestionSourceRank[source] > suggestionSourceRank[sc.cand.Source] {
+			sc.cand.Source = source
+		}
+		sc.cand.Uses += uses
+		sc.score += weight * q
 	}
 
 	h := s.loadLocked(host)
 	for _, rec := range h.recs {
-		if len(rec.Text) <= len(prefix) || !strings.HasPrefix(rec.Text, prefix) {
-			continue
+		add(rec.Text, frecency(rec.T, now), "host", 1)
+	}
+	// The shell's own history of this host: what the user ran there before
+	// hufu-ssh (Completer.LoadShellHistory). Lower weight than a record of
+	// this store, and never carried to another host as "global".
+	if sh := s.shell[host]; sh != nil {
+		for _, ln := range sh.lines {
+			add(ln.text, shellHistoryWeight*float64(min(ln.uses, maxShellHistoryUses)), "shell", ln.uses)
 		}
-		if hidden[strings.ToLower(firstWord(rec.Text))] || hidden[strings.ToLower(rec.Text)] {
-			continue
-		}
-		agg(hostAgg, rec, "host")
 	}
 
 	// Other hosts that are open in this window can help a host with no history
 	// of its own ("global"). Their files are only read if they are already
 	// loaded, so completing never scans the disk for hosts nobody opened.
-	if len(hostAgg) < maxCandidates {
+	if len(agg) < maxCandidates {
 		for name, other := range s.hosts {
 			if name == host {
 				continue
 			}
 			for _, rec := range other.recs {
-				if len(rec.Text) <= len(prefix) || !strings.HasPrefix(rec.Text, prefix) {
-					continue
-				}
-				if hidden[strings.ToLower(firstWord(rec.Text))] || hidden[strings.ToLower(rec.Text)] {
-					continue
-				}
-				agg(hostAgg, rec, "global")
+				add(rec.Text, frecency(rec.T, now), "global", 1)
 			}
 		}
 	}
 
-	out := sortCandidates(mapValues(hostAgg))
-	if len(out) > 0 {
-		if len(out) > maxCandidates {
-			out = out[:maxCandidates]
-		}
-		return out
-	}
-
-	// Nothing starts with the prefix: try a spelling near-miss, but only for a
-	// single word (a line with arguments is completed by prefix, not guessed).
-	if !strings.ContainsAny(prefix, " \t") {
-		return s.typoCandidatesLocked(host, prefix, now, hidden, pinned)
-	}
-	return nil
-}
-
-// typoCandidatesLocked offers commands whose first word is one or two edits
-// away from what was typed. Accepting one has to replace the word, so the
-// insert starts with a backspace per typed character.
-func (s *FileStore) typoCandidatesLocked(host, prefix string, now time.Time, hidden, pinned map[string]bool) []Candidate {
-	if utf8.RuneCountInString(prefix) < 3 {
-		return nil
-	}
-	backspaces := strings.Repeat("\x7f", utf8.RuneCountInString(prefix))
-	agg := map[string]*scoredCandidate{}
-	add := func(rec Record, source string) {
-		word := firstWord(rec.Text)
-		if word == "" || hidden[strings.ToLower(word)] || hidden[strings.ToLower(rec.Text)] {
-			return
-		}
-		if !nearMiss(prefix, word) {
-			return
-		}
-		sc := agg[rec.Text]
-		if sc == nil {
-			sc = &scoredCandidate{
-				cand:   Candidate{Text: rec.Text, Insert: backspaces + rec.Text, Source: source},
-				pinned: pinned[strings.ToLower(word)],
-			}
-			agg[rec.Text] = sc
-		}
-		sc.cand.Uses++
-		sc.score += frecency(rec.T, now)
-	}
-	h := s.loadLocked(host)
-	for _, rec := range h.recs {
-		add(rec, "host")
-	}
-	for name, other := range s.hosts {
-		if name == host {
-			continue
-		}
-		for _, rec := range other.recs {
-			add(rec, "global")
-		}
-	}
 	out := sortCandidates(mapValues(agg))
 	if len(out) > maxCandidates {
 		out = out[:maxCandidates]
@@ -254,7 +281,9 @@ func editDistance(a, b []rune) int {
 //     insert backs over the space just typed and writes the rest — "api" is
 //     shown, "\x7f/api" is sent, and the line becomes `... deploy/api`.
 //
-// The words that follow ctx most often (by frecency) come first.
+// The words that follow ctx most often (by frecency) come first. The shell's
+// own history for this host takes part with its lower weight, so an argument
+// the user typed there before hufu-ssh is offered too.
 func (s *FileStore) NextTokens(host string, ctx []string) []Candidate {
 	if len(ctx) == 0 {
 		return nil
@@ -271,26 +300,33 @@ func (s *FileStore) NextTokens(host string, ctx []string) []Candidate {
 		w      float64
 		text   string
 		insert string
+		source string
 	}
 	m := map[string]*agg{}
-	add := func(key, text, insert string, rec Record) {
+	add := func(key, text, insert string, weight float64, uses int, source string) {
 		a := m[key]
 		if a == nil {
-			a = &agg{text: text, insert: insert}
+			a = &agg{text: text, insert: insert, source: source}
 			m[key] = a
+		} else if suggestionSourceRank[source] > suggestionSourceRank[a.source] {
+			a.source = source
 		}
-		a.uses++
-		a.w += frecency(rec.T, now)
+		a.uses += uses
+		a.w += weight
 	}
-	for _, rec := range h.recs {
-		if rec.K == "" {
+	// scan weighs one command line as an argument context: the words before
+	// the last typed one must match exactly, and what the record has in the
+	// last typed position (the same word, or a longer word it starts) says
+	// what comes next.
+	scan := func(text, k string, weight float64, uses int, source string) {
+		if k == "" {
 			// Not a plain command (shell syntax or unfinished): its words are
 			// not a trustworthy argument context.
-			continue
+			return
 		}
-		ws := words(rec.Text)
+		ws := words(text)
 		if len(ws) < len(ctx) {
-			continue
+			return
 		}
 		// Every word before the last one typed must match exactly.
 		match := true
@@ -301,36 +337,44 @@ func (s *FileStore) NextTokens(host string, ctx []string) []Candidate {
 			}
 		}
 		if !match {
-			continue
+			return
 		}
 		typed := ctx[len(ctx)-1]
 		there := ws[len(ctx)-1]
 		switch {
 		case there == typed:
 			if len(ws) <= len(ctx) {
-				continue
+				return
 			}
 			next := ws[len(ctx)]
 			if next == "" || hidden[strings.ToLower(next)] {
-				continue
+				return
 			}
-			add(next, next, next, rec)
+			add(next, next, next, weight, uses, source)
 		case strings.HasPrefix(there, typed):
 			rest := there[len(typed):]
 			if rest == "" || hidden[strings.ToLower(rest)] {
-				continue
+				return
 			}
 			text := strings.TrimLeft(rest, "/_-.")
 			if text == "" {
 				text = rest
 			}
-			add(rest, text, "\x7f"+rest, rec)
+			add(rest, text, "\x7f"+rest, weight, uses, source)
+		}
+	}
+	for _, rec := range h.recs {
+		scan(rec.Text, rec.K, frecency(rec.T, now), 1, "host")
+	}
+	if sh := s.shell[host]; sh != nil {
+		for _, ln := range sh.lines {
+			scan(ln.text, ln.k, shellHistoryWeight*float64(min(ln.uses, maxShellHistoryUses)), ln.uses, "shell")
 		}
 	}
 	scored := make([]scoredCandidate, 0, len(m))
 	for _, a := range m {
 		scored = append(scored, scoredCandidate{
-			cand:   Candidate{Text: a.text, Insert: a.insert, Source: "host", Uses: a.uses},
+			cand:   Candidate{Text: a.text, Insert: a.insert, Source: a.source, Uses: a.uses},
 			score:  a.w,
 			pinned: pinned[strings.ToLower(a.text)],
 		})
