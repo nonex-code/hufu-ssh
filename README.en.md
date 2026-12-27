@@ -194,7 +194,7 @@ The gear button opens a two-pane settings window:
 |---|---|
 | Language | 中文 / English / Follow system; applies immediately |
 | Appearance | Follow system / Light / Dark; the sun/moon button is the quick switch |
-| Terminal | Palette, 16-colour preview, font notes |
+| Terminal | Palette (follows the theme by default), 16-colour preview, font notes |
 | Security | Change the vault master password in place |
 | About | Version, update check, auto-update options and the open-source list |
 
