@@ -555,5 +555,5 @@ packaging/              Linux desktop files, macOS Info.plist
   --plain --no-legend`; on an old systemd that does not know `--plain` no state
   is guessed (only the listed columns are read, tolerating the header and the ●
   marker);
-- with two session tabs on the same host, each tab reads the shell's own history
-  files once (one extra read, harmless).
+- the shell's own history files are read once per host; two session tabs opened
+  at almost the same moment may each read them once (one extra read, harmless).
