@@ -193,7 +193,7 @@ func TestContainersPagePaintsItsButtons(t *testing.T) {
 		tt := ui.NewTester(a.view, 1200, 900)
 		check(t, tt, []string{
 			"刷新", "重新探测",
-			"容器", "镜像", "Compose", "K8s",
+			"容器", "镜像", "Compose", "K8s", "概览", "网络", "存储卷", "配置",
 			"redis", "启动", "停止", "重启", "删除",
 		})
 	})

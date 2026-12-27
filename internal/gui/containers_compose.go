@@ -209,6 +209,7 @@ func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 		return
 	}
 	projects := parseComposeProjects(ex.composeOut)
+	a.composeCreateBar(c, t, tb)
 	grow := float32(1)
 	if ex.composeDetailFor != "" {
 		grow = 3

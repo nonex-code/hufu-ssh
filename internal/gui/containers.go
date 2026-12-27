@@ -24,6 +24,10 @@ const (
 	containerTabImages
 	containerTabCompose
 	containerTabK8s
+	containerTabOverview
+	containerTabNetwork
+	containerTabVolume
+	containerTabConfig
 )
 
 // containerPane is the 容器 pane of one session tab (issue #12). M1 listed
@@ -97,6 +101,15 @@ type containerExtra struct {
 	k8sReplicas   string
 	k8sDetail     string
 	k8sDetailFor  string
+
+	// per feature state: one pointer each, allocated on first use, so the
+	// pane keeps its size (perf_test.go) and each sub view owns its own file.
+	img      *imagesState
+	ops      *containerOpsState
+	cnew     *composeCreateState
+	res      *netVolState
+	ov       *overviewState
+	compatSt *compatState
 }
 
 // guiPendingWrite is one changing action waiting for the human to confirm it
@@ -114,6 +127,12 @@ type guiPendingWrite struct {
 	ns       string // k8s namespace
 	kube     string // k8s kubeconfig path
 	replicas string // k8s scale target
+
+	// build, when set, builds the command this pending write runs. A sub view
+	// that owns its own commands (a pull, a container create, a compose
+	// create) arms one with build instead of extending the switch in
+	// guiPendingCommand.
+	build func(container.Backend) (string, error)
 }
 
 // extraState returns the M2 state, allocating it on first use. Main thread
@@ -138,12 +157,65 @@ func (cp *containerPane) setPendingWrite(p *guiPendingWrite) {
 	cp.extraState().pending = p
 }
 
+// The per feature state accessors below allocate on first use, so a tab that
+// only ever lists containers pays nothing for the views it never opened.
+func (cp *containerPane) imagesState() *imagesState {
+	ex := cp.extraState()
+	if ex.img == nil {
+		ex.img = &imagesState{}
+	}
+	return ex.img
+}
+
+func (cp *containerPane) opsState() *containerOpsState {
+	ex := cp.extraState()
+	if ex.ops == nil {
+		ex.ops = &containerOpsState{}
+	}
+	return ex.ops
+}
+
+func (cp *containerPane) composeCreateState() *composeCreateState {
+	ex := cp.extraState()
+	if ex.cnew == nil {
+		ex.cnew = &composeCreateState{}
+	}
+	return ex.cnew
+}
+
+func (cp *containerPane) netVolState() *netVolState {
+	ex := cp.extraState()
+	if ex.res == nil {
+		ex.res = &netVolState{}
+	}
+	return ex.res
+}
+
+func (cp *containerPane) overviewState() *overviewState {
+	ex := cp.extraState()
+	if ex.ov == nil {
+		ex.ov = &overviewState{}
+	}
+	return ex.ov
+}
+
+func (cp *containerPane) compatState() *compatState {
+	ex := cp.extraState()
+	if ex.compatSt == nil {
+		ex.compatSt = &compatState{}
+	}
+	return ex.compatSt
+}
+
 // guiPendingCommand builds the exact command an armed confirmation will run.
 // It is pure, so a headless test can pin the strip's command without a window
 // or a daemon.
 func guiPendingCommand(backend container.Backend, p *guiPendingWrite) (string, error) {
 	if p == nil {
 		return "", fmt.Errorf("no pending action")
+	}
+	if p.build != nil {
+		return p.build(backend)
 	}
 	switch p.kind {
 	case "container":
@@ -638,6 +710,18 @@ func (a *App) containerView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		case containerTabK8s:
 			a.containerK8sView(c, t, tb)
 			return
+		case containerTabOverview:
+			a.containerOverviewView(c, t, tb)
+			return
+		case containerTabNetwork:
+			a.containerNetworkView(c, t, tb)
+			return
+		case containerTabVolume:
+			a.containerVolumeView(c, t, tb)
+			return
+		case containerTabConfig:
+			a.containerConfigView(c, t, tb)
+			return
 		}
 		if cp.note != "" {
 			ctCard(c, t, 1).Children(func() {
@@ -646,9 +730,10 @@ func (a *App) containerView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			return
 		}
 		if cp.tab == containerTabImages {
-			a.containerImagesTable(c, t, tb)
+			a.containerImagesView(c, t, tb)
 			return
 		}
+		a.containerOpsBar(c, t, tb)
 		a.containerListCard(c, t, tb)
 		a.containerLogCard(c, t, tb)
 	})
@@ -681,6 +766,7 @@ func (a *App) containerHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					FontSize(fontMicro).TextColor(t.TextMuted)
 			}
 			ui.Spacer(c)
+			a.containerBackendPicker(c, t, tb)
 			ctButton(c, t, "ct:refresh", tr("刷新"), ctButtonPrimary, tr("刷新当前页"), func() {
 				a.containerRefresh(tb)
 			})
@@ -702,6 +788,10 @@ func (a *App) containerRefresh(tb *terminalTab) {
 		a.refreshCompose(tb)
 	case containerTabK8s:
 		a.refreshK8s(tb)
+	case containerTabOverview:
+		a.refreshOverview(tb)
+	case containerTabNetwork, containerTabVolume, containerTabConfig:
+		a.refreshResources(tb)
 	default:
 		a.refreshContainers(tb)
 	}
@@ -733,9 +823,13 @@ func (a *App) containerTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			label string
 		}{
 			{containerTabList, "containers", tr("容器")},
+			{containerTabOverview, "overview", tr("概览")},
 			{containerTabImages, "images", tr("镜像")},
 			{containerTabCompose, "compose", tr("Compose")},
 			{containerTabK8s, "k8s", tr("K8s")},
+			{containerTabNetwork, "network", tr("网络")},
+			{containerTabVolume, "volumes", tr("存储卷")},
+			{containerTabConfig, "config", tr("配置")},
 		} {
 			active := tab.kind == cp.tab
 			el := ctSegment(c, t, "ct:tab:"+tab.key, tab.label, active)
@@ -749,6 +843,10 @@ func (a *App) containerTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					a.refreshCompose(tb)
 				case containerTabK8s:
 					a.refreshK8s(tb)
+				case containerTabOverview:
+					a.refreshOverview(tb)
+				case containerTabNetwork, containerTabVolume, containerTabConfig:
+					a.refreshResources(tb)
 				}
 			}
 		}
@@ -866,6 +964,7 @@ func (a *App) containerRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ct conta
 				})
 			}
 		})
+		a.containerRowExtra(c, t, tb, ct)
 	})
 }
 
