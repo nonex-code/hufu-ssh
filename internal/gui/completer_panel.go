@@ -208,6 +208,8 @@ func (a *App) completerDataPane(c *ui.Context, t *ui.Theme, st *completer.FileSt
 	}
 	ui.Text(c, tr("历史保存在 ~/.hufu-ssh/complete/，仅本机；删除文件即清空全部记录。")).
 		FontSize(fontMicro).TextColor(t.TextMuted)
+	ui.Text(c, tr("候选还会参考远端 shell 自己的历史（~/.bash_history、~/.zsh_history、$HISTFILE）：只用于提示，不写入本机记录。")).
+		FontSize(fontMicro).TextColor(t.TextMuted)
 }
 
 // completerSavePrefs writes the edited preferences and redraws the panel.

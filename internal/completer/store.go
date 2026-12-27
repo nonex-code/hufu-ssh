@@ -98,7 +98,26 @@ type FileStore struct {
 	dir   string
 	prefs Prefs
 	hosts map[string]*hostIndex
+	// shell is the remote shell's own history as read once per host
+	// (Completer.LoadShellHistory): suggestions only, never written down and
+	// never counted as a record of this store. Process memory, not a file.
+	shell map[string]*shellHistory
 	now   func() time.Time
+}
+
+// shellHistory is one host's copy of the shell's own history file(s).
+type shellHistory struct {
+	lines  []shellLine
+	loaded bool
+}
+
+// shellLine is one command line of the shell's history with what the two
+// suggestion paths need: its aggregation key (empty when it does not
+// aggregate) and how often the file carried it.
+type shellLine struct {
+	text string
+	k    string
+	uses int
 }
 
 // hostIndex is one host's in-memory view of its history file.
@@ -124,6 +143,7 @@ func Open(dir string) (*FileStore, error) {
 		dir:   dir,
 		prefs: defaultPrefs(),
 		hosts: map[string]*hostIndex{},
+		shell: map[string]*shellHistory{},
 		now:   time.Now,
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "prefs.json"))
@@ -431,6 +451,44 @@ func (s *FileStore) ClearHost(host string) error {
 		return err
 	}
 	return writeFileAtomic(h.path, nil)
+}
+
+// SetShellHistory replaces one host's copy of the remote shell's own history
+// (Completer.LoadShellHistory). It suggests only: nothing is written to the
+// user's history file, nothing counts in TopKeys, and the lines never leave
+// this process. A line the file carries more than once is kept once with its
+// count, which the ranking uses up to maxShellHistoryUses.
+func (s *FileStore) SetShellHistory(host string, lines []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := &shellHistory{loaded: true}
+	at := make(map[string]int, len(lines))
+	for _, raw := range lines {
+		text := strings.TrimSpace(raw)
+		if text == "" {
+			continue
+		}
+		if i, ok := at[text]; ok {
+			h.lines[i].uses++
+			continue
+		}
+		at[text] = len(h.lines)
+		h.lines = append(h.lines, shellLine{text: text, k: normKey(text, nil), uses: 1})
+	}
+	if len(h.lines) > maxShellHistoryLines {
+		h.lines = h.lines[len(h.lines)-maxShellHistoryLines:]
+	}
+	s.shell[host] = h
+}
+
+// ShellHistoryLoaded reports whether this host's shell history was read
+// already (possibly empty): the shell is asked once per session, not on
+// every tab for the same host.
+func (s *FileStore) ShellHistoryLoaded(host string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.shell[host]
+	return h != nil && h.loaded
 }
 
 // Prefs returns a copy of the preferences.

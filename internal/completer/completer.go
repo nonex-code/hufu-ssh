@@ -1,6 +1,7 @@
 package completer
 
 import (
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,12 @@ type Store interface {
 	Close() error
 	Prefs() Prefs
 	Abbr() []Abbr
+	// SetShellHistory / ShellHistoryLoaded carry the remote shell's own
+	// history file(s) for one host into the suggestions (see
+	// Completer.LoadShellHistory). It is suggestions only: nothing is
+	// recorded and nothing is persisted.
+	SetShellHistory(host string, lines []string)
+	ShellHistoryLoaded(host string) bool
 }
 
 // Config is what one tab's completer is built from.
@@ -399,6 +406,76 @@ func (c *Completer) SetSend(f func([]byte)) {
 	c.mu.Lock()
 	c.cfg.Send = f
 	c.mu.Unlock()
+}
+
+// NeedsShellHistory reports whether the remote shell's own history still has
+// to be read for this tab's host: once per host per session (the store keeps
+// it), never for a tab with no store or no host.
+func (c *Completer) NeedsShellHistory() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.cfg.Store == nil || c.cfg.Host == "" {
+		return false
+	}
+	return !c.cfg.Store.ShellHistoryLoaded(c.cfg.Host)
+}
+
+// LoadShellHistory feeds the shell's own history files into the store for
+// this tab's host: name -> raw bytes, as read from ~/.bash_history and
+// ~/.zsh_history (or wherever $HISTFILE points). The bytes are parsed by
+// ParseHistory, scrubbed by Sanitize with the vault's current secrets and the
+// store's scrub setting, and handed to the store as suggestions only — a line
+// of the shell's history is offered, never written to the user's records.
+// Candidates are recomputed afterwards, so a bar already on screen fills in
+// when the read lands.
+func (c *Completer) LoadShellHistory(files map[string][]byte) {
+	c.mu.Lock()
+	if c.closed || c.cfg.Store == nil {
+		c.mu.Unlock()
+		return
+	}
+	st := c.cfg.Store
+	host := c.cfg.Host
+	secretsFn := c.cfg.Secrets
+	isClient := c.cfg.IsClient
+	c.mu.Unlock()
+
+	// The store's own settings and the vault's secrets are read fresh, like
+	// every capture does: a secret saved a minute ago is scrubbed too.
+	patterns := st.Prefs().Sanitize
+	var secrets []string
+	if secretsFn != nil {
+		secrets = secretsFn()
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var lines []string
+	for _, name := range names {
+		for _, ln := range ParseHistory(files[name]) {
+			if isClient != nil && isClient(firstWord(ln)) {
+				// A client-side command (xup/xdn) never reaches the shell,
+				// so a stale history that carries one offers nothing useful.
+				continue
+			}
+			ln = Sanitize(ln, secrets, patterns)
+			lines = append(lines, ln)
+		}
+	}
+	if len(lines) > maxShellHistoryLines {
+		lines = lines[len(lines)-maxShellHistoryLines:]
+	}
+	st.SetShellHistory(host, lines)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.refreshLocked()
+	c.notifyLocked()
 }
 
 // Suggest is the candidate list under the bar, in order.

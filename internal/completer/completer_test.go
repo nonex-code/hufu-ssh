@@ -115,6 +115,11 @@ func (f *compFixture) changed() {
 	f.changes++
 	f.mu.Unlock()
 }
+func (f *compFixture) changeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.changes
+}
 
 // typeText feeds bytes the way termcmd's OnTyped hook would.
 func (f *compFixture) typeText(s string) { f.comp.Typed([]byte(s)) }
@@ -470,5 +475,85 @@ func TestCompleterSkipsClientCommands(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 	if got := f.records(t, "prod"); len(got) != 0 {
 		t.Fatalf("a client command entered the history: %+v", got)
+	}
+}
+
+// TestCompleterShellHistoryAppearsWithoutRecords: the remote shell's own
+// history fills the bar on a store that has never recorded a line — a fresh
+// install, or a host the user has only ever used from a terminal. One typed
+// character is enough, and nothing is written to the store because of it.
+func TestCompleterShellHistoryAppearsWithoutRecords(t *testing.T) {
+	f := newCompFixture(t, "prod", 10*time.Millisecond)
+	if !f.comp.NeedsShellHistory() {
+		t.Fatal("a fresh completer should ask for the shell's history")
+	}
+	f.comp.LoadShellHistory(map[string][]byte{
+		".bash_history": []byte("kubectl get pods\ndocker ps\n"),
+	})
+	if f.comp.NeedsShellHistory() {
+		t.Fatal("the shell would be asked again after its history was loaded")
+	}
+	f.typeText("k")
+	cands := f.comp.Suggest()
+	if len(cands) != 1 || cands[0].Text != "kubectl get pods" || cands[0].Source != "shell" {
+		t.Fatalf("Suggest after one character = %+v", cands)
+	}
+	// It is a suggestion, not a record: nothing was written down.
+	if got := f.records(t, "prod"); len(got) != 0 {
+		t.Fatalf("the shell history was recorded: %+v", got)
+	}
+	if _, err := os.Stat(f.dir); !os.IsNotExist(err) {
+		t.Fatalf("loading the shell history created %s", f.dir)
+	}
+}
+
+// TestCompleterLoadShellHistoryRefreshesAnOpenBar: the read lands after the
+// user has already typed, so the candidates of the current line are
+// recomputed and a redraw is asked for.
+func TestCompleterLoadShellHistoryRefreshesAnOpenBar(t *testing.T) {
+	f := newCompFixture(t, "prod", 10*time.Millisecond)
+	f.typeText("kub")
+	if got := f.comp.Suggest(); len(got) != 0 {
+		t.Fatalf("candidates before the history was read: %+v", got)
+	}
+	before := f.changeCount()
+	f.comp.LoadShellHistory(map[string][]byte{".bash_history": []byte("kubectl get pods\n")})
+	cands := f.comp.Suggest()
+	if len(cands) != 1 || cands[0].Text != "kubectl get pods" {
+		t.Fatalf("the bar did not fill in: %+v", cands)
+	}
+	waitFor(t, "the redraw", func() bool { return f.changeCount() > before })
+}
+
+// TestCompleterLoadShellHistoryScrubsSecrets: the vault's literal secrets and
+// the credential shapes are masked in what the shell's history offers, the
+// same way a recorded line is scrubbed.
+func TestCompleterLoadShellHistoryScrubsSecrets(t *testing.T) {
+	f := newCompFixture(t, "prod", 10*time.Millisecond)
+	f.mu.Lock()
+	f.secrets = []string{"hunter2"}
+	f.mu.Unlock()
+	f.comp.LoadShellHistory(map[string][]byte{
+		".zsh_history": []byte(": 1670000000:0;mysql -phunter2 token=abc123\n: 1670000001:0;export API_KEY=zzz999\n"),
+	})
+	cands := f.store.Complete("prod", "mysql")
+	if len(cands) != 1 || cands[0].Text != "mysql -p*** token=***" {
+		t.Fatalf("literal secret or token not masked: %+v", cands)
+	}
+	if cands := f.store.Complete("prod", "export"); len(cands) != 1 || cands[0].Text != "export API_KEY=***" {
+		t.Fatalf("credential shape not masked: %+v", cands)
+	}
+}
+
+// TestCompleterLoadShellHistorySkipsClientCommands: xup/xdn never reach the
+// shell, so a line carrying one is not offered from a stale history file.
+func TestCompleterLoadShellHistorySkipsClientCommands(t *testing.T) {
+	f := newCompFixture(t, "prod", 10*time.Millisecond)
+	f.comp.LoadShellHistory(map[string][]byte{".bash_history": []byte("xup a.txt\nxdn b.txt\nkubectl get pods\n")})
+	if got := f.store.Complete("prod", "x"); len(got) != 0 {
+		t.Fatalf("a client command came from the shell history: %+v", got)
+	}
+	if got := f.store.Complete("prod", "kub"); len(got) != 1 {
+		t.Fatalf("plain commands missing: %+v", got)
 	}
 }
