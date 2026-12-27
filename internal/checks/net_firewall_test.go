@@ -1,6 +1,8 @@
 package checks
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +118,38 @@ table ip nat {
 	for _, id := range []string{"net.ssh-port-allowed", "net.listening-unfirewalled"} {
 		if g := got[id]; g.Result != Skip {
 			t.Fatalf("%s = %s (%s), want SKIP on a nat-only nft ruleset", id, g.Result, g.Evidence)
+		}
+	}
+}
+
+// A snapshot cached before schema 3 has no derived arrays; facts.Load does not
+// check schema_version, so the pack itself must keep both checks SKIP instead
+// of reporting the host as compliant.
+func TestNetFirewallPackSkipsOldSchemaSnapshot(t *testing.T) {
+	p := loadNetFirewall(t)
+	old := `{
+  "schema_version": 2,
+  "collected_at": "2026-01-02T03:04:05Z",
+  "net": {
+    "listening": ["tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*"],
+    "firewall": ["-P INPUT DROP", "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT"]
+  }
+}`
+	path := filepath.Join(t.TempDir(), "old.json")
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := facts.LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings := RunPack(p, snap)
+	if len(findings) != 2 {
+		t.Fatalf("findings = %+v", findings)
+	}
+	for _, f := range findings {
+		if f.Result != Skip {
+			t.Fatalf("%s = %s (%s), want SKIP on an old schema-2 snapshot", f.ID, f.Result, f.Evidence)
 		}
 	}
 }

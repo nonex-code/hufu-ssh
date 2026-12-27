@@ -2,6 +2,8 @@ package facts
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -291,6 +293,36 @@ func TestDeriveNetPortsHeaderOnlyListen(t *testing.T) {
 	}
 	if f.Net.SSHUnfirewalled == nil || len(f.Net.SSHUnfirewalled) != 0 {
 		t.Fatalf("ssh_unfirewalled = %v, want an empty array", f.Net.SSHUnfirewalled)
+	}
+}
+
+// A snapshot cached by an older build (schema 2) has no derived arrays. It
+// must read back as undecidable (SKIP), never as a clean host -- facts.Load
+// does not compare schema_version, so the nil arrays are the only guard.
+func TestOldCacheSnapshotWithoutDerivedFieldsStaysSkip(t *testing.T) {
+	old := `{
+  "schema_version": 2,
+  "collected_at": "2026-01-02T03:04:05Z",
+  "net": {
+    "listening": ["tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:*"],
+    "firewall": ["-P INPUT DROP", "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT"]
+  }
+}`
+	path := filepath.Join(t.TempDir(), "old.json")
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.SchemaVersion != 2 || f.Net.Unfirewalled != nil || f.Net.SSHUnfirewalled != nil {
+		t.Fatalf("old snapshot loaded as %+v", f.Net)
+	}
+	for _, p := range []string{"net.unfirewalled.count", "net.ssh_unfirewalled.count"} {
+		if v, ok := Resolve(f, p); ok {
+			t.Fatalf("%s resolved to %v on an old snapshot, want SKIP", p, v)
+		}
 	}
 }
 
