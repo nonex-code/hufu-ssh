@@ -1170,11 +1170,12 @@ func TestOpsScenesAreTheBuiltInCatalogue(t *testing.T) {
 	}
 	a.ops.tab = opsTabScenes
 
-	// The six scenes of issue #37 plus the net-firewall pack. The *-post packs
-	// are the runbooks' closing re-checks and are no cards of their own, and
-	// the dengbao-l3 profile shares its card with the pack of the same id — so
-	// there is one card per scene and no duplicate.
+	// The six scenes of issue #37, the net-firewall pack and the cve-baseline
+	// pack. The *-post packs are the runbooks' closing re-checks and are no
+	// cards of their own, and the dengbao-l3 profile shares its card with the
+	// pack of the same id — so there is one card per scene and no duplicate.
 	want := []struct{ id, title, kind, category string }{
+		{"cve-baseline", "漏洞基线：已装包版本对照漏洞清单", opsSceneKindPack, checks.CategoryVuln},
 		{"dengbao-l3", "等保 2.0 三级 · 主机与 OpenSSH 基线", opsSceneKindPack, checks.CategoryCompliance},
 		{"net-firewall", "端口与防火墙放行巡检", opsSceneKindPack, checks.CategoryPatrol},
 		{"ssh-baseline", "OpenSSH 与基础主机基线", opsSceneKindPack, checks.CategoryPatrol},
@@ -1228,7 +1229,7 @@ func TestOpsScenesAreTheBuiltInCatalogue(t *testing.T) {
 	}
 	// No raw id is a card title anywhere, and neither a *-post pack (the
 	// runbooks' closing re-check) nor the duplicate profile is a card.
-	for _, id := range []string{"dengbao-l3", "ssh-baseline", "ssh-hardening", "openssh-upgrade", "cve-remediate", "account-rotate", "ssh-hardening-post", "ssh-upgrade-post"} {
+	for _, id := range []string{"cve-baseline", "dengbao-l3", "ssh-baseline", "ssh-hardening", "openssh-upgrade", "cve-remediate", "account-rotate", "ssh-hardening-post", "ssh-upgrade-post"} {
 		if _, ok := tt.Find(id); ok {
 			t.Errorf("the raw id %q is shown as a title", id)
 		}

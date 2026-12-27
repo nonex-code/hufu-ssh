@@ -8,18 +8,33 @@ import (
 
 // Parse turns the collector's output into a Facts snapshot. now stamps the
 // snapshot; the parser itself never looks at the clock.
+//
+// The CVE facts are derived against CVEs(): the built-in list merged with the
+// operator's ~/.hufu-ssh/cve/*.json. ParseWithCVEs is the same parser with an
+// explicit list (pure: no file is read) for a caller or a test that pins it.
 func Parse(out string, now time.Time) Facts {
+	entries, notes := CVEs()
+	f := ParseWithCVEs(out, now, entries)
+	f.Unsupported = append(f.Unsupported, notes...)
+	return f
+}
+
+// ParseWithCVEs parses the collector output and derives the CVE facts from
+// the given list only; it reads no file and no clock beyond now.
+func ParseWithCVEs(out string, now time.Time, entries []CVEEntry) Facts {
 	sections := splitSections(out)
 	f := Facts{SchemaVersion: SchemaVersion, CollectedAt: now}
 
 	parseOS(sections["os"], &f)
 	parseSSHd(sections, &f)
 	parsePackages(sections, &f)
+	parseInstalled(sections, &f)
 	parseReboot(sections["reboot"], &f)
 	parseUsers(sections, &f)
 	parseKeys(sections["keys"], &f)
 	parseAudit(sections["audit"], &f)
 	parseNet(sections, &f)
+	deriveCVE(&f, entries)
 	return f
 }
 
@@ -216,6 +231,66 @@ func parsePackages(sections map[string][]string, f *Facts) {
 		}
 		f.Packages = append(f.Packages, Package{Name: name, Version: ver})
 	}
+}
+
+// installedLimit matches the `head -2000` in the collector. A list that
+// reached the limit may have been cut before a package the CVE list names, so
+// nothing is derived from it (the same rule the firewall block follows).
+const installedLimit = 2000
+
+// parseInstalled reads the installed block. Two shapes are accepted:
+//
+//   - "<name> <version>" (rpm -qa);
+//   - "<selection> <flag> <status> <name> <version>" (dpkg-query -W asking for
+//     ${Status} too), where only status "installed" counts. `dpkg-query -W`
+//     also lists a package that was removed but kept its configuration files
+//     ("deinstall ok config-files") with its old version; that package is not
+//     installed, so a stale version must not become a CVE hit. A held package
+//     is still "installed" whatever its selection word is.
+//
+// An architecture suffix ("libssl3:amd64") is stripped so the name matches the
+// package name a CVE list entry carries. The field stays nil -- so
+// cve.vulnerable stays absent and the check SKIPs rather than passing -- when
+// the block is missing (a snapshot cached before schema 4), empty (no package
+// manager answered, or its database was unreadable) or was cut at the limit.
+func parseInstalled(sections map[string][]string, f *Facts) {
+	lines, present := sections["installed"]
+	if !present {
+		return
+	}
+	if len(lines) == 0 {
+		f.Unsupported = append(f.Unsupported, "installed: neither dpkg-query nor rpm listed a package")
+		return
+	}
+	if len(lines) >= installedLimit {
+		f.Unsupported = append(f.Unsupported, "installed: package list reached the capture limit ("+strconv.Itoa(installedLimit)+" lines), nothing derived")
+		return
+	}
+	out := make([]Package, 0, len(lines))
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		var name, ver string
+		switch len(fields) {
+		case 2:
+			name, ver = fields[0], fields[1]
+		case 5:
+			if fields[2] != "installed" {
+				continue // removed with config files kept, or not installed: not a package
+			}
+			name, ver = fields[3], fields[4]
+		default:
+			continue // not a row this parser knows: guessing would invent a version
+		}
+		if i := strings.IndexByte(name, ':'); i > 0 {
+			name = name[:i]
+		}
+		out = append(out, Package{Name: name, Version: ver})
+	}
+	if len(out) == 0 {
+		f.Unsupported = append(f.Unsupported, "installed: package list held no name/version line")
+		return
+	}
+	f.Installed = out
 }
 
 func parseReboot(lines []string, f *Facts) {

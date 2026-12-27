@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "comment": "起步清单（手工整理），不是实时漏洞库，也没有发行版回移补丁（backport）与 epoch 信息。匹配规则只有一个：已装版本 < fixed（且版本比较能明确判定）即命中。使用前请以发行版安全公告核对 fixed 版本；已知已回移补丁的条目可在 ~/.hufu-ssh/cve/ 放一份同 id 的清单覆盖或删除。",
+  "source": "手工整理，未联网核对：OpenSSH release notes (openssh.com/releasenotes)、OpenSSL vulnerabilities (openssl.org/news/vulnerabilities)、sudo.ws 公告。",
+  "updated": "2026-12-27",
+  "entries": [
+    {
+      "id": "CVE-2024-6387",
+      "package": "openssh-server",
+      "fixed": "9.8p1",
+      "severity": "high",
+      "title": "OpenSSH 服务端信号处理竞争条件（regreSSHion），可能导致未认证远程代码执行",
+      "note": "只影响 OpenSSH 8.5p1–9.7p1；本清单把“已装 < fixed”一律视为命中，因此更老的版本也会被标记，需按发行版公告复核。"
+    },
+    {
+      "id": "CVE-2023-48795",
+      "package": "openssh-server",
+      "fixed": "9.6p1",
+      "severity": "medium",
+      "title": "Terrapin：SSH 传输层前缀截断攻击",
+      "note": "多数发行版以回移补丁修复，回移后本比较会误报为命中。"
+    },
+    {
+      "id": "CVE-2023-38408",
+      "package": "openssh-server",
+      "fixed": "9.3p2",
+      "severity": "high",
+      "title": "ssh-agent PKCS#11 提供者远程代码执行",
+      "note": "仅在 ssh-agent 转发到 PKCS#11 提供者时受影响。"
+    },
+    {
+      "id": "CVE-2022-0778",
+      "package": "openssl",
+      "fixed": "3.0.2",
+      "severity": "high",
+      "title": "BN_mod_sqrt() 无限循环导致拒绝服务",
+      "note": "1.1.1n / 1.0.2zd 也修复了该问题；本条按 3.x 线写，1.1.1 系列（即便已升级到 1.1.1n）会被判为命中，请在 ~/.hufu-ssh/cve/ 用同 id 条目覆盖为发行版实际修复版本。"
+    },
+    {
+      "id": "CVE-2023-0286",
+      "package": "openssl",
+      "fixed": "3.0.8",
+      "severity": "medium",
+      "title": "X.400 地址类型混淆（X.509 一般名解析）",
+      "note": "未在 X.509 证书校验中处理 X.400 地址的主机不受影响；发行版回移后本比较会误报。"
+    },
+    {
+      "id": "CVE-2021-3156",
+      "package": "sudo",
+      "fixed": "1.9.5p2",
+      "severity": "high",
+      "title": "sudo 堆缓冲区溢出（Baron Samedit），本地提权",
+      "note": "影响 1.8.2–1.9.5p1；发行版多以回移补丁修复，回移后本比较会误报。"
+    }
+  ]
+}
