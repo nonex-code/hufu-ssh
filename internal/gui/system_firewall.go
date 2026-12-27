@@ -34,6 +34,11 @@ type firewallState struct {
 	// gen drops a late answer: a new probe or read bumps it and an old job
 	// cannot overwrite the newer state.
 	gen int32
+	// busy is this sub view's own in-flight guard: the pane's sp.busy is
+	// shared with the other two sub views (a 定时任务 read in flight must not
+	// turn a switch to 防火墙 into a silent no-op) and is only the header's
+	// 读取中… marker.
+	busy bool
 
 	probed bool
 	probe  firewall.Probe
@@ -102,10 +107,11 @@ func fwAsync(a *App, work func() error, apply func(err error)) {
 func (a *App) refreshSystemFirewall(tb *terminalTab) {
 	sp := tb.systemPane
 	fw := sp.firewallState()
-	if sp.busy {
+	if fw.busy {
 		return
 	}
 	sp.busy = true
+	fw.busy = true
 	sp.err = ""
 	fw.gen++
 	gen := fw.gen
@@ -124,6 +130,7 @@ func (a *App) refreshSystemFirewall(tb *terminalTab) {
 			return
 		}
 		sp.busy = false
+		fw.busy = false
 		if err != nil {
 			sp.err = err.Error()
 			fw.probed = false
@@ -156,7 +163,7 @@ func (a *App) refreshSystemFirewall(tb *terminalTab) {
 func (a *App) systemFirewallSelect(tb *terminalTab, backend string) {
 	sp := tb.systemPane
 	fw := sp.firewallState()
-	if sp.busy {
+	if fw.busy {
 		return
 	}
 	sp.err = ""
@@ -177,10 +184,11 @@ func (a *App) systemFirewallSelect(tb *terminalTab, backend string) {
 func (a *App) systemFirewallRead(tb *terminalTab) {
 	sp := tb.systemPane
 	fw := sp.firewallState()
-	if sp.busy || fw.backend == "" {
+	if fw.busy || fw.backend == "" {
 		return
 	}
 	sp.busy = true
+	fw.busy = true
 	fw.gen++
 	gen := fw.gen
 	host := tb.host
@@ -200,6 +208,7 @@ func (a *App) systemFirewallRead(tb *terminalTab) {
 			return
 		}
 		sp.busy = false
+		fw.busy = false
 		fw.rulesAt = time.Now()
 		if err != nil {
 			// The tool's own refusal and exit code are the banner's; the card
@@ -251,6 +260,7 @@ func (a *App) systemFirewallExecute(tb *terminalTab) {
 	fw.gen++
 	gen := fw.gen
 	sp.busy = true
+	fw.busy = true
 	sp.err = ""
 	fw.formErr = ""
 	fw.executed = script
@@ -272,6 +282,7 @@ func (a *App) systemFirewallExecute(tb *terminalTab) {
 			return
 		}
 		sp.busy = false
+		fw.busy = false
 		fw.approval = approval
 		fw.out = strings.TrimSpace(out)
 		fw.resultAt = time.Now()
@@ -457,7 +468,7 @@ func (a *App) systemFirewallRulesCard(c *ui.Context, t *ui.Theme, tb *terminalTa
 						ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
 					}
 				})
-			case r.Backend == fw.backend && sp.err == "" && !sp.busy:
+			case r.Backend == fw.backend && sp.err == "" && !fw.busy:
 				ui.Text(c, tr("没有输出")).FontSize(fontSmall).TextColor(t.TextMuted)
 			}
 			return

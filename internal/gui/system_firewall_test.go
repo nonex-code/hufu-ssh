@@ -406,6 +406,32 @@ func TestSystemFirewallWriteIsPlanFirstWithApproval(t *testing.T) {
 	}
 }
 
+// The pane's sp.busy is shared by the three sub views and is only the header's
+// 读取中… marker: a read still in flight in another sub view must not turn a
+// switch to 防火墙 into a silent no-op that leaves the page on its empty state.
+func TestSystemFirewallIsNotBlockedByAnotherSubViewsInFlightRead(t *testing.T) {
+	tb := fwTestTab()
+	rec := fwTestStub(tb, fwTestProbeFirewalld, fwTestFirewalldRules, fwTestUfwInactive, fwTestNftRules, "")
+	// As if 定时任务 had a read in flight when the pane switched to 防火墙.
+	tb.systemPane = &systemPane{open: true, busy: true, tab: systemTabFirewall}
+	a := containerTabApp(tb)
+	a.refreshSystem(tb)
+	fw := tb.systemPane.firewallState()
+	if !fw.probed || fw.backend != firewall.Firewalld {
+		t.Fatalf("the firewall sub view was skipped while another sub view was busy: probed=%v backend=%q", fw.probed, fw.backend)
+	}
+	if want := []string{firewall.ProbeCommand, "firewall-cmd --list-all"}; !slices.Equal(rec.runCmds, want) {
+		t.Fatalf("run commands = %q, want %q", rec.runCmds, want)
+	}
+	tt := ui.NewTester(a.view, 1200, 900)
+	if tt.HasText("还没有探测这台主机的防火墙") || !tt.HasText("当前生效的：firewalld") {
+		t.Fatalf("the firewall view is stuck on the empty state: %v", tt.Texts())
+	}
+	if fw.busy || tb.systemPane.busy {
+		t.Fatalf("the refresh left a busy flag set: fw=%v pane=%v", fw.busy, tb.systemPane.busy)
+	}
+}
+
 // A failed write keeps the host's exit code and message on the page (the pane
 // banner) and does not pretend the rules changed by re-reading them.
 func TestSystemFirewallWriteFailureStaysOnThePage(t *testing.T) {
