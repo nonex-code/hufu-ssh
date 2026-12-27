@@ -24,7 +24,12 @@ import "time"
 // 3: net.unfirewalled and net.ssh_unfirewalled are derived by the parser from
 // the listen and firewall blocks (issue #41). A snapshot cached before this
 // has no such arrays, so the net-firewall checks stay SKIP rather than pass.
-const SchemaVersion = 3
+//
+// 4: installed lists every package the host's package manager reported and
+// cve.vulnerable is derived from it against the built-in/imported CVE list
+// (issue #43 phase 3). A snapshot cached before this has neither field, so
+// cve.open-vulnerabilities stays SKIP rather than pass.
+const SchemaVersion = 4
 
 // Facts is one parsed snapshot. Every top-level field is present on every
 // distribution; differences land in Unsupported with a reason instead.
@@ -33,14 +38,21 @@ type Facts struct {
 	CollectedAt   time.Time `json:"collected_at"`
 	Host          string    `json:"host,omitempty"`
 
-	OS          OSFact     `json:"os"`
-	SSHd        SSHdFact   `json:"sshd"`
-	Packages    []Package  `json:"packages"`
+	OS       OSFact    `json:"os"`
+	SSHd     SSHdFact  `json:"sshd"`
+	Packages []Package `json:"packages"`
+	// Installed is every package the host's package manager listed, from the
+	// installed block (dpkg-query or rpm -qa). nil when the host could not
+	// report it: no package manager, an unreadable database or a list cut at
+	// the capture limit. The CVE derivation stays undecided then instead of
+	// guessing (issue #43 phase 3).
+	Installed   []Package  `json:"installed,omitempty"`
 	Reboot      RebootFact `json:"reboot"`
 	Users       UsersFact  `json:"users"`
 	Keys        []KeyFact  `json:"keys,omitempty"`
 	Audit       AuditFact  `json:"audit"`
 	Net         NetFact    `json:"net"`
+	CVE         CVEFact    `json:"cve"`
 	Unsupported []string   `json:"unsupported,omitempty"`
 }
 
@@ -71,7 +83,8 @@ type FileFact struct {
 	Owner string `json:"owner,omitempty"`
 }
 
-// Package is one queried package and the version the host reported.
+// Package is one queried package and the version the host reported. Installed
+// reuses it for the full package list (one entry per installed package).
 type Package struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`
