@@ -72,6 +72,28 @@ func TestParseHistoryDropsControl(t *testing.T) {
 	}
 }
 
+// TestParseHistorySkipsBashTimestamps: HISTTIMEFORMAT makes bash write a
+// `#<epoch>` stamp between commands; it is not a command. A `#` that is not
+// followed by digits is left alone.
+func TestParseHistorySkipsBashTimestamps(t *testing.T) {
+	data := "#1670000000\nls -la\n#1670000012\ngit status\n#not a stamp\n"
+	got := ParseHistory([]byte(data))
+	if strings.Join(got, "|") != "ls -la|git status|#not a stamp" {
+		t.Fatalf("ParseHistory = %q", got)
+	}
+}
+
+// TestParseHistoryDropsInvalidUTF8: a history file may hold bytes that are
+// not UTF-8 (a latin-1 file name, say); they are left out instead of being
+// typed into the terminal on accept.
+func TestParseHistoryDropsInvalidUTF8(t *testing.T) {
+	data := "echo ok\necho \xff\xfe\n"
+	got := ParseHistory([]byte(data))
+	if strings.Join(got, "|") != "echo ok" {
+		t.Fatalf("ParseHistory = %q", got)
+	}
+}
+
 // TestParseHistoryCap: a huge history file contributes only its newest
 // entries.
 func TestParseHistoryCap(t *testing.T) {
