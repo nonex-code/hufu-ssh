@@ -122,16 +122,23 @@ type opsState struct {
 	safeAt       time.Time
 
 	// Runbook
-	runbooks     []runbook.Entry
-	rbInfo       map[string]opsRunbookInfo
-	packTitles   map[string]string
-	profTitles   map[string]string
-	rbSel        string
-	rb           *runbook.Runbook
-	rbPanel      *runbookPanel
-	rbDry        bool
-	rbConfirm    bool
-	rbRunning    bool
+	runbooks   []runbook.Entry
+	rbInfo     map[string]opsRunbookInfo
+	packTitles map[string]string
+	profTitles map[string]string
+	rbSel      string
+	rb         *runbook.Runbook
+	rbPanel    *runbookPanel
+	rbDry      bool
+	rbConfirm  bool
+	rbRunning  bool
+	// The runbook's full definition (查看完整定义) and the custom-runbook
+	// editor (新建 / 复制为自定义 / 编辑 / 删除) live here, never on the tab.
+	rbDetail     bool
+	rbEdit       *opsRbEditor
+	rbDel        bool
+	rbMsg        string
+	rbErr        string
 	scenePending string
 
 	// Per-host state persisted under ~/.hufu-ssh/ops-status.json (issue #41
@@ -149,6 +156,15 @@ type opsRecheck struct {
 	Target  string
 	Counts  checks.Counts
 	Changed []string
+}
+
+// opsRbEditor is the in-window JSON editor of a custom runbook. mode is "new"
+// (新建自定义流程), "copy" (复制为自定义) or "edit" (编辑); text is the document
+// being edited and err the Chinese reason the last 校验并保存 refused it.
+type opsRbEditor struct {
+	mode string
+	text string
+	err  string
 }
 
 // opsField is one argument of a safe wrapper, read from its JSON schema. The
@@ -1454,19 +1470,31 @@ func opsRunbookSkeleton(rb runbook.Runbook, host string, dry bool) runbook.Repor
 	return rep
 }
 
+// opsRunbookReset clears the preview state that belongs to the previous
+// selection: the run panel, the full-definition toggle and the delete
+// confirmation. The editor and its messages are the caller's business.
+func (a *App) opsRunbookReset(id string) {
+	op := a.ensureOps()
+	op.rbSel = id
+	op.rb = nil
+	op.rbPanel = nil
+	op.rbConfirm = false
+	op.rbRunning = false
+	op.rbDetail = false
+	op.rbDel = false
+	op.err = ""
+	op.rbGen++
+}
+
 // opsSelectRunbook picks one runbook and loads it for the preview.
 func (a *App) opsSelectRunbook(id string) {
 	op := a.ensureOps()
 	if op.rbSel == id && op.rb != nil {
 		return
 	}
-	op.rbSel = id
-	op.rb = nil
-	op.rbPanel = nil
-	op.rbConfirm = false
-	op.rbRunning = false
-	op.err = ""
-	op.rbGen++
+	a.opsRunbookReset(id)
+	op.rbErr = ""
+	op.rbMsg = ""
 	rb, err := runbook.LoadByName(id)
 	if err != nil {
 		op.err = fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error())
@@ -1475,6 +1503,260 @@ func (a *App) opsSelectRunbook(id string) {
 	}
 	op.rb = &rb
 	a.opsInvalidate()
+}
+
+// opsRunbookEntry returns the list entry of a runbook shown in the list.
+func (p *opsState) opsRunbookEntry(id string) (runbook.Entry, bool) {
+	for _, e := range p.runbooks {
+		if e.ID == id {
+			return e, true
+		}
+	}
+	return runbook.Entry{}, false
+}
+
+// opsRunbookEditable reports whether the selected runbook can be edited or
+// deleted: only a custom one living in ~/.hufu-ssh/runbooks. Built-in
+// runbooks and the project level ./.hufu/runbooks stay read-only.
+func (p *opsState) opsRunbookEditable() bool {
+	e, ok := p.opsRunbookEntry(p.rbSel)
+	return ok && runbook.InUserDir(e)
+}
+
+// opsReloadRunbooks re-reads the runbook list after a save or a delete and
+// drops the cached metadata, so the list, the badges and loadRunbookInfo all
+// show the new state.
+func (a *App) opsReloadRunbooks() {
+	op := a.ensureOps()
+	op.runbooks = runbook.List()
+	op.rbInfo = nil
+	op.loadRunbookInfo()
+}
+
+// opsRunbookFreshID returns base, or base-2, base-3 … when a runbook with that
+// id already exists, so 新建 and 复制为自定义 never silently replace one.
+func (p *opsState) opsRunbookFreshID(base string) string {
+	taken := map[string]bool{}
+	for _, e := range p.runbooks {
+		taken[e.ID] = true
+	}
+	id := base
+	for n := 2; taken[id]; n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	return id
+}
+
+// opsRunbookNew opens the JSON editor for a brand-new custom runbook, seeded
+// with the smallest valid document.
+func (a *App) opsRunbookNew() {
+	op := a.ensureOps()
+	tpl := runbook.Runbook{
+		Schema:    runbook.Schema,
+		ID:        op.opsRunbookFreshID("custom-runbook"),
+		Title:     tr("新自定义流程"),
+		OnFailure: runbook.OnFailureStop,
+		Steps:     []runbook.Step{{Name: tr("采集事实"), Facts: []string{"os"}}},
+	}
+	b, err := json.MarshalIndent(tpl, "", "  ")
+	if err != nil {
+		op.rbErr = err.Error()
+		a.opsInvalidate()
+		return
+	}
+	op.rbEdit = &opsRbEditor{mode: "new", text: string(b)}
+	op.rbErr = ""
+	op.rbMsg = ""
+	op.rbDel = false
+	a.opsInvalidate()
+}
+
+// opsRunbookCopy opens the JSON editor seeded with the selected runbook under
+// a fresh id (<id>-custom, never colliding with the original), so copying a
+// built-in runbook cannot overwrite it.
+func (a *App) opsRunbookCopy() {
+	op := a.ensureOps()
+	if op.rb == nil {
+		op.rbErr = tr("先选择一个处置流程（Runbook）")
+		a.opsInvalidate()
+		return
+	}
+	cp := *op.rb
+	cp.Steps = append([]runbook.Step(nil), op.rb.Steps...)
+	cp.ID = op.opsRunbookFreshID(op.rb.ID + "-custom")
+	cp.Title = strings.TrimSpace(cp.Title + " " + tr("（自定义）"))
+	b, err := json.MarshalIndent(cp, "", "  ")
+	if err != nil {
+		op.rbErr = err.Error()
+		a.opsInvalidate()
+		return
+	}
+	op.rbEdit = &opsRbEditor{mode: "copy", text: string(b)}
+	op.rbErr = ""
+	op.rbMsg = ""
+	op.rbDel = false
+	a.opsInvalidate()
+}
+
+// opsRunbookEdit opens the selected custom runbook in the JSON editor. A
+// built-in runbook or one in the project level is refused: the editor never
+// writes outside ~/.hufu-ssh/runbooks.
+func (a *App) opsRunbookEdit() {
+	op := a.ensureOps()
+	if op.rb == nil || !op.opsRunbookEditable() {
+		op.rbErr = tr("只能编辑或删除用户目录（~/.hufu-ssh/runbooks）里的自定义流程")
+		a.opsInvalidate()
+		return
+	}
+	b, err := json.MarshalIndent(*op.rb, "", "  ")
+	if err != nil {
+		op.rbErr = err.Error()
+		a.opsInvalidate()
+		return
+	}
+	op.rbEdit = &opsRbEditor{mode: "edit", text: string(b)}
+	op.rbErr = ""
+	op.rbMsg = ""
+	op.rbDel = false
+	a.opsInvalidate()
+}
+
+// opsRunbookEditorClose drops the editor without saving anything.
+func (a *App) opsRunbookEditorClose() {
+	op := a.ensureOps()
+	op.rbEdit = nil
+	a.opsInvalidate()
+}
+
+// opsRunbookSave is 校验并保存: the JSON is parsed, the id checked with
+// ValidateName and the runbook with Validate before runbook.Save writes it
+// atomically to ~/.hufu-ssh/runbooks/<id>.json. An invalid document is
+// reported in Chinese and nothing is written.
+func (a *App) opsRunbookSave() {
+	op := a.ensureOps()
+	ed := op.rbEdit
+	if ed == nil {
+		return
+	}
+	var rb runbook.Runbook
+	if err := json.Unmarshal([]byte(ed.text), &rb); err != nil {
+		ed.err = fmt.Sprintf(tr("JSON 解析失败：%s"), err.Error())
+		a.opsInvalidate()
+		return
+	}
+	if err := runbook.ValidateName(rb.ID); err != nil {
+		ed.err = opsRunbookErrText(err)
+		a.opsInvalidate()
+		return
+	}
+	if err := runbook.Validate(rb); err != nil {
+		ed.err = opsRunbookErrText(err)
+		a.opsInvalidate()
+		return
+	}
+	path, err := runbook.Save(rb)
+	if err != nil {
+		ed.err = fmt.Sprintf(tr("保存失败：%s"), opsRunbookErrText(err))
+		a.opsInvalidate()
+		return
+	}
+
+	ed.err = ""
+	op.rbEdit = nil
+	a.opsReloadRunbooks()
+	a.opsRunbookReset(rb.ID)
+	op.rb = &rb
+	op.rbMsg = fmt.Sprintf(tr("已保存自定义流程 %s：%s"), rb.ID, path)
+	op.rbErr = ""
+	a.opsInvalidate()
+}
+
+// opsRunbookAskDelete arms the delete confirmation for the selected custom
+// runbook: a built-in one or one in the project level can never be deleted.
+func (a *App) opsRunbookAskDelete() {
+	op := a.ensureOps()
+	if op.rb == nil || !op.opsRunbookEditable() {
+		op.rbErr = tr("只能删除用户目录（~/.hufu-ssh/runbooks）里的自定义流程；内置流程是只读的")
+		a.opsInvalidate()
+		return
+	}
+	op.rbDel = true
+	op.rbErr = ""
+	a.opsInvalidate()
+}
+
+// opsRunbookCancelDelete drops the armed delete.
+func (a *App) opsRunbookCancelDelete() {
+	op := a.ensureOps()
+	op.rbDel = false
+	a.opsInvalidate()
+}
+
+// opsRunbookDelete removes the selected custom runbook from the user directory
+// after the human confirmed it.
+func (a *App) opsRunbookDelete() {
+	op := a.ensureOps()
+	if op.rb == nil || !op.rbDel {
+		return
+	}
+	id := op.rbSel
+	if !op.opsRunbookEditable() {
+		op.rbDel = false
+		op.rbErr = tr("只能删除用户目录（~/.hufu-ssh/runbooks）里的自定义流程；内置流程是只读的")
+		a.opsInvalidate()
+		return
+	}
+	if err := runbook.Delete(id); err != nil {
+		op.rbDel = false
+		op.rbErr = fmt.Sprintf(tr("删除失败：%s"), opsRunbookErrText(err))
+		a.opsInvalidate()
+		return
+	}
+	a.opsReloadRunbooks()
+	a.opsRunbookReset("")
+	op.rbMsg = fmt.Sprintf(tr("已删除自定义流程 %s"), id)
+	op.rbErr = ""
+	a.opsInvalidate()
+}
+
+// opsRunbookErrText says a runbook validation or file error in Chinese: the
+// kernel keeps its messages in English (the CLI prints them as they are), so
+// the window maps the known ones and falls back to the original text.
+func opsRunbookErrText(err error) string {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "runbook id is required"):
+		return tr("流程 id 不能为空")
+	case strings.HasPrefix(msg, "invalid runbook id"):
+		return fmt.Sprintf(tr("流程 id 不合法（不能包含斜杠、冒号或 ..）：%s"), msg)
+	case strings.Contains(msg, "runbook has no steps"):
+		return tr("流程没有步骤（steps 不能为空）")
+	case strings.Contains(msg, "is newer than this build"):
+		return fmt.Sprintf(tr("schema 版本比当前程序新：%s"), msg)
+	case strings.Contains(msg, "unknown on_failure"):
+		return fmt.Sprintf(tr("on_failure 只能是 stop 或 rollback：%s"), msg)
+	case strings.Contains(msg, "exec steps are not supported"):
+		return fmt.Sprintf(tr("暂不支持 exec 步骤（只允许 safe / check / facts）：%s"), msg)
+	case strings.Contains(msg, "skip_if is not supported"):
+		return fmt.Sprintf(tr("暂不支持 skip_if：%s"), msg)
+	case strings.Contains(msg, "needs exactly one of safe, check or facts"):
+		return fmt.Sprintf(tr("每一步只能填 safe、check、facts 其中一个：%s"), msg)
+	case strings.Contains(msg, "unknown safe tool"):
+		return fmt.Sprintf(tr("未知的安全动作（safe）工具：%s"), msg)
+	case strings.Contains(msg, "args must not name a host"):
+		return fmt.Sprintf(tr("args 里不能写 host（主机由运行时的选择决定）：%s"), msg)
+	case strings.Contains(msg, "args must be a JSON object"):
+		return fmt.Sprintf(tr("args 必须是 JSON 对象：%s"), msg)
+	case strings.Contains(msg, "unknown pack"):
+		return fmt.Sprintf(tr("未知的检查包（check）：%s"), msg)
+	case strings.Contains(msg, "facts sections must not be empty"):
+		return fmt.Sprintf(tr("facts 的段名不能为空：%s"), msg)
+	case strings.Contains(msg, "cannot locate the user runbooks directory"):
+		return tr("找不到用户目录（~/.hufu-ssh/runbooks）")
+	case strings.Contains(msg, "is not a custom runbook"):
+		return fmt.Sprintf(tr("这不是用户目录里的自定义流程，不能删除：%s"), msg)
+	}
+	return msg
 }
 
 // opsRunbookAskReal arms the confirmation for a real run: a runbook changes the
