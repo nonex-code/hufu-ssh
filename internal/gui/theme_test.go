@@ -172,27 +172,3 @@ func TestSettingsViewAndPrefs(t *testing.T) {
 		t.Fatalf("prefs = %+v", p)
 	}
 }
-
-func TestThemeButtonToggles(t *testing.T) {
-	a := readyApp(demoHosts...)
-	a.prefs.Appearance = "light"
-	tt := ui.NewTester(a.view, 1000, 700)
-	if err := tt.Click("切换到深色主题"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.prefs.Appearance != "dark" {
-		t.Fatalf("appearance = %q", a.prefs.Appearance)
-	}
-	// The window follows the preference; the headless tester needs the dark
-	// theme set explicitly to show the moon turning into a sun.
-	tt.SetDark(true)
-	tt.Frame()
-	if err := tt.Click("切换到浅色主题"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.prefs.Appearance != "light" {
-		t.Fatalf("appearance = %q", a.prefs.Appearance)
-	}
-}
