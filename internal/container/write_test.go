@@ -60,7 +60,7 @@ func TestWriteCommandRefusesBadActionAndBackend(t *testing.T) {
 	if _, err := container.WriteCommand(container.BackendKubectl, "restart", "web"); err == nil {
 		t.Fatal("kubectl is not a write backend")
 	}
-	if _, err := container.WriteCommand(container.Backend("nerdctl"), "start", "web"); err == nil {
+	if _, err := container.WriteCommand(container.Backend("cri-o"), "start", "web"); err == nil {
 		t.Fatal("an unknown backend must be refused")
 	}
 	if _, err := container.WriteCommand(container.BackendDocker, "start", ""); err == nil {
