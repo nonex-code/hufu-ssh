@@ -271,6 +271,29 @@ func RunbookRun(ctx context.Context, d Deps, host, runbookRef string, dryRun boo
 	if err != nil {
 		return errorResult(proto.ErrConfig, err.Error())
 	}
+	// The runbook's ai declaration (step-level overriding the runbook-level
+	// one, fused with the global setting) decides how far the AI may go:
+	// deny refuses the call outright, ask allows only the dry run, allow keeps
+	// the old behaviour — and every changing step still asks a human through
+	// RequireApproval below.
+	mode := runbook.AIMode(rb, AIParticipation())
+	if dec := DecideWrite(mode, !dryRun, "runbook "+rb.ID); !dec.Allowed {
+		return Result{
+			Value: map[string]any{
+				"ok":      false,
+				"runbook": rb.ID,
+				"ai": map[string]any{
+					"declared": rb.AI,
+					"mode":     dec.Mode,
+					"global":   AIParticipation(),
+					"execute":  !dryRun,
+				},
+				"error": map[string]any{"code": dec.Code, "message": dec.Message},
+			},
+			IsError: true,
+			ErrText: dec.Message,
+		}
+	}
 	prefix := d.RunPrefix
 	if prefix == "" {
 		prefix = "ops"

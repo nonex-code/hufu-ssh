@@ -56,13 +56,57 @@ func ValidCategory(s string) bool {
 	return false
 }
 
+// AI participation declarations (issue #44 phase 2). A scene (a pack, a
+// profile or a runbook) and a runbook step may carry an `ai` value saying how
+// far the in-app AI may go with it:
+//
+//   - allow: the AI may run it like any other AI action (a changing runbook
+//     step still asks a human through RequireApproval);
+//   - ask: the AI may only plan or dry-run it; a human executes it in the
+//     window;
+//   - deny: the AI does not touch it at all.
+//
+// Empty means "not declared": the global setting (ai.policy.participation)
+// decides. Anything else is refused by validation instead of guessed.
+const (
+	AIModeAllow = "allow"
+	AIModeAsk   = "ask"
+	AIModeDeny  = "deny"
+)
+
+// ValidAIMode reports whether s is one of the three declarations. The empty
+// string is not a declaration — callers check for it separately.
+func ValidAIMode(s string) bool {
+	switch s {
+	case AIModeAllow, AIModeAsk, AIModeDeny:
+		return true
+	}
+	return false
+}
+
+// EffectiveAIMode resolves one declaration against the global setting: a
+// declaration wins, otherwise the global answer, otherwise ask (the safest
+// useful default: the AI plans and a human executes).
+func EffectiveAIMode(declared, global string) string {
+	if ValidAIMode(declared) {
+		return declared
+	}
+	if ValidAIMode(global) {
+		return global
+	}
+	return AIModeAsk
+}
+
 // Meta is the optional scene metadata a pack, a profile and a runbook share. It
-// is embedded in each document, so the JSON keys (category, tags, applies_to)
-// sit at the top level of the file.
+// is embedded in each document, so the JSON keys (category, tags, applies_to,
+// ai) sit at the top level of the file.
 type Meta struct {
 	Category  string     `json:"category,omitempty"`
 	Tags      []string   `json:"tags,omitempty"`
 	AppliesTo *AppliesTo `json:"applies_to,omitempty"`
+	// AI is the optional AI participation declaration: allow, ask, deny or
+	// empty (not declared — the global setting decides).
+	AI string `json:"ai,omitempty"`
 }
 
 // AppliesTo says what a scene is meant for. It is stored and shown only: no
@@ -78,6 +122,9 @@ type AppliesTo struct {
 func ValidateMeta(m Meta) error {
 	if m.Category != "" && !ValidCategory(m.Category) {
 		return fmt.Errorf("unknown category %q (want one of %s)", m.Category, strings.Join(Categories, ", "))
+	}
+	if m.AI != "" && !ValidAIMode(m.AI) {
+		return fmt.Errorf("unknown ai %q (want allow, ask or deny)", m.AI)
 	}
 	if len(m.Tags) > MaxTags {
 		return fmt.Errorf("too many tags (%d, max %d)", len(m.Tags), MaxTags)

@@ -338,3 +338,73 @@ func TestDeletePackOnlyUserDir(t *testing.T) {
 		t.Error("a path-like id was accepted by DeletePack")
 	}
 }
+
+// The optional `ai` declaration (issue #44 phase 2): allow / ask / deny on a
+// pack or profile, empty meaning "not declared"; an unknown value is refused
+// instead of guessed, and EffectiveAIMode resolves a declaration against the
+// global setting.
+func TestAIModeDeclaration(t *testing.T) {
+	dir := chdirTemp(t)
+	for _, mode := range []string{AIModeAllow, AIModeAsk, AIModeDeny} {
+		if !ValidAIMode(mode) {
+			t.Errorf("ValidAIMode(%q) = false", mode)
+		}
+		if err := ValidateMeta(Meta{AI: mode}); err != nil {
+			t.Errorf("ValidateMeta(ai=%q) = %v", mode, err)
+		}
+	}
+	for _, bad := range []string{"yes", "no", "ALLOW", " allow", "deny ", "true"} {
+		if ValidAIMode(bad) {
+			t.Errorf("ValidAIMode(%q) = true", bad)
+		}
+		if err := ValidateMeta(Meta{AI: bad}); err == nil {
+			t.Errorf("ValidateMeta accepted ai=%q", bad)
+		}
+	}
+	if ValidAIMode("") {
+		t.Error("the empty string is not a declaration")
+	}
+	if err := ValidateMeta(Meta{}); err != nil {
+		t.Errorf("an empty ai must validate: %v", err)
+	}
+
+	// A pack file carries ai at the top level and it survives the loader.
+	writeFile(t, filepath.Join(dir, ".hufu", "policies", "aidecl.json"), `{
+  "schema": 1, "id": "aidecl", "ai": "ask",
+  "checks": [{"id": "a", "path": "os.id", "op": "eq", "value": "ubuntu"}]
+}`)
+	p, err := LoadPack("aidecl")
+	if err != nil {
+		t.Fatalf("LoadPack: %v", err)
+	}
+	if p.AI != AIModeAsk {
+		t.Fatalf("pack ai = %q, want ask", p.AI)
+	}
+	// An invalid ai is refused by the loader too.
+	writeFile(t, filepath.Join(dir, ".hufu", "policies", "aibad.json"), `{
+  "schema": 1, "id": "aibad", "ai": "maybe",
+  "checks": [{"id": "a", "path": "os.id"}]
+}`)
+	if _, err := LoadPack("aibad"); err == nil {
+		t.Error("LoadPack accepted an invalid ai declaration")
+	}
+
+	// EffectiveAIMode: the declaration wins over the global setting, and the
+	// global setting wins over the built-in default (ask).
+	cases := []struct{ declared, global, want string }{
+		{"", "allow", AIModeAllow},
+		{"", "ask", AIModeAsk},
+		{"", "deny", AIModeDeny},
+		{"", "", AIModeAsk},
+		{"allow", "deny", AIModeAllow},
+		{"deny", "allow", AIModeDeny},
+		{"ask", "allow", AIModeAsk},
+		{"bogus", "allow", AIModeAllow},
+		{"", "bogus", AIModeAsk},
+	}
+	for _, c := range cases {
+		if got := EffectiveAIMode(c.declared, c.global); got != c.want {
+			t.Errorf("EffectiveAIMode(%q, %q) = %q, want %q", c.declared, c.global, got, c.want)
+		}
+	}
+}

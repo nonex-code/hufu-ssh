@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nonex-code/hufu-ssh/internal/mcp"
+	"github.com/nonex-code/hufu-ssh/internal/opstools"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
@@ -271,7 +272,13 @@ func TestRunbookRunDefaultsToDryRun(t *testing.T) {
 		}
 	}
 
-	// dry_run=false sends the real scripts with RequireApproval.
+	// dry_run=false sends the real scripts with RequireApproval. The runbook
+	// declares no ai, so the MCP process's default participation (ask, the
+	// same reader the AI uses) would refuse it; allow lets it run as before.
+	if err := opstools.SetAIParticipation("allow"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = opstools.SetAIParticipation("") })
 	fa2 := startFakeAgent(t, func(req proto.Request) proto.Response {
 		if strings.Contains(req.Command[0], "## hufu-facts:") {
 			return okReply(req, mcpFactsGolden)
@@ -332,5 +339,39 @@ func TestSafeToolsCarryLinuxGuard(t *testing.T) {
 	}
 	if !real.RequireApproval {
 		t.Fatal("a real safe call must carry RequireApproval")
+	}
+}
+
+// The MCP face reads the same participation gate as the in-app AI: under the
+// default ask a runbook_run with dry_run=false is refused and nothing reaches
+// the host; the dry run still works.
+func TestRunbookRunRefusedUnderAsk(t *testing.T) {
+	isolateHome(t)
+	if err := opstools.SetAIParticipation(""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = opstools.SetAIParticipation("") })
+	fa := startFakeAgent(t, func(req proto.Request) proto.Response {
+		if strings.Contains(req.Command[0], "## hufu-facts:") {
+			return okReply(req, mcpFactsGolden)
+		}
+		return okReply(req, "guard verdict\n")
+	})
+	text, isErr := callTool(t, mcp.Config{Endpoint: fa.ep}, "runbook_run", map[string]any{
+		"host": "web1", "runbook": "openssh-upgrade", "dry_run": false,
+	})
+	if !isErr {
+		t.Fatalf("dry_run=false under ask was accepted: %s", text)
+	}
+	if !strings.Contains(text, "ask") {
+		t.Fatalf("the refusal does not explain the mode: %s", text)
+	}
+	if len(fa.requests) != 0 {
+		t.Fatalf("the refusal sent requests: %+v", fa.requests)
+	}
+	if text, isErr := callTool(t, mcp.Config{Endpoint: fa.ep}, "runbook_run", map[string]any{
+		"host": "web1", "runbook": "openssh-upgrade",
+	}); isErr {
+		t.Fatalf("dry runbook_run under ask failed: %s", text)
 	}
 }
