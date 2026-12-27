@@ -1002,7 +1002,7 @@
     <h3>场景目录：来自策略包、配置档与 Runbook</h3>
     <p>场景页的卡片是数据，不是写死的清单：策略包与配置档来自 <code>./.hufu/policies</code>、<code>~/.hufu-ssh/policies</code> 与内置，Runbook 来自 <code>./.hufu/runbooks</code>、<code>~/.hufu-ssh/runbooks</code> 与内置。同一个 id 只出一张卡：策略包优先于同名的配置档（内置 <code>dengbao-l3</code> 两者同名，卡片一直是策略包），两者都没有的 id 才由 Runbook 回答。排序是 策略包 → 配置档 → Runbook，同类按 id。</p>
     <ul>
-      <li><strong>分类 chips</strong>：<code>全部</code> 加上目录里真实出现过的分类，按固定顺序（体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 / 自定义）。分类取文档自己的 <code>category</code>；没写时用内置表（<code>dengbao-l3</code> 合规；<code>ssh-baseline</code>、<code>net-firewall</code> 巡检；<code>ssh-hardening</code> 与 <code>ssh-hardening-post</code> 加固；<code>openssh-upgrade</code> 与 <code>ssh-upgrade-post</code> 升级；<code>cve-remediate</code> 漏洞；<code>account-rotate</code> 账号），再没有就是 <code>自定义</code>。</li>
+      <li><strong>分类 chips</strong>：<code>全部</code> 加上目录里真实出现过的分类，按固定顺序（体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 / 自定义）。分类取文档自己的 <code>category</code>；没写时用内置表（<code>dengbao-l3</code> 合规；<code>ssh-baseline</code>、<code>net-firewall</code> 巡检；<code>ssh-hardening</code> 与 <code>ssh-hardening-post</code> 加固；<code>openssh-upgrade</code> 与 <code>ssh-upgrade-post</code> 升级；<code>cve-remediate</code> 漏洞；<code>account-rotate</code> 账号），再没有就是 <code>自定义</code>（<code>cve-baseline</code> 自带 <code>category</code> 为 <code>漏洞</code>，不用兜底表）。</li>
       <li><strong>搜索</strong>：一个输入框同时匹配标题、id、说明、分类与每一个标签，不区分大小写，与分类 chip 叠加生效；筛空时给空态与下一步（换分类或清空搜索）。</li>
       <li><strong>卡片</strong>：标题、分类与来源两个 pill、规模、一句说明、这台主机的上次运行，加「运行」与「查看详情 / 收起」两个按钮（整张卡不是按钮：一个按钮里套不住第二个按钮）。来源：内置（编入二进制）、自定义（<code>~/.hufu-ssh/policies</code> 或 <code>~/.hufu-ssh/runbooks</code>）、工作区（仓库里的 <code>./.hufu/policies</code> 或 <code>./.hufu/runbooks</code>）。</li>
       <li><strong>上次运行</strong>：按主机记在 <code>~/.hufu-ssh/ops-status.json</code>（版本 2）：巡检类记结论（正常 / 需注意 / 有风险）与时间，流程类记完成 / 未通过与这次是不是试运行、时间；只有时间戳的旧版记录照样显示，只是不写结论。文件缺失或读不了是空状态，不是启动错误。</li>
@@ -1045,9 +1045,10 @@
     </table>
     <h3>事实 facts</h3>
     <ul>
-      <li>一次往返采集：OS、sshd 版本与生效配置（<code>sshd -T</code>，去掉 hostkey / listenaddress）、sshd_config 权限与 <code>sshd -t</code>、包版本、是否需重启、账户检查（空密码用户、sudoers NOPASSWD）、authorized_keys、审计 / NTP 服务、监听端口、防火墙规则。</li>
+      <li>一次往返采集：OS、sshd 版本与生效配置（<code>sshd -T</code>，去掉 hostkey / listenaddress）、sshd_config 权限与 <code>sshd -t</code>、包版本、已安装包与版本（Debian / Ubuntu 的 <code>dpkg-query -W</code> 带状态只收 installed，RHEL 系 <code>rpm -qa</code>，最多 2000 行）、是否需重启、账户检查（空密码用户、sudoers NOPASSWD）、authorized_keys、审计 / NTP 服务、监听端口、防火墙规则。</li>
       <li>采集是普通 exec：策略、审批、审计照常生效；结果缓存到 <code>~/.hufu-ssh/facts/&lt;host&gt;.json</code>。</li>
       <li>采集脚本从不使用 <code>sudo</code>：读不了的文件（例如 <code>/etc/shadow</code>）记作 UNSUPPORTED 并跳过，不猜。</li>
+      <li>快照带 schema 版本（当前是 4）：旧版缓存快照没有 <code>installed</code>（已安装包）与 <code>cve</code>（漏洞命中）字段，相关检查因此是 <code>SKIP</code>，不会当成通过。</li>
       <li><code>hufu-ssh facts &lt;host&gt; [--refresh|--last]</code>：<code>--last</code> 只读缓存不碰主机；<code>--refresh</code> 强制重采（两者互斥）。MCP：<code>facts_get</code>。</li>
     </ul>
 
@@ -1055,7 +1056,7 @@
     <ul>
       <li>拿策略包（pack）或包组合（profile）对事实快照求值，产出 findings：每项 <code>PASS</code> / <code>FAIL</code> / <code>WARN</code> / <code>SKIP</code>，外加计数与结论。</li>
       <li>查找顺序：<code>./.hufu/policies</code> → <code>~/.hufu-ssh/policies</code> → 内置。新增一条检查是一个文件，不是重新编译。</li>
-      <li>内置：<code>ssh-baseline</code>、<code>dengbao-l3</code>（带 profile <code>dengbao-l3</code>）、<code>ssh-hardening-post</code>、<code>ssh-upgrade-post</code>、<code>net-firewall</code>（见下面的巡检包说明）。</li>
+      <li>内置：<code>ssh-baseline</code>、<code>dengbao-l3</code>（带 profile <code>dengbao-l3</code>）、<code>ssh-hardening-post</code>、<code>ssh-upgrade-post</code>、<code>net-firewall</code>、<code>cve-baseline</code>（后两个见下面的巡检包说明）。</li>
       <li><code>hufu-ssh check &lt;host&gt; --pack NAME | --profile NAME [--facts FILE]</code>：不带 <code>--facts</code> 会先采集事实并写缓存；带 <code>--facts FILE</code> 则完全离线评估、不拨号。</li>
       <li>结论在负载里，不在退出码里：跑完退出码 0；只有采集失败或策略阻止才用别的退出码。MCP：<code>check_run</code>。</li>
     </ul>
@@ -1078,6 +1079,22 @@
       <li>什么叫「放行」：iptables 的 ACCEPT 规则（跟着跳转进自定义链；端口、端口范围、协议与内置服务表里的名字都算）、firewalld 的 ports / services / rich rules 里名字认得出的规则、nft 挂在 input 链上的 accept 规则。规则顺序（DROP 写在 ACCEPT 之前）与源地址 / 网卡匹配不模拟：一条接受这个端口的规则就算放行。</li>
       <li>SSH 端口与监听端口两边都判定得了时，派生结果才出现（即使为空），于是合规主机是 <code>PASS</code> 而不是一直 <code>SKIP</code>；判定不了两边都是 <code>SKIP</code>。这与账号检查是同一条规则：缺失的事实永远是 SKIP，不会变成 PASS。</li>
       <li>只监听回环（<code>127.*</code> / <code>::1</code> / <code>localhost</code>）的端口不需要防火墙规则，统计监听端口时跳过。</li>
+    </ul>
+
+    <h3>漏洞检查 <code>cve-baseline</code>：已装包版本对照漏洞清单</h3>
+    <p>内嵌策略包 <code>cve-baseline</code>（标题「漏洞基线：已装包版本对照漏洞清单」，分类 <code>漏洞</code>，标签 cve / vuln / packages，适用系统 linux）也是场景目录里的一张卡，可以直接「运行」。它不是漏洞扫描器：不联网、没有发行版回移知识，只回答一个问题——「已装版本是否严格低于清单里写明的修复版本，并且这个比较能明确判定」。它只有一条检查：</p>
+    <table>
+      <thead><tr><th>检查项</th><th>查什么</th><th>严重度</th></tr></thead>
+      <tbody>
+        <tr><td><code>cve.open-vulnerabilities</code></td><td>已安装的软件包未命中漏洞清单：读事实快照里派生的 <code>cve.vulnerable</code> 数组，条数为 0 才通过（<code>cve.vulnerable.count eq 0</code>）。标题写明「已装版本严格低于清单中的修复版本即判为未修复」。</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li><strong>包版本从哪来</strong>：事实采集新增一段「已安装包与版本」——Debian / Ubuntu 用 <code>dpkg-query -W</code>（带状态，只收 <code>installed</code>；已卸载但残留配置的包不算安装），RHEL 系用 <code>rpm -qa</code>；架构后缀（如 <code>libssl3:amd64</code>）会去掉，让包名能和清单对上。依然只读、不用 <code>sudo</code>。脚本把这段截在 2000 行；行数顶到上限时可能刚好切掉清单点名的那个包，所以解析器不从它派生任何东西（和防火墙块同一条规则）。没有包管理器或数据库读不了时这段是空的——不是「主机没有任何包」，而是不派生、检查 SKIP。</li>
+      <li><strong>漏洞清单从哪来</strong>：内置一份<strong>起步</strong>清单（编入二进制，<code>schema</code> 1，目前 6 条：OpenSSH 的 <code>CVE-2024-6387</code> / <code>CVE-2023-48795</code> / <code>CVE-2023-38408</code>、OpenSSL 的 <code>CVE-2022-0778</code> / <code>CVE-2023-0286</code>、sudo 的 <code>CVE-2021-3156</code>）；你也可以把清单文件放进 <code>~/.hufu-ssh/cve/</code>（<code>*.json</code>），它们与内置清单合并：按文件名顺序读，<strong>同 id 的条目以后读到的为准</strong>（即可以用同 id 把自己的条目放进用户目录覆盖内置那条）。结果按 id 排序，同样的输入每次派生的结果一样。一条条目要有 <code>id</code>、<code>package</code>、<code>fixed</code>（可选 <code>severity</code>、<code>title</code>、<code>note</code>），同一份清单里 id 重复会被整份拒绝；读不了或解析不了的用户文件会被跳过并记进事实的「不支持」（UNSUPPORTED）说明，不会悄悄把内置清单替换成空。</li>
+      <li><strong>怎么比较</strong>：版本串切成数字段与 ASCII 字母段，<code>.</code>、<code>-</code>、<code>+</code>、<code>_</code>、<code>~</code> 当分隔符；数字段按数值比较（所以 <code>9.3p2 &gt; 9.3p1</code>、<code>3.0.13-0ubuntu3.9 &gt; 3.0.13-0ubuntu3.5</code> 能判定）；字母段只比「是否相同」。以下情况一律<strong>不可比</strong>：带 epoch（<code>1:9.6p1-3ubuntu13.5</code>）、空格或非 ASCII 字节；数字段对字母段；字母段不相等（<code>9.6p1</code> 对 <code>9.6q1</code>）；一方段数用完而另一方还有（<code>9.3</code> 对 <code>9.3p1</code>、<code>1.0</code> 对 <code>1.0.0</code>）。不可比就不判定。</li>
+      <li><strong>判定结果</strong>：清单点名但主机没装的包不受影响（不命中）；<strong>能明确比较且已装版本更低的命中一定会报出来</strong>，不会被旁边不可比的条目掩盖；没有任何命中时，只有<strong>所有点名的已装包都比较得了</strong>才写成空数组（于是 <code>cve.vulnerable.count eq 0</code> 通过，PASS）；只要还有不可比或采不到（没有包列表、旧缓存快照、清单为空、没有一个点名的包已安装、同一个包名装了不同版本）的情形，派生字段保持为 null，这条检查是 <code>SKIP</code>，绝不当成 PASS。所有没判定成的条目会写进事实的 UNSUPPORTED 说明，告诉你为什么跳过。</li>
+      <li><strong>清单诚实度（请读）</strong>：内置清单是<strong>手工整理的起步清单，未联网核对</strong>（条目来源写着 OpenSSH release notes、OpenSSL vulnerabilities、sudo.ws 公告，更新日期 2026-12-27），<strong>请以发行版安全公告为准</strong>；它不知道发行版的回移补丁（backport），也不知道一个 CVE 真正影响哪些版本区间——例如 regreSSHion 只影响 8.5p1–9.7p1，但「已装 &lt; fixed」规则会把更老的版本也标出来；Ubuntu 那种带 epoch 的版本不参与比较（SKIP），而没带 epoch 的回移包（如 sudo 1.8.31）会比 1.9.5p2 小而被报出来。<strong>要纠正某一条，就在 <code>~/.hufu-ssh/cve/</code> 放一份同 id 的条目覆盖它</strong>（或写你自己的条目），不用重新编译。</li>
     </ul>
 
     <h3>安全动作：16 个 <code>ssh_safe_*</code></h3>
@@ -1429,6 +1446,7 @@
       <li><strong>服务子页的 systemd 前提</strong>：列表用 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>；老版本 systemd 不认这些标志时不猜状态，只认列表里的 LOAD / ACTIVE / SUB 列（容忍表头、图例和 ● 标记）。只改 <code>.service</code> unit；主机没有 systemd（容器、sysvinit、WSL）时只显示说明。</li>
       <li><strong>服务 / 防火墙 / 定时任务只在会话的「系统」页</strong>：它们读的是当前会话连的那台主机，按标签各管各的；运维窗口按自己的主机下拉工作，不含这三张子页（它用巡检、事实与整改 / 安全动作来覆盖运维）。本地 shell 标签没有「系统」页，但标题栏的运维窗口仍能开（默认第一台已配置的主机）。</li>
       <li><strong>net-firewall 判定不了就 SKIP</strong>：防火墙块没有回答、语法认不出、nft 规则集没有挂在 input 上的链、块的行数达到采集上限（<code>head -50</code>）可能被截断、旧版缓存快照没有派生字段时，两条网络检查都是 <code>SKIP</code>，既不当成 PASS 也不当成 FAIL；规则顺序（DROP 写在 ACCEPT 前面）与源地址 / 网卡的匹配也不模拟。</li>
+      <li><strong>漏洞检查只做能明确判定的比较</strong>：<code>cve-baseline</code> 不联网、没有回移（backport）与 epoch 知识。只有「已装版本严格低于清单中的修复版本」且版本能明确比较时才命中；带 epoch、字母约定不同、段数对不上、同一包多版本、没有包列表（无 <code>dpkg-query</code> / <code>rpm</code>）、清单为空、旧缓存快照（没有 <code>installed</code> / <code>cve</code> 字段）或包列表顶到 2000 行采集上限时一律 <code>SKIP</code>，既不当 PASS 也不当 FAIL；「已装 &lt; fixed」会把只影响某个版本区间（如 regreSSHion 8.5p1–9.7p1）的更老版本也标出来，发行版回移补丁后仍可能误报；内置清单是手工整理的起步清单、未联网核对，请以发行版公告为准，可在 <code>~/.hufu-ssh/cve/</code> 用同 id 条目覆盖。</li>
       <li><strong>发布与更新</strong>：发布包尚未做代码签名与 macOS notarization（系统可能提示未知开发者）；更新依赖 GitHub Releases 且受匿名 API 速率限制；安装后下次启动生效，需要对可执行文件目录有写权限。Windows 的 <code>windowsgui</code> 二进制在 PowerShell 里不会阻塞，脚本请用 <code>cmd /c</code> 或 <code>Start-Process -Wait</code>。</li>
       <li><strong>远端不注入 locale</strong>：远端会话只设置 <code>TERM</code>，不设置 <code>LANG</code> / <code>LC_ALL</code>；远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 <code>?</code> 或乱码，请在远端 shell 的 profile 里设 <code>LANG=…UTF-8</code>。</li>
       <li><strong>帮助页本身</strong>：这台机器没有可用的系统 WebView（或创建失败）时，帮助会降级为原生滚动纯文本窗口——内容相同，只是没有排版。</li>

@@ -248,7 +248,13 @@ diagnostics go to stderr.
   Built-in packs are
   `ssh-baseline`, `dengbao-l3`, `ssh-hardening-post`, `ssh-upgrade-post` and
   `net-firewall` (two checks about ports and firewall allowance:
-  `net.ssh-port-allowed`, `net.listening-unfirewalled`; undecidable means SKIP).
+  `net.ssh-port-allowed`, `net.listening-unfirewalled`; undecidable means SKIP)
+  and `cve-baseline` (CVE baseline: compares the 「已安装包与版本」 facts against
+  the built-in starter CVE list merged with `~/.hufu-ssh/cve/*.json`, same id
+  overrides; only a version it can order and that is strictly older than the
+  list's fixed version counts as a hit, anything undecidable, uncollected or an
+  old cached snapshot is SKIP; the list is hand-curated and not verified
+  online — the distribution's advisory is the authority).
   See the 「运维」 section of `internal/gui/help/help.html`.
 - **Host keys**: TOFU by default, with no `~/.ssh/known_hosts` needed. In the
   window the first connection shows a SHA256 fingerprint to pin; an AI, MCP or
@@ -628,6 +634,16 @@ packaging/              Linux desktop files, macOS Info.plist
   may be truncated, an old snapshot without the derived fields): never PASS and
   never FAIL; rule order (DROP before ACCEPT) and source / interface matching
   are not simulated;
+- the CVE check (`cve-baseline`) only makes version comparisons it can decide:
+  no network, no backport or epoch knowledge; an epoch, a different letter
+  convention, a different part count, two versions of one package name, no
+  package list (no `dpkg-query` or `rpm`), an empty list, an old cached snapshot
+  (before schema 4) or a package list cut at the 2000-line capture limit are all
+  SKIP, never PASS and never FAIL; 「installed < fixed」 also flags older versions
+  of a CVE that only affects a range (regreSSHion 8.5p1–9.7p1) and can still
+  false-positive after a distribution backport; the built-in list is a
+  hand-curated starter list, not verified online — the distribution's advisory
+  is the authority, and a same-id entry in `~/.hufu-ssh/cve/` overrides one;
 - the shell's own history files are read once per host; two session tabs opened
   at almost the same moment may each read them once (one extra read, harmless);
 - a remote session sets only `TERM`, not `LANG` / `LC_ALL`: when the remote
