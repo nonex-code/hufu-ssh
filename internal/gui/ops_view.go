@@ -441,7 +441,11 @@ func (a *App) opsOverviewView(c *ui.Context, t *ui.Theme, op *opsState) {
 		})
 	})
 
-	// ② 最该处理的: the top three failed/warned findings, each with a 整改 button
+	// ② 体检趋势 (issue #41 phase 3): the mini bar, 上次体检, the expandable
+	// history list and 导出历史报告… live in ops_trends.go.
+	a.opsTrendCard(c, t, op)
+
+	// ③ 最该处理的: the top three failed/warned findings, each with a 整改 button
 	// that jumps to 整改 and selects the action or runbook that fixes it.
 	opsCard(c, t, tr("最该处理的"), func() {
 		worst := opsWorst(op.currentFindings(), 3)
@@ -469,7 +473,7 @@ func (a *App) opsOverviewView(c *ui.Context, t *ui.Theme, op *opsState) {
 		}
 	})
 
-	// ③ 摘要卡: the listening sockets at a glance; a click shows the facts.
+	// ④ 摘要卡: the listening sockets at a glance; a click shows the facts.
 	opsCard(c, t, tr("摘要"), func() {
 		text := tr("还没有采集事实")
 		if op.facts != nil {
@@ -493,7 +497,7 @@ func (a *App) opsOverviewView(c *ui.Context, t *ui.Theme, op *opsState) {
 		}
 	})
 
-	// ④ 最近做过的动作: at most three, newest first.
+	// ⑤ 最近做过的动作: at most three, newest first.
 	opsCard(c, t, tr("最近做过的动作"), func() {
 		acts := op.recentActions(op.host, 3)
 		if len(acts) == 0 {
@@ -508,7 +512,7 @@ func (a *App) opsOverviewView(c *ui.Context, t *ui.Theme, op *opsState) {
 		}
 	})
 
-	// ⑤ 快捷入口.
+	// ⑥ 快捷入口.
 	opsCard(c, t, tr("快捷入口"), func() {
 		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
 			opsButton(c, t, "ops:ov:checkup", tr("体检"), func() { a.opsCheckup() })
@@ -619,7 +623,11 @@ func (a *App) opsChecksView(c *ui.Context, t *ui.Theme, op *opsState) {
 		})
 	})
 
-	// ③ the list, fail → warn → skip → pass.
+	// ③ 上次 vs 本次 (issue #41 phase 3): 新失败 / 已修复 / 第一次体检, in
+	// ops_trends.go.
+	a.opsCheckCompare(c, t, op)
+
+	// ④ the list, fail → warn → skip → pass.
 	rows := opsVisibleFindings(op)
 	if len(rows) == 0 {
 		ui.Text(c, tr("这个筛选下没有检查项。")).FontSize(fontSmall).TextColor(t.TextMuted)
