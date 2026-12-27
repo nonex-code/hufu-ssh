@@ -1043,6 +1043,17 @@ func TestOpsPaneEnglishHasNoChinese(t *testing.T) {
 		t.Fatalf("the checks page shows Overview as the detail button: %v", ttChecks.Texts())
 	}
 
+	// A pack's check titles come from the pack's JSON (Chinese) and reach the
+	// screen through opsFindingTitle; the net-firewall checks carry English
+	// here, and a title with no entry is shown as authored rather than lost.
+	const netCheckTitle = "SSH 端口已由防火墙放行（sshd 已配置的端口在 nft/iptables/firewalld 规则中被接受）"
+	if got := opsFindingTitle(checks.Finding{Title: netCheckTitle}); got == netCheckTitle || got == "" {
+		t.Fatalf("a pack check title is not translated in English: %q", got)
+	}
+	if got := opsFindingTitle(checks.Finding{Title: "自定义检查标题"}); got != "自定义检查标题" {
+		t.Fatalf("an unknown check title must be shown as authored, got %q", got)
+	}
+
 	// With a runbook picked, the pane's own words are English too; the
 	// bundled runbooks' titles are content and stay as authored.
 	op.rb = &rb
