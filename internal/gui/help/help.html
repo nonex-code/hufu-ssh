@@ -1152,8 +1152,8 @@
       <thead><tr><th>页面</th><th>内容</th></tr></thead>
       <tbody>
         <tr><td>语言</td><td>跟随系统 / 中文 / English，立即应用到窗口、菜单和对话框。</td></tr>
-        <tr><td>外观</td><td><strong>主题画廊</strong>：跟随系统 / 白 / 黑，以及六个主题——暖纸、薄荷、墨蓝、暖炭为纯色，树影、灯火带背景图；点一张卡片立即应用，当前主题带强调色边框。跟随系统会随系统浅色 / 深色切换，原生标题栏按钮也跟着变；带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色。</td></tr>
-        <tr><td>终端</td><td>终端配色预设与 16 色预览；字体说明（界面 Inter，中文回落系统 UI 字体；终端 JetBrains Mono；两者均以 SIL OFL 随程序分发）。</td></tr>
+        <tr><td>外观</td><td><strong>主题画廊</strong>：跟随系统 / 白 / 黑，以及六个主题——暖纸、薄荷、墨蓝、暖炭为纯色，树影、灯火带背景图；点一张卡片立即应用，当前主题带强调色边框。跟随系统会随系统浅色 / 深色切换，原生标题栏按钮也跟着变；带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色。终端配色默认跟随主题（背景色、文字色、光标与选中色都取自当前主题）；在带背景图的主题下新开的终端，背景图也会透进来。</td></tr>
+        <tr><td>终端</td><td>终端配色预设（默认「跟随主题」，也可选 Catppuccin / Tokyo Night / One Dark / Solarized）与 16 色预览；字体说明（界面 Inter，中文回落系统 UI 字体；终端 JetBrains Mono；两者均以 SIL OFL 随程序分发）。</td></tr>
         <tr><td>快捷键</td><td>当前全部窗口级快捷键的一览（分组列出），与按钮 tooltip 上显示的键名一致。</td></tr>
         <tr><td>命令策略</td><td>只读展示阻止列表与审阅列表，以及「未列出的命令直接放行」。窗口里<strong>不能编辑</strong>：用 <code>hufu-ssh config edit</code> 在 <code>defaults</code> 下改 <code>policy.block</code> / <code>policy.review</code>，保存后 vault 重新加密。</td></tr>
         <tr><td>安全</td><td>用当前密码重新加密 vault（主密码只进入本机 agent）。</td></tr>

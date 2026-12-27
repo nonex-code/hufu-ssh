@@ -59,31 +59,37 @@ func TestAppTheme(t *testing.T) {
 }
 
 func TestTerminalThemesResolve(t *testing.T) {
-	light, dark := terminalThemes("window")
-	if light == nil || dark == nil {
+	look := terminalThemes("window", "system")
+	if look.Light == nil || look.Dark == nil {
 		t.Fatal("the window preset must bring its own pair")
+	}
+	if look.Transparent {
+		t.Fatal("system has no picture; the terminal must keep its own background")
 	}
 	// The page and the terminal meet without a seam, and neither black nor
 	// white is invisible on its background.
-	if light.Background != ui.Hex("#f4f4f4") || dark.Background != ui.Hex("#0d0d0d") {
-		t.Fatalf("backgrounds = %v / %v", light.Background, dark.Background)
+	if look.Light.Background != ui.Hex("#f4f4f4") || look.Dark.Background != ui.Hex("#0d0d0d") {
+		t.Fatalf("backgrounds = %v / %v", look.Light.Background, look.Dark.Background)
 	}
-	for _, p := range light.Palette {
-		if p == light.Background {
+	for _, p := range look.Light.Palette {
+		if p == look.Light.Background {
 			t.Fatal("a light palette color equals the background")
 		}
 	}
-	for _, p := range dark.Palette {
-		if p == dark.Background {
+	for _, p := range look.Dark.Palette {
+		if p == look.Dark.Background {
 			t.Fatal("a dark palette color equals the background")
 		}
 	}
 	for _, key := range []string{"catppuccin", "tokyonight", "onedark", "solarized"} {
-		light, dark := terminalThemes(key)
-		if light == nil || dark == nil {
+		look := terminalThemes(key, "system")
+		if look.Light == nil || look.Dark == nil {
 			t.Fatalf("%s did not resolve a light/dark pair", key)
 		}
-		if light.Background == dark.Background {
+		if look.Transparent {
+			t.Fatalf("%s: a named preset must stay opaque", key)
+		}
+		if look.Light.Background == look.Dark.Background {
 			t.Fatalf("%s: light and dark palettes are identical", key)
 		}
 	}
@@ -143,7 +149,7 @@ func TestSettingsViewAndPrefs(t *testing.T) {
 
 	a.settingsTab = "terminal"
 	tt.Frame()
-	for _, want := range []string{"终端配色", "跟窗口（黑白）", "字体"} {
+	for _, want := range []string{"终端配色", "跟随主题", "字体"} {
 		if !tt.HasText(want) {
 			t.Fatalf("terminal settings page is missing %q: %v", want, tt.Texts())
 		}

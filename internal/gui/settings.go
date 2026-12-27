@@ -191,7 +191,7 @@ func (a *App) appearanceSettings(c *ui.Context, t *ui.Theme) {
 		}
 	})
 	ui.Text(c, tr("跟随系统会随系统的浅色 / 深色切换；白和黑固定不变。原生标题栏按钮也跟着变。")+
-		tr("带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色；终端始终用自己不透明的底色。")).
+		tr("带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色；终端配色跟随主题，在带图主题下新开的终端会透出背景图。")).
 		FontSize(fontSmall).TextColor(t.TextMuted)
 
 	section(c, t, tr("快速切换"))
@@ -279,15 +279,16 @@ func (a *App) terminalSettings(c *ui.Context, t *ui.Theme) {
 			}
 		}
 	}
-	light, dark := terminalThemes(p.Terminal)
-	palette := light
+	look := terminalThemes(p.Terminal, p.Theme)
+	palette := look.Light
 	if t.Dark {
-		palette = dark
+		palette = look.Dark
 	}
 	if palette != nil {
 		palettePreview(c, palette)
-	} else {
-		ui.Text(c, tr("跟随窗口的浅色 / 深色外观。")).
+	}
+	if p.Terminal == "window" {
+		ui.Text(c, tr("终端跟随当前主题的背景色、文字色与背景图；选了上面的预设则以预设为准。")).
 			FontSize(fontSmall).TextColor(t.TextMuted)
 	}
 
@@ -517,14 +518,6 @@ func (a *App) setTheme(key string) {
 func (a *App) setTerminalTheme(key string) {
 	a.prefs.Terminal = key
 	a.savePrefs()
-	light, dark := terminalThemes(a.prefs.Terminal)
-	for i := range a.tabs {
-		for _, tb := range a.groupAt(i).panes() {
-			if tb != nil && tb.term != nil {
-				tb.term.SetTheme(light, dark)
-			}
-		}
-	}
 }
 
 // savePrefs normalises, applies and persists the choice, then repaints every
@@ -535,6 +528,9 @@ func (a *App) savePrefs() {
 	if a.window() != nil {
 		mygo.Theme.SetSource(mygo.ThemeSource(a.prefs.source()))
 	}
+	// The terminal follows both the app theme and the terminal palette
+	// (issue #38): a live terminal repaints on either change.
+	a.refreshTerminalThemes()
 	a.saveGeometry()
 	a.invalidate()
 	a.invalidateSettings()

@@ -27,15 +27,17 @@ type themePrefs struct {
 var appearanceKeys = []string{"system", "light", "dark"}
 var appearanceLabels = []string{"跟随系统", "白", "黑"}
 
-// Terminal palette presets: a light and a dark Ghostty theme. "window" passes
-// no theme at all, so the terminal follows the window's appearance.
+// Terminal palette presets: a light and a dark Ghostty theme. "window" names
+// no Ghostty theme: the terminal follows the app theme instead (issue #38),
+// painted from themeSpecs and, for a picture theme, transparent over the
+// photograph.
 type terminalPreset struct {
 	Key, Label  string
 	Light, Dark string
 }
 
 var terminalPresets = []terminalPreset{
-	{"window", "跟窗口（黑白）", "", ""},
+	{"window", "跟随主题", "", ""},
 	{"catppuccin", "Catppuccin", "Catppuccin Latte", "Catppuccin Mocha"},
 	{"tokyonight", "Tokyo Night", "TokyoNight Day", "TokyoNight"},
 	{"onedark", "One Dark", "Atom One Light", "Atom One Dark"},
@@ -537,20 +539,86 @@ func (a *App) applyTheme(c *ui.Context) *ui.Theme {
 	return c.Theme()
 }
 
-// terminalThemes resolves the chosen palette. "window" is our own black and
-// white pair: the terminal background is the window's, with an ANSI set tuned
-// to stay legible on it, instead of the stock VS Code colors (whose black
-// vanishes on a dark page and whose white vanishes on a light one).
-func terminalThemes(key string) (light, dark *terminal.Theme) {
-	preset, _ := terminalPresetFor(key)
-	if preset.Light == "" && preset.Dark == "" {
-		return plainTerminalThemes()
-	}
-	return ghosttyTheme(preset.Light), ghosttyTheme(preset.Dark)
+// terminalLook is what a terminal gets for a palette preset and an app theme:
+// the light and dark terminal themes (mygo picks between them by the window's
+// own light/dark side) and whether the terminal leaves its own background
+// undrawn so what lies under the window shows through.
+type terminalLook struct {
+	Light, Dark *terminal.Theme
+	Transparent bool
 }
 
-// plainTerminalThemes is the default: ink on the window's page, with the
-// GitHub palettes' hues, which are readable on both.
+// terminalThemes resolves the chosen palette for an app theme (issue #38).
+//
+// A named terminal preset (catppuccin, tokyonight, onedark, solarized) always
+// wins, whatever the app theme is. "window" follows the app theme: the
+// terminal's page, ink, cursor and selection come from that theme's palette,
+// so a warm paper, mint, ink navy, warm charcoal, forest or night window no
+// longer gets a black or white terminal; the two picture themes (forest,
+// night) also set Transparent so the photograph under the window reaches the
+// terminal. system, light and dark keep the stock pair, which the window
+// follows as well (ink on #f4f4f4 / #0d0d0d with the GitHub ANSI hues).
+func terminalThemes(preset, theme string) terminalLook {
+	if pr, _ := terminalPresetFor(preset); pr.Light != "" || pr.Dark != "" {
+		return terminalLook{Light: ghosttyTheme(pr.Light), Dark: ghosttyTheme(pr.Dark)}
+	}
+	if spec := themeSpecFor(theme); spec.Palette != (themePalette{}) {
+		th := terminalThemeFrom(spec.Palette, spec.Dark)
+		return terminalLook{Light: th, Dark: th, Transparent: spec.Image != ""}
+	}
+	light, dark := plainTerminalThemes()
+	return terminalLook{Light: light, Dark: dark}
+}
+
+// terminalPageColor is the page color a terminal of this theme sits on: the
+// theme's background, or for a picture theme the scrim composited over it,
+// which is what the transparent terminal effectively shows between the
+// photograph's own pixels (and what the text under a block cursor takes).
+func terminalPageColor(p themePalette) ui.Color {
+	if p.Scrim.A > 0 {
+		return p.Scrim.Over(p.Background)
+	}
+	return p.Background
+}
+
+// terminalThemeFrom paints a terminal theme from one app theme palette (issue
+// #38): the page is the theme's background (for a picture theme the scrim
+// composited over it), the ink its text, the cursor its accent and the
+// selection its selection color. The 16 program colors keep the GitHub hues of
+// the matching light/dark side, with the neutral slots (ANSI black and white,
+// plain and bright) taken from the theme so a program's black or white text
+// never vanishes into the page.
+func terminalThemeFrom(p themePalette, dark bool) *terminal.Theme {
+	bg := terminalPageColor(p)
+	th := &terminal.Theme{
+		Foreground:    p.Text,
+		Background:    bg,
+		Cursor:        p.Accent,
+		CursorText:    bg,
+		Selection:     p.Selection,
+		SelectionText: p.Text,
+		Palette:       plainTerminalPalette(dark),
+	}
+	if dark {
+		// On a dark page black has to lift off it, and white can be the
+		// theme's own ink.
+		th.Palette[0] = bg.Mix(p.Text, 0.30)
+		th.Palette[8] = bg.Mix(p.Text, 0.46)
+		th.Palette[7] = p.TextMuted
+		th.Palette[15] = p.Text
+	} else {
+		// On a light page black is the theme's ink and white sinks toward
+		// the page instead of glaring.
+		th.Palette[0] = p.Text
+		th.Palette[8] = p.TextMuted
+		th.Palette[7] = p.TextMuted.Mix(bg, 0.30)
+		th.Palette[15] = p.TextMuted.Mix(bg, 0.45)
+	}
+	return th
+}
+
+// plainTerminalThemes is the pair the original three themes use: ink on the
+// window's page, with the GitHub palettes' hues, which are readable on both.
 func plainTerminalThemes() (*terminal.Theme, *terminal.Theme) {
 	light := &terminal.Theme{
 		Foreground:    ui.Hex("#1b1b1b"),
@@ -559,12 +627,7 @@ func plainTerminalThemes() (*terminal.Theme, *terminal.Theme) {
 		CursorText:    ui.Hex("#f4f4f4"),
 		Selection:     ui.RGBA(17, 17, 17, 0.16),
 		SelectionText: ui.Hex("#111111"),
-		Palette: [16]ui.Color{
-			ui.Hex("#24292f"), ui.Hex("#cf222e"), ui.Hex("#116329"), ui.Hex("#7d4e00"),
-			ui.Hex("#0969da"), ui.Hex("#8250df"), ui.Hex("#1b7c83"), ui.Hex("#6e7781"),
-			ui.Hex("#57606a"), ui.Hex("#a40e26"), ui.Hex("#1a7f37"), ui.Hex("#8a5a00"),
-			ui.Hex("#218bff"), ui.Hex("#a475f9"), ui.Hex("#3192aa"), ui.Hex("#8c959f"),
-		},
+		Palette:       plainTerminalPalette(false),
 	}
 	dark := &terminal.Theme{
 		Foreground:    ui.Hex("#e6e6e6"),
@@ -573,14 +636,28 @@ func plainTerminalThemes() (*terminal.Theme, *terminal.Theme) {
 		CursorText:    ui.Hex("#0d0d0d"),
 		Selection:     ui.RGBA(242, 242, 242, 0.20),
 		SelectionText: ui.Hex("#f2f2f2"),
-		Palette: [16]ui.Color{
+		Palette:       plainTerminalPalette(true),
+	}
+	return light, dark
+}
+
+// plainTerminalPalette is the 16 program colors for a light or a dark page:
+// GitHub's hues, readable on both.
+func plainTerminalPalette(dark bool) [16]ui.Color {
+	if dark {
+		return [16]ui.Color{
 			ui.Hex("#4b515a"), ui.Hex("#ff7b72"), ui.Hex("#3fb950"), ui.Hex("#d29922"),
 			ui.Hex("#58a6ff"), ui.Hex("#bc8cff"), ui.Hex("#39c5cf"), ui.Hex("#b1bac4"),
 			ui.Hex("#6e7681"), ui.Hex("#ffa198"), ui.Hex("#56d364"), ui.Hex("#e3b341"),
 			ui.Hex("#79c0ff"), ui.Hex("#d2a8ff"), ui.Hex("#56d4dd"), ui.Hex("#f0f6fc"),
-		},
+		}
 	}
-	return light, dark
+	return [16]ui.Color{
+		ui.Hex("#24292f"), ui.Hex("#cf222e"), ui.Hex("#116329"), ui.Hex("#7d4e00"),
+		ui.Hex("#0969da"), ui.Hex("#8250df"), ui.Hex("#1b7c83"), ui.Hex("#6e7781"),
+		ui.Hex("#57606a"), ui.Hex("#a40e26"), ui.Hex("#1a7f37"), ui.Hex("#8a5a00"),
+		ui.Hex("#218bff"), ui.Hex("#a475f9"), ui.Hex("#3192aa"), ui.Hex("#8c959f"),
+	}
 }
 
 var ghosttyThemes sync.Map // name -> *terminal.Theme
