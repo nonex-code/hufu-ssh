@@ -1,10 +1,14 @@
 package runbook
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
 
 // customRunbook is a small valid custom runbook.
@@ -253,6 +257,89 @@ func TestDeleteFindsUserFileByItsID(t *testing.T) {
 	}
 	if _, err := os.Stat(p); err == nil {
 		t.Fatal("the user-level file was not removed")
+	}
+}
+
+// PlanStep and StepScript are the one implementation of "what would this safe
+// step do": the executor calls them in runSafeStep and the window's preview
+// calls them too. This pins both the shapes (Linux guard + guard for a dry
+// run, Linux guard + real for a real run, the plan echo when there is no
+// guard) and the fact that runSafeStep sends exactly StepScript(PlanStep(…))
+// to the daemon.
+func TestPlanStepAndStepScriptAreWhatTheExecutorRuns(t *testing.T) {
+	chdirTemp(t)
+	step := Step{
+		Name: "harden",
+		Safe: "ssh_safe_config_set",
+		Args: json.RawMessage(`{"path":"/etc/ssh/sshd_config","key":"PermitRootLogin","value":"no"}`),
+	}
+
+	// Dry run: the read-only guard behind the Linux guard.
+	dry, err := PlanStep(step, "prod", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dry.DryRun || dry.Confirm || StepExecute(dry) {
+		t.Fatalf("dry spec = %+v", dry)
+	}
+	if got, want := StepScript(dry), safeops.LinuxGuard+dry.Guard; got != want {
+		t.Fatalf("dry script = %q, want LinuxGuard+Guard %q", got, want)
+	}
+
+	// Real run: the real script behind the Linux guard.
+	real, err := PlanStep(step, "prod", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !real.Confirm || real.DryRun || !StepExecute(real) {
+		t.Fatalf("real spec = %+v", real)
+	}
+	if got, want := StepScript(real), safeops.LinuxGuard+real.Real; got != want {
+		t.Fatalf("real script = %q, want LinuxGuard+Real %q", got, want)
+	}
+	if !strings.Contains(StepScript(real), "sshd -t") {
+		t.Fatalf("real script does not validate with sshd -t: %q", StepScript(real))
+	}
+
+	// No guard: the dry run falls back to the plan echo.
+	if got := StepScript(&safeops.Spec{Dry: "echo plan"}); got != "echo plan" {
+		t.Fatalf("no-guard dry script = %q, want the plan echo", got)
+	}
+
+	// Unknown tool and non-object args still fail through PlanStep.
+	if _, err := PlanStep(Step{Safe: "ssh_safe_nope"}, "prod", true); err == nil {
+		t.Fatal("an unknown safe tool was planned")
+	}
+	if _, err := PlanStep(Step{Safe: "ssh_safe_config_set", Args: json.RawMessage(`[1]`)}, "prod", true); err == nil {
+		t.Fatal("non-object args were planned")
+	}
+
+	// runSafeStep sends exactly StepScript(PlanStep(…)) to the daemon, for the
+	// dry run and for the real run alike: the preview and the run are one code
+	// path, so a change in one shows up in the other.
+	for _, dryRun := range []bool{true, false} {
+		var sent []string
+		ex := &Executor{Host: "prod", RunID: "run-probe", Exec: func(_ context.Context, _, script string, execute bool, _, _ string) StepOutput {
+			sent = append(sent, script)
+			if execute {
+				return StepOutput{Stdout: "backup: /var/backups/hufu-ssh/sshd_config.20260101-000000\n"}
+			}
+			return StepOutput{Stdout: "ok\n"}
+		}}
+		rep := ex.Run(context.Background(), Runbook{Schema: 1, ID: "probe", Steps: []Step{step}}, Options{DryRun: dryRun})
+		if rep.Result != ResultOK {
+			t.Fatalf("dry=%v report = %+v", dryRun, rep)
+		}
+		if len(sent) != 1 {
+			t.Fatalf("dry=%v sent %d scripts, want 1", dryRun, len(sent))
+		}
+		wantSpec, err := PlanStep(step, "prod", dryRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := StepScript(wantSpec); sent[0] != want {
+			t.Fatalf("dry=%v sent script differs from the preview:\n got %q\nwant %q", dryRun, sent[0], want)
+		}
 	}
 }
 

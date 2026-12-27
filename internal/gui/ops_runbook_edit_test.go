@@ -76,6 +76,37 @@ func TestOpsRunbookDetailShowsFullDefinition(t *testing.T) {
 	if !tt.HasText("uname -s") {
 		t.Errorf("the safe step's script preview is missing: %v", tt.Texts())
 	}
+	// The preview is bound to the executor's own code: every line of
+	// runbook.StepScript(runbook.PlanStep(…)) is on screen, for the dry run
+	// and for the real run, so the preview cannot drift from what runs.
+	host := a.ops.host
+	if host == "" {
+		t.Fatal("the runbook preview has no host")
+	}
+	var safeStep runbook.Step
+	for _, s := range a.ops.rb.Steps {
+		if s.Safe == "ssh_safe_config_set" {
+			safeStep = s
+			break
+		}
+	}
+	if safeStep.Safe == "" {
+		t.Fatal("the fixture runbook lost its safe step")
+	}
+	for _, dryRun := range []bool{true, false} {
+		spec, err := runbook.PlanStep(safeStep, host, dryRun)
+		if err != nil {
+			t.Fatalf("PlanStep(dry=%v): %v", dryRun, err)
+		}
+		for _, line := range strings.Split(runbook.StepScript(spec), "\n") {
+			if line == "" {
+				continue
+			}
+			if !tt.HasText(line) {
+				t.Errorf("the preview (dry=%v) misses the script line the executor would send: %q", dryRun, line)
+			}
+		}
+	}
 	// Collapsing hides the definition again.
 	if err := tt.Click("收起完整定义"); err != nil {
 		t.Fatalf("click 收起完整定义: %v", err)

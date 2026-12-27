@@ -618,16 +618,17 @@ func opsRunbookPrettyJSON(raw json.RawMessage) (string, error) {
 
 // opsRunbookSafeScript shows what a safe step would run: the plan lines, the
 // script the dry run executes (the read-only guard), the script the real run
-// executes, and the backup/rollback the tool promises. Both scripts come from
-// safeops.Plan with the same host/dry_run/confirm merge runbook.execute.go
-// uses (mergeStepArgs), so the preview and the run cannot drift apart.
+// executes, and the backup/rollback the tool promises. The plan and both
+// scripts come from runbook.PlanStep / runbook.StepScript — the very functions
+// runbook.Executor.runSafeStep calls — so the preview cannot drift from what
+// the run sends to the daemon.
 func opsRunbookSafeScript(c *ui.Context, t *ui.Theme, op *opsState, s runbook.Step) {
 	host := op.host
 	if host == "" {
 		host = "host"
 	}
-	dry, derr := opsRunbookSafeSpec(s, host, true)
-	real, rerr := opsRunbookSafeSpec(s, host, false)
+	dry, derr := runbook.PlanStep(s, host, true)
+	real, rerr := runbook.PlanStep(s, host, false)
 	if derr != nil && rerr != nil {
 		ui.Text(c, fmt.Sprintf(tr("参数还不完整，生成不了计划：%s"), rerr.Error())).
 			FontSize(fontMicro).TextColor(t.Danger)
@@ -640,13 +641,13 @@ func opsRunbookSafeScript(c *ui.Context, t *ui.Theme, op *opsState, s runbook.St
 	}
 	if dry != nil {
 		ui.Text(c, tr("试运行会执行的脚本")).FontSize(fontMicro).Bold().TextColor(t.TextMuted)
-		for _, line := range strings.Split(opsRunbookScript(dry), "\n") {
+		for _, line := range strings.Split(runbook.StepScript(dry), "\n") {
 			opsRunbookCode(c, line)
 		}
 	}
 	if real != nil {
 		ui.Text(c, tr("真实运行会执行的脚本")).FontSize(fontMicro).Bold().TextColor(t.TextMuted)
-		for _, line := range strings.Split(opsRunbookScript(real), "\n") {
+		for _, line := range strings.Split(runbook.StepScript(real), "\n") {
 			opsRunbookCode(c, line)
 		}
 		if real.Backup != "" {
@@ -656,40 +657,6 @@ func opsRunbookSafeScript(c *ui.Context, t *ui.Theme, op *opsState, s runbook.St
 			ui.Text(c, tr("回滚")+"："+real.Rollback).FontSize(fontMicro).TextColor(t.TextMuted)
 		}
 	}
-}
-
-// opsRunbookSafeSpec plans one safe step the way the executor does: the step's
-// args plus the run's host and the dry_run/confirm pair.
-func opsRunbookSafeSpec(s runbook.Step, host string, dry bool) (*safeops.Spec, error) {
-	m := map[string]any{}
-	if len(s.Args) > 0 {
-		if err := json.Unmarshal(s.Args, &m); err != nil {
-			return nil, fmt.Errorf("args must be a JSON object: %w", err)
-		}
-	}
-	m["host"] = host
-	m["dry_run"] = dry
-	m["confirm"] = !dry
-	raw, err := json.Marshal(m)
-	if err != nil {
-		return nil, err
-	}
-	return safeops.Plan(s.Safe, raw)
-}
-
-// opsRunbookScript is the one script runbook.execute.go would hand the daemon
-// for a planned safe step: the real script behind the Linux guard when the
-// step executes, the read-only guard for a dry run, the plan echo otherwise.
-func opsRunbookScript(spec *safeops.Spec) string {
-	execute := spec.Confirm && !spec.DryRun
-	script := spec.Dry
-	switch {
-	case execute:
-		script = safeops.LinuxGuard + spec.Real
-	case spec.Guard != "":
-		script = safeops.LinuxGuard + spec.Guard
-	}
-	return script
 }
 
 // opsRunbookCode is one line of a script or JSON block: monospace and wrapped,
