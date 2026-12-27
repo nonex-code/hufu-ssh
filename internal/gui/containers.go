@@ -276,6 +276,7 @@ func (a *App) showContainer(tb *terminalTab) {
 	tb.forwardPane.open = false
 	tb.filesPane.open = false
 	tb.containerPane.open = true
+	tb.closeSystem()
 	a.refreshContainers(tb)
 	a.invalidate()
 }

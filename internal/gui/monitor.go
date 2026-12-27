@@ -71,6 +71,7 @@ func (a *App) showMonitor(tb *terminalTab) {
 	tb.filesPane.open = false
 	tb.forwardPane.open = false
 	tb.containerPane.open = false
+	tb.closeSystem()
 	tb.closeOps()
 	mp.open = true
 	a.refreshHealth(tb)
