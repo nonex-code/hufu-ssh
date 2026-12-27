@@ -167,7 +167,7 @@ diagnostics go to stderr.
   `inspect` and then does pull + stop + rm + run, and settings that cannot be
   restored exactly (healthcheck, compose-managed containers, containers created
   by image ID, privileged / custom network / resource limits / log driver, ...)
-  are refused with the reasons listed. See the 「容器与集群」 section of
+  are refused with the reasons listed. The header's 「更新于」 (updated) stamp follows each sub view's own read clock; it says 读取中… while reading and 执行中… while a confirmed write is on its way; the containers table's 创建 (created) column shows the date only (the full stamp is in the tooltip); a row's five buttons (start / stop / restart / delete / more) all sit inside the 操作 (actions) column and line up with its header; K8s uses a per-resource actions column width; Compose's 新建编排 (new stack) and 按目录操作 (operate by directory) are one card; an open form is capped at 55% of the page and scrolls inside itself (below 780px tall it takes the page and the list steps aside); a long confirm-strip command wraps up to three lines; an open log card is capped at 150px and shares the height 1 : 2 with the container list, so the list stays visible in a short window; a resource card says 读取中… once, in its head. See the 「容器与集群」 section of
   `internal/gui/help/help.html`.
 - **System**: the 「系统」 (System) button on the session toolbar (not on local
   shell tabs) reads this session's host and has three sub views: 定时任务
@@ -180,26 +180,49 @@ diagnostics go to stderr.
   (services — `systemctl list-units` list with a filter, `systemctl show`
   details and the last 200 `journalctl` lines, start / stop / restart / reload /
   enable / disable, with `--now` available for enable / disable). Writes again
-  go "show the exact command → confirm → approve → run"; see the 「运维」 section
+  go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab, stopping / disabling a timer, changing firewall rules, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维」 section
   of `internal/gui/help/help.html`.
-- **Servers**: grouped list with search, connect/edit/delete, create/rename/
-  ungroup groups, and move a host between groups from its row.
+- **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then 运维… which opens the Operations window locked to that host, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and then closes the window; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
 - **Files**: dual-pane SFTP with upload/download, mkdir, rename, delete,
   permissions and a transfer queue.
 - **Forwarding**: local/remote/dynamic tunnels, started with a session and
   shown with their status and errors.
 - **Monitor**: load, memory, disk, processes and logged-in users with
   80%/90% warning colours.
-- **Operations window**: the 「运维」 button on the title bar menu row (or
-  `Ctrl+Shift+6`) opens a window of its own — it is not a mode of the session
-  toolbar. It picks a host at the top (the active session's host by default,
-  else the first configured host), then shows the pages Scenes / Checks /
-  Facts / Safe actions / Runbook. The Scenes page lists six built-in cards
-  (Dengbao 2.0 level-3 checks, SSH security baseline checks, SSH hardening,
-  OpenSSH upgrade, CVE remediation, account password rotation): each carries
-  its name, one sentence, a 「内置」 ("built in") badge and a button, and a
-  click switches to the page that runs it with the pack or runbook already
-  selected. See the 「运维」 section of `internal/gui/help/help.html`.
+- **Operations window (host workbench)**: the 「运维」 button on the title bar menu
+  row (or `Ctrl+Shift+6`) opens a window of its own — it is not a mode of the
+  session toolbar. The button carries a status dot (red = failures, yellow =
+  warnings only); right-clicking it shows the host's last conclusion with
+  「体检」 (checkup) and 「打开运维」 (open Operations). The server manager's
+  「运维…」 row action and the session tab's right-click 「对这台主机运维…」 open
+  the window locked to that host too. The fixed header is the host drop-down
+  (every entry carries a status dot: red failed / yellow warnings only / green
+  clean / grey never checked) + a one-line conclusion + the primary 「体检」
+  button (one click = collect facts + run the checks) + 「只读采集事实」
+  (collect facts, read-only) + 「导出报告…」 (export report, written to
+  `~/.hufu-ssh/exports/ops-report-<host>-<time>.md`; a facts snapshot goes to
+  `~/.hufu-ssh/exports/ops-facts-<host>-<time>.json`). The tabs are five task
+  pages in three groups: `概览 · 巡检 · 事实 ‖ 整改 ‖ 场景` (overview · checks ·
+  facts ‖ remediate ‖ scenes), defaulting to overview: overview has the verdict
+  banner, the three most urgent items, the listening-socket summary, the last
+  three actions and shortcuts; checks has pack / profile chips by Chinese title,
+  filters (all / failures only / warnings only / skipped only), passing checks
+  folded by default, a fail → warn → skip → pass order, 查看详情 unfolding the raw
+  condition string, and a 整改 button only where the finding maps to an action or
+  runbook; facts has five grouped cards with the listening sockets annotated
+  with the service listening there; 整改 merges the old safe actions and
+  runbooks into one page (stage bar plan → read-only pre-check → confirm → run →
+  re-check, a plan in three Chinese sentences, a confirmation strip pinned at
+  the bottom of the window, 体检一次 re-checking with the same pack and marking
+  what changed, suggestions for this check run on top, all actions grouped below,
+  and the runbooks); scenes holds the six built-in cards where the whole card is
+  the 「运行」 (run) button (check scenes run a checkup at once, runbook scenes
+  open the preview and stop at the dry run). Each host's last conclusion and
+  time survive a restart in `~/.hufu-ssh/ops-status.json`. Built-in packs are
+  `ssh-baseline`, `dengbao-l3`, `ssh-hardening-post`, `ssh-upgrade-post` and
+  `net-firewall` (two checks about ports and firewall allowance:
+  `net.ssh-port-allowed`, `net.listening-unfirewalled`; undecidable means SKIP).
+  See the 「运维」 section of `internal/gui/help/help.html`.
 - **Host keys**: TOFU by default, with no `~/.ssh/known_hosts` needed. In the
   window the first connection shows a SHA256 fingerprint to pin; an AI, MCP or
   script has nobody to ask, so it trusts the key on first use, records it in the
@@ -555,6 +578,15 @@ packaging/              Linux desktop files, macOS Info.plist
   --plain --no-legend`; on an old systemd that does not know `--plain` no state
   is guessed (only the listed columns are read, tolerating the header and the ●
   marker);
+- schedules, firewall and services have their own pages in the session's 「系统」
+  (System) pane — they read the host the session is connected to — and are not
+  in the Operations window, which works off its own host drop-down;
+- the two `net-firewall` checks are SKIP when the answer cannot be decided (no
+  firewall tool answered, unrecognised syntax, an nft ruleset without a chain
+  hooked to input, a firewall block that reached the collector's line cap and
+  may be truncated, an old snapshot without the derived fields): never PASS and
+  never FAIL; rule order (DROP before ACCEPT) and source / interface matching
+  are not simulated;
 - the shell's own history files are read once per host; two session tabs opened
   at almost the same moment may each read them once (one extra read, harmless);
 - a remote session sets only `TERM`, not `LANG` / `LC_ALL`: when the remote

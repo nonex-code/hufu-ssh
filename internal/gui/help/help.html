@@ -316,7 +316,7 @@
       <ul>
         <li><a href="#monitor"><span class="n">7.</span> 监控与告警</a></li>
         <li><a href="#containers"><span class="n">8.</span> 容器与集群</a></li>
-        <li><a href="#ops"><span class="n">9.</span> 运维：事实、巡检、安全动作、Runbook</a></li>
+        <li><a href="#ops"><span class="n">9.</span> 运维：主机工作台、事实、巡检、整改与 Runbook</a></li>
       </ul>
     </div>
     <div class="toc-group">
@@ -439,7 +439,7 @@
         <tr><td>连接 / 会话</td><td>服务器管理</td><td>打开服务器管理窗口：分组、搜索、多选、批量执行 / 传输。</td></tr>
         <tr><td>工具</td><td>活动日志</td><td>审计活动窗口：过滤与导出。</td></tr>
         <tr><td>工具</td><td>命令补全</td><td>补全管理窗口：Top 命令、缩写表、数据开关。全局常驻，没有打开会话也能点。</td></tr>
-        <tr><td>工具</td><td>运维</td><td>打开独立的运维窗口：顶部主机下拉 + 场景 / 巡检 / 事实 / 安全动作 / Runbook，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>。</td></tr>
+        <tr><td>工具</td><td>运维</td><td>打开独立的运维窗口（主机工作台）：顶栏是主机下拉（每项带状态点）+ 一句话结论 +「体检」/「只读采集事实」/「导出报告…」，下面是 概览 · 巡检 · 事实 ‖ 整改 ‖ 场景 五张任务页。按钮上的状态点：红=有失败、黄=仅警告，干净或还没体检过不画点；右键弹出这台主机的上次结论（通过 / 失败 / 警告 / 时间）与「体检」「打开运维」。<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd> 同一入口。详见第 9 节。</td></tr>
         <tr><td>工具</td><td>AI Copilot</td><td>显示 / 隐藏右侧 AI 面板；只在 AI 已配置时出现，打开时高亮。</td></tr>
         <tr><td>集成</td><td>复制 MCP 配置</td><td>把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变为对勾）。</td></tr>
         <tr><td>外观</td><td>主题（太阳 / 月亮）</td><td>点击弹出菜单，一次列出全部 9 个主题（基础 3 项 + 6 个主题，每项带色块预览，当前项打勾）；右键弹出同一个菜单，底部「更多主题设置…」进入 设置 → 外观。</td></tr>
@@ -455,7 +455,7 @@
       <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）。</li>
       <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开。状态点：灰=连接中，绿=在线，红=失败。</li>
       <li><strong>拖动排序</strong>：拖到另一个标签的左 / 右半边，决定插在它前面还是后面；拖到 <code>+</code> 移到末尾。</li>
-      <li><strong>右键菜单</strong>：新会话（复制标签）、保存为配置（仅临时连接）、断开。活动标签右侧带 <code>×</code> 直接断开。</li>
+      <li><strong>右键菜单</strong>：对这台主机运维…（仅远程会话：打开运维窗口并锁定到这台主机）、新会话（复制标签）、保存为配置（仅临时连接）、断开。活动标签右侧带 <code>×</code> 直接断开。</li>
       <li><code>+</code> 菜单：已保存的服务器（按分组分子菜单）、本地 shell 列表、添加服务器…、管理服务器…、导入 ~/.ssh/config、设置…。</li>
       <li>标签标题跟着远端 shell 设置的标题变化（超长按列宽截断）。</li>
     </ul>
@@ -841,12 +841,14 @@
       <li>发现两个或更多可运行的运行时时，页头出现「运行时」分段控件，点一个就切换到它并立即重读当前子页；只发现一个时不显示切换（页头的 <code>backend: …</code> 徽标已经写着是谁）。</li>
       <li>切换运行时会丢弃已布防的确认条和那一份容器日志（它们是旧运行时的）；换子页同样丢弃确认条。</li>
       <li>探测失败按「没有」处理；刚装好运行时点右上「重新探测」（会清空选择并按 docker → podman → nerdctl 重选）；「刷新」只重读当前子页。</li>
+      <li>页头右侧的「更新于 HH:MM:SS」按<strong>当前子页自己的读取时刻</strong>更新：容器、Compose、K8s、网络 / 存储卷 / 配置与概览各读各的，切到哪个子页刷新就更新哪个子页的时间（不再是容器列表的一口钟）。</li>
+      <li>页头在读取时说「读取中…」；确认的写入正在发往主机时改说「执行中…」（两者共用一个忙标记，写不会被叫成读）。</li>
     </ul>
 
     <h3>只读（不给审批）</h3>
     <ul>
-      <li>容器列表：ID、名字、镜像、状态、端口、创建时间；镜像列表。</li>
-      <li>单个容器的日志：最近 N 行；命中字节上限时保留最新行。</li>
+      <li>容器列表：ID、名字、镜像、状态、端口、创建时间——<strong>「创建」列只显示日期</strong>，完整时间在单元格的 tooltip 里；镜像列表。</li>
+      <li>单个容器的日志：最近 N 行；命中字节上限时保留最新行。打开日志时日志卡最高 150 像素，并与上面的容器列表按 1 : 2 分高度，窄窗（900×600）下容器列表仍保留能看行的高度，列表和日志各有自己的滚动区。</li>
       <li>概览：docker / podman 的 <code>info</code> 与 <code>system df</code>，以及 kubectl 的集群信息（见下）。</li>
       <li>Compose：项目列表与 <code>ps</code> / <code>logs</code>。</li>
       <li>K8s：列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
@@ -869,7 +871,7 @@
     </ul>
 
     <h3>容器子页：逐容器操作</h3>
-    <p>列表上方操作栏有两个入口：「创建容器」（<code>run -d</code>）和「导入容器」（<code>import</code>）。每一行有「更多」按钮（编辑 / 升级 / 制作镜像 / 备份），点开后在那一行下出现这个容器的操作卡片。</p>
+    <p>列表上方操作栏有两个入口：「创建容器」（<code>run -d</code>）和「导入容器」（<code>import</code>）；列表卡头写「容器列表」与「共 N 个 · 运行中 M 个」（空列表只说标题）。打开表单时卡片最高占页面的 55%、内容在卡片内部滚动；窗口高度不足 780 时表单临时占整页、列表让位（收起表单就回来），表单不会再被挤出窗口。每一行的五个按钮（启动 / 停止 / 重启 / 删除 / 更多）都在「操作」列这块固定宽度的格子里：表头「操作」与行内按钮对齐，窄窗下「更多」也不会被挤出行；「更多」打开这个容器的操作卡片（编辑 / 升级 / 制作镜像 / 备份）。确认条里的命令最多换行三行，完整命令同时在 tooltip 里，长路径不会在右边缘被裁掉。</p>
     <table>
       <thead><tr><th>动作</th><th>做什么</th><th>要点</th></tr></thead>
       <tbody>
@@ -904,12 +906,14 @@
       <li><strong>新建项目</strong>（操作栏「新建项目」）：表单填 项目名（小写字母、数字、<code>-</code> 和 <code>_</code>）、主机目录（必须是主机上已存在的目录，例如 <code>/srv/app</code>）、compose 文件内容（最大 16 KiB），按钮「保存并启动」或「只保存不启动」。</li>
       <li>「保存并启动」做的是同一件事：把内容以 base64 写进 <code>&lt;目录&gt;/docker-compose.yml</code>（<code>printf %s '&lt;base64&gt;' | base64 -d &gt; &lt;路径&gt;</code>，YAML 不经过 shell 解析），写成功后再 <code>up -d</code>（<code>-p &lt;项目&gt; -f &lt;路径&gt;</code>，先试 compose v2 插件，失败回退 v1；写失败时不会跑 up）。「只保存不启动」只写文件。</li>
       <li>确认条显示目标路径与 up 命令；内容以 base64 出现在命令里，不展开原文。</li>
+      <li>「新建编排」与「按目录操作」是<strong>同一张卡</strong>：项目目录输入、展开后的新建表单（项目名 / 主机目录 / 内容 / 保存并启动或只保存不启动）与计划行都在这一张卡里，项目表因此多留出一张卡的高度。展开表单时卡片同样限高 55% 并在内部滚动，窗口不足 780 高时表单占整页、项目列表让位。项目名与配置目录列被截断时 tooltip 给出全文。</li>
     </ul>
 
     <h3>K8s 子页</h3>
     <ul>
       <li>只读：资源列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
       <li>写操作：<code>scale</code> / <code>rollout restart</code> / <code>delete</code>；资源与名字走允许列表 + DNS-1123 校验。</li>
+      <li>每种资源有自己的「操作」列宽（pods 只放得下一个按钮位，services 一个，daemonsets 三个，deployments / statefulsets 五个），表头「操作」与行内按钮对齐；单元格被截断时 hover 显示完整值。</li>
       <li>K8s 边界：<code>secrets</code> / <code>configmaps</code> 不在可操作或可 describe 的范围内。</li>
       <li>kubeconfig 只是一个<strong>远端路径字符串</strong>，从不被读取或保存内容。</li>
     </ul>
@@ -925,6 +929,7 @@
     </table>
     <ul>
       <li>三个列表各自成表，右上「刷新」重读当前子页；自己写完也会重读；探测刚选出运行时时，当前资源子页会自动补读一次。</li>
+      <li>读取中时「读取中…」只在卡片标题行说一次，表体不再重复说第二遍（容器列表与 Compose 项目也一样只在页头说）；每次读取都会刷新页头的「更新于」。</li>
       <li>这台主机没有 docker / podman 时，各子页给一句说明而不是红色报错；<code>config</code> 是 docker swarm 的资源——podman 没有这条命令，没启用 swarm manager 的 docker 主机也会显示说明。</li>
     </ul>
 
@@ -953,31 +958,58 @@
 
   <!-- ─────────────────────────── 9. 运维 ─────────────────────────── -->
   <section>
-    <h2 id="ops"><span class="sec-num">9.</span> 运维：事实、巡检、安全动作、Runbook</h2>
-    <p class="lead">四块能力共用一套内核（facts / checks / safeops / runbook）。每一步都是一个普通的 <code>OpExec</code>：shell 命令策略、审批门、审计以及无窗口调用都走同一条路。</p>
+    <h2 id="ops"><span class="sec-num">9.</span> 运维：主机工作台、事实、巡检、整改与 Runbook</h2>
+    <p class="lead">一块窗口（主机工作台）加三块能力（事实 / 巡检 / 整改与 Runbook）。每一步都是一个普通的 <code>OpExec</code>：shell 命令策略、审批门、审计以及无窗口调用都走同一条路。</p>
 
-    <h3>三个入口</h3>
+    <h3>入口与顶栏</h3>
     <ul>
-      <li>窗口的<strong>「运维」窗口</strong>：标题栏菜单行的「运维」按钮或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>；有<strong>主机下拉</strong>（默认当前会话的主机，没有会话时第一台已配置的主机，一台都没有就提示先添加或连接主机）；本地会话也能开。</li>
-      <li>命令行：<code>hufu-ssh facts</code> / <code>check</code> / <code>safe</code> / <code>run</code>。</li>
-      <li>MCP 工具：<code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code> / <code>show</code> / <code>run</code>、<code>ssh_safe_*</code>。</li>
+      <li>标题栏菜单行的<strong>「运维」按钮</strong>（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>）打开运维窗口：默认落到当前会话的主机，没有会话时落第一台已配置的主机；一台都没有时页面写明「先添加或连接主机」。本地会话也能开（用主机下拉里的主机）。</li>
+      <li>按钮上的<strong>状态点</strong>：红 = 这台主机有失败项，黄 = 只有警告；干净或还没体检过不画点。</li>
+      <li>右键「运维」按钮：第一行是这台主机的上次结论（<code>通过 6 · 失败 3 · 警告 3 · 10 分钟前</code>，没跑过是「还没体检过」），下面是「体检」与「打开运维」。</li>
+      <li>服务器管理窗口行内的<strong>「运维…」</strong>，以及会话标签右键<strong>「对这台主机运维…」</strong>（仅远程会话）：打开运维窗口并锁定到那台主机。</li>
+      <li>命令行：<code>hufu-ssh facts</code> / <code>check</code> / <code>safe</code> / <code>run</code>；MCP：<code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code> / <code>show</code> / <code>run</code>、<code>ssh_safe_*</code>。</li>
+    </ul>
+    <p>窗口只有一列：上面是固定的<strong>顶栏</strong>，中间是当前任务页的滚动区，<strong>确认条固定在窗口底部</strong>（不随页面滚动）。</p>
+    <ul>
+      <li><strong>顶栏</strong>：主机下拉（每一项与当前项都带状态点）→ 一句话结论 → 主按钮「体检」→「只读采集事实」→「导出报告…」。</li>
+      <li><strong>状态点</strong>：红 = 有失败、黄 = 只有警告、绿 = 干净、灰 = 还没体检过（主机下拉里四项都有，标题栏按钮只画红 / 黄）。</li>
+      <li><strong>一句话结论</strong>：<code>有风险 / 需注意 / 正常 · 失败 N · 警告 N · X 前体检</code>；没跑过就是「还没体检过」。</li>
+      <li><strong>「体检」</strong>是主按钮：点一次 = 采集事实 + 用当前策略包跑巡检（默认 <code>ssh-baseline</code>，没装时第一个内置包）。「只读采集事实」只采集：不审批、不用 sudo，结果缓存到 <code>~/.hufu-ssh/facts/&lt;host&gt;.json</code>；读写期间页头写「读取中…」。「导出报告…」把当前结论写成 Markdown。</li>
+      <li><strong>导出路径</strong>：报告 <code>~/.hufu-ssh/exports/ops-report-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.md</code>；事实快照 <code>~/.hufu-ssh/exports/ops-facts-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.json</code>。导出后的完整路径显示在页签下方；文件名里字母、数字、点、横线、下划线以外的字符换成 <code>_</code>。报告包含主机与地址、体检时间、结论与计数、策略、每条失败 / 警告（带原证据）与最近 3 条做过的动作。</li>
+      <li><strong>跨重启记住结论</strong>：每台主机的上次结论与时间、失败 / 警告项、最近做过的改动动作（最多 6 条），以及每个内置场景的上次运行时间，都存在 <code>~/.hufu-ssh/ops-status.json</code>（文件缺失或读不了时当作没体检过，不是启动错误）。重启后重开窗口仍能看到结论横幅、最该处理的与「上次跑」。</li>
     </ul>
 
-    <h3>运维窗口的五张子页</h3>
+    <h3>五张任务页（三组）</h3>
+    <p>页签是 <code>概览 · 巡检 · 事实 ‖ 整改 ‖ 场景</code>（竖线分组），默认打开<strong>概览</strong>。</p>
     <table>
-      <thead><tr><th>子页</th><th>能做什么</th></tr></thead>
+      <thead><tr><th>页</th><th>能做什么</th></tr></thead>
       <tbody>
-        <tr><td>场景</td><td>窗口打开时先到这里：六张内置场景卡片——等保 2.0 三级巡检、SSH 安全基线巡检、SSH 安全加固、OpenSSH 升级、CVE 整改、账号口令轮换。每张写着中文名、一句说明、「内置」徽标和动作按钮，点一张切到对应子页并把策略包或 runbook 选好（不拿策略包或 runbook 的 id 当标题）。</td></tr>
-        <tr><td>巡检</td><td>选策略包或配置档 →「采集并巡检」或「用缓存事实评估」；结果表列出 结果 / 检查项 / 标题 / 证据，以及 通过·失败·警告·跳过 计数。</td></tr>
-        <tr><td>事实</td><td>关键字段表（系统、内核、sshd 版本、配置检查、重启需求、空密码账号、免密 sudo、监听端口、防火墙、审计与 NTP），带采集时间与「来自缓存」标记；「采集事实」按钮。</td></tr>
-        <tr><td>安全动作</td><td>选一个 <code>ssh_safe_*</code> → 参数表单 →「Plan（只读 guard）」→「准备执行」→ 确认条。表单改动会作废旧 Plan。</td></tr>
-        <tr><td>Runbook</td><td>选 runbook → 预览步骤 → dry-run 或确认后真跑；步骤卡片实时更新，失败步骤自动展开。</td></tr>
+        <tr><td>概览</td><td>① 结论横幅：正常 / 需注意 / 有风险 + 通过·失败·警告·跳过计数 + 体检时间。② 「最该处理的」：失败 / 警告前 3 条，带结果色块、中文标题、人话证据；能映射到某个动作或 Runbook 的带「整改」按钮（切到整改并选中它）。③ 摘要卡：监听端口数，点一行跳到事实页。④ 「最近做过的动作」最近 3 条。⑤ 快捷入口：「体检」「看事实」「按场景做…」。</td></tr>
+        <tr><td>巡检</td><td>顶部「策略包 / 配置档」是中文标题 + 机器名小字的 chips（内置包、配置档与用户包都列在这里），下面「重新体检」（采集事实并重跑）与「用上次采集离线复算」（不连主机）。结果区标题是计数（<code>通过 N / 失败 N / 警告 N / 跳过 N</code>，离线复算会加「基于缓存事实」），其下是筛选 全部 / 只看失败 / 只看警告 / 只看跳过 和「折叠通过的」开关（默认开）。列表按 失败 → 警告 → 跳过 → 通过 排序；每行是结果色块（PASS / FAIL / WARN / SKIP）+ 中文标题 + 检查项 id + 人话证据，「查看详情」展开原条件串；只有失败 / 警告且能映射到动作或流程的行才有「整改」。</td></tr>
+        <tr><td>事实</td><td>五张分组卡：系统 / SSH / 账号 / 网络与服务 / 审计与时钟；有状态的行带标记（「需要重启」「sshd 配置 通过 / 失败」「空口令账号 N 个」「没有空口令账号」「免密 sudo N 个」）；监听端口标出已知服务（如「由 sshd 在听」）；顶部写采集时间与「来自缓存」，右上「重新采集」；底部「导出快照」写 JSON。没有快照时给空态与下一步。</td></tr>
+        <tr><td>整改</td><td>原来的「安全动作」与「Runbook」合并成一页。最上面是阶段条 ① 计划 → ② 只读预检 → ③ 确认 → ④ 执行 → ⑤ 复检（当前阶段高亮，走过打 ✓）。上半「针对这次巡检的建议」：失败项 → 动作或 Runbook，写明「会改什么」「怎么回滚」，「预览」只选中、不发任何东西；下半「所有动作」：按用途分组成 文件与配置 / 服务与系统 / 账号与安全 / 其它，中文名 + 包装名小字。选中动作后是表单（中文字段名、必填带「*」、中文提示与中文报错）→「计划（Plan）」→ 计划卡的三句中文（会改什么 / 影响 / 怎么回滚，原始计划行收在「技术细节」）→「只读预检（guard）」卡（结论在最前，原始输出收在「原始输出」）→ 确认条 →「执行结果」卡。同一页下半还有「处置流程（Runbook）」：中文名 + 步数 + 只读 / 会改主机标记 + id + 一句说明，选中后预览步骤，「试运行（dry-run）」或「真实运行」。</td></tr>
+        <tr><td>场景</td><td>六张内置场景卡（等保 2.0 三级巡检、SSH 安全基线巡检、SSH 安全加固、OpenSSH 升级、CVE 整改、账号口令轮换），每张写中文名、「内置」徽标、一句说明、上次跑的时间；整张卡就是「运行」按钮：巡检类切到巡检、选好那个策略包并立刻体检一次；流程类切到整改、选好那个 Runbook 并打开预览，<strong>停在试运行</strong>，不自动改主机。跑过的场景会显示「上次跑：X」。</td></tr>
       </tbody>
     </table>
     <p>每个会改主机的动作仍带 <code>RequireApproval</code>，审计里记 <code>Source=gui</code>。</p>
+    <ul>
+      <li><strong>确认条固定在窗口底部</strong>：动作显示「确认对 host（地址）执行「…」？」或 Runbook 显示「确认真实运行：名称」，按钮是「确认执行」与「取消」，滚动页面不会把它滚走。</li>
+      <li><strong>改表单作废旧计划</strong>：表单变了，之前的 Plan 与只读预检作废，要重新点「计划（Plan）」。</li>
+      <li><strong>结果卡与「体检一次」</strong>：执行后给出结论、审批结果与输出（先 12 行，可「展开全部」）；「体检一次」用同一个策略包重新采集并复检，列出「检查项：旧结果 → 新结果」，没有变化也写明。</li>
+      <li><strong>整改页的五步</strong>：① 计划（含只读 guard）→ ② 只读预检给结论 → ③ 点「准备执行」把精确命令布防到底部确认条 → ④ 点「确认执行」发送（daemon 的审批窗口再确认一次，审批与结果都进审计）→ ⑤ 在结果卡上「体检一次」复检。</li>
+    </ul>
 
     <h3>会话里的「系统」页：定时任务 / 防火墙 / 服务</h3>
     <p>会话工具栏的「系统」按钮（本地 shell 标签没有）在当前标签里打开系统页，读的是这个会话连的那台主机（不是运维窗口的主机下拉）。右上「刷新」重读当前子页；三张子页 定时任务 | 防火墙 | 服务 切换即读；切到其它面板时系统页关闭。所有会改主机的动作都是「先显示精确命令 → 确认 → 审批 → 执行」。</p>
+    <ul>
+      <li><strong>页头一行统一摘要</strong>：定时任务 <code>crontab N 条 · timers M 个</code>（哪半读失败就写「crontab 读取失败」/「timers 读取失败」）；防火墙 <code>当前生效的：&lt;后端&gt;</code>（没探测到写「未发现」）；服务 <code>共 N 个服务 · 失败 M 个</code>。</li>
+      <li><strong>整页单层滚动</strong>：卡片按自然高度排，窗口矮就整页滚动，不把表格压扁。</li>
+      <li><strong>确认条固定在页下方</strong>：三个子页的确认都交给页底的同一条确认条（标题 +「将执行：精确命令」+ 确认 / 取消）；只有当前子页布防的确认才会画出来，切换子页不会串页。有确认条时按 <kbd>Esc</kbd> 等于「取消」。</li>
+      <li><strong>危险动作红色分级</strong>：写整份 crontab、停止 / 禁用 timer、改防火墙规则、服务的停止 / 禁用，用红色边框和红色确认按钮；其它动作用普通主按钮。</li>
+      <li><strong>确认中按钮禁用</strong>：命令已经在路上时确认按钮变成「执行中…」且点不动，同一条命令不会发两次。</li>
+      <li><strong>成功后有结果反馈</strong>：写 crontab 有「写入结果」卡，timer 与服务操作有「执行结果」，服务详情里写「已执行：命令」。</li>
+      <li><strong>页头提示与省略</strong>：任一读取或在飞的写入期间页头写「读取中…」；长主机名与长 unit 名按列宽省略，完整文字在 tooltip（以及下方详情卡）里。</li>
+    </ul>
     <table>
       <thead><tr><th>子页</th><th>能做什么</th></tr></thead>
       <tbody>
@@ -986,7 +1018,6 @@
         <tr><td>服务</td><td>列表来自 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>，带筛选框（unit 名或描述）与「清空」，失败的 unit 排在最前。点表格里的 unit 看详情与最近日志：详情是 <code>systemctl show</code> 的 Id / Description / LoadState / ActiveState / SubState / UnitFileState / MainPID / ExecMainStatus / FragmentPath / Triggers / TriggeredBy，日志是 <code>journalctl -u &lt;unit&gt; -n 200 --no-pager</code>。六个动作：启动 / 停止 / 重启 / 重载 / 启用 / 禁用；启用 / 禁用可勾「同时立即生效（--now）」。点一个动作只在卡片里显示「将执行：<code>systemctl …</code>」，点确认后走审批。只支持 <code>.service</code> unit，unit 名必须过白名单校验。主机没有运行 systemd（容器、sysvinit、WSL 等）时显示说明而不是报错。</td></tr>
       </tbody>
     </table>
-
     <h3>事实 facts</h3>
     <ul>
       <li>一次往返采集：OS、sshd 版本与生效配置（<code>sshd -T</code>，去掉 hostkey / listenaddress）、sshd_config 权限与 <code>sshd -t</code>、包版本、是否需重启、账户检查（空密码用户、sudoers NOPASSWD）、authorized_keys、审计 / NTP 服务、监听端口、防火墙规则。</li>
@@ -999,7 +1030,7 @@
     <ul>
       <li>拿策略包（pack）或包组合（profile）对事实快照求值，产出 findings：每项 <code>PASS</code> / <code>FAIL</code> / <code>WARN</code> / <code>SKIP</code>，外加计数与结论。</li>
       <li>查找顺序：<code>./.hufu/policies</code> → <code>~/.hufu-ssh/policies</code> → 内置。新增一条检查是一个文件，不是重新编译。</li>
-      <li>内置：<code>ssh-baseline</code>、<code>dengbao-l3</code>（带 profile <code>dengbao-l3</code>）、<code>ssh-hardening-post</code>、<code>ssh-upgrade-post</code>。</li>
+      <li>内置：<code>ssh-baseline</code>、<code>dengbao-l3</code>（带 profile <code>dengbao-l3</code>）、<code>ssh-hardening-post</code>、<code>ssh-upgrade-post</code>、<code>net-firewall</code>（见下面的巡检包说明）。</li>
       <li><code>hufu-ssh check &lt;host&gt; --pack NAME | --profile NAME [--facts FILE]</code>：不带 <code>--facts</code> 会先采集事实并写缓存；带 <code>--facts FILE</code> 则完全离线评估、不拨号。</li>
       <li>结论在负载里，不在退出码里：跑完退出码 0；只有采集失败或策略阻止才用别的退出码。MCP：<code>check_run</code>。</li>
     </ul>
@@ -1007,6 +1038,22 @@
       <div class="callout-title">注意</div>
       <p>缺失的事实是 SKIP，永远不会变成 PASS。例如读不到 <code>/etc/shadow</code> 时账户检查是 SKIP；读到了且为空数组才是 PASS。</p>
     </div>
+
+    <h3>内置巡检包 <code>net-firewall</code>：端口与防火墙放行</h3>
+    <p>这个包拿「正在监听的 / sshd 配置的端口」对防火墙规则交叉核对，共两条检查：</p>
+    <table>
+      <thead><tr><th>检查项</th><th>查什么</th><th>严重度</th></tr></thead>
+      <tbody>
+        <tr><td><code>net.ssh-port-allowed</code></td><td>SSH 端口已由防火墙放行：<code>sshd -T</code> 报告的 <code>port</code>（多行 Port 都算）每一条都被放行才算通过。</td><td>high</td></tr>
+        <tr><td><code>net.listening-unfirewalled</code></td><td>正在监听的端口均已放行：<code>ss -lntup</code> 里 TCP LISTEN 且不在回环地址上的端口（UDP 不看）。</td><td>medium</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>判定不了就是 <code>SKIP</code>，不猜：没有防火墙工具回答（例如容器里没有 nft / iptables / firewalld）、防火墙块认不出格式（认不出的语法、规则里出现映射表外的服务名、nft 规则集里没有挂在 input 上的链（只有 docker 的 nat 表就是这样）、iptables 少了 <code>-P INPUT</code> 不知道默认策略）、防火墙块的行数达到采集上限（采集脚本用 <code>head -50</code>，被截断的规则集可能缺一条放行规则，看起来会像没放行）、以及旧版缓存快照没有这两个派生字段——这些情况的证据都是「快照里没有这一项，无法判断」。</li>
+      <li>什么叫「放行」：iptables 的 ACCEPT 规则（跟着跳转进自定义链；端口、端口范围、协议与内置服务表里的名字都算）、firewalld 的 ports / services / rich rules 里名字认得出的规则、nft 挂在 input 链上的 accept 规则。规则顺序（DROP 写在 ACCEPT 之前）与源地址 / 网卡匹配不模拟：一条接受这个端口的规则就算放行。</li>
+      <li>SSH 端口与监听端口两边都判定得了时，派生结果才出现（即使为空），于是合规主机是 <code>PASS</code> 而不是一直 <code>SKIP</code>；判定不了两边都是 <code>SKIP</code>。这与账号检查是同一条规则：缺失的事实永远是 SKIP，不会变成 PASS。</li>
+      <li>只监听回环（<code>127.*</code> / <code>::1</code> / <code>localhost</code>）的端口不需要防火墙规则，统计监听端口时跳过。</li>
+    </ul>
 
     <h3>安全动作：16 个 <code>ssh_safe_*</code></h3>
     <table>
@@ -1054,7 +1101,7 @@
       <li>失败即停。<code>on_failure: rollback</code> 时按后进先出回滚已执行步骤——只有步骤的运行时备份路径被回显时才会自动回滚，其余标记为「人工处理」，绝不自动执行。</li>
       <li>查找：给出路径，或 <code>./.hufu/runbooks</code>、<code>~/.hufu-ssh/runbooks</code>、内置。内置 4 个：<code>account-rotate</code>、<code>cve-remediate</code>、<code>openssh-upgrade</code>、<code>ssh-hardening</code>。</li>
       <li>MCP：<code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code>（<code>dry_run</code> 默认 true）。</li>
-      <li>窗口里的 runbook 面板只读显示步骤卡片（失败自动展开）；<strong>没有「整本一次批准」按钮</strong>：每个会改主机的步骤都是一次独立审批。</li>
+      <li>整改页的「处置流程（Runbook）」区域只读显示步骤卡片（失败自动展开）；<strong>没有「整本一次批准」按钮</strong>：真实运行要先在底部确认条点「确认执行」，每个会改主机的步骤仍是一次独立审批。</li>
     </ul>
   </section>
 
@@ -1188,19 +1235,34 @@
   <!-- ─────────────────────────── 14. 服务器管理 ─────────────────────────── -->
   <section>
     <h2 id="servers"><span class="sec-num">14.</span> 服务器管理</h2>
-    <p class="lead">已保存连接的管理窗口：分组、过滤、多选与批量操作。</p>
+    <p class="lead">已保存连接的管理窗口：分组、过滤、多选与批量操作。窗口最小 560×420，输入框和按钮在这两个尺寸里都排得下。</p>
+
+    <h3>标题行与筛选</h3>
     <ul>
-      <li>标题行：条数与分组数、搜索框（别名 / 地址 / 分组）、新建分组、添加服务器。</li>
-      <li>过滤与选择条：标签过滤（如 <code>env=prod</code>）、分组过滤、全选标签 / 全选分组 / 全选筛选结果、清空选择、已选 N、批量执行、批量传输。</li>
-      <li>分组标题行：全选分组、折叠 / 展开、在分组中添加服务器、重命名分组、解散分组（解散前会确认）。</li>
-      <li>每一行：选择框、别名（收藏的带 ★）、认证方式小标签、<code>user@addr</code>、标签、备注。</li>
-      <li>每行右侧：移到分组（含「新建分组…」）、连接、编辑、删除。</li>
+      <li>标题行：「服务器 · N」、命名分组数、「筛选中」徽标（有筛选时才出现），右侧「新建分组」与「添加服务器」（主按钮）。</li>
+      <li>筛选行单独一行：搜索框占满余宽（别名 / 地址 / 分组 / 标签 / 备注），<strong>在搜索框回车时如果刚好只剩一台就直接连接</strong>；旁边是标签过滤（如 <code>env=prod</code>）与分组过滤（精确分组名）；有筛选时多出「清空筛选」。</li>
+      <li><kbd>Esc</kbd>：有筛选先清筛选（关键词 / 标签 / 分组一起清），没有筛选才关窗。</li>
+    </ul>
+
+    <h3>选择与批量</h3>
+    <ul>
+      <li>选择行另起一行：全选标签、全选分组、全选筛选结果、清空选择，右侧「已选 N」、批量执行、批量传输。<strong>0 选中时批量执行 / 批量传输是禁用状态</strong>（灰掉、点不动）。</li>
+      <li>出错时标题行下方出现错误横幅，可以点「关闭提示」关掉，或被下一条错误替换；不会随列表滚走。</li>
+    </ul>
+
+    <h3>分组与主机行</h3>
+    <ul>
+      <li>分组标题行：本组全选复选框、折叠箭头、组名 + 数量；折叠时写明「已折叠」；右侧「+」（在本组添加服务器）、重命名分组、解散分组（解散前会确认）。空分组保留并写「这个分组还没有服务器。」带「添加服务器」。</li>
+      <li>每台主机是两行：第一行 别名（收藏带 ★）+ 认证方式小标签 +「已连接」标记（这台主机有打开的会话时）；第二行 <code>user@addr</code> + 标签 + 备注 +「上次连接 X」。长文字按列宽省略，完整文字在 tooltip 里。</li>
+      <li>行内动作分级：<strong>「连接」是唯一的实心主按钮</strong>，然后依次是「运维…」（打开运维窗口并锁定到这台主机）、编辑、移到分组（菜单：移出分组、各分组、新建分组…）、删除。</li>
     </ul>
     <div class="callout note">
       <div class="callout-title">注意</div>
       <p>删除连接前会确认：认证、提权口令和隧道配置会一起消失，且不会断开正在运行的会话。</p>
     </div>
+    <h3>空态与批量结果</h3>
     <ul>
+      <li>空态分两种：还没有服务器时给图标、一句说明和「添加第一台服务器」「新建分组」两个下一步；筛选 / 搜索没有结果时给「没有匹配的服务器。」与「清空筛选」。</li>
       <li>批量执行与批量传输：结果以矩阵显示，可以导出报告；可中途取消，取消后仍能查看已完成的部分。</li>
       <li>分组顺序存在 <code>defaults.groups</code>；空分组也保留，方便之后往里放主机。</li>
       <li>锁定 vault 时会清掉管理窗口里的临时选择状态。</li>
@@ -1318,6 +1380,8 @@
       <li><strong>容器升级只做能精确还原的重建</strong>：无法安全还原的配置会被拒绝并逐条列出原因（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 能力 / 设备 / 安全选项 / 资源限额 / 日志驱动 / 自定义网络 / 多段入口点等），不会静默丢配置；拒绝时不执行任何改动，compose 管理的容器请到 Compose 子页用 <code>up -d</code> 重建。</li>
       <li><strong>防火墙只写 firewalld / ufw</strong>：只有这两个后端有开 / 关端口表单；nftables 与 iptables 只读，本版本不提供直接写入（规则复杂、误写会断连）；启停防火墙服务在「服务」子页。</li>
       <li><strong>服务子页的 systemd 前提</strong>：列表用 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>；老版本 systemd 不认这些标志时不猜状态，只认列表里的 LOAD / ACTIVE / SUB 列（容忍表头、图例和 ● 标记）。只改 <code>.service</code> unit；主机没有 systemd（容器、sysvinit、WSL）时只显示说明。</li>
+      <li><strong>服务 / 防火墙 / 定时任务只在会话的「系统」页</strong>：它们读的是当前会话连的那台主机，按标签各管各的；运维窗口按自己的主机下拉工作，不含这三张子页（它用巡检、事实与整改 / 安全动作来覆盖运维）。本地 shell 标签没有「系统」页，但标题栏的运维窗口仍能开（默认第一台已配置的主机）。</li>
+      <li><strong>net-firewall 判定不了就 SKIP</strong>：防火墙块没有回答、语法认不出、nft 规则集没有挂在 input 上的链、块的行数达到采集上限（<code>head -50</code>）可能被截断、旧版缓存快照没有派生字段时，两条网络检查都是 <code>SKIP</code>，既不当成 PASS 也不当成 FAIL；规则顺序（DROP 写在 ACCEPT 前面）与源地址 / 网卡的匹配也不模拟。</li>
       <li><strong>发布与更新</strong>：发布包尚未做代码签名与 macOS notarization（系统可能提示未知开发者）；更新依赖 GitHub Releases 且受匿名 API 速率限制；安装后下次启动生效，需要对可执行文件目录有写权限。Windows 的 <code>windowsgui</code> 二进制在 PowerShell 里不会阻塞，脚本请用 <code>cmd /c</code> 或 <code>Start-Process -Wait</code>。</li>
       <li><strong>远端不注入 locale</strong>：远端会话只设置 <code>TERM</code>，不设置 <code>LANG</code> / <code>LC_ALL</code>；远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 <code>?</code> 或乱码，请在远端 shell 的 profile 里设 <code>LANG=…UTF-8</code>。</li>
       <li><strong>帮助页本身</strong>：这台机器没有可用的系统 WebView（或创建失败）时，帮助会降级为原生滚动纯文本窗口——内容相同，只是没有排版。</li>
