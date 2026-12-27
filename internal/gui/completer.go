@@ -67,37 +67,55 @@ func (s completerScreen) Size() (int, int) {
 //
 // The shell's own history file is read once per host, off the main thread,
 // and handed to the completer as suggestions: this store starts empty on a
-// fresh install, while the user's shell has a record from years before.
+// fresh install, while the user's shell has a record from years before. A
+// remote tab reads it over SFTP; a local shell tab (localPaneOptions wires it
+// through the same wireCommands) reads this machine's files.
 func (a *App) wireCompleter(tb *terminalTab, host *termHost, sess *termcmd.Session) *completer.Completer {
 	st := a.completeStore()
 	if st == nil {
 		return nil
 	}
+	key := completerHostKey(tb)
 	comp := completer.New(completer.Config{
-		Host:     tb.host,
+		Host:     key,
 		Store:    st,
 		Screen:   completerScreen{h: host},
 		Send:     host.Send,
 		Secrets:  a.completerSecrets,
 		Busy:     sess.Busy,
 		IsClient: a.isClientCommand,
-		Session:  fmt.Sprintf("%s#%d", tb.host, tb.id),
+		Session:  fmt.Sprintf("%s#%d", key, tb.id),
 		OnChange: a.invalidate,
 	})
 	sess.OnTyped = comp.Typed
 	sess.OnOutput = comp.OutputArrived
 	tb.completer = comp
 	if comp.NeedsShellHistory() {
-		// Reading the history is a file read (over SFTP on a remote tab): a
-		// tab's prompt must not wait for it, and the bar fills in when it
-		// lands (LoadShellHistory recomputes the candidates and redraws).
-		// An empty answer still counts as read — the host is asked once.
+		// Reading the history is a file read (over SFTP on a remote tab, from
+		// this machine on a local one): a tab's prompt must not wait for it,
+		// and the bar fills in when it lands (LoadShellHistory recomputes the
+		// candidates and redraws). An empty answer still counts as read — the
+		// host is asked once.
 		shell, local := host.sh, tb.isLocal()
 		go func() {
 			comp.LoadShellHistory(completerHistoryFiles(shell, local))
 		}()
 	}
 	return comp
+}
+
+// completerHostKey is the key a tab's remembered commands are kept under (and
+// the key its history is stored under): the host alias of a remote tab, and
+// "local:<shell key>" for a local shell tab. A local tab's tb.host is its
+// label ("本地终端", "Git Bash"), which follows the interface language and
+// the shell's display name: history under it would split into a bucket per
+// language and per label, while the shell's own key ("bash", "zsh", "gitbash",
+// "wsl:Ubuntu", …) stays the same across both.
+func completerHostKey(tb *terminalTab) string {
+	if tb.isLocal() && tb.localShell != nil && tb.localShell.Key != "" {
+		return "local:" + tb.localShell.Key
+	}
+	return tb.host
 }
 
 // completerSecrets is the vault's literal secret list, read fresh on every
