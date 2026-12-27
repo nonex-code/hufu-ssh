@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -166,14 +167,27 @@ func TestCompleterBarBoundsLabelsAndStaysInTheWindow(t *testing.T) {
 // TestReadTailDropsTheCutLine: a history file over the byte cap is read from
 // its end, and the half line the read started in is not handed to the parser
 // as a command the user never typed.
+//
+// The file is built of FEW LONG lines on purpose: the tail window starts in
+// the middle of one of them, and the line count stays well under the
+// parser's own cap (2000 lines), so that cap cannot trim the fragment away
+// for us — the cut logic is the only thing keeping it out.
 func TestReadTailDropsTheCutLine(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, ".bash_history")
+	const n = 500
+	pad := strings.Repeat("x", 1150)
+	built := make([]string, 0, n)
 	var b strings.Builder
-	for b.Len() <= completerHistoryMaxBytes {
-		b.WriteString("ls -la /tmp\n")
+	for i := 0; i < n; i++ {
+		ln := fmt.Sprintf("echo %d %s", i, pad)
+		built = append(built, ln)
+		b.WriteString(ln)
+		b.WriteByte('\n')
 	}
-	b.WriteString("kubectl get pods\n")
+	if b.Len() <= completerHistoryMaxBytes {
+		t.Fatalf("the fixture is %d bytes, not over the %d byte cap", b.Len(), completerHistoryMaxBytes)
+	}
 	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -185,13 +199,20 @@ func TestReadTailDropsTheCutLine(t *testing.T) {
 	if len(lines) == 0 {
 		t.Fatal("the tail held no command")
 	}
+	if len(lines) >= 2000 {
+		t.Fatalf("the fixture produced %d lines: the parser's cap would hide a fragment", len(lines))
+	}
+	set := make(map[string]bool, len(built))
+	for _, ln := range built {
+		set[ln] = true
+	}
 	for _, ln := range lines {
-		if ln != "ls -la /tmp" && ln != "kubectl get pods" {
-			t.Fatalf("a cut line leaked into the history: %q", ln)
+		if !set[ln] {
+			t.Fatalf("a cut line leaked into the history (%d bytes): %q", len(ln), truncateRunes(ln, 60))
 		}
 	}
-	if lines[len(lines)-1] != "kubectl get pods" {
-		t.Fatalf("the newest line is missing: %q", lines[len(lines)-1])
+	if lines[len(lines)-1] != built[len(built)-1] {
+		t.Fatalf("the newest line is missing: %q", truncateRunes(lines[len(lines)-1], 60))
 	}
 }
 

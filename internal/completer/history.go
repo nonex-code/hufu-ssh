@@ -2,6 +2,7 @@ package completer
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
 // The remote shell keeps its own history on its own side, and that file is
@@ -28,7 +29,8 @@ const maxShellHistoryLines = 2000
 
 // ParseHistory reads one shell history file into command lines, oldest
 // first. What it cannot read with certainty — a multi-line entry, an entry
-// carrying a control character — is left out rather than guessed at.
+// carrying a control character, bytes that are not UTF-8 — is left out
+// rather than guessed at.
 func ParseHistory(data []byte) []string {
 	if len(data) == 0 {
 		return nil
@@ -46,18 +48,18 @@ func ParseHistory(data []byte) []string {
 			line = cmd
 		}
 		// A trailing backslash continues the entry on the next line; the
-		// joined entry is a multi-line one and is dropped below.
-		multiline := false
+		// joined entry carries a newline, so the check below drops it whole
+		// (a command offered with a newline in it would run on Enter). A
+		// continuation at the end of the file is dropped the same way.
 		for endsWithContinuation(line) && i+1 < len(raw) {
 			i++
-			multiline = true
 			line = line[:len(line)-1] + "\n" + raw[i]
 		}
-		if multiline || endsWithContinuation(line) {
+		if endsWithContinuation(line) {
 			continue
 		}
 		line = strings.TrimSpace(line)
-		if line == "" || hasControlRune(line) {
+		if line == "" || bashTimestamp(line) || hasControlRune(line) || !utf8.ValidString(line) {
 			continue
 		}
 		out = append(out, line)
@@ -66,6 +68,12 @@ func ParseHistory(data []byte) []string {
 		out = out[len(out)-maxShellHistoryLines:]
 	}
 	return out
+}
+
+// bashTimestamp reports whether line is a `#<epoch>` stamp: bash writes one
+// between commands once the user sets HISTTIMEFORMAT. It is not a command.
+func bashTimestamp(line string) bool {
+	return len(line) > 1 && line[0] == '#' && allDigits(line[1:])
 }
 
 // zshEntry strips the EXTENDED_HISTORY prefix (": <started>:<elapsed>;") off
