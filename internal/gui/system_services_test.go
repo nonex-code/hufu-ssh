@@ -572,7 +572,7 @@ func TestSystemServicesLangCoversEveryTrInSource(t *testing.T) {
 	// The keys the view reaches through tr() as a variable or through a
 	// format string are pinned by name too.
 	for _, zh := range []string{
-		"这台主机没有运行 systemd", "将执行：%s", "详情 · ", "日志 · ", "将执行：%s",
+		"这台主机没有运行 systemd", "将执行：%s", "详情 · ", "日志 · ",
 		"同时立即生效（--now）", "正在读取 unit 详情…", "还没有日志输出",
 		"没有服务", "没有匹配的服务", "描述", "启动", "停止", "重启", "重载", "启用", "禁用",
 	} {
@@ -582,13 +582,21 @@ func TestSystemServicesLangCoversEveryTrInSource(t *testing.T) {
 	}
 
 	// The language file only adds keys the shared catalog does not already
-	// have ("enCatalog 里没有才写"): a duplicate would silently lose to the
-	// shared entry (服务 lives in lang_en.go, for one).
+	// have ("enCatalog 里没有才写"). The 系统 pane's sub views are written on
+	// separate branches, so a phrase two of them need (将执行：%s — firewall's
+	// sub view uses it too) can land in two lang files with the same English
+	// text: harmless, since init() only fills what is absent and both say the
+	// same thing. Two *different* English texts for one key would silently
+	// lose to whichever init() ran first, so that is what is refused here.
 	langSrc, err := os.ReadFile("lang_system_services.go")
 	if err != nil {
 		t.Fatalf("read lang_system_services.go: %v", err)
 	}
-	own := regexp.MustCompile(`"([^"]+)":\s+"`).FindAllStringSubmatch(string(langSrc), -1)
+	entryRe := regexp.MustCompile(`"([^"]+)":\s+"([^"]*)"`)
+	own := map[string]string{}
+	for _, m := range entryRe.FindAllStringSubmatch(string(langSrc), -1) {
+		own[m[1]] = m[2]
+	}
 	if len(own) == 0 {
 		t.Fatal("no entry found in lang_system_services.go; the scan is broken")
 	}
@@ -596,7 +604,6 @@ func TestSystemServicesLangCoversEveryTrInSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("glob lang*.go: %v", err)
 	}
-	keyRe := regexp.MustCompile(`"([^"]+)":\s+"`)
 	for _, f := range others {
 		if f == "lang_system_services.go" || strings.HasSuffix(f, "_test.go") {
 			continue
@@ -605,13 +612,9 @@ func TestSystemServicesLangCoversEveryTrInSource(t *testing.T) {
 		if rerr != nil {
 			t.Fatalf("read %s: %v", f, rerr)
 		}
-		existing := map[string]bool{}
-		for _, m := range keyRe.FindAllStringSubmatch(string(text), -1) {
-			existing[m[1]] = true
-		}
-		for _, m := range own {
-			if existing[m[1]] {
-				t.Errorf("lang_system_services.go repeats %q, which %s already defines", m[1], f)
+		for _, m := range entryRe.FindAllStringSubmatch(string(text), -1) {
+			if en, ok := own[m[1]]; ok && en != m[2] {
+				t.Errorf("lang_system_services.go translates %q as %q, but %s already says %q", m[1], en, f, m[2])
 			}
 		}
 	}
