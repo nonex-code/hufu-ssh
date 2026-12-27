@@ -200,6 +200,7 @@ func (c *aiRunbookRunCallable) Name() string { return "runbook_run" }
 func (c *aiRunbookRunCallable) Description() string {
 	return "对一台主机执行一个 runbook。dry_run 默认 true：只跑只读守卫，不改动主机。" +
 		"真正执行必须 confirm=true 且 dry_run=false，届时每个改动步骤都是带 RequireApproval 的普通 exec，逐一弹出人工审批并写入审计。" +
+		"受 AI 参与程度限制（该 runbook 及其步骤的 ai 声明，否则 ai.policy.participation；默认 ask）：ask 下只允许 dry-run，confirm=true 且 dry_run=false 会被拒；deny 连 dry-run 也拒绝。" +
 		"步骤失败会停止；带 rollback 时只回滚能读到运行时备份路径的已执行步骤，其余标为 manual，绝不自动执行。"
 }
 func (c *aiRunbookRunCallable) Meta() extension.ToolMeta {
@@ -212,7 +213,7 @@ func (c *aiRunbookRunCallable) Schema() map[string]any {
 		"properties": map[string]any{
 			"host":    map[string]any{"type": "string", "description": "主机别名"},
 			"runbook": map[string]any{"type": "string", "description": "runbook id 或文件路径，来自 runbook_list"},
-			"dry_run": map[string]any{"type": "boolean", "description": "默认 true；confirm=true 且 dry_run=false 才真正执行改动步骤"},
+			"dry_run": map[string]any{"type": "boolean", "description": "默认 true；confirm=true 且 dry_run=false 才真正执行改动步骤（受 AI 参与程度限制：默认 ask 下真跑会被拒）"},
 			"confirm": map[string]any{"type": "boolean", "description": "真正执行必须为 true；默认 false 只做 dry run（只读守卫）"},
 		},
 		"required": []any{"host", "runbook"},

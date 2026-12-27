@@ -37,7 +37,7 @@ func (c *sshFirewallWriteCallable) Description() string {
 		"permanent=true 时 firewalld 用 --permanent 并随后 --reload。命令由 firewall.BuildPlan 生成，与界面确认条完全一致。" +
 		"nftables / iptables 不支持写入，会直接被拒绝（不会去改规则）。" +
 		"默认 dry-run：不带 confirm 只返回命令与计划，不改动主机；真正执行必须 confirm=true 且 dry_run=false，" +
-		"届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。"
+		"届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" + writeParticipationNote
 }
 func (c *sshFirewallWriteCallable) Meta() extension.ToolMeta {
 	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,

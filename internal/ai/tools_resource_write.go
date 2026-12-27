@@ -71,7 +71,7 @@ func (c *resourceWriteCallable) Description() string {
 	return resourceWriteWhat(c.object, c.action) + "（会修改主机状态）。只支持 docker / podman 的资源名；" +
 		"config 是 docker swarm 资源，只有 docker 后端支持。" +
 		"默认 dry-run：不带 confirm 只返回将执行的命令与计划，不改动主机；" +
-		"真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。"
+		"真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" + writeParticipationNote
 }
 func (c *resourceWriteCallable) Meta() extension.ToolMeta {
 	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,

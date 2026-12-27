@@ -38,7 +38,7 @@ func (c *sshComposeCreateCallable) Description() string {
 		"start=true（默认）时紧接着在同一命令行里 up -d。会修改主机状态。" +
 		"默认 dry-run：不带 confirm 只返回计划并在远端做一次只读的 compose ls 检查（项目是否已存在），不改动主机；" +
 		"真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" +
-		"目录必须已存在；project 只接受小写字母、数字、- 和 _。"
+		"目录必须已存在；project 只接受小写字母、数字、- 和 _。" + writeParticipationNote
 }
 func (c *sshComposeCreateCallable) Meta() extension.ToolMeta {
 	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,

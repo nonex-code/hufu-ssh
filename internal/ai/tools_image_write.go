@@ -64,7 +64,7 @@ func (c *imageWriteCallable) Description() string {
 	return imageWriteWhat(c.action) + "（会修改主机或镜像仓库的状态）。" +
 		"默认 dry-run：不带 confirm 只返回将执行的命令与计划，不改动主机；" +
 		"真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" +
-		"参数先由 internal/container 校验（镜像引用、主机路径），不合法不会生成命令。"
+		"参数先由 internal/container 校验（镜像引用、主机路径），不合法不会生成命令。" + writeParticipationNote
 }
 func (c *imageWriteCallable) Meta() extension.ToolMeta {
 	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,

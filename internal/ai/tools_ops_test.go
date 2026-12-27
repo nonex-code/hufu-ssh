@@ -380,3 +380,20 @@ func TestAIRunbookRunFollowsParticipation(t *testing.T) {
 		t.Fatalf("the deny refusal sent requests: %+v", requests2())
 	}
 }
+
+// The runbook_run tool description must not promise that confirm=true and
+// dry_run=false alone executes: the participation gate (default ask) refuses
+// the real run, so the description says so.
+func TestRunbookRunDescriptionMentionsParticipation(t *testing.T) {
+	desc := (&aiRunbookRunCallable{}).Description()
+	for _, want := range []string{"参与程度", "ask", "dry-run"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("runbook_run description is missing %q: %s", want, desc)
+		}
+	}
+	props := (&aiRunbookRunCallable{}).Schema()["properties"].(map[string]any)
+	dr := props["dry_run"].(map[string]any)["description"].(string)
+	if !strings.Contains(dr, "参与程度") {
+		t.Errorf("runbook_run dry_run property does not mention the gate: %q", dr)
+	}
+}

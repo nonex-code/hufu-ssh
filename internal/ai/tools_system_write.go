@@ -88,7 +88,8 @@ func (c *serviceWriteCallable) Description() string {
 	}
 	return base + "默认 dry-run：不带 confirm 只返回命令与计划，不改动主机；真正执行必须 confirm=true 且 dry_run=false，" +
 		"届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" +
-		"只接受 .service 单元；关键系统服务（sshd、网络栈、logind、journald、防火墙、auditd 等）一律拒绝，任何声明都无法放开。"
+		"只接受 .service 单元；关键系统服务（sshd、网络栈、logind、journald、防火墙、auditd 等）一律拒绝，任何声明都无法放开。" +
+		writeParticipationNote
 }
 func (c *serviceWriteCallable) Meta() extension.ToolMeta {
 	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,
@@ -179,7 +180,7 @@ func timerWriteWhat(name string) string {
 func (c *timerWriteCallable) Description() string {
 	return timerWriteWhat(c.name) + "（会修改主机状态）。默认 dry-run：不带 confirm 只返回命令与计划，不改动主机；" +
 		"真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" +
-		"unit 按 systemd 命名白名单校验；关键系统服务一律拒绝。"
+		"unit 按 systemd 命名白名单校验；关键系统服务一律拒绝。" + writeParticipationNote
 }
 func (c *timerWriteCallable) Meta() extension.ToolMeta {
 	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,
@@ -252,7 +253,7 @@ func (c *sshCrontabWriteCallable) Description() string {
 	return "把一个用户的整个 crontab 覆盖写回（cronjobs.WriteCommand：base64 编码经 crontab - 写入，不经远端 shell 解析）。" +
 		"会修改主机状态。默认 dry-run：只返回将写入的全文、摘要（行数/条目数）和将执行的脚本，不改动主机；" +
 		"真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" +
-		"content 是完整的新 crontab 文本（必填；空字符串表示清空 crontab）；想改一条请先用 ssh_crontab 读全文，改好再整份写回。"
+		"content 是完整的新 crontab 文本（必填；空字符串表示清空 crontab）；想改一条请先用 ssh_crontab 读全文，改好再整份写回。" + writeParticipationNote
 }
 func (c *sshCrontabWriteCallable) Meta() extension.ToolMeta {
 	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,

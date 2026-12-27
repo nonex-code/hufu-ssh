@@ -89,12 +89,18 @@ func writeFinish(ctx context.Context, ep ipc.Endpoint, tool, host, command, sid 
 	return writeResult(tool, host, command, plan, extra, true, run)
 }
 
+// writeParticipationNote is appended to every changing tool's description: the
+// participation gate means "confirm=true and dry_run=false" alone does not
+// promise an execution — under ask (the default) it is refused, and under deny
+// even the dry run is refused.
+const writeParticipationNote = "受 AI 参与程度限制（场景的 ai 声明 / ai.policy.participation；默认 ask 下只允许 dry-run，真跑会被拒绝，需由人在界面执行）。"
+
 // confirmProp / dryRunProp are the two schema properties every write tool
 // shares; the wording is the same everywhere so the model learns it once.
 func confirmProp() map[string]any {
-	return map[string]any{"type": "boolean", "description": "真正执行必须为 true；默认 false 只返回计划（不改主机）"}
+	return map[string]any{"type": "boolean", "description": "真正执行必须为 true；默认 false 只返回计划（不改主机）；真跑还受 AI 参与程度限制"}
 }
 
 func dryRunProp() map[string]any {
-	return map[string]any{"type": "boolean", "description": "默认 true；confirm=true 且 dry_run=false 才真正执行（仍会弹出人工审批）"}
+	return map[string]any{"type": "boolean", "description": "默认 true；confirm=true 且 dry_run=false 才真正执行（仍会弹出人工审批）；受 AI 参与程度限制：默认 ask 下只允许 dry-run，真跑会被拒绝"}
 }

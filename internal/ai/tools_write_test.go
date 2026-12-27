@@ -94,6 +94,19 @@ func TestWriteToolsAreRegisteredAndPlanFirst(t *testing.T) {
 		if !strings.Contains(desc, "dry-run") || !strings.Contains(desc, "confirm=true") {
 			t.Errorf("%s description does not explain dry-run/confirm: %s", name, desc)
 		}
+		// The gate means confirm+dry_run=false alone does not promise an
+		// execution: the description must say so (default ask refuses it).
+		if !strings.Contains(desc, "参与程度") || !strings.Contains(desc, "ask") {
+			t.Errorf("%s description does not mention the AI participation gate: %s", name, desc)
+		}
+		props, _ := c.Schema()["properties"].(map[string]any)
+		for _, prop := range []string{"confirm", "dry_run"} {
+			p, _ := props[prop].(map[string]any)
+			pd, _ := p["description"].(string)
+			if !strings.Contains(pd, "参与程度") {
+				t.Errorf("%s %s property description does not mention the participation gate: %q", name, prop, pd)
+			}
+		}
 		if !strings.Contains(desc, "会修改主机") && !strings.Contains(desc, "会修改主机或镜像仓库") {
 			t.Errorf("%s description does not say it changes the host: %s", name, desc)
 		}

@@ -375,3 +375,24 @@ func TestRunbookRunRefusedUnderAsk(t *testing.T) {
 		t.Fatalf("dry runbook_run under ask failed: %s", text)
 	}
 }
+
+// The MCP runbook_run description must not promise execution from dry_run=false
+// alone: the default participation (ask) refuses it until the host allows it.
+func TestMCPRunbookRunDescriptionMentionsParticipation(t *testing.T) {
+	lines := run(t, mcp.Config{}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
+	tools := lines[0]["result"].(map[string]any)["tools"].([]any)
+	for _, raw := range tools {
+		tool := raw.(map[string]any)
+		if tool["name"] != "runbook_run" {
+			continue
+		}
+		desc := strings.ToLower(tool["description"].(string))
+		for _, want := range []string{"participation", "ask", "refused"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("runbook_run description is missing %q: %s", want, tool["description"])
+			}
+		}
+		return
+	}
+	t.Fatal("runbook_run is not listed")
+}

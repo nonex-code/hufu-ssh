@@ -61,7 +61,7 @@ func (c *containerOpsWriteCallable) Description() string {
 	return containerOpsWhat(c.action) + "（会修改主机状态）。" +
 		"默认 dry-run：不带 confirm 只返回将执行的命令与计划（能只读检查的地方会先做一次只读守卫，如 create 查同名容器、upgrade 先 inspect），不改动主机；" +
 		"真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" +
-		"所有参数先由 internal/container 校验；upgrade 遇到 inspect 还原不了的东西（特权、设备、compose 管理的容器等）会直接拒绝，不猜。"
+		"所有参数先由 internal/container 校验；upgrade 遇到 inspect 还原不了的东西（特权、设备、compose 管理的容器等）会直接拒绝，不猜。" + writeParticipationNote
 }
 func (c *containerOpsWriteCallable) Meta() extension.ToolMeta {
 	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,
