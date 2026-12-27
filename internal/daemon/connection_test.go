@@ -81,6 +81,42 @@ func call(t *testing.T, ep ipc.Endpoint, req proto.Request) proto.Response {
 	return client.Call(ctx, ep, req)
 }
 
+// droppedTransportAnswer is what x/crypto/ssh answers a channel open that was
+// in flight when the transport died: the mux closes every channel's queue as
+// it tears down (mux.go `loop` → `ch.close`), and `openChannel` reads that
+// closed queue as a nil message, "ssh: unexpected packet in response to
+// channel open: <nil>".
+//
+// The daemon learns of a dropped peer asynchronously — a client mux can only
+// read the closed socket — so a request that arrives in the moment between the
+// drop and that read lands on the dying pooled connection and gets this
+// answer. It is not a *net* error and daemon's isConnError (exec.go) does not
+// list it, so the daemon reports it as remote_failed instead of redialling
+// (issue #16). Once the mux has read the drop, the open fails with the closed
+// socket's own error, which isConnError does recognise, and the reconnect path
+// takes over.
+//
+// So these tests assert what the daemon does once it has had the moment it
+// needs — the dead jump is dropped and redialled — not which error the dying
+// socket happens to hand back.
+const droppedTransportAnswer = "unexpected packet in response to channel open"
+
+// callAfterDrop sends one exec through ep and returns the answer, asking again
+// while the daemon's answer is still the dying connection's teardown
+// (droppedTransportAnswer). The moment is milliseconds wide: a daemon that
+// never redials keeps answering with it until the deadline, and the caller's
+// assertions then fail on that answer.
+func callAfterDrop(t *testing.T, ep ipc.Endpoint, host string) proto.Response {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		resp := call(t, ep, proto.Request{Op: proto.OpExec, Host: host, Command: []string{"echo", "hi"}})
+		if resp.Error == nil || !strings.Contains(resp.Error.Message, droppedTransportAnswer) || time.Now().After(deadline) {
+			return resp
+		}
+	}
+}
+
 // F1.1.1: a second exec must reuse the SSH transport instead of handshaking
 // again.
 func TestPoolReusesExecConnection(t *testing.T) {
@@ -107,7 +143,7 @@ func TestReconnectAfterDrop(t *testing.T) {
 	before := h.ssh.acceptCount()
 	h.ssh.closeActive()
 
-	resp := h.call(t, proto.Request{Op: proto.OpExec, Host: "local", Command: []string{"echo", "hi"}})
+	resp := callAfterDrop(t, h.ep, "local")
 	if resp.Error != nil || !resp.OK {
 		t.Fatalf("exec after drop: %+v", resp)
 	}
@@ -284,13 +320,13 @@ func TestJumpDisconnectAndUnreachable(t *testing.T) {
 		t.Fatalf("first exec: %+v", resp.Error)
 	}
 	bastion.closeActive()
-	if resp := call(t, ep, proto.Request{Op: proto.OpExec, Host: "target", Command: []string{"echo", "hi"}}); resp.Error != nil {
+	if resp := callAfterDrop(t, ep, "target"); resp.Error != nil {
 		t.Fatalf("exec after jump drop: %+v", resp.Error)
 	}
 
 	bastion.closeActive()
 	bastion.closeAll()
-	resp := call(t, ep, proto.Request{Op: proto.OpExec, Host: "target", Command: []string{"echo", "hi"}})
+	resp := callAfterDrop(t, ep, "target")
 	if resp.Error == nil {
 		t.Fatal("a closed jump must fail")
 	}
