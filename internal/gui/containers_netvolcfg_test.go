@@ -487,3 +487,93 @@ func TestRefreshResourcesFollowsTheCurrentTab(t *testing.T) {
 		}
 	}
 }
+
+// lastCommand is the last command that was run, "" when none was.
+func lastCommand(cmds []string) string {
+	if len(cmds) == 0 {
+		return ""
+	}
+	return cmds[len(cmds)-1]
+}
+
+// The probe answering with a backend reads the resource tab that is open then
+// and there (containers.go schedules it from refreshContainers): a tab opened
+// before the probe answered has to fill itself in without a manual 刷新, which
+// is what installing docker on the host produces. The test drives the real
+// path — refreshContainers, whose probe answers "no backend" and then docker —
+// so removing that scheduling from containers.go turns this red.
+func TestProbeAnswerReadsTheResourceTab(t *testing.T) {
+	var cmds []string
+	run := func(cmd string) (string, error) {
+		cmds = append(cmds, cmd)
+		if strings.Contains(cmd, " network ls ") {
+			return guiNetworksFixture, nil
+		}
+		return "", nil
+	}
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	// What the probe answers changes between the two reads: docker was
+	// installed on the host in between.
+	probe := nothingProbe()
+	stubContainerHooks(tb, probe, func(cmd string, tail bool, maxBytes int64) (string, error) {
+		return run(cmd)
+	})
+	tb.containerPane.hooks.probe = func(ctx context.Context, host string) (container.ProbeResult, error) {
+		return probe, nil
+	}
+	a := containerTabApp(tb)
+	tb.containerPane.open = true
+	tb.containerPane.tab = containerTabNetwork
+	tb.containerPane.probed = false
+	a.refreshContainers(tb)
+	nv := tb.containerPane.netVolState()
+	if nv.net.out != "" {
+		t.Fatalf("a host without docker answered with a list: %q", nv.net.out)
+	}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if !tt.HasText("无法管理网络") {
+		t.Fatalf("the no-backend note is missing: %v", tt.Texts())
+	}
+
+	probe = dockerProbe()
+	cmds = nil
+	a.reprobeContainers(tb)
+	if last := lastCommand(cmds); last == "" || !strings.Contains(last, " network ls ") {
+		t.Fatalf("the probe answered with docker but the tab was not read: %v", cmds)
+	}
+	if !strings.Contains(nv.net.out, "app-net") {
+		t.Fatalf("the network list did not land in the tab: %q", nv.net.out)
+	}
+	tt.Frame()
+	if !tt.HasText("app-net") || tt.HasText("无法管理网络") {
+		t.Fatalf("the page still shows the no-backend state: %v", tt.Texts())
+	}
+}
+
+// Clicking volume A and then volume B must not show A's inspect answer under
+// B's name: the answer of a read whose volume is no longer open is dropped.
+func TestVolumeInspectDropsALateAnswer(t *testing.T) {
+	var tb *terminalTab
+	run := func(cmd string) (string, error) {
+		switch {
+		case strings.Contains(cmd, " volume inspect "):
+			// The user picks the other volume while this read is in flight.
+			tb.containerPane.netVolState().volSel = "pgdata"
+			return guiVolumeInspect, nil
+		case strings.Contains(cmd, " volume ls "):
+			return guiVolumesFixture, nil
+		}
+		return "", nil
+	}
+	a, page := resourcePage(t, containerTabVolume, dockerProbe(), run)
+	tb = page
+	a.loadVolumeInspect(tb, "app-data")
+	nv := tb.containerPane.netVolState()
+	if nv.volSel != "pgdata" {
+		t.Fatalf("volSel = %q, want the volume picked last", nv.volSel)
+	}
+	if nv.volDetail.Name != "" || nv.volDetailErr != "" {
+		t.Fatalf("a late answer for app-data landed under pgdata: %+v / %q", nv.volDetail, nv.volDetailErr)
+	}
+}

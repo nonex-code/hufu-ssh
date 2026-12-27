@@ -193,6 +193,12 @@ func (a *App) loadVolumeInspect(tb *terminalTab, name string) {
 	a.invalidate()
 
 	apply := func(out string, rerr error) {
+		// Another volume was picked while this read was in flight: its answer
+		// belongs to a card that is no longer open, so it is dropped instead
+		// of being shown under the name of the volume the user chose now.
+		if nv.volSel != name {
+			return
+		}
 		if rerr != nil {
 			nv.volDetailErr = rerr.Error()
 			a.invalidate()
