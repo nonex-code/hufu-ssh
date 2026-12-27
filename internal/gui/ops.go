@@ -38,14 +38,11 @@ import (
 // Sub views of the ops window. 场景 is first and the one the window opens on:
 // the built-in scenes are the way in (issue #37).
 const (
-	opsTabScenes   = "scenes"
-	opsTabChecks   = "checks"
-	opsTabFacts    = "facts"
-	opsTabSafe     = "safe"
-	opsTabRunbook  = "runbook"
-	opsTabSchedule = "schedule"
-	opsTabFirewall = "firewall"
-	opsTabServices = "services"
+	opsTabScenes  = "scenes"
+	opsTabChecks  = "checks"
+	opsTabFacts   = "facts"
+	opsTabSafe    = "safe"
+	opsTabRunbook = "runbook"
 )
 
 // opsExecMaxBytes is the byte cap of every ops OpExec: the facts script and a
@@ -114,35 +111,6 @@ type opsState struct {
 	rbDry     bool
 	rbConfirm bool
 	rbRunning bool
-
-	// 定时任务 / 防火墙 / 服务: one pointer each, allocated on first use and
-	// dropped on a host switch, so each sub view owns its own file.
-	sched *scheduleState
-	fw    *firewallState
-	svc   *serviceState
-}
-
-// The three per feature states are allocated on first use; dropHostResults
-// clears the pointers so the next host starts empty.
-func (p *opsState) scheduleState() *scheduleState {
-	if p.sched == nil {
-		p.sched = &scheduleState{}
-	}
-	return p.sched
-}
-
-func (p *opsState) firewallState() *firewallState {
-	if p.fw == nil {
-		p.fw = &firewallState{}
-	}
-	return p.fw
-}
-
-func (p *opsState) serviceState() *serviceState {
-	if p.svc == nil {
-		p.svc = &serviceState{}
-	}
-	return p.svc
 }
 
 // opsField is one argument of a safe wrapper, read from its JSON schema. The
@@ -328,9 +296,6 @@ func (p *opsState) dropHostResults() {
 	p.rbPanel = nil
 	p.rbConfirm = false
 	p.rbRunning = false
-	p.sched = nil
-	p.fw = nil
-	p.svc = nil
 }
 
 // loadLists fills the local catalogues once: the packs and profiles on this
@@ -1480,12 +1445,6 @@ func (a *App) opsWindowView(c *ui.Context) {
 					a.opsSafeView(c, t)
 				case opsTabRunbook:
 					a.opsRunbookView(c, t)
-				case opsTabSchedule:
-					a.opsScheduleView(c, t, op)
-				case opsTabFirewall:
-					a.opsFirewallView(c, t, op)
-				case opsTabServices:
-					a.opsServicesView(c, t, op)
 				default:
 					a.opsChecksView(c, t)
 				}
@@ -1659,9 +1618,6 @@ var opsTabRows = []struct {
 	{opsTabFacts, "事实"},
 	{opsTabSafe, "安全动作"},
 	{opsTabRunbook, "Runbook"},
-	{opsTabSchedule, "定时任务"},
-	{opsTabFirewall, "防火墙"},
-	{opsTabServices, "服务"},
 }
 
 func (a *App) opsTabBar(c *ui.Context, t *ui.Theme, op *opsState) {
