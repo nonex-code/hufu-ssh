@@ -2,6 +2,7 @@ package gui
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"strings"
 	"sync"
@@ -81,14 +82,23 @@ func (s *echoShell) writtenString() string {
 
 // cjkTab builds one live tab the way the window does: wireCommands and
 // attachTerminal (so the widget has the app's theme, its own Conn and the
-// OnKey hook), over sh, with the keyboard on the terminal.
+// OnKey hook), over sh, with the keyboard on the terminal. The handler is a
+// fake xdn.
 func cjkTab(t *testing.T, sh *echoShell) (*App, *terminalTab, *ui.Tester, *fakeCmdHandler) {
+	t.Helper()
+	h := &fakeCmdHandler{name: "xdn", done: make(chan struct{}, 1)}
+	a, tb, tt := cjkTabWith(t, sh, h)
+	return a, tb, tt, h
+}
+
+// cjkTabWith is cjkTab with the handler the test drives (a blocking one, to
+// type while it runs).
+func cjkTabWith(t *testing.T, sh *echoShell, h termcmd.Handler) (*App, *terminalTab, *ui.Tester) {
 	t.Helper()
 	if _, err := terminal.LibraryPath(); err != nil {
 		t.Skipf("terminal library unavailable: %v", err)
 	}
 	a := completerTestApp(t)
-	h := &fakeCmdHandler{name: "xdn", done: make(chan struct{}, 1)}
 	a.cmdHandlers = []termcmd.Handler{h}
 	tb := &terminalTab{id: 1, host: "prod", label: "prod", status: tabConnecting, forwardPane: newForwardPane()}
 	var opts terminal.Options
@@ -104,7 +114,7 @@ func cjkTab(t *testing.T, sh *echoShell) (*App, *terminalTab, *ui.Tester, *fakeC
 	if !tt.Focused("Terminal") {
 		t.Fatalf("the terminal did not take the keyboard: %v", tt.Texts())
 	}
-	return a, tb, tt, h
+	return a, tb, tt
 }
 
 // cleanupTerminalTab closes what a tab was wired with, the completer first: it
@@ -303,6 +313,123 @@ func TestTerminalCJKClientCommandIsIntercepted(t *testing.T) {
 	}
 	if got := sh.writtenString(); got != line+"\x15" {
 		t.Fatalf("the shell got more than the line and ^U: %q", got)
+	}
+}
+
+// TestTerminalBusyKeepsTypedKeysAsTypeahead: while a client-side command runs,
+// what the human types is held as typeahead and replayed once the handler ends
+// (termcmd.Session.Typed). A key is only held if the widget types it: a key
+// Options.OnKey takes sends neither its text nor its release (mygo
+// plugins/terminal/view.go keyDown), so its bytes never reach the Conn and the
+// session has nothing to hold. ASCII keys took that path and were lost, while
+// an input method's text — which OnKey is never asked about — was held: the
+// same typing, two results. Enter and Ctrl-C stay the session's own keys.
+func TestTerminalBusyKeepsTypedKeysAsTypeahead(t *testing.T) {
+	sh := newEchoShell()
+	h := &fakeCmdHandler{name: "xdn", block: make(chan struct{}), done: make(chan struct{}, 1)}
+	_, tb, tt := cjkTabWith(t, sh, h)
+	sh.push([]byte(cjkPrompt))
+	tt.Frame()
+
+	// A client-side command runs and blocks: the keyboard is its typeahead's.
+	tt.Type("xdn a.txt")
+	tt.Frame()
+	waitShellGot(t, sh, "xdn a.txt")
+	waitScreen(t, tb.term, cjkPrompt+"xdn a.txt")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	waitShellGot(t, sh, "xdn a.txt\x15")
+	sh.push([]byte(cjkPrompt)) // the prompt the shell redrew after ^U
+	tt.Frame()
+	start := time.Now()
+	for h.callCount() == 0 && time.Since(start) < 3*time.Second {
+		tt.Frame()
+		time.Sleep(2 * time.Millisecond)
+	}
+	if h.callCount() == 0 || !tb.cmds.Busy() {
+		t.Fatalf("the handler never started: calls=%d busy=%v", h.callCount(), tb.cmds.Busy())
+	}
+
+	// Typed while it runs: keys (ASCII) and an input method's text alike.
+	const before = "xdn a.txt\x15"
+	tt.TypeKey(0, ui.KeyL, "l")
+	tt.TypeKey(0, ui.KeyS, "s")
+	tt.Type("中文")
+	tt.Frame()
+	for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); {
+		tt.Frame()
+		if got := sh.writtenString(); got != before {
+			t.Fatalf("typed bytes leaked to the shell while a handler ran: %q", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// The handler ends: what was typed comes down the shell's line, in order,
+	// the keys and the input method's text together.
+	close(h.block)
+	select {
+	case <-h.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the handler never finished")
+	}
+	got := waitShellGot(t, sh, before+"ls中文")
+	assertUTF8(t, "typeahead while a handler runs", got, before+"ls中文")
+}
+
+// askCmdHandler is a client-side command that asks the human one question, as
+// xup does when a file exists already (termcmd's Terminal.Ask takes one key).
+type askCmdHandler struct{ got chan byte }
+
+func (h *askCmdHandler) Name() string { return "xdn" }
+
+func (h *askCmdHandler) Run(ctx context.Context, inv *termcmd.Invocation) int {
+	b, err := inv.Term.Ask(ctx, "覆盖? (y/n) ")
+	if err != nil {
+		return 1
+	}
+	h.got <- b
+	return 0
+}
+
+// TestTerminalAskTakesTheAnswerKey: the one key a running handler asks for
+// (termcmd.Session.Ask) has to come through the widget like any other key —
+// Session.Typed hands it to the question (term.go Typed's askCh branch). An
+// OnKey that took the key itself left Ask waiting for an answer the human had
+// already given.
+func TestTerminalAskTakesTheAnswerKey(t *testing.T) {
+	sh := newEchoShell()
+	h := &askCmdHandler{got: make(chan byte, 1)}
+	_, tb, tt := cjkTabWith(t, sh, h)
+	sh.push([]byte(cjkPrompt))
+	tt.Frame()
+
+	tt.Type("xdn a.txt")
+	tt.Frame()
+	waitShellGot(t, sh, "xdn a.txt")
+	waitScreen(t, tb.term, cjkPrompt+"xdn a.txt")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	waitShellGot(t, sh, "xdn a.txt\x15")
+	sh.push([]byte(cjkPrompt)) // the prompt the shell redrew after ^U
+	tt.Frame()
+	start := time.Now()
+	for !tb.cmds.Busy() && time.Since(start) < 3*time.Second {
+		tt.Frame()
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !tb.cmds.Busy() {
+		t.Fatal("the asking handler never started")
+	}
+
+	tt.TypeKey(0, ui.KeyY, "y")
+	tt.Frame()
+	select {
+	case b := <-h.got:
+		if b != 'y' {
+			t.Fatalf("Ask got %q, want 'y'", b)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the answer key never reached Ask through the widget")
 	}
 }
 
