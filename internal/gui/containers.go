@@ -362,6 +362,12 @@ func (a *App) refreshContainers(tb *terminalTab) {
 		if res.probed && cp.tab == containerTabK8s && cp.extraState().k8sOut == "" && cp.extraState().k8sNote == "" && cp.extraState().k8sErr == "" {
 			a.refreshK8s(tb)
 		}
+		// The three resource tabs (网络 / 存储卷 / 配置) need the backend the
+		// probe just picked, so a tab that was opened before the probe
+		// answered is read now instead of showing "no docker" until 刷新.
+		if res.probed && cp.backend != "" && isResourceTab(cp.tab) {
+			a.refreshResources(tb)
+		}
 		a.invalidate()
 	}
 	// Headless (tests) there is no window to post a frame to, so run inline:
@@ -445,9 +451,9 @@ func collectContainers(ctx context.Context, host string, h containerHooks, needP
 // the cluster has its own read path) from a host with no container tool.
 func containerNoBackendText(probe container.ProbeResult) string {
 	if probe.Available[container.BackendKubectl] {
-		return tr("这台主机上有 kubectl，但容器列表只支持 docker / podman；集群请在 K8s 页查看")
+		return tr("这台主机上有 kubectl，但容器页只支持 docker / podman / nerdctl；集群请在 K8s 页查看")
 	}
-	return tr("这台主机上没有发现 docker / podman / kubectl")
+	return tr("这台主机上没有发现 docker / podman / nerdctl / kubectl")
 }
 
 // probeContainers runs ProbeCommand over one OpExec.
@@ -853,6 +859,16 @@ func (a *App) containerTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
+// isResourceTab reports whether the tab is one of the three resource views
+// that read their own list (网络 / 存储卷 / 配置).
+func isResourceTab(tab containerTab) bool {
+	switch tab {
+	case containerTabNetwork, containerTabVolume, containerTabConfig:
+		return true
+	}
+	return false
+}
+
 func (a *App) containerFilterRow(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -1166,6 +1182,8 @@ func (a *App) runPendingWrite(tb *terminalTab) {
 		case "k8s":
 			cp.extraState().k8sBusy = false
 			a.refreshK8s(tb)
+		case "resource":
+			a.refreshResources(tb)
 		default:
 			a.refreshContainers(tb)
 		}
