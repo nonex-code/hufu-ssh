@@ -189,85 +189,93 @@ diagnostics go to stderr.
   nftables / iptables, auditd: the row draws no buttons (the cell says
   关键系统服务), the panel is read-only with no --now switch, and the function
   that builds the command refuses too). Writes again
-  go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab, stopping / disabling a timer, changing firewall rules, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维」 section
+  go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab, stopping / disabling a timer, changing firewall rules, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维脚本」 section
   of `internal/gui/help/help.html`.
-- **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then 运维… which opens the Operations window locked to that host, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and then closes the window; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
+- **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and then closes the window; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
 - **Files**: dual-pane SFTP with upload/download, mkdir, rename, delete,
   permissions and a transfer queue.
 - **Forwarding**: local/remote/dynamic tunnels, started with a session and
   shown with their status and errors.
 - **Monitor**: load, memory, disk, processes and logged-in users with
   80%/90% warning colours.
-- **Operations window (host workbench)**: the 「运维」 button on the title bar menu
-  row (or `Ctrl+Shift+6`) opens a window of its own — it is not a mode of the
-  session toolbar. The button carries a status dot (red = failures, yellow =
-  warnings only); right-clicking it shows the host's last conclusion with
-  「体检」 (checkup) and 「打开运维」 (open Operations). The server manager's
-  「运维…」 row action and the session tab's right-click 「对这台主机运维…」 open
-  the window locked to that host too. The fixed header is the host drop-down
-  (every entry carries a status dot: red failed / yellow warnings only / green
-  clean / grey never checked) + a one-line conclusion + the primary 「体检」
-  button (one click = collect facts + run the checks) + 「只读采集事实」
-  (collect facts, read-only) + 「导出报告…」 (export report, written to
-  `~/.hufu-ssh/exports/ops-report-<host>-<time>.md`; a facts snapshot goes to
-  `~/.hufu-ssh/exports/ops-facts-<host>-<time>.json`; a history report goes to
-  `~/.hufu-ssh/exports/ops-history-<host>-<time>.md`). The tabs are five task
-  pages in three groups: `概览 · 巡检 · 事实 ‖ 整改 ‖ 场景` (overview · checks ·
-  facts ‖ remediate ‖ scenes), defaulting to overview: overview has the verdict
-  banner, the 体检趋势 mini bar (red / amber / green / grey, click it to unfold
-  the history list, with 「上次体检：失败 N · 警告 N · X 前」 and 「导出历史报告…」
-  beside it), the three most urgent items, the listening-socket summary, the
-  last three actions and shortcuts; checks has pack / profile chips by Chinese
-  title, filters (all / failures only / warnings only / skipped only), passing
-  checks folded by default, a 「上次 vs 本次」 card under the counts (new
-  failures / fixed checks; first run says 第一次体检, another target is not
-  compared), a fail → warn → skip → pass order, 查看详情 unfolding the raw
-  condition string, and a 整改 button only where the finding maps to an action or
-  runbook; facts has five grouped cards with the listening sockets annotated
-  with the service listening there; 整改 merges the old safe actions and
-  runbooks into one page (stage bar plan → read-only pre-check → confirm → run →
-  re-check, a plan in three Chinese sentences, a confirmation strip pinned at
-  the bottom of the window, 体检一次 re-checking with the same pack and marking
-  what changed, suggestions for this check run on top, all actions grouped below,
-  and the runbooks); scenes is a catalogue built from the packs, profiles and
-  runbooks on this machine (one card per object, no hardcoded list) with
-  category chips (all + 体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 / 自定义) and a
-  search box (title / id / description / tags); a card shows its category,
-  source (built-in / custom / workspace), check, pack or step count, one
-  sentence and this host's last run (verdict + time), with 运行 (check scenes run
-  a checkup at once, runbook scenes switch to 整改 with the preview opened and
-  stop at the dry run) and 查看详情 (a pack lists every check + raw JSON, a profile
-  its member packs, a runbook the 整改 page's full definition: per-step args, dry
-  and real script previews, checks, facts sections, on_failure, raw JSON); the
-  scenes page creates / copies / edits / deletes custom packs (written to
-  `~/.hufu-ssh/policies/<id>.json`; built-in and project-level ones are
-  read-only), and a `*-post` pack is a runbook's closing re-check with no card
-  of its own (still selectable in 巡检). Each host's last conclusion and time,
-  and each scene's last run (verdict and time), plus each host's last 20
-  checkups (`ops-status.json` v3; only a real check that collected facts
-  appends — 用上次采集离线复算 does not; v1 / v2 files migrate on load),
-  survive a restart in `~/.hufu-ssh/ops-status.json` (file version 3). A
-  history report is written to
-  `~/.hufu-ssh/exports/ops-history-<host>-<time>.md`; 「已修复」 counts only a
-  check that failed last time and passes now, and a run of another pack /
-  profile is not compared. Packs, profiles and runbooks
-  accept five optional JSON fields `category`, `tags`, `applies_to`,
-  `description` and `ai` (`allow` / `ask` / `deny`; all optional, `category`
-  only takes the eight listed values);
-  custom runbooks are created / copied / edited / deleted in 整改 and saved to
-  `~/.hufu-ssh/runbooks/<id>.json` (built-in and repository runbooks are
-  read-only), and a selected runbook's 查看完整定义 unrolls its full definition.
-  Built-in packs are
-  `ssh-baseline`, `dengbao-l3`, `ssh-hardening-post`, `ssh-upgrade-post` and
-  `net-firewall` (two checks about ports and firewall allowance:
-  `net.ssh-port-allowed`, `net.listening-unfirewalled`; undecidable means SKIP)
-  and `cve-baseline` (CVE baseline: compares the 「已安装包与版本」 facts against
-  the built-in starter CVE list merged with `~/.hufu-ssh/cve/*.json`, same id
-  overrides; only a version it can order and that is strictly older than the
-  list's fixed version counts as a hit, anything undecidable, uncollected or an
-  old cached snapshot is SKIP; the list is hand-curated and not verified
-  online — the distribution's advisory is the authority).
-  See the 「运维」 section of `internal/gui/help/help.html`.
+- **Script library window (maintenance only)**: the 「脚本库」 button on the title
+  bar menu row (or `Ctrl+Shift+6`) opens a window of its own — it is not a mode
+  of the session toolbar. It is a plain button (no status dot, no right-click
+  menu), and neither the server manager row nor the session tab's right-click
+  menu carries a 「运维…」 / 「对这台主机运维…」 entry any more. The window has **no
+  host drop-down, never connects to a host, collects nothing and has no run
+  button at all** (its header says 「只维护脚本：执行在会话的「脚本」页」). It is one
+  page: category chips (全部 + 体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 / 自定义),
+  a search box (title / id / description / tags) and the script cards — title,
+  category / source / AI badge pills, `N 条检查` / `N 个策略包` / `N 步` and one
+  sentence. The cards come from the packs, profiles and runbooks on this machine
+  (one card per object, no hardcoded list; a pack wins over a profile of the
+  same id, and a `*-post` pack is a runbook's closing re-check with no card of
+  its own — still selectable under 直接做). 查看完整定义 unfolds the category, the
+  source (内置·只读 / 自定义 / 工作区·只读), the AI badge, tags, applies_to and the
+  definition itself: a pack lists every check (id, title, severity,
+  `path op value`; `all` / `any` children indented) + raw JSON, a profile its
+  member packs + raw JSON, a runbook the very same full definition the pane
+  previews (per-step args, dry and real script previews, backup and rollback,
+  checks, facts sections, on_failure, raw JSON). The window creates
+  (新建自定义流程 / 新建自定义策略包 / 导入 JSON) and copies (复制为自定义), and —
+  for custom objects in the user directory only — edits and deletes
+  (`~/.hufu-ssh/policies/<id>.json`, `~/.hufu-ssh/runbooks/<id>.json`; built-in
+  and project-level ones are read-only, and a delete asks for 确认删除 again).
+  The JSON editors validate first and only then write atomically, with Chinese
+  error messages; 导出 JSON writes the document to
+  `~/.hufu-ssh/exports/script-<id>-<time>.json`.
+- **Session 「脚本」 pane (run + result)**: the 脚本 button in the session toolbar
+  (beside 文件 / 转发 / 详情 / 容器 / 系统; a local shell shows none of these mode
+  buttons) runs scripts on the tab's host and shows the result on the same
+  screen. The fixed header is the host, the 「脚本：<name>」 picker (every script,
+  built-in and custom, grouped by category, filterable and searchable, each item
+  showing its name, category / source / AI badge pills, its count and this
+  host's last run — **a script's name is its own title**) and 直接做 (pick any
+  pack / profile or one `ssh_safe_*` safe action without a preset script).
+  Assessment scripts (pack / profile): 运行脚本 collects the facts read-only and
+  evaluates them (default pack `ssh-baseline`); 用上次采集离线复算 does not reach
+  the host and is marked 基于缓存事实. The result is on the same screen: the
+  verdict banner (正常 / 需注意 / 有风险 + pass / fail / warn / skip counts + time),
+  the counts card (filters all / failures only / warnings only / skipped only,
+  passes folded by default), the 「上次 vs 本次」 card under the counts (新失败 N /
+  已修复 N; first run says 第一次体检, another target is not compared) and the
+  fail → warn → skip → pass list (verdict pill + Chinese title + check id + plain
+  evidence; 查看详情 unfolds the raw condition string; 一键整改 only where the
+  finding maps to an action or runbook). Runbooks: stage bar 预览 → 试运行 → 确认
+  → 真实运行 → 报告, a preview with 查看完整定义, a dry run that only runs the
+  read-only guards, and a real run armed through the confirm strip pinned at the
+  bottom of the pane (「确认真实运行：…」 → 确认执行). 直接做 with a safe action:
+  stage bar 计划 → 只读预检 → 确认 → 执行 → 复检 — a Chinese-labelled form →
+  计划（Plan） in three Chinese sentences → the 只读预检（guard）card → the pinned
+  confirm strip → 执行结果 (first 12 lines, expandable) → 体检一次 re-checking
+  with the same pack and marking what changed; editing the form drops the old
+  plan.
+  The result zone sits on the same screen: 导出报告… (`ops-report-<host>-<time>.md`),
+  导出快照 (`ops-facts-<host>-<time>.json`), 查看事实 / 收起事实 (five grouped cards
+  with the listening sockets annotated with the service listening there) and
+  只读采集事实, plus the 体检趋势 mini bar (red / amber / green / grey, click it to
+  unfold the history list, with 「上次体检：失败 N · 警告 N · X 前」 and
+  导出历史报告… written to `~/.hufu-ssh/exports/ops-history-<host>-<time>.md`).
+  Each host's last conclusion and time, its last six changing actions, its last
+  20 checkups (`ops-status.json` v3; only a real check that collected facts
+  appends — 用上次采集离线复算 does not; v1 / v2 files migrate on load) and each
+  script's last run (verdict and time) survive a restart in
+  `~/.hufu-ssh/ops-status.json` (file version 3); 「已修复」 counts only a check
+  that failed last time and passes now, and a run of another pack / profile is
+  not compared. Packs, profiles and runbooks accept five optional JSON fields
+  `category`, `tags`, `applies_to`, `description` and `ai` (`allow` / `ask` /
+  `deny`; all optional, `category` only takes the eight listed values).
+  Built-in packs are `ssh-baseline`, `dengbao-l3`, `ssh-hardening-post`,
+  `ssh-upgrade-post`, `net-firewall` (two checks about ports and firewall
+  allowance: `net.ssh-port-allowed`, `net.listening-unfirewalled`; undecidable
+  means SKIP) and `cve-baseline` (CVE baseline: compares the 「已安装包与版本」
+  facts against the built-in starter CVE list merged with
+  `~/.hufu-ssh/cve/*.json`, same id overrides; only a version it can order and
+  that is strictly older than the list's fixed version counts as a hit,
+  anything undecidable, uncollected or an old cached snapshot is SKIP; the list
+  is hand-curated and not verified online — the distribution's advisory is the
+  authority). See the 「运维脚本」 section of `internal/gui/help/help.html`.
 - **Host keys**: TOFU by default, with no `~/.ssh/known_hosts` needed. In the
   window the first connection shows a SHA256 fingerprint to pin; an AI, MCP or
   script has nobody to ask, so it trusts the key on first use, records it in the
@@ -327,7 +335,7 @@ resize, double-click it to return to the default split.
 - **The `ai: allow | ask | deny` declaration**: write it at the top level of a
   pack / profile / runbook JSON (`ai`) or on one runbook step (`steps[].ai`; a
   step overrides its runbook, and the steps combine to the strictest: any
-  `deny` ⇒ `deny`, else any `ask` ⇒ `ask`, else the scene's declaration, else
+  `deny` ⇒ `deny`, else any `ask` ⇒ `ask`, else the script's declaration, else
   the global setting). `allow` lets the AI execute (approval and audit still
   apply); `ask` (default) lets it plan and dry-run only, a real run is refused
   and a human runs it in the window; `deny` refuses even the dry run.
@@ -335,10 +343,10 @@ resize, double-click it to return to the default split.
   audit and policy files.
 - **Global “AI participation”**: the selector in Settings → AI under 执行策略 —
   `ask 只规划` (default) / `allow 可执行` / `deny 仅人处理` — stored in the
-  encrypted config as `ai.policy.participation`; it only fills in where a scene
+  encrypted config as `ai.policy.participation`; it only fills in where a script
   or step declares no `ai`.
-- **Scene AI badge**: scene cards and their detail add a pill — `AI 可执行`
-  (allow) / `需人确认` (ask) / `仅人处理` (deny) — resolved from the scene's own
+- **Script AI badge**: script cards and their detail add a pill — `AI 可执行`
+  (allow) / `需人确认` (ask) / `仅人处理` (deny) — resolved from the script's own
   `ai` declaration (a runbook also fuses every step's) and the global setting,
   i.e. exactly what `runbook_run` would enforce.
 - **MCP and participation**: `hufu-ssh mcp` never opens the vault and defaults
@@ -503,7 +511,7 @@ The JSON inside the vault looks like this:
   terminal (`fill` types only / `execute` asks first / `off`);
   `ai.policy.participation` is the global “AI participation” (`ask` lets the AI
   plan and dry-run only, `allow` lets it execute with an approval on every
-  change, `deny` keeps it out of every change; it applies where a scene or step
+  change, `deny` keeps it out of every change; it applies where a script or step
   declares no `ai`); `context` decides what terminal and host information the
   model may see;
   `memory` toggles the long-term memory file and sets its path.
@@ -687,8 +695,10 @@ packaging/              Linux desktop files, macOS Info.plist
   dbus, the firewall, auditd) have no write action on the 服务 page at all —
   run `systemctl` in a terminal yourself;
 - schedules, firewall and services have their own pages in the session's 「系统」
-  (System) pane — they read the host the session is connected to — and are not
-  in the Operations window, which works off its own host drop-down;
+  (System) pane — they read the host the session is connected to;
+  the script library window keeps only the scripts and never connects to a
+  host, so it has none of these three sub views; the 「脚本」 pane covers
+  facts, checks, remediation and runbooks;
 - the two `net-firewall` checks are SKIP when the answer cannot be decided (no
   firewall tool answered, unrecognised syntax, an nft ruleset without a chain
   hooked to input, a firewall block that reached the collector's line cap and
@@ -714,7 +724,7 @@ packaging/              Linux desktop files, macOS Info.plist
   (a SKIP or WARN now, or an id the pack no longer has, does not count);
 - AI participation defaults to `ask`: a real run from a write tool or
   `runbook_run` is refused (the AI may only dry-run / plan; a human runs it in
-  the window) until the scene / step declares `ai: allow` or the global setting
+  the window) until the script / step declares `ai: allow` or the global setting
   is `allow` (every change still asks for approval); `hufu-ssh mcp` never opens
   the vault and defaults to `ask`, so it needs `HUFU_AI_PARTICIPATION` to be set
   explicitly, and an invalid value stays `ask`;
