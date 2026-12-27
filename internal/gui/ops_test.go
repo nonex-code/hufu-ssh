@@ -926,6 +926,41 @@ func TestOpsLangCoversEveryTrInSource(t *testing.T) {
 			t.Errorf("missing English text for %q", zh)
 		}
 	}
+
+	// The language file only adds keys the shared catalog does not already
+	// have ("enCatalog 里没有才写"). Two different English texts for one key
+	// would silently lose to whichever init() ran first, so that is refused
+	// here (the same guard the 系统 pane's lang files carry).
+	entryRe := regexp.MustCompile(`"((?:[^"\\]|\\.)*)":\s+"((?:[^"\\]|\\.)*)"`)
+	ownSrc, err := os.ReadFile("lang_ops_bench.go")
+	if err != nil {
+		t.Fatalf("read lang_ops_bench.go: %v", err)
+	}
+	own := map[string]string{}
+	for _, m := range entryRe.FindAllStringSubmatch(string(ownSrc), -1) {
+		own[m[1]] = m[2]
+	}
+	if len(own) == 0 {
+		t.Fatal("no entry found in lang_ops_bench.go; the scan is broken")
+	}
+	others, err := filepath.Glob("lang*.go")
+	if err != nil {
+		t.Fatalf("glob lang*.go: %v", err)
+	}
+	for _, f := range others {
+		if f == "lang_ops_bench.go" || strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		text, rerr := os.ReadFile(f)
+		if rerr != nil {
+			t.Fatalf("read %s: %v", f, rerr)
+		}
+		for _, m := range entryRe.FindAllStringSubmatch(string(text), -1) {
+			if en, ok := own[m[1]]; ok && en != m[2] {
+				t.Errorf("lang_ops_bench.go translates %q as %q, but %s already says %q", m[1], en, f, m[2])
+			}
+		}
+	}
 }
 
 // The English ops pane shows no Chinese of its own: every label, button, row
@@ -995,6 +1030,17 @@ func TestOpsPaneEnglishHasNoChinese(t *testing.T) {
 				t.Fatalf("ops tab %s leaked Chinese: %q", tab, text)
 			}
 		}
+	}
+
+	// The row's 查看详情 button reads Details, not the shared Overview that a
+	// bare 详情 key collided with.
+	op.tab = opsTabChecks
+	ttChecks := ui.NewTester(a.opsWindowView, 1200, 760)
+	if !ttChecks.HasText("Details：No root login") {
+		t.Fatalf("the checks page 查看详情 is not English: %v", ttChecks.Texts())
+	}
+	if ttChecks.HasText("Overview：") {
+		t.Fatalf("the checks page shows Overview as the detail button: %v", ttChecks.Texts())
 	}
 
 	// With a runbook picked, the pane's own words are English too; the

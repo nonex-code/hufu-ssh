@@ -475,12 +475,12 @@ func TestOpsChecksPageSortFilterFoldAndDetails(t *testing.T) {
 	if !tt.HasText("当前值 yes，要求为 no") {
 		t.Fatalf("the plain evidence is missing: %v", tt.Texts())
 	}
-	if err := tt.Click("详情：禁止 root 直接登录"); err != nil {
-		t.Fatalf("open 详情: %v", err)
+	if err := tt.Click("查看详情：禁止 root 直接登录"); err != nil {
+		t.Fatalf("open 查看详情: %v", err)
 	}
 	tt.Frame()
 	if !tt.HasText("原条件：") || !tt.HasText(raw) {
-		t.Fatalf("详情 did not reveal the raw condition: %v", tt.Texts())
+		t.Fatalf("查看详情 did not reveal the raw condition: %v", tt.Texts())
 	}
 	// ④ 整改 exists only for the findings with a fix.
 	if err := tt.Click("折叠通过的"); err != nil {

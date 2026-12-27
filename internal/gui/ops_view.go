@@ -645,8 +645,8 @@ func (a *App) opsCheckRow(c *ui.Context, t *ui.Theme, op *opsState, f checks.Fin
 				})
 				ui.Text(c, opsPlainEvidence(f)).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 			})
-			opsRowAction(c, t, "ops:chk:detail:"+f.ID, tr("详情"),
-				tr("详情")+"："+opsFindingTitle(f), func() { a.opsToggleCheckDetail(f.ID) })
+			opsRowAction(c, t, "ops:chk:detail:"+f.ID, tr("查看详情"),
+				tr("查看详情")+"："+opsFindingTitle(f), func() { a.opsToggleCheckDetail(f.ID) })
 			// 整改 only where there is something to fix: a passing or skipped
 			// check offers no button even when its id matches a remedy.
 			if f.Result == checks.Fail || f.Result == checks.Warn {
