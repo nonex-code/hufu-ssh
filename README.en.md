@@ -210,13 +210,18 @@ diagnostics go to stderr.
   button (one click = collect facts + run the checks) + 「只读采集事实」
   (collect facts, read-only) + 「导出报告…」 (export report, written to
   `~/.hufu-ssh/exports/ops-report-<host>-<time>.md`; a facts snapshot goes to
-  `~/.hufu-ssh/exports/ops-facts-<host>-<time>.json`). The tabs are five task
+  `~/.hufu-ssh/exports/ops-facts-<host>-<time>.json`; a history report goes to
+  `~/.hufu-ssh/exports/ops-history-<host>-<time>.md`). The tabs are five task
   pages in three groups: `概览 · 巡检 · 事实 ‖ 整改 ‖ 场景` (overview · checks ·
   facts ‖ remediate ‖ scenes), defaulting to overview: overview has the verdict
-  banner, the three most urgent items, the listening-socket summary, the last
-  three actions and shortcuts; checks has pack / profile chips by Chinese title,
-  filters (all / failures only / warnings only / skipped only), passing checks
-  folded by default, a fail → warn → skip → pass order, 查看详情 unfolding the raw
+  banner, the 体检趋势 mini bar (red / amber / green / grey, click it to unfold
+  the history list, with 「上次体检：失败 N · 警告 N · X 前」 and 「导出历史报告…」
+  beside it), the three most urgent items, the listening-socket summary, the
+  last three actions and shortcuts; checks has pack / profile chips by Chinese
+  title, filters (all / failures only / warnings only / skipped only), passing
+  checks folded by default, a 「上次 vs 本次」 card under the counts (new
+  failures / fixed checks; first run says 第一次体检, another target is not
+  compared), a fail → warn → skip → pass order, 查看详情 unfolding the raw
   condition string, and a 整改 button only where the finding maps to an action or
   runbook; facts has five grouped cards with the listening sockets annotated
   with the service listening there; 整改 merges the old safe actions and
@@ -238,8 +243,14 @@ diagnostics go to stderr.
   `~/.hufu-ssh/policies/<id>.json`; built-in and project-level ones are
   read-only), and a `*-post` pack is a runbook's closing re-check with no card
   of its own (still selectable in 巡检). Each host's last conclusion and time,
-  and each scene's last run (verdict and time), survive a restart in
-  `~/.hufu-ssh/ops-status.json` (file version 2). Packs, profiles and runbooks
+  and each scene's last run (verdict and time), plus each host's last 20
+  checkups (`ops-status.json` v3; only a real check that collected facts
+  appends — 用上次采集离线复算 does not; v1 / v2 files migrate on load),
+  survive a restart in `~/.hufu-ssh/ops-status.json` (file version 3). A
+  history report is written to
+  `~/.hufu-ssh/exports/ops-history-<host>-<time>.md`; 「已修复」 counts only a
+  check that failed last time and passes now, and a run of another pack /
+  profile is not compared. Packs, profiles and runbooks
   accept five optional JSON fields `category`, `tags`, `applies_to`,
   `description` and `ai` (`allow` / `ask` / `deny`; all optional, `category`
   only takes the eight listed values);
@@ -694,6 +705,13 @@ packaging/              Linux desktop files, macOS Info.plist
   false-positive after a distribution backport; the built-in list is a
   hand-curated starter list, not verified online — the distribution's advisory
   is the authority, and a same-id entry in `~/.hufu-ssh/cve/` overrides one;
+- the checkup history keeps the last 20 runs per host (`ops-status.json` v3,
+  older entries roll off); only a real checkup that collected facts is
+  appended — 「用上次采集离线复算」 updates the last conclusion but adds no
+  history entry; a v2 conclusion migrates to one history entry, and an old
+  snapshot without counts or without a target is not compared; another pack /
+  profile is not compared either; 「已修复」 counts only last-FAIL → now-PASS
+  (a SKIP or WARN now, or an id the pack no longer has, does not count);
 - AI participation defaults to `ask`: a real run from a write tool or
   `runbook_run` is refused (the AI may only dry-run / plan; a human runs it in
   the window) until the scene / step declares `ai: allow` or the global setting
