@@ -27,8 +27,10 @@ func init() {
 		"新增条目": "Add entry",
 		"修改一条 = 先删除再新增；写入时整份 crontab 一起替换（注释和 SHELL/PATH 等设置原样保留）。": "To change an entry, delete it and add the new one. A write replaces the whole crontab; comments and SHELL/PATH settings are kept verbatim.",
 		"要执行的命令，不能含换行": "Command to run; no line breaks",
+		"定时任务的命令":      "Command of the scheduled entry",
 		"生成写入计划":       "Build write plan",
-		"先校验并展示将写入的 crontab 和精确命令，确认后才发": "Validate, show the crontab that will be written and the exact command; nothing is sent before you confirm",
+		"先校验并展示将写入的 crontab 和精确命令，确认后才发":                       "Validate, show the crontab that will be written and the exact command; nothing is sent before you confirm",
+		"五个时间字段和命令都必填，时间字段可用 * 表示任意；在命令框里按 Enter 等于点「生成写入计划」。": "All five time fields and the command are required; * stands for any value. Pressing Enter in the command field is the same as Build write plan.",
 		"字段":            "Field",
 		"不能为空":          "must not be empty",
 		"%q 含非法字符":      "%q contains an invalid character",
@@ -40,11 +42,12 @@ func init() {
 		"%s：%s":         "%s: %s",
 
 		// Write plan and result.
-		"将写入的 crontab":   "Crontab to write",
-		"… 还有 %d 行":      "… %d more lines",
-		"确认写入整份 crontab": "Write the whole crontab now",
-		"写入结果":           "Write result",
-		"写入失败：":          "write failed: ",
+		"将写入的 crontab": "Crontab to write",
+		"… 还有 %d 行":    "… %d more lines",
+		"确认前不会改动主机：命令在页面底部，点「确认」才会写入。": "The host is untouched until you confirm: the command is on the strip at the bottom of the page and runs only on Confirm.",
+		"写入整份 crontab": "Write the whole crontab",
+		"写入结果":         "Write result",
+		"写入失败：":        "write failed: ",
 
 		// systemd timers.
 		"systemd timers":            "systemd timers",
@@ -56,10 +59,16 @@ func init() {
 		"对应的 service": "Activated service",
 		"立即触发":        "Run now",
 		"现在启动这个 timer 触发的 service": "Start the service this timer activates right now",
-		"unit 名不合法：":               "invalid unit name: ",
+		"启动这个 timer":               "Start this timer",
+		"停止这个 timer":               "Stop this timer",
+		"启用这个 timer":               "Enable this timer",
+		"禁用这个 timer":               "Disable this timer",
+		"确认条在页面底部：点「确认」才会执行。": "The confirmation strip is at the bottom of the page: the command runs only on Confirm.",
+		"unit 名不合法：": "invalid unit name: ",
 		// Not repeated here because another lang file already defines them with the
 		// same English: 将执行：%s (lang_system_firewall.go), 启用 and 禁用
-		// (lang_system_services.go). A second entry would be dead.
+		// (lang_system_services.go), 执行中… (lang_system_pane.go). A second
+		// entry would be dead.
 	}
 	for zh, en := range catalog {
 		if _, ok := enCatalog[zh]; !ok {

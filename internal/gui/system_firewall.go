@@ -286,14 +286,17 @@ func (a *App) systemFirewallExecute(tb *terminalTab) {
 		fw.approval = approval
 		fw.out = strings.TrimSpace(out)
 		fw.resultAt = time.Now()
-		// A plan is spent once sent: another change must be planned again.
-		fw.plan = nil
-		fw.planKey = ""
 		if err != nil {
+			// A failed change keeps the plan: the operator can look at the
+			// host's own words and retry through 准备执行 → 确认 without
+			// rebuilding the form.
 			sp.err = err.Error()
 			a.invalidate()
 			return
 		}
+		// A plan that ran is spent: another change must be planned again.
+		fw.plan = nil
+		fw.planKey = ""
 		sp.err = ""
 		a.invalidate()
 		a.systemFirewallRead(tb)
@@ -335,6 +338,33 @@ func fwPlanErrorText(err error) string {
 		}
 	}
 	return tr("无法生成计划：") + err.Error()
+}
+
+// ── confirmation & view ────────────────────────────────────────────────────
+
+// firewallConfirms hands the pane the armed firewall change: the plan that was
+// generated and 准备执行 asked about. The pane's confirmation strip shows the
+// exact script and the 确认 button; this file draws no strip of its own.
+func (a *App) firewallConfirms(tb *terminalTab) []systemConfirmBar {
+	sp := tb.systemPane
+	if sp == nil || sp.fw == nil {
+		return nil
+	}
+	fw := sp.fw
+	if fw.plan == nil || !fw.confirm {
+		return nil
+	}
+	return []systemConfirmBar{{
+		title:  tr("修改防火墙规则") + " · " + fw.backend,
+		cmd:    fw.plan.Script(),
+		danger: true,
+		busy:   fw.busy,
+		onYes:  func() { a.systemFirewallExecute(tb) },
+		onNo: func() {
+			fw.confirm = false
+			a.invalidate()
+		},
+	}}
 }
 
 // ── view ───────────────────────────────────────────────────────────────────
@@ -389,16 +419,13 @@ func (a *App) systemFirewallView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	a.systemFirewallResultView(c, t, fw)
 }
 
-// systemFirewallProbeCard is the top of the sub view: 「当前生效的：xxx」, the
-// installed backends as segments to switch which one is viewed, and each
-// tool's own refusal or unit state.
+// systemFirewallProbeCard is the top of the sub view: the installed backends
+// as segments to switch which one is viewed, and each tool's own refusal or
+// unit state. Which backend is in force is the pane header's summary line, so
+// it is said once.
 func (a *App) systemFirewallProbeCard(c *ui.Context, t *ui.Theme, tb *terminalTab, fw *firewallState) {
 	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
-		eff := tr("未发现")
-		if fw.probe.Effective != "" {
-			eff = fw.probe.Effective
-		}
-		ui.Text(c, tr("当前生效的：")+eff).FontSize(fontBody).Bold().SingleLine()
+		ui.Text(c, tr("防火墙工具")).FontSize(fontBody).Bold().SingleLine()
 		installed := fw.probe.Installed()
 		if len(installed) == 0 {
 			ui.Text(c, tr("本机没有 firewalld / ufw / nftables / iptables 中的任何一个。")).
@@ -415,7 +442,7 @@ func (a *App) systemFirewallProbeCard(c *ui.Context, t *ui.Theme, tb *terminalTa
 		})
 		for _, tool := range installed {
 			if detail := fwToolDetail(tool); detail != "" {
-				ui.Text(c, tool.Name+" · "+detail).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, tool.Name+" · "+detail).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine().Tooltip(detail)
 			}
 		}
 	})
@@ -452,22 +479,22 @@ func fwToolDetail(tool firewall.Tool) string {
 // answer is a shape the parser knows, the command's own text when it is not.
 func (a *App) systemFirewallRulesCard(c *ui.Context, t *ui.Theme, tb *terminalTab, fw *firewallState) {
 	sp := tb.systemPane
-	title := fmt.Sprintf(tr("%s 规则"), fw.backend)
-	if !fw.rulesAt.IsZero() {
-		title += " · " + fw.rulesAt.Format("15:04:05")
-	}
-	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
-		ui.Text(c, title).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
+	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, fmt.Sprintf(tr("%s 规则"), fw.backend)).FontSize(fontBody).Bold().SingleLine()
+			if !fw.rulesAt.IsZero() {
+				ui.Text(c, fmt.Sprintf(tr("读取于 %s"), fw.rulesAt.Format("15:04:05"))).
+					FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+			}
+		})
 		r := fw.rules
 		if r.Backend != fw.backend || !r.Parsed {
 			switch {
 			case strings.TrimSpace(r.Raw) != "":
 				ui.Text(c, tr("未按结构解析，以下为命令原始输出：")).FontSize(fontSmall).TextColor(t.TextMuted)
-				ui.Scroll(c).Grow(1).Children(func() {
-					for _, line := range containerTextLines(r.Raw, 200) {
-						ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
-					}
-				})
+				for _, line := range containerTextLines(r.Raw, 200) {
+					ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine().Tooltip(line)
+				}
 			case r.Backend == fw.backend && sp.err == "" && !fw.busy:
 				ui.Text(c, tr("没有输出")).FontSize(fontSmall).TextColor(t.TextMuted)
 			}
@@ -535,57 +562,52 @@ func fwUfwRows(c *ui.Context, t *ui.Theme, r firewall.Rules) {
 		ctColHeader(c, t, tr("来源"), 0, true)
 	})
 	ui.Divider(c)
-	ui.Scroll(c).Grow(1).Children(func() {
-		for _, rule := range r.UfwRules {
-			rule := rule
-			num := ""
-			if rule.Number > 0 {
-				num = strconv.Itoa(rule.Number)
-			}
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, num).Width(fwNumW).FontSize(fontMicro).TextColor(t.TextMuted)
-				ui.Text(c, rule.To).Width(fwToW).FontSize(fontSmall).SingleLine()
-				ui.Text(c, rule.Action).Width(fwActionW).FontSize(fontSmall)
-				ui.Text(c, rule.From).Grow(1).FontSize(fontSmall).SingleLine()
-			})
+	for _, rule := range r.UfwRules {
+		rule := rule
+		num := ""
+		if rule.Number > 0 {
+			num = strconv.Itoa(rule.Number)
 		}
-	})
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, num).Width(fwNumW).FontSize(fontMicro).TextColor(t.TextMuted)
+			ui.Text(c, rule.To).Width(fwToW).FontSize(fontSmall).SingleLine().Tooltip(rule.To)
+			ui.Text(c, rule.Action).Width(fwActionW).FontSize(fontSmall).SingleLine().Tooltip(rule.Action)
+			ui.Text(c, rule.From).Grow(1).Shrink(1).FontSize(fontSmall).SingleLine().Tooltip(rule.From)
+		})
+	}
 }
 
 func fwNftRows(c *ui.Context, t *ui.Theme, r firewall.Rules) {
-	ui.Scroll(c).Grow(1).Children(func() {
-		for _, table := range r.Tables {
-			ui.Text(c, "table "+table.Name).Font(mono).FontSize(fontSmall).SingleLine()
-			for _, chain := range table.Chains {
-				ui.Text(c, "  chain "+chain.Name).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-				for _, rule := range chain.Rules {
-					ui.Text(c, "    "+rule).Font(mono).FontSize(fontMicro).SingleLine()
-				}
+	for _, table := range r.Tables {
+		ui.Text(c, "table "+table.Name).Font(mono).FontSize(fontSmall).SingleLine().Tooltip("table " + table.Name)
+		for _, chain := range table.Chains {
+			ui.Text(c, "  chain "+chain.Name).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).
+				SingleLine().Tooltip(chain.Name)
+			for _, rule := range chain.Rules {
+				ui.Text(c, "    "+rule).Font(mono).FontSize(fontMicro).SingleLine().Tooltip(rule)
 			}
 		}
-	})
+	}
 }
 
 func fwIptablesRows(c *ui.Context, t *ui.Theme, r firewall.Rules) {
-	ui.Scroll(c).Grow(1).Children(func() {
-		if len(r.Policies) > 0 {
-			ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).Children(func() {
-				for _, p := range r.Policies {
-					ui.Text(c, p.Chain+" → "+p.Target).FontSize(fontSmall).SingleLine()
-				}
-			})
-		}
-		for _, line := range r.Chains {
-			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
-		}
-	})
+	if len(r.Policies) > 0 {
+		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).Children(func() {
+			for _, p := range r.Policies {
+				ui.Text(c, p.Chain+" → "+p.Target).FontSize(fontSmall).SingleLine()
+			}
+		})
+	}
+	for _, line := range r.Chains {
+		ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine().Tooltip(line)
+	}
 }
 
 // systemFirewallFormCard is the write form, only for the two backends this
 // version may change.
 func (a *App) systemFirewallFormCard(c *ui.Context, t *ui.Theme, tb *terminalTab, fw *firewallState) {
 	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
-		ui.Text(c, tr("修改端口规则")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
+		ui.Text(c, tr("修改端口规则")).FontSize(fontBody).Bold().SingleLine()
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("动作")).Width(fwLabelW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 			ctSegmented(c, t, func() {
@@ -599,7 +621,9 @@ func (a *App) systemFirewallFormCard(c *ui.Context, t *ui.Theme, tb *terminalTab
 		})
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("端口或范围")).Width(fwLabelW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-			ui.TextInput(c.Key("sys:fw:port"), &fw.port).Placeholder(tr("例如 8080 或 8000-8010")).Grow(1)
+			ui.TextInput(c.Key("sys:fw:port"), &fw.port).Label(tr("防火墙端口或范围")).
+				Placeholder(tr("例如 8080 或 8000-8010")).Grow(1).
+				OnSubmit(func() { a.systemFirewallPlan(tb) })
 		})
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("协议")).Width(fwLabelW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
@@ -631,43 +655,31 @@ func (a *App) systemFirewallFormCard(c *ui.Context, t *ui.Theme, tb *terminalTab
 	})
 }
 
-// systemFirewallPlanView is the plan-first half of a write: the exact
-// commands, then the confirmation strip that shows the same command and sends
-// it only on 确认.
+// systemFirewallPlanView is the plan-first half of a write: the exact commands
+// the change will run. 准备执行 asks the pane's confirmation strip (at the
+// bottom of the page) to show the same script with 确认, and nothing is sent
+// before 确认.
 func (a *App) systemFirewallPlanView(c *ui.Context, t *ui.Theme, tb *terminalTab, fw *firewallState) {
 	if fw.plan == nil {
 		return
 	}
 	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("计划")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
+			ui.Text(c, tr("计划")).FontSize(fontBody).Bold().SingleLine()
 			ui.Spacer(c)
 			if !fw.confirm {
 				ctButton(c, t, "sys:fw:ask", tr("准备执行"), ctButtonPlain, tr("准备执行"), func() {
 					fw.confirm = true
 					a.invalidate()
 				})
+			} else {
+				// The command and 确认 are on the pane's strip below the page.
+				ui.Text(c, tr("确认条在页面底部：点「确认」才会改主机。")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 			}
 		})
 		for _, cmd := range fw.plan.Commands {
-			ui.Text(c, cmd).Font(mono).FontSize(fontSmall)
+			ui.Text(c, cmd).Font(mono).FontSize(fontSmall).Tooltip(cmd)
 		}
-	})
-	if !fw.confirm {
-		return
-	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(10, paddingCard).
-		Radius(radiusCard).Background(t.Surface).Border(1, t.Warning).Children(func() {
-		ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.Warning)
-		ui.Text(c, fmt.Sprintf(tr("将执行：%s"), fw.plan.Script())).Font(mono).FontSize(fontSmall).
-			TextColor(t.Warning).Grow(1).SingleLine()
-		ctButton(c, t, "sys:fw:confirm:yes", tr("确认"), ctButtonPrimary, "", func() {
-			a.systemFirewallExecute(tb)
-		})
-		ctButton(c, t, "sys:fw:confirm:no", tr("取消"), ctButtonPlain, tr("取消"), func() {
-			fw.confirm = false
-			a.invalidate()
-		})
 	})
 }
 
@@ -678,13 +690,14 @@ func (a *App) systemFirewallResultView(c *ui.Context, t *ui.Theme, fw *firewallS
 		return
 	}
 	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
-		ui.Text(c, tr("执行结果")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
-		ui.Text(c, tr("执行命令")+": "+fw.executed).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
+		ui.Text(c, tr("执行结果")).FontSize(fontBody).Bold().SingleLine()
+		ui.Text(c, tr("执行命令")+": "+fw.executed).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).
+			SingleLine().Tooltip(fw.executed)
 		if fw.approval != "" {
-			ui.Text(c, tr("审批")+": "+fw.approval).FontSize(fontMicro).TextColor(t.TextMuted)
+			ui.Text(c, tr("审批")+": "+fw.approval).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 		}
 		for _, line := range containerTextLines(fw.out, 20) {
-			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
+			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine().Tooltip(line)
 		}
 	})
 }

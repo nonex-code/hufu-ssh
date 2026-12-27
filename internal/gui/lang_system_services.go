@@ -19,6 +19,7 @@ func init() {
 
 		// List, filter and empty states.
 		"unit 名或描述": "unit name or description",
+		"筛选服务":      "Filter services",
 		"没有服务":      "No services",
 		"点右上『刷新』重新读取；列表来自 systemctl list-units --type=service": "Press Refresh at the top right to read again; the list comes from systemctl list-units --type=service",
 		"没有匹配的服务":              "No matching services",
@@ -28,6 +29,8 @@ func init() {
 		// Detail, actions and confirmation.
 		"详情 · ":         "Details · ",
 		"正在读取 unit 详情…": "Reading the unit details…",
+		"服务操作":          "Service action",
+		"已执行：":          "Ran: ",
 		"重载":            "Reload",
 		"启用":            "Enable",
 		"禁用":            "Disable",

@@ -8,6 +8,7 @@ func init() {
 	catalog := map[string]string{
 		// Probe and the installed backend list.
 		"当前生效的：": "In force: ",
+		"防火墙工具":  "Firewall tools",
 		"未发现":    "none found",
 		"还没有探测这台主机的防火墙": "This host's firewall has not been probed yet",
 		"点右上『刷新』跑一次只读探测：看本机装了哪些防火墙工具、哪个在生效。": "Press Refresh at the top right to run one read-only probe: which firewall tools this host has and which one is in force.",
@@ -19,7 +20,8 @@ func init() {
 		"读取失败": "read failed",
 
 		// The rules card.
-		"%s 规则": "%s rules",
+		"%s 规则":  "%s rules",
+		"读取于 %s": "read at %s",
 		"未按结构解析，以下为命令原始输出：": "Not parsed into a structure; the command's raw output follows:",
 		"区域 %s（%s）":        "Zone %s (%s)",
 		"目标：%s":            "Target: %s",
@@ -39,6 +41,7 @@ func init() {
 		"打开端口":                       "Open port",
 		"关闭端口":                       "Close port",
 		"端口或范围":                      "Port or range",
+		"防火墙端口或范围":                   "Firewall port or range",
 		"例如 8080 或 8000-8010":        "e.g. 8080 or 8000-8010",
 		"协议":                         "Protocol",
 		"生效方式":                       "Apply as",
@@ -48,7 +51,9 @@ func init() {
 		"先生成计划、看准确命令，确认后才会改主机。": "Plan first to see the exact command; nothing changes on the host until you confirm.",
 		// 将执行：%s lives here only: the 服务 sub view shows the same strip and
 		// reuses this entry instead of defining a second one.
-		"将执行：%s":                         "Will run: %s",
+		"将执行：%s":  "Will run: %s",
+		"修改防火墙规则": "Change firewall rules",
+		"确认条在页面底部：点「确认」才会改主机。":           "The confirmation strip is at the bottom of the page: nothing changes on the host until you confirm.",
 		"参数已改，请重新生成计划":                   "The form changed; generate the plan again",
 		"端口格式不对：%q":                      "Bad port format: %q",
 		"端口超出范围（1-65535，或 a-b 且 a≤b）：%q": "Port out of range (1-65535, or a-b with a≤b): %q",

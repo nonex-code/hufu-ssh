@@ -2,7 +2,6 @@ package gui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -72,6 +71,11 @@ type serviceState struct {
 
 	// pending is the armed action: its exact command is on the strip.
 	pending *servicePending
+
+	// done is the command the last successful action ran, shown in the detail
+	// card until the operator picks another unit or arms another action: a
+	// write that succeeded should say so instead of only refreshing silently.
+	done string
 
 	// detailGen drops a late answer for a unit the cursor already left.
 	detailGen int32
@@ -208,6 +212,11 @@ func (a *App) loadServiceDetail(tb *terminalTab, unit string) {
 	}
 	st.detailGen++
 	gen := st.detailGen
+	// The last result belongs to the unit on screen: picking another one
+	// drops it, while the refresh after an action keeps it.
+	if st.sel != unit {
+		st.done = ""
+	}
 	st.sel = unit
 	st.detail = nil
 	st.journal = ""
@@ -265,6 +274,7 @@ func (a *App) armServiceAction(tb *terminalTab, verb systemd.Verb, unit string, 
 	}
 	sp.err = ""
 	st.pending = &servicePending{verb: verb, unit: unit, now: now, cmd: cmd}
+	st.done = ""
 	a.invalidate()
 }
 
@@ -289,11 +299,13 @@ func (a *App) confirmServiceAction(tb *terminalTab) {
 	apply := func(err error) {
 		sp.busy = false
 		if err != nil {
+			st.done = ""
 			sp.err = err.Error()
 			a.invalidate()
 			return
 		}
 		sp.err = ""
+		st.done = cmd
 		a.refreshSystemServices(tb)
 	}
 	// RequireApproval is true, always: this changes the host, so the daemon's
@@ -312,28 +324,53 @@ func (a *App) confirmServiceAction(tb *terminalTab) {
 	}()
 }
 
-// systemServicesView renders the 服务 sub view of the 系统 pane.
+// serviceConfirms hands the pane the armed service action: the exact systemctl
+// command, with 停止 and 禁用 marked destructive. The pane's confirmation strip
+// shows it at the bottom of the page; this file draws no strip of its own.
+func (a *App) serviceConfirms(tb *terminalTab) []systemConfirmBar {
+	sp := tb.systemPane
+	if sp == nil || sp.svc == nil || sp.svc.pending == nil {
+		return nil
+	}
+	st := sp.svc
+	p := st.pending
+	return []systemConfirmBar{{
+		title:  tr("服务操作") + " · " + tr(serviceVerbLabels[p.verb]) + " " + p.unit,
+		cmd:    p.cmd,
+		danger: serviceVerbDanger(p.verb),
+		onYes:  func() { a.confirmServiceAction(tb) },
+		onNo: func() {
+			st.pending = nil
+			a.invalidate()
+		},
+	}}
+}
+
+// serviceVerbDanger says which verbs are destructive: 停止 and 禁用 take the
+// unit out of service, while the others start it or reload its configuration.
+func serviceVerbDanger(v systemd.Verb) bool {
+	return v == systemd.Stop || v == systemd.Disable
+}
+
+// systemServicesView renders the 服务 sub view of the 系统 pane. Its cards sit
+// at their natural height in the pane's page scroll, so a short window scrolls
+// to the detail and the journal instead of squeezing the table to nothing.
 func (a *App) systemServicesView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	sp := tb.systemPane
 	st := sp.serviceState()
 	if st.notSystemd {
-		ctCard(c, t, 1).Children(func() {
+		ctCard(c, t, 0).Children(func() {
 			ctEmptyState(c, t, "gear", tr("这台主机没有运行 systemd"),
 				tr("没有 systemctl 或者系统不是由 systemd 启动（容器、sysvinit、WSL 都是这样）：服务子页在这台主机上不可用"))
 		})
 		return
 	}
-	if st.pending != nil {
-		a.serviceConfirmStrip(c, t, tb)
-	}
 	a.serviceFilterRow(c, t, tb)
-	grow := float32(1)
-	if st.sel != "" {
-		grow = 2
-	}
-	a.serviceTableCard(c, t, tb, grow)
+	a.serviceTableCard(c, t, tb)
 	if st.sel == "" {
-		ui.Text(c, tr("点表格里的 unit 查看详情和最近日志")).FontSize(fontSmall).TextColor(t.TextMuted)
+		ctCard(c, t, 0).Children(func() {
+			ui.Text(c, tr("点表格里的 unit 查看详情和最近日志")).FontSize(fontSmall).TextColor(t.TextMuted)
+		})
 		return
 	}
 	a.serviceDetailCard(c, t, tb)
@@ -341,26 +378,7 @@ func (a *App) systemServicesView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	if out == "" {
 		out = tr("还没有日志输出")
 	}
-	ctOutputCard(c, t, tr("日志 · ")+st.sel, out)
-}
-
-// serviceConfirmStrip is the plan-first confirmation of the sub view: the
-// exact command the click will send, 确认 and 取消. Nothing is sent until 确认.
-func (a *App) serviceConfirmStrip(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	st := tb.systemPane.serviceState()
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(10, paddingCard).
-		Radius(radiusCard).Background(t.Surface).Border(1, t.Warning).Children(func() {
-		ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.Warning)
-		ui.Text(c, fmt.Sprintf(tr("将执行：%s"), st.pending.cmd)).Font(mono).FontSize(fontSmall).
-			TextColor(t.Warning).Grow(1).SingleLine().Tooltip(st.pending.cmd)
-		ctButton(c, t, "sys:svc:confirm:yes", tr("确认"), ctButtonPrimary, "", func() {
-			a.confirmServiceAction(tb)
-		})
-		ctButton(c, t, "sys:svc:confirm:no", tr("取消"), ctButtonPlain, tr("取消"), func() {
-			st.pending = nil
-			a.invalidate()
-		})
-	})
+	serviceJournalCard(c, t, tr("日志 · ")+st.sel, out)
 }
 
 // serviceFilterRow is the in-page filter on unit name and description.
@@ -368,7 +386,8 @@ func (a *App) serviceFilterRow(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	st := tb.systemPane.serviceState()
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tr("筛选")).FontSize(fontMicro).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("sys:svc:filter"), &st.filter).Placeholder(tr("unit 名或描述")).Grow(1)
+		ui.TextInput(c.Key("sys:svc:filter"), &st.filter).Label(tr("筛选服务")).
+			Placeholder(tr("unit 名或描述")).Grow(1)
 		if st.filter != "" {
 			ctButton(c, t, "sys:svc:filter-clear", tr("清空"), ctButtonPlain, tr("清空筛选"), func() {
 				st.filter = ""
@@ -379,10 +398,11 @@ func (a *App) serviceFilterRow(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 
 // serviceTableCard is the unit table: unit, load, active, sub, description.
 // Failed units come first (the list is sorted when it is read) and carry the
-// danger colour, so a failed service is at the top and visible.
-func (a *App) serviceTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab, grow float32) {
+// danger colour, so a failed service is at the top and visible. The card is as
+// tall as its rows: the pane's page scroll moves over a long list.
+func (a *App) serviceTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	st := tb.systemPane.serviceState()
-	ctCard(c, t, grow).Gap(gapSmall).Children(func() {
+	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
 		if len(st.list) == 0 {
 			ctEmptyState(c, t, "gear", tr("没有服务"),
 				tr("点右上『刷新』重新读取；列表来自 systemctl list-units --type=service"))
@@ -406,14 +426,12 @@ func (a *App) serviceTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab, grow
 			ctColHeader(c, t, tr("描述"), 0, true)
 		})
 		ui.Divider(c)
-		ui.Scroll(c).Grow(1).Children(func() {
-			for i, s := range shown {
-				a.serviceRow(c, t, tb, s)
-				if i < len(shown)-1 {
-					ui.Divider(c)
-				}
+		for i, s := range shown {
+			a.serviceRow(c, t, tb, s)
+			if i < len(shown)-1 {
+				ui.Divider(c)
 			}
-		})
+		}
 	})
 }
 
@@ -468,15 +486,15 @@ func (a *App) serviceDetailCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	st := tb.systemPane.serviceState()
 	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("详情 · ")+st.sel).Font(mono).FontSize(fontSmall).Bold().SingleLine()
-			ui.Spacer(c)
+			ui.Text(c, tr("详情 · ")+st.sel).Font(mono).FontSize(fontSmall).Bold().SingleLine().
+				Grow(1).Shrink(1).Tooltip(st.sel)
 			ui.Checkbox(c.Key("sys:svc:now"), &st.now, tr("同时立即生效（--now）"))
 		})
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			for _, verb := range systemd.Verbs {
 				verb := verb
 				kind := ctButtonRow
-				if verb == systemd.Stop || verb == systemd.Disable {
+				if serviceVerbDanger(verb) {
 					kind = ctButtonRowDanger
 				}
 				ctButton(c, t, "sys:svc:act:"+string(verb), tr(serviceVerbLabels[verb]), kind,
@@ -487,13 +505,22 @@ func (a *App) serviceDetailCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					})
 			}
 		})
+		if st.done != "" {
+			// The last action succeeded: say what ran, so the operator sees
+			// the result and not only a silently re-read table.
+			ui.Text(c, tr("已执行：")+st.done).Font(mono).FontSize(fontMicro).TextColor(t.Success).
+				SingleLine().Tooltip(st.done)
+		}
 		if st.detail == nil {
 			ui.Text(c, tr("正在读取 unit 详情…")).FontSize(fontSmall).TextColor(t.TextMuted)
 			return
 		}
 		// The property names are systemctl's own identifiers (Id, ActiveState,
 		// ...), shown as they are: they are what `systemctl show -p` takes.
-		ui.Scroll(c).Grow(1).Children(func() {
+		// The rows sit in a tight column of their own: eleven properties at the
+		// card's own gap would push the journal out of a 900-high window.
+		ui.Divider(c)
+		ui.Column(c).FillWidth().Gap(2).Children(func() {
 			for _, k := range systemd.ShowKeys {
 				v := strings.TrimSpace(st.detail[k])
 				if v == "" {
@@ -501,8 +528,28 @@ func (a *App) serviceDetailCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				}
 				ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, k).Width(svcPropW).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-					ui.Text(c, v).Grow(1).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(v)
+					ui.Text(c, v).Grow(1).Shrink(1).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(v)
 				})
+			}
+		})
+	})
+}
+
+// serviceJournalH is the height of the journal box: enough for a handful of
+// lines in a short window, with its own scrollbar when the unit logged more.
+const serviceJournalH float32 = 132
+
+// serviceJournalCard is the journal of the selected unit: a titled card with a
+// bounded, scrolling body. The page itself scrolls, so the box may not grow
+// with the journal (ctOutputCard grows to fill its parent, which is nothing
+// inside a page scroll: its body would collapse to a sliver).
+func serviceJournalCard(c *ui.Context, t *ui.Theme, title, out string) {
+	ui.Column(c).FillWidth().Padding(12, paddingCard).Radius(radiusCard).
+		Background(t.Surface).Border(1, t.Border).Gap(gapSmall).Children(func() {
+		ui.Text(c, title).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine().Tooltip(title)
+		ui.Scroll(c).MaxHeight(serviceJournalH).Children(func() {
+			for _, line := range containerTextLines(out, containerLogLines) {
+				ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(line)
 			}
 		})
 	})
