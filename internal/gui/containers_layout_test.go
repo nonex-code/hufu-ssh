@@ -102,6 +102,72 @@ func mustBox(t *testing.T, tt *ui.Tester, label string) ui.Rect {
 	return r
 }
 
+// The eight segments of the sub view switch fit at the 780 minimum in both
+// languages: each segment is inside the page padding and two neighbours never
+// overlap. An English label is half again as wide ("Containers", "Compose"),
+// so the bar is measured rather than assumed. Only the labels that resolve to
+// the bar's own row are compared: 容器 / Containers is also the pane switcher in
+// the session tab strip, and Images / Status are table column titles.
+func TestContainerTabBarFitsAtMinWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		lang   string
+		labels []string
+		last   string
+	}{
+		{"zh", "zh", []string{"容器", "概览", "镜像", "Compose", "K8s", "网络", "存储卷", "配置"}, "配置"},
+		{"en", "en", []string{"Containers", "Overview", "Images", "Compose", "K8s", "Network", "Volumes", "Configs"}, "Configs"},
+	} {
+		for _, w := range []int{1200, 900, 780} {
+			t.Run(fmt.Sprintf("%s/%d", tc.name, w), func(t *testing.T) {
+				old := currentLanguage()
+				t.Cleanup(func() { setLanguage(old) })
+				a, _ := containersPage(t, containerTabList, "")
+				setLanguage(tc.lang)
+				tt := ui.NewTester(a.view, w, 600)
+				tt.Frame()
+				// K8s is the one label only the bar draws, so it names the row.
+				barY := mustBox(t, tt, "K8s").Y
+				var prev ui.Rect
+				checked := 0
+				for i, label := range tc.labels {
+					r := mustBox(t, tt, label)
+					if r.Y != barY {
+						continue
+					}
+					if r.W < 4 || r.H < 4 {
+						t.Errorf("segment %q has no visible box: %.0fx%.0f", label, r.W, r.H)
+					}
+					if r.X+r.W > float32(w)-gapWide+1 {
+						t.Errorf("segment %q runs past the page padding: %.0f in a %d wide window",
+							label, r.X+r.W, w)
+					}
+					if checked > 0 && r.X < prev.X+prev.W {
+						t.Errorf("segment %q at %.0f overlaps the one before it, which ends at %.0f",
+							label, r.X, prev.X+prev.W)
+					}
+					prev, checked = r, checked+1
+					_ = i
+				}
+				if checked < 4 {
+					t.Fatalf("only %d of the 8 segments were on the bar row at y=%.0f: %v",
+						checked, barY, tt.Texts())
+				}
+				// The last segment is the one the bar's width is read from: it
+				// has to be inside the window, not clipped at its right edge.
+				last := mustBox(t, tt, tc.last)
+				if last.Y != barY {
+					t.Fatalf("%q is not on the bar row (y=%.0f, bar at %.0f)", tc.last, last.Y, barY)
+				}
+				if last.X+last.W > float32(w)-gapWide+1 {
+					t.Errorf("the bar overflows: %q ends at %.0f in a %d wide window",
+						tc.last, last.X+last.W, w)
+				}
+			})
+		}
+	}
+}
+
 // The container table: the header columns line up with the cells under them,
 // the five row actions fit inside the 操作 column in both languages, and the
 // image column keeps a width of its own at 780 (it used to be pressed to zero,
@@ -529,7 +595,8 @@ func TestHeaderTimestampFollowsTheTabItself(t *testing.T) {
 
 // The page header says 执行中… while a confirmed write runs and 读取中… only for
 // a read: cp.busy covers both, and calling a write a read made the header name
-// the wrong thing.
+// the wrong thing. A read is said once, in the header, not again in the list
+// card's head.
 func TestHeaderSaysApplyingWhileAWriteRuns(t *testing.T) {
 	a, tb := containersPage(t, containerTabList, "")
 	cp := &tb.containerPane
@@ -545,8 +612,17 @@ func TestHeaderSaysApplyingWhileAWriteRuns(t *testing.T) {
 	}
 	cp.extraState().writeBusy = false
 	tt.Frame()
-	if tt.HasText("执行中…") || !tt.HasText("读取中…") {
-		t.Fatalf("a read in flight is not named: %v", tt.Texts())
+	if tt.HasText("执行中…") {
+		t.Fatalf("the write state outlived the write: %v", tt.Texts())
+	}
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == "读取中…" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("a read of the list says 读取中… %d times, want once: %v", n, tt.Texts())
 	}
 }
 

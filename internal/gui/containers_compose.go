@@ -277,10 +277,11 @@ const (
 )
 
 // composeRow is one project: its name, the state pill, the config directory
-// and the five row actions.
+// and the five row actions. The name and the directory carry the whole of what
+// they cut on hover, as the container table's cells do.
 func (a *App) composeRow(c *ui.Context, t *ui.Theme, tb *terminalTab, pr composeProject, ex *containerExtra) {
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, pr.Name).Width(ctNameW).Font(mono).FontSize(fontSmall).SingleLine()
+		ui.Text(c, pr.Name).Width(ctNameW).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(pr.Name)
 		ui.Row(c).Width(ctComposeStateW).AlignItems(ui.Center).Children(func() {
 			ctBadge(c, t, composeStateLabel(pr.Status), composeStatusColor(pr.Status, t), ctComposeStateW)
 		})
@@ -288,7 +289,8 @@ func (a *App) composeRow(c *ui.Context, t *ui.Theme, tb *terminalTab, pr compose
 		if cfg == "" {
 			cfg = "—"
 		}
-		ui.Text(c, cfg).Grow(1).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, cfg).Grow(1).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine().
+			Tooltip(pr.Config)
 		ui.Row(c).Width(ctComposeActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
 			for _, act := range composeRowActions() {
 				act := act

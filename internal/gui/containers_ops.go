@@ -124,9 +124,9 @@ func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	open := ops.create || ops.importOpen || ops.forName != ""
 	card := ctCard(c, t, 0).Gap(gapSmall)
 	if open {
-		// An open form is capped at half the page and scrolls inside itself:
-		// the 创建容器 form is taller than a 600 tall window and used to push
-		// the list below it off the bottom of the window.
+		// An open form is capped at ctFormMaxPct of the page and scrolls inside
+		// itself: the 创建容器 form is taller than a 600 tall window and used to
+		// push the list below it off the bottom of the window.
 		card = card.MaxHeightPercent(ctFormMaxPct)
 	}
 	card.Children(func() {
@@ -171,8 +171,10 @@ func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 // containerRowExtra is the per row cell for the operations that act on one
 // container: one compact button that opens that container's card above the
 // list. The card is too tall for a table row, and its fields must be reachable
-// without scrolling a row sideways, so the row only carries the way in. (A row
-// only exists once a backend answered, so there is nothing to guard here.)
+// without scrolling a row sideways, so the row only carries the way in. It is
+// drawn inside the row's 操作 cell, so the columns of the table line up with
+// their header. (A row only exists once a backend answered, so there is nothing
+// to guard here.)
 func (a *App) containerRowExtra(c *ui.Context, t *ui.Theme, tb *terminalTab, ct container.Container) {
 	cp := &tb.containerPane
 	ops := cp.opsState()

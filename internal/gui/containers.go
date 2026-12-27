@@ -145,10 +145,6 @@ func (cp *containerPane) applying() bool {
 	return cp.busy && cp.extra != nil && cp.extra.writeBusy
 }
 
-// reading reports whether the pane is reading the list (busy, but not with a
-// write in flight).
-func (cp *containerPane) reading() bool { return cp.busy && !cp.applying() }
-
 // extraState returns the M2 state, allocating it on first use. Main thread
 // only (it is called from view and event handlers).
 func (cp *containerPane) extraState() *containerExtra {
@@ -921,9 +917,10 @@ func isResourceTab(tab containerTab) bool {
 }
 
 // containerListHead is the container table card's title line: what the card
-// shows, how many containers there are and whether a read is still going. The
-// 网络 / 存储卷 / 配置 cards carry their head the same way, so every table on the
-// page reads alike.
+// shows and how many containers there are. The 网络 / 存储卷 / 配置 cards carry
+// their head the same way, so every table on the page reads alike. A read in
+// flight is not repeated here: the page header says 读取中… for the container
+// list already, and a write in flight 执行中….
 func (a *App) containerListHead(c *ui.Context, t *ui.Theme, cp *containerPane) {
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tr("容器列表")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
@@ -932,9 +929,6 @@ func (a *App) containerListHead(c *ui.Context, t *ui.Theme, cp *containerPane) {
 				FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 		}
 		ui.Spacer(c)
-		if cp.reading() {
-			ui.Text(c, tr("读取中…")).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
 	})
 }
 
