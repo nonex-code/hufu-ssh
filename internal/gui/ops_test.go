@@ -388,7 +388,7 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 		return opsResult{stdout: "wrote /etc/motd\n", approval: "approved"}
 	})
 	a.openOps()
-	a.ops.tab = opsTabSafe
+	a.ops.tab = opsTabFix
 	a.opsSelectSafe("ssh_safe_write")
 	op := a.ops
 	if op.safeSel != "ssh_safe_write" || len(op.fields) == 0 {
@@ -454,11 +454,31 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 		t.Fatal("the plan request carried the changing script")
 	}
 
-	tt := ui.NewTester(a.opsWindowView, 1100, 700)
-	for _, want := range []string{"计划", "备份", "回滚", "只读 guard", "guard ok"} {
+	tt := ui.NewTester(a.opsWindowView, 1100, 1600)
+	for _, want := range []string{"计划（Plan）", "会改什么", "影响", "怎么回滚", "只读预检（guard）"} {
 		if !tt.HasText(want) {
 			t.Fatalf("plan view is missing %q: %v", want, tt.Texts())
 		}
+	}
+	// The raw plan lines and the guard output stay folded until asked for.
+	if tt.HasText("guard ok") {
+		t.Fatal("the raw guard output should be folded under 原始输出")
+	}
+	if err := tt.Click("技术细节"); err != nil {
+		t.Fatalf("open 技术细节: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"备份", "回滚"} {
+		if !tt.HasText(want) {
+			t.Fatalf("technical details are missing %q: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("原始输出"); err != nil {
+		t.Fatalf("open 原始输出: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("guard ok") {
+		t.Fatalf("the raw guard output is not shown: %v", tt.Texts())
 	}
 
 	// Nothing is sent until 确认, and 确认 carries RequireApproval.
@@ -470,8 +490,9 @@ func TestOpsSafePlanThenConfirm(t *testing.T) {
 		t.Fatal("awaitConfirm is not set")
 	}
 	tt.Frame()
-	if !tt.HasText("确认执行：") {
-		t.Fatalf("confirm strip missing: %v", tt.Texts())
+	wantPrompt := "确认对 prod（10.0.0.5）执行「写入 /etc/motd」？"
+	if !tt.HasText(wantPrompt) {
+		t.Fatalf("confirm strip is missing %q: %v", wantPrompt, tt.Texts())
 	}
 	a.opsSafeExecute()
 	if len(*seen) != 2 {
@@ -548,7 +569,7 @@ func TestOpsSafePlanIsDroppedWhenTheFormChanges(t *testing.T) {
 		return opsResult{stdout: "wrote\n", approval: "approved"}
 	})
 	a.openOps()
-	a.ops.tab = opsTabSafe
+	a.ops.tab = opsTabFix
 	a.opsSelectSafe("ssh_safe_write")
 	op := a.ops
 	if !opsSetField(a, "path", "/etc/motd") || !opsSetField(a, "content", "first") {
@@ -569,7 +590,7 @@ func TestOpsSafePlanIsDroppedWhenTheFormChanges(t *testing.T) {
 	if len(*seen) != 1 {
 		t.Fatalf("a changed form ran the old plan: %+v", *seen)
 	}
-	if !strings.Contains(op.err, "重新 Plan") {
+	if !strings.Contains(op.err, "重新生成计划") {
 		t.Fatalf("err = %q, want a re-plan hint", op.err)
 	}
 
@@ -579,7 +600,7 @@ func TestOpsSafePlanIsDroppedWhenTheFormChanges(t *testing.T) {
 	if op.plan != nil {
 		t.Fatal("the view kept a plan the form no longer matches")
 	}
-	if op.awaitConfirm || tt.HasText("确认执行：") {
+	if op.awaitConfirm || tt.HasText("确认对 prod") {
 		t.Fatal("the view kept the armed confirmation")
 	}
 
@@ -722,10 +743,10 @@ func TestOpsRunbookDryRunThenReal(t *testing.T) {
 		return opsResult{stdout: "backup: /var/backups/hufu-ssh/motd.20260101-000000\n"}
 	})
 	a.openOps()
-	a.ops.tab = opsTabRunbook
+	a.ops.tab = opsTabFix
 
 	tt := ui.NewTester(a.opsWindowView, 1100, 700)
-	if !tt.HasText("选一个 runbook 预览它的步骤") {
+	if !tt.HasText("选一个处置流程（Runbook）预览它的步骤") {
 		t.Fatalf("runbook empty state missing: %v", tt.Texts())
 	}
 	if !tt.HasText("ops-test") {
@@ -738,7 +759,7 @@ func TestOpsRunbookDryRunThenReal(t *testing.T) {
 		t.Fatalf("preview = %+v", op.rb)
 	}
 	tt.Frame()
-	for _, want := range []string{"collect facts", "write motd", "dry-run", "真实运行", "还没有 runbook 运行记录"} {
+	for _, want := range []string{"collect facts", "write motd", "dry-run", "真实运行", "还没有处置流程运行记录"} {
 		if !tt.HasText(want) {
 			t.Fatalf("preview is missing %q: %v", want, tt.Texts())
 		}
@@ -860,7 +881,7 @@ func TestOpsRunbookSkeletonAndLiveStates(t *testing.T) {
 // string cannot ship without one (the same guard containers.go has).
 func TestOpsLangCoversEveryTrInSource(t *testing.T) {
 	re := regexp.MustCompile(`tr\("([^"]+)"\)`)
-	for _, file := range []string{"ops.go", "runbook.go"} {
+	for _, file := range []string{"ops.go", "ops_bench.go", "ops_view.go", "ops_fix.go", "runbook.go"} {
 		src, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
@@ -875,13 +896,69 @@ func TestOpsLangCoversEveryTrInSource(t *testing.T) {
 			}
 		}
 	}
-	// The keys the view passes through tr() as a variable (the tab labels) and
-	// the confirm strips cannot be found by the scan.
-	for _, zh := range []string{
-		"运维", "场景", "巡检", "事实", "安全动作", "Runbook", "确认执行：", "确认真实运行：",
-	} {
+	// The keys the view passes through tr() as a variable (the task pages,
+	// the flow stages, the filters, the action groups and names, the field
+	// labels and hints, the plan wording, the suggestions) cannot be found by
+	// the scan, so they are walked from the tables themselves.
+	need := []string{"运维", "确认真实运行：", "计划", "确认"}
+	for _, tab := range opsTabRows {
+		need = append(need, tab.label)
+	}
+	need = append(need, opsStageNames...)
+	for _, f := range opsCheckFilters {
+		need = append(need, f.label)
+	}
+	need = append(need, opsSafeGroupOrder...)
+	for _, m := range opsSafeMetas {
+		need = append(need, m.Group, m.Name)
+	}
+	for _, f := range opsFieldTexts {
+		need = append(need, f.Label, f.Hint)
+	}
+	for _, r := range opsRemedyRules {
+		need = append(need, r.what, r.rollback)
+	}
+	for _, sc := range opsScenes {
+		need = append(need, sc.title, sc.desc)
+	}
+	for _, zh := range need {
 		if enCatalog[zh] == "" {
 			t.Errorf("missing English text for %q", zh)
+		}
+	}
+
+	// The language file only adds keys the shared catalog does not already
+	// have ("enCatalog 里没有才写"). Two different English texts for one key
+	// would silently lose to whichever init() ran first, so that is refused
+	// here (the same guard the 系统 pane's lang files carry).
+	entryRe := regexp.MustCompile(`"((?:[^"\\]|\\.)*)":\s+"((?:[^"\\]|\\.)*)"`)
+	ownSrc, err := os.ReadFile("lang_ops_bench.go")
+	if err != nil {
+		t.Fatalf("read lang_ops_bench.go: %v", err)
+	}
+	own := map[string]string{}
+	for _, m := range entryRe.FindAllStringSubmatch(string(ownSrc), -1) {
+		own[m[1]] = m[2]
+	}
+	if len(own) == 0 {
+		t.Fatal("no entry found in lang_ops_bench.go; the scan is broken")
+	}
+	others, err := filepath.Glob("lang*.go")
+	if err != nil {
+		t.Fatalf("glob lang*.go: %v", err)
+	}
+	for _, f := range others {
+		if f == "lang_ops_bench.go" || strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		text, rerr := os.ReadFile(f)
+		if rerr != nil {
+			t.Fatalf("read %s: %v", f, rerr)
+		}
+		for _, m := range entryRe.FindAllStringSubmatch(string(text), -1) {
+			if en, ok := own[m[1]]; ok && en != m[2] {
+				t.Errorf("lang_ops_bench.go translates %q as %q, but %s already says %q", m[1], en, f, m[2])
+			}
 		}
 	}
 }
@@ -942,9 +1019,10 @@ func TestOpsPaneEnglishHasNoChinese(t *testing.T) {
 	op.safeSel = ""
 	op.rb = nil
 	op.rbSel = ""
-	// The runbook tab lists the bundled runbooks, whose titles are content, so
-	// it is checked by its own English labels below instead of this sweep.
-	for _, tab := range []string{opsTabChecks, opsTabFacts, opsTabSafe} {
+	// Every task page: nothing of the workbench's own text is Chinese in
+	// English. The fixtures above are ASCII, so a Han character here is a
+	// label somebody forgot to translate.
+	for _, tab := range []string{opsTabOverview, opsTabChecks, opsTabFacts, opsTabFix, opsTabScenes} {
 		op.tab = tab
 		tt := ui.NewTester(a.opsWindowView, 1200, 760)
 		for _, text := range tt.Texts() {
@@ -954,11 +1032,22 @@ func TestOpsPaneEnglishHasNoChinese(t *testing.T) {
 		}
 	}
 
+	// The row's 查看详情 button reads Details, not the shared Overview that a
+	// bare 详情 key collided with.
+	op.tab = opsTabChecks
+	ttChecks := ui.NewTester(a.opsWindowView, 1200, 760)
+	if !ttChecks.HasText("Details：No root login") {
+		t.Fatalf("the checks page 查看详情 is not English: %v", ttChecks.Texts())
+	}
+	if ttChecks.HasText("Overview：") {
+		t.Fatalf("the checks page shows Overview as the detail button: %v", ttChecks.Texts())
+	}
+
 	// With a runbook picked, the pane's own words are English too; the
 	// bundled runbooks' titles are content and stay as authored.
 	op.rb = &rb
 	op.rbSel = "rb-en"
-	op.tab = opsTabRunbook
+	op.tab = opsTabFix
 	tt := ui.NewTester(a.opsWindowView, 1200, 760)
 	for _, want := range []string{
 		"dry-run", "Run for real", "Two steps", "collect", "write",
@@ -985,7 +1074,7 @@ func TestOpsSafeViewEnglishLabels(t *testing.T) {
 	// readyApp resets the language to zh, so switch after building it.
 	setLanguage("en")
 	op := a.ops
-	op.tab = opsTabSafe
+	op.tab = opsTabFix
 	op.safeSel = "ssh_safe_write"
 	op.fields = []opsField{{name: "path", kind: "string", required: true, desc: "remote file"}}
 	op.plan = &safeops.Spec{
@@ -994,6 +1083,7 @@ func TestOpsSafeViewEnglishLabels(t *testing.T) {
 		Guard: "true", Real: "echo hi", Dry: "echo dry",
 	}
 	op.planOut = "guard ok"
+	op.guardDone = true
 	// The plan belongs to the arguments in the form (review S1).
 	op.planArgs = opsArgsKey(op.fields, "prod", false, true)
 	op.safeOut = "wrote /etc/motd"
@@ -1001,19 +1091,35 @@ func TestOpsSafeViewEnglishLabels(t *testing.T) {
 
 	// Before the confirmation is armed, the pane offers the next step.
 	op.awaitConfirm = false
-	tt := ui.NewTester(a.opsWindowView, 1200, 760)
+	tt := ui.NewTester(a.opsWindowView, 1200, 1800)
 	for _, want := range []string{
-		"Plan (read-only guards)", "Prepare to run", "Plan", "Backup", "Rollback",
-		"Read-only guards", "guard ok", "Result", "Approval", "approved", "wrote /etc/motd",
+		"Plan (Plan)", "Prepare to run", "What changes", "Impact", "How to roll back",
+		"Read-only pre-check (guard)", "Read-only pre-check passed: nothing blocks the run",
+		"Result", "Approval", "approved", "wrote /etc/motd",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("English safe view is missing %q: %v", want, tt.Texts())
 		}
 	}
-	// Armed: the confirm strip is English too.
+	// The raw plan lines, backup/rollback and guard output stay folded.
+	if err := tt.Click("Technical details"); err != nil {
+		t.Fatalf("open Technical details: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Raw output"); err != nil {
+		t.Fatalf("open Raw output: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"Backup", "Rollback", "guard ok"} {
+		if !tt.HasText(want) {
+			t.Fatalf("English folded details are missing %q: %v", want, tt.Texts())
+		}
+	}
+	// Armed: the confirm strip is English too, and names the host and the
+	// action in words.
 	op.awaitConfirm = true
 	tt.Frame()
-	for _, want := range []string{"Run now: ssh_safe_write", "Confirm", "Cancel"} {
+	for _, want := range []string{"Run now", "Cancel", "Run \"write /etc/motd\" on prod (10.0.0.5)?"} {
 		if !tt.HasText(want) {
 			t.Fatalf("English confirm strip is missing %q: %v", want, tt.Texts())
 		}
@@ -1043,17 +1149,18 @@ func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
 	a := opsApp(tb)
 	stubOpsCall(a, opsAnswerFacts)
 	a.openOps()
-	if a.ops.tab != opsTabScenes {
-		t.Fatalf("the window opened on %q, want the scene tab", a.ops.tab)
+	if a.ops.tab != opsTabOverview {
+		t.Fatalf("the window opened on %q, want the overview page", a.ops.tab)
 	}
+	a.ops.tab = opsTabScenes
 
 	want := []struct{ name, tab string }{
 		{"等保 2.0 三级巡检", opsTabChecks},
 		{"SSH 安全基线巡检", opsTabChecks},
-		{"SSH 安全加固", opsTabRunbook},
-		{"OpenSSH 升级", opsTabRunbook},
-		{"CVE 整改", opsTabRunbook},
-		{"账号口令轮换", opsTabRunbook},
+		{"SSH 安全加固", opsTabFix},
+		{"OpenSSH 升级", opsTabFix},
+		{"CVE 整改", opsTabFix},
+		{"账号口令轮换", opsTabFix},
 	}
 	if len(opsScenes) != len(want) {
 		t.Fatalf("%d scenes, want %d", len(opsScenes), len(want))
@@ -1094,13 +1201,17 @@ func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
 		}
 	}
 
-	// Each card clicks through to the tab that runs it, with its target
-	// preselected.
+	// Each card's 运行 really runs: a check scene switches to 巡检, selects
+	// the pack and runs 体检 at once; a runbook scene opens its preview and
+	// stops at 试运行 without reaching the host.
 	for _, w := range want {
 		a.ops.tab = opsTabScenes
 		a.ops.target = ""
+		a.ops.counts = nil
+		a.ops.findings = nil
 		a.ops.rbSel = ""
 		a.ops.rb = nil
+		a.ops.rbPanel = nil
 		tt.Frame()
 		if err := tt.Click(w.name); err != nil {
 			t.Fatalf("click the card %q: %v", w.name, err)
@@ -1114,6 +1225,11 @@ func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
 			if a.ops.target != sc.target || a.ops.targetProfile != sc.profile {
 				t.Fatalf("card %q preselected target %q (profile %v), want %q", w.name, a.ops.target, a.ops.targetProfile, sc.target)
 			}
+			// The click did not stop at the selection: the checkup ran.
+			if a.ops.counts == nil || len(a.ops.findings) == 0 || a.ops.findingsFor != sc.target {
+				t.Fatalf("card %q did not run 体检: counts = %v, findings = %d, for %q",
+					w.name, a.ops.counts, len(a.ops.findings), a.ops.findingsFor)
+			}
 		} else {
 			if a.ops.rbSel != sc.runbook || a.ops.rb == nil {
 				t.Fatalf("card %q preselected runbook %q (loaded %v), want %q", w.name, a.ops.rbSel, a.ops.rb != nil, sc.runbook)
@@ -1121,10 +1237,17 @@ func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
 			if a.ops.rb.ID != sc.runbook {
 				t.Fatalf("card %q loaded runbook %q, want %q", w.name, a.ops.rb.ID, sc.runbook)
 			}
+			// It stops at 试运行: nothing was run.
+			if a.ops.rbPanel != nil {
+				t.Fatalf("card %q ran the runbook instead of stopping at the preview", w.name)
+			}
 		}
 	}
 	// One click on 等保 2.0 三级巡检 really runs that pack through 巡检.
 	a.ops.tab = opsTabScenes
+	a.ops.target = ""
+	a.ops.counts = nil
+	a.ops.findings = nil
 	tt.Frame()
 	if err := tt.Click("等保 2.0 三级巡检"); err != nil {
 		t.Fatal(err)
@@ -1133,6 +1256,9 @@ func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
 	if !tt.HasText("dengbao-l3") || a.ops.target != "dengbao-l3" || a.ops.targetProfile {
 		t.Fatalf("the checks tab does not show the preselected pack: target=%q profile=%v %v",
 			a.ops.target, a.ops.targetProfile, tt.Texts())
+	}
+	if a.ops.counts == nil || a.ops.findingsFor != "dengbao-l3" {
+		t.Fatalf("the scene did not run its pack: counts = %v for %q", a.ops.counts, a.ops.findingsFor)
 	}
 }
 
@@ -1145,6 +1271,7 @@ func TestOpsScenesEnglishHasNoChinese(t *testing.T) {
 	stubOpsCall(a, opsAnswerFacts)
 	a.openOps()
 	setLanguage("en")
+	a.ops.tab = opsTabScenes
 	tt := ui.NewTester(a.opsWindowView, 1200, 900)
 	tt.Frame()
 	for _, text := range tt.Texts() {
@@ -1152,7 +1279,7 @@ func TestOpsScenesEnglishHasNoChinese(t *testing.T) {
 			t.Fatalf("the English scenes tab leaked Chinese: %q", text)
 		}
 	}
-	for _, want := range []string{"Scenes", "Built-in scenes", "Built in", "Run the checks", "Open the runbook", "SSH hardening", "CVE remediation"} {
+	for _, want := range []string{"Scenes", "Built-in scenes", "Built in", "Run", "SSH hardening", "CVE remediation"} {
 		if !tt.HasText(want) {
 			t.Fatalf("English scenes tab is missing %q: %v", want, tt.Texts())
 		}

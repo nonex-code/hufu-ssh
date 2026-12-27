@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -23,11 +24,10 @@ import (
 
 // The 运维 window is the window's entry into the #3 platform kernels (issue
 // #14): facts, checks, safe actions and runbooks. Issue #37 moved it out of
-// the session tab into a window of its own, opened from the title bar menu:
-// every kernel acts on one host, so the window picks that host in its header
-// instead of inheriting the tab in front. Its built-in scenes name the packs
-// and runbooks that ship in the binary in words (等保 2.0 三级巡检, SSH 安全加固,
-// …) instead of showing the raw id as the title.
+// the session tab into a window of its own, and issue #41 turned it into a host
+// workbench: a fixed header (host, one-line conclusion, 体检 / 只读采集事实 /
+// 导出报告…) over five task pages (概览 / 巡检 / 事实 ‖ 整改 ‖ 场景) with the
+// confirm strip pinned at the bottom of the window.
 //
 // Every remote call is a single proto.OpExec with source=gui, and a changing one
 // carries RequireApproval, so the daemon's approval window and the audit trail
@@ -35,22 +35,23 @@ import (
 // window calls facts.CollectCommand/Parse, checks.RunPack/RunProfile,
 // safeops.Plan and runbook.Executor, the same code the CLI runs.
 
-// Sub views of the ops window. 场景 is first and the one the window opens on:
-// the built-in scenes are the way in (issue #37).
+// Task pages of the workbench (issue #41): 概览 opens first, 整改 merges the old
+// 安全动作 and Runbook pages into one remediation flow, 场景 keeps the six
+// built-in cards.
 const (
-	opsTabScenes  = "scenes"
-	opsTabChecks  = "checks"
-	opsTabFacts   = "facts"
-	opsTabSafe    = "safe"
-	opsTabRunbook = "runbook"
+	opsTabOverview = "overview"
+	opsTabChecks   = "checks"
+	opsTabFacts    = "facts"
+	opsTabFix      = "fix"
+	opsTabScenes   = "scenes"
 )
 
 // opsExecMaxBytes is the byte cap of every ops OpExec: the facts script and a
 // safe wrapper's output both stay far below it.
 const opsExecMaxBytes = 1 << 20
 
-// opsState is the 运维 window's state: which host it acts on, which sub tab is
-// showing, and everything the four tabs display for that host. It lives on App
+// opsState is the 运维 window's state: which host it acts on, which task page is
+// showing, and everything the pages display for that host. It lives on App
 // (a.ops) and not on a session tab (issue #37): one window, one selected host.
 type opsState struct {
 	open bool
@@ -88,6 +89,22 @@ type opsState struct {
 	findingsAt    time.Time
 	findingsCache bool
 
+	// The 巡检 page's presentation state: which result filter is on, whether
+	// passes are folded away (default yes) and which rows have 详情 open.
+	checksFilter string
+	foldPass     bool
+	checksOpen   map[string]bool
+
+	// The 整改 page's folds and the last 体检一次 comparison.
+	detailPlan     bool
+	detailPrecheck bool
+	expandResult   bool
+	recheck        *opsRecheck
+	recheckBase    map[string]checks.Result
+
+	// exportMsg is the path/result of the last 导出报告 / 导出快照.
+	exportMsg string
+
 	// 安全动作 safe
 	safeList []safeops.Name
 	safeSel  string
@@ -98,19 +115,40 @@ type opsState struct {
 	planArgs     string
 	planOut      string
 	planErr      string
+	guardDone    bool
 	awaitConfirm bool
 	safeOut      string
 	safeApproval string
 	safeAt       time.Time
 
 	// Runbook
-	runbooks  []runbook.Entry
-	rbSel     string
-	rb        *runbook.Runbook
-	rbPanel   *runbookPanel
-	rbDry     bool
-	rbConfirm bool
-	rbRunning bool
+	runbooks     []runbook.Entry
+	rbInfo       map[string]opsRunbookInfo
+	packTitles   map[string]string
+	profTitles   map[string]string
+	rbSel        string
+	rb           *runbook.Runbook
+	rbPanel      *runbookPanel
+	rbDry        bool
+	rbConfirm    bool
+	rbRunning    bool
+	scenePending string
+
+	// Per-host state persisted under ~/.hufu-ssh/ops-status.json (issue #41
+	// G): the last conclusion and recent actions of every host, and when each
+	// built-in scene last ran.
+	statuses     map[string]opsHostStatus
+	sceneLasts   map[string]map[string]time.Time
+	statusLoaded bool
+}
+
+// opsRecheck is the outcome of 体检一次 after a remediation: the new counts
+// and which findings changed since the run before it.
+type opsRecheck struct {
+	At      time.Time
+	Target  string
+	Counts  checks.Counts
+	Changed []string
 }
 
 // opsField is one argument of a safe wrapper, read from its JSON schema. The
@@ -145,10 +183,11 @@ type opsHooks struct {
 	call func(ctx context.Context, req proto.Request) opsResult
 }
 
-// ensureOps returns the window's state, creating it on first use.
+// ensureOps returns the window's state, creating it on first use. The window
+// opens on 概览 (issue #41).
 func (a *App) ensureOps() *opsState {
 	if a.ops == nil {
-		a.ops = &opsState{tab: opsTabScenes}
+		a.ops = &opsState{tab: opsTabOverview, foldPass: true}
 	}
 	return a.ops
 }
@@ -195,16 +234,36 @@ func (a *App) opsHostSelectable(host string) bool {
 // catalogues and the host's cached facts; it never talks to the host, so
 // opening the window is free and an offline host still shows its last snapshot.
 func (a *App) openOps() {
+	a.openOpsOn("")
+}
+
+// openOpsHost opens the 运维 window locked to one host: the server manager's
+// 运维… action and the session tab's 对这台主机运维… entry.
+func (a *App) openOpsHost(host string) {
+	a.openOpsOn(host)
+}
+
+// openOpsOn is openOps with an optional host to lock to.
+func (a *App) openOpsOn(host string) {
 	st := a.ensureOps()
 	st.open = true
 	st.err = ""
 	st.loadLists()
+	st.ensureStatuses()
+	if host != "" && host != st.host {
+		st.host = host
+		st.dropHostResults()
+	}
 	if st.host == "" || !a.opsHostSelectable(st.host) {
-		st.host = a.opsDefaultHost()
+		st.host = host
+		if st.host == "" || !a.opsHostSelectable(st.host) {
+			st.host = a.opsDefaultHost()
+		}
 	}
 	st.loadCachedFacts(st.host)
 	if a.opsWin != nil {
 		a.opsWin.Focus()
+		a.opsInvalidate()
 		return
 	}
 	if a.window() == nil {
@@ -285,10 +344,21 @@ func (p *opsState) dropHostResults() {
 	p.findingsFor = ""
 	p.findingsAt = time.Time{}
 	p.findingsCache = false
+	p.checksFilter = ""
+	p.foldPass = true
+	p.checksOpen = nil
+	p.detailPlan = false
+	p.detailPrecheck = false
+	p.expandResult = false
+	p.recheck = nil
+	p.recheckBase = nil
+	p.exportMsg = ""
+	p.scenePending = ""
 	p.plan = nil
 	p.planArgs = ""
 	p.planOut = ""
 	p.planErr = ""
+	p.guardDone = false
 	p.awaitConfirm = false
 	p.safeOut = ""
 	p.safeApproval = ""
@@ -313,6 +383,40 @@ func (p *opsState) loadLists() {
 	if p.runbooks == nil {
 		p.runbooks = runbook.List()
 	}
+	if p.packTitles == nil {
+		p.packTitles = map[string]string{}
+		for _, name := range p.packs {
+			if pk, err := checks.LoadPack(name); err == nil && pk.Title != "" {
+				p.packTitles[name] = pk.Title
+			}
+		}
+	}
+	if p.profTitles == nil {
+		p.profTitles = map[string]string{}
+		for _, name := range p.profiles {
+			if pr, err := checks.LoadProfile(name); err == nil && pr.Title != "" {
+				p.profTitles[name] = pr.Title
+			}
+		}
+	}
+	p.loadRunbookInfo()
+}
+
+// packLabel is the Chinese title of one pack (the machine name is shown as a
+// small subtitle next to it).
+func (p *opsState) packLabel(name string) string {
+	if t := p.packTitles[name]; t != "" {
+		return tr(t)
+	}
+	return name
+}
+
+// profileLabel is the Chinese title of one profile.
+func (p *opsState) profileLabel(name string) string {
+	if t := p.profTitles[name]; t != "" {
+		return tr(t)
+	}
+	return name
 }
 
 // loadCachedFacts shows the host's cached snapshot when there is one. A fresh
@@ -379,11 +483,105 @@ func (a *App) opsJob(work func(), apply func()) {
 	}()
 }
 
-// ── facts ──────────────────────────────────────────────────────────────────
+// ── checkup, facts and exports (the header's buttons) ──────────────────────
+
+// opsCheckup is the header's primary button 体检: one click collects the facts
+// and runs the default policy pack (the one selected in 巡检, or ssh-baseline).
+// It is the one entry a human has to remember (issue #41 A3).
+func (a *App) opsCheckup() {
+	op := a.ensureOps()
+	if op.host == "" || op.busy {
+		return
+	}
+	if op.target == "" {
+		a.opsSelectTarget(op.defaultTarget(), false)
+	}
+	if op.target == "" {
+		op.err = tr("没有可用的策略包：先把一个策略包放进 ~/.hufu-ssh/policies")
+		a.opsInvalidate()
+		return
+	}
+	a.runChecks(true)
+}
+
+// defaultTarget is the pack 体检 runs when nothing is picked: ssh-baseline, or
+// the first pack when it is not installed.
+func (p *opsState) defaultTarget() string {
+	if slices.Contains(p.packs, "ssh-baseline") {
+		return "ssh-baseline"
+	}
+	if len(p.packs) > 0 {
+		return p.packs[0]
+	}
+	return ""
+}
+
+// opsRecheck is the result card's 体检一次: it reruns the same pack with a
+// fresh collection and marks what changed since the run before it.
+func (a *App) opsRecheck() {
+	op := a.ensureOps()
+	if op.host == "" || op.busy {
+		return
+	}
+	if op.target == "" {
+		a.opsSelectTarget(op.defaultTarget(), false)
+	}
+	if op.target == "" {
+		op.err = tr("还没有可复检的策略包：先体检一次")
+		a.opsInvalidate()
+		return
+	}
+	base := make(map[string]checks.Result, len(op.findings))
+	for _, f := range op.findings {
+		base[f.ID] = f.Result
+	}
+	op.recheckBase = base
+	op.recheck = nil
+	a.runChecks(true)
+}
+
+// opsExportReport writes the current conclusion as Markdown under
+// ~/.hufu-ssh/exports and shows where it went.
+func (a *App) opsExportReport() {
+	op := a.ensureOps()
+	if op.host == "" {
+		return
+	}
+	path, err := opsWriteExport("ops-report-"+op.host+"-"+time.Now().Format("20060102-150405")+".md", a.opsReportMarkdown(op))
+	if err != nil {
+		op.exportMsg = tr("导出失败：") + err.Error()
+	} else {
+		op.exportMsg = tr("已导出报告：") + path
+	}
+	a.opsInvalidate()
+}
+
+// opsExportFacts writes the facts snapshot as JSON under ~/.hufu-ssh/exports.
+func (a *App) opsExportFacts() {
+	op := a.ensureOps()
+	if op.host == "" || op.facts == nil {
+		return
+	}
+	b, err := json.MarshalIndent(*op.facts, "", "  ")
+	if err != nil {
+		op.exportMsg = tr("导出失败：") + err.Error()
+		a.opsInvalidate()
+		return
+	}
+	b = append(b, '\n')
+	path, err := opsWriteExport("ops-facts-"+op.host+"-"+time.Now().Format("20060102-150405")+".json", string(b))
+	if err != nil {
+		op.exportMsg = tr("导出失败：") + err.Error()
+	} else {
+		op.exportMsg = tr("已导出快照：") + path
+	}
+	a.opsInvalidate()
+}
 
 // collectFacts runs facts.CollectCommand over one OpExec, parses the answer and
 // caches it under ~/.hufu-ssh/facts/<host>.json, so the 巡检 tab can be rerun
-// offline later.
+// offline later. It is the header's secondary button 只读采集事实: read-only, no
+// approval, no sudo.
 func (a *App) collectFacts() {
 	op := a.ensureOps()
 	if op.busy || op.host == "" {
@@ -423,7 +621,7 @@ func (a *App) collectFacts() {
 		}
 		op.busy = false
 		if errMsg != "" {
-			op.err = errMsg
+			op.err = tr("采集事实失败：") + errMsg
 			a.opsInvalidate()
 			return
 		}
@@ -446,34 +644,6 @@ func firstLine(stderr, stdout string) string {
 		msg = msg[:i]
 	}
 	return msg
-}
-
-// opsFactRows is the 事实 tab's key/value table: the fields an operator reads
-// first, with a dash where the host did not answer. Every label goes through
-// tr; the values are the snapshot's own text.
-func opsFactRows(f facts.Facts) [][2]string {
-	dash := func(s string) string {
-		if strings.TrimSpace(s) == "" {
-			return "—"
-		}
-		return s
-	}
-	rows := [][2]string{
-		{tr("系统"), dash(strings.TrimSpace(f.OS.ID + " " + f.OS.VersionID))},
-		{tr("内核"), dash(strings.TrimSpace(f.OS.Kernel + " " + f.OS.Arch))},
-		{tr("sshd 版本"), dash(f.SSHd.Version)},
-		{tr("sshd 配置检查"), opsConfigTestText(f.SSHd.ConfigTestRC)},
-		{tr("重启需求"), opsYesNo(f.Reboot.Required)},
-		{tr("空密码账号"), opsNamesText(f.Users.EmptyPassword)},
-		{tr("免密 sudo"), opsNamesText(f.Users.SudoNopasswd)},
-		{tr("监听端口"), opsListText(f.Net.Listening, 4)},
-		{tr("防火墙"), opsListText(f.Net.Firewall, 2)},
-		{tr("审计与 NTP"), opsAuditText(f.Audit)},
-	}
-	if len(f.Unsupported) > 0 {
-		rows = append(rows, [2]string{tr("未支持"), strings.Join(f.Unsupported, "; ")})
-	}
-	return rows
 }
 
 // opsConfigTestText is the sshd -t verdict. -1 means the host did not report
@@ -600,6 +770,8 @@ func (a *App) opsSelectTarget(name string, profile bool) {
 	op.counts = nil
 	op.findingsFor = ""
 	op.err = ""
+	op.recheck = nil
+	op.recheckBase = nil
 	a.opsInvalidate()
 }
 
@@ -689,7 +861,7 @@ func (a *App) runChecks(collect bool) {
 		}
 		op.busy = false
 		if errMsg != "" {
-			op.err = errMsg
+			op.err = tr("采集事实失败：") + errMsg
 			a.opsInvalidate()
 			return
 		}
@@ -701,9 +873,36 @@ func (a *App) runChecks(collect bool) {
 		op.findingsFor = target
 		op.findingsAt = time.Now()
 		op.findingsCache = fromCac
+		op.recordConclusion(host, target, profile, *counts, finding, op.findingsAt)
+		if op.recheckBase != nil {
+			op.recheck = opsDiffRecheck(op.recheckBase, finding, *counts, target, op.findingsAt)
+			op.recheckBase = nil
+		}
+		if sc, ok := opsSceneByID(op.scenePending); ok &&
+			sc.tab == opsTabChecks && sc.target == target && sc.profile == profile {
+			op.setSceneLast(host, sc.id, op.findingsAt)
+			op.scenePending = ""
+		}
 		a.opsInvalidate()
 	}
 	a.opsJob(work, apply)
+}
+
+// opsDiffRecheck compares two runs of the same pack: every finding whose result
+// changed, in one line a human reads (e.g. 「禁止 root 直接登录：失败 → 通过」).
+func opsDiffRecheck(base map[string]checks.Result, now []checks.Finding, counts checks.Counts, target string, at time.Time) *opsRecheck {
+	out := &opsRecheck{At: at, Target: target, Counts: counts}
+	for _, f := range now {
+		old, had := base[f.ID]
+		if !had {
+			continue
+		}
+		if old != f.Result {
+			out.Changed = append(out.Changed, fmt.Sprintf(tr("%s：%s → %s"),
+				opsFindingTitle(f), opsResultWord(old), opsResultWord(f.Result)))
+		}
+	}
+	return out
 }
 
 // opsResultColor is the verdict colour of one finding: green pass, red fail,
@@ -723,6 +922,54 @@ func opsResultColor(res checks.Result, t *ui.Theme) ui.Color {
 // opsCountsText is the one-line summary of a pack run.
 func opsCountsText(c checks.Counts) string {
 	return fmt.Sprintf(tr("通过 %d / 失败 %d / 警告 %d / 跳过 %d"), c.Pass, c.Fail, c.Warn, c.Skip)
+}
+
+// opsToggleCheckDetail opens or closes one finding's 详情.
+func (a *App) opsToggleCheckDetail(id string) {
+	op := a.ensureOps()
+	if op.checksOpen == nil {
+		op.checksOpen = map[string]bool{}
+	}
+	op.checksOpen[id] = !op.checksOpen[id]
+	a.opsInvalidate()
+}
+
+// opsSetChecksFilter switches the 巡检 page's result filter ("" / fail / warn /
+// skip).
+func (a *App) opsSetChecksFilter(f string) {
+	op := a.ensureOps()
+	if op.checksFilter == f {
+		return
+	}
+	op.checksFilter = f
+	a.opsInvalidate()
+}
+
+// opsRemediate is the right-hand 整改 button of the overview and the checks
+// page: switch to 整改 and select the action or runbook that fixes the finding.
+func (a *App) opsRemediate(f checks.Finding) {
+	op := a.ensureOps()
+	op.tab = opsTabFix
+	op.err = ""
+	if s, ok := a.opsSuggestionFor(op, f); ok {
+		a.opsApplySuggestion(s)
+	}
+	a.opsInvalidate()
+}
+
+// opsApplySuggestion selects the action or runbook a suggestion names on the
+// 整改 page (the 整改 and 预览 buttons), so the human lands on the form or the
+// step preview; selecting never sends anything.
+func (a *App) opsApplySuggestion(s opsSuggestion) {
+	op := a.ensureOps()
+	op.tab = opsTabFix
+	switch s.Kind {
+	case "runbook":
+		a.opsSelectRunbook(s.Target)
+	case "safe":
+		a.opsSelectSafe(s.Target)
+	}
+	a.opsInvalidate()
 }
 
 // ── safe actions ───────────────────────────────────────────────────────────
@@ -797,7 +1044,7 @@ func opsFields(schema map[string]any) []opsField {
 }
 
 // opsEditableFields drops the three arguments the window owns: the host is the
-// tab's, and confirm/dry_run are the plan-first switches the buttons drive. A
+// window's, and confirm/dry_run are the plan-first switches the buttons drive. A
 // form that let a human type confirm=true by hand would defeat the point.
 func opsEditableFields(schema map[string]any) []opsField {
 	all := opsFields(schema)
@@ -812,7 +1059,8 @@ func opsEditableFields(schema map[string]any) []opsField {
 }
 
 // opsFieldValue converts one text field to the JSON type its schema names, so
-// the window sends the same shape an AI or MCP caller sends.
+// the window sends the same shape an AI or MCP caller sends. A bad value is
+// refused in Chinese: what is wrong and what to type instead.
 func opsFieldValue(f opsField, raw string) (any, error) {
 	switch f.kind {
 	case "boolean":
@@ -822,21 +1070,25 @@ func opsFieldValue(f opsField, raw string) (any, error) {
 		case "false", "0", "no":
 			return false, nil
 		}
-		return nil, fmt.Errorf("want true or false")
+		return nil, errors.New(tr("要填 true 或 false"))
 	case "integer":
 		n, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err != nil {
-			return nil, fmt.Errorf("want an integer")
+			return nil, errors.New(tr("要填整数"))
 		}
 		return n, nil
 	case "number":
 		n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
 		if err != nil {
-			return nil, fmt.Errorf("want a number")
+			return nil, errors.New(tr("要填数字"))
 		}
 		return n, nil
 	case "array":
-		return opsArrayValue(strings.TrimSpace(raw))
+		out, err := opsArrayValue(strings.TrimSpace(raw))
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
 	}
 	return raw, nil
 }
@@ -848,7 +1100,7 @@ func opsArrayValue(raw string) ([]string, error) {
 	if strings.HasPrefix(raw, "[") {
 		var out []string
 		if err := json.Unmarshal([]byte(raw), &out); err != nil {
-			return nil, fmt.Errorf("bad JSON array")
+			return nil, errors.New(tr("JSON 数组格式不对，例如 [\"/etc/a\",\"/etc/b\"]"))
 		}
 		return out, nil
 	}
@@ -875,7 +1127,7 @@ func opsPlanArgs(fields []opsField, host string, confirm, dryRun bool) (json.Raw
 		}
 		v, err := opsFieldValue(f, raw)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f.name, err)
+			return nil, fmt.Errorf("%s: %w", opsFieldLabel(f), err)
 		}
 		m[f.name] = v
 	}
@@ -926,14 +1178,19 @@ func (a *App) opsSelectSafe(name string) {
 	op.plan = nil
 	op.planOut = ""
 	op.planErr = ""
+	op.guardDone = false
 	op.awaitConfirm = false
 	op.safeOut = ""
 	op.safeApproval = ""
 	op.safeAt = time.Time{}
+	op.detailPlan = false
+	op.detailPrecheck = false
+	op.expandResult = false
+	op.recheck = nil
 	op.err = ""
 	schema, err := safeops.Schema(name)
 	if err != nil {
-		op.err = err.Error()
+		op.err = fmt.Sprintf(tr("这个安全动作不可用：%s"), err.Error())
 		a.opsInvalidate()
 		return
 	}
@@ -967,6 +1224,7 @@ func (a *App) opsSafeDropStalePlan() {
 	op.planArgs = ""
 	op.planOut = ""
 	op.planErr = ""
+	op.guardDone = false
 	op.awaitConfirm = false
 }
 
@@ -993,7 +1251,8 @@ func (a *App) opsSafePlan() {
 		op.planOut = ""
 		op.planErr = ""
 		op.awaitConfirm = false
-		op.err = err.Error()
+		op.guardDone = false
+		op.err = fmt.Sprintf(tr("生成计划失败：%s。请检查标 * 的必填字段再试。"), err.Error())
 		a.opsInvalidate()
 		return
 	}
@@ -1004,10 +1263,15 @@ func (a *App) opsSafePlan() {
 	op.planArgs = argsKey
 	op.planOut = ""
 	op.planErr = ""
+	op.guardDone = false
 	op.awaitConfirm = false
 	op.safeOut = ""
 	op.safeApproval = ""
 	op.safeAt = time.Time{}
+	op.detailPlan = false
+	op.detailPrecheck = false
+	op.expandResult = false
+	op.recheck = nil
 	op.err = ""
 	op.safeGen++
 	gen := op.safeGen
@@ -1016,6 +1280,9 @@ func (a *App) opsSafePlan() {
 	script := opsGuardScript(spec)
 	a.opsInvalidate()
 	if script == "" {
+		// No guard to run: the pre-check has nothing that could block, so the
+		// flow moves on to 确认.
+		op.guardDone = true
 		return
 	}
 	op.busy = true
@@ -1040,6 +1307,7 @@ func (a *App) opsSafePlan() {
 			return
 		}
 		op.busy = false
+		op.guardDone = true
 		if fail != "" {
 			op.planOut = out
 			op.planErr = fail
@@ -1052,15 +1320,23 @@ func (a *App) opsSafePlan() {
 }
 
 // opsSafeAskReal arms the in-window confirmation for the real run. Nothing is
-// sent until 确认.
+// sent until 确认执行.
 func (a *App) opsSafeAskReal() {
 	op := a.ensureOps()
 	if opsRealScript(op.plan) == "" {
-		op.err = tr("先生成 Plan")
+		op.err = tr("先生成计划（Plan）")
 		a.opsInvalidate()
 		return
 	}
 	op.awaitConfirm = true
+	a.opsInvalidate()
+}
+
+// opsSafeCancelConfirm is the confirm bar's 取消: it disarms the confirmation
+// and sends nothing.
+func (a *App) opsSafeCancelConfirm() {
+	op := a.ensureOps()
+	op.awaitConfirm = false
 	a.opsInvalidate()
 }
 
@@ -1074,13 +1350,13 @@ func (a *App) opsSafeExecute() {
 	}
 	// A plan built from other arguments is not a plan for this form any more.
 	if op.plan == nil || opsArgsKey(op.fields, op.host, false, true) != op.planArgs {
-		op.err = tr("参数已改，请重新 Plan")
+		op.err = tr("参数已改，请重新生成计划（Plan）")
 		a.opsInvalidate()
 		return
 	}
 	spec, err := opsSafeSpec(op, op.host, true, false)
 	if err != nil {
-		op.err = err.Error()
+		op.err = fmt.Sprintf(tr("参数有误：%s。请回到表单改对再重新生成计划（Plan）。"), err.Error())
 		a.opsInvalidate()
 		return
 	}
@@ -1097,8 +1373,12 @@ func (a *App) opsSafeExecute() {
 	op.safeOut = ""
 	op.safeApproval = ""
 	op.safeAt = time.Time{}
+	op.expandResult = false
+	op.detailPrecheck = false
 	host := op.host
 	tool := op.safeSel
+	summary := opsActionSummary(tool, op.fields, op.plan)
+	display := opsSafeDisplayName(tool)
 	hooks := a.opsHooksFor()
 	a.opsInvalidate()
 
@@ -1127,8 +1407,10 @@ func (a *App) opsSafeExecute() {
 		op.safeAt = time.Now()
 		if fail != "" {
 			op.err = fail
+			op.addAction(host, fmt.Sprintf(tr("%s（%s）· 失败"), display, summary))
 		} else {
 			op.err = ""
+			op.addAction(host, fmt.Sprintf(tr("%s（%s）· 执行完成"), display, summary))
 		}
 		a.opsInvalidate()
 	}
@@ -1160,7 +1442,7 @@ func opsRunbookLine(i int, s runbook.Step) string {
 }
 
 // opsRunbookSkeleton is the report a run starts from: every step known up front
-// with no state yet, so the windowl's cards exist and the live states OnStep
+// with no state yet, so the window's cards exist and the live states OnStep
 // pushes have somewhere to land. setReport on the finished report replaces it.
 func opsRunbookSkeleton(rb runbook.Runbook, host string, dry bool) runbook.Report {
 	rep := runbook.Report{Host: host, Runbook: rb.ID, Title: rb.Title, DryRun: dry, Rollback: runbook.RollbackNone}
@@ -1187,7 +1469,7 @@ func (a *App) opsSelectRunbook(id string) {
 	op.rbGen++
 	rb, err := runbook.LoadByName(id)
 	if err != nil {
-		op.err = err.Error()
+		op.err = fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error())
 		a.opsInvalidate()
 		return
 	}
@@ -1196,12 +1478,12 @@ func (a *App) opsSelectRunbook(id string) {
 }
 
 // opsRunbookAskReal arms the confirmation for a real run: a runbook changes the
-// host, so the human says yes in the window before it starts, and every changing
-// step then carries RequireApproval anyway.
+// host, so the human says yes before it starts, and every changing step then
+// carries RequireApproval anyway.
 func (a *App) opsRunbookAskReal() {
 	op := a.ensureOps()
 	if op.rb == nil {
-		op.err = tr("先选择一个 runbook")
+		op.err = tr("先选择一个处置流程（Runbook）")
 		a.opsInvalidate()
 		return
 	}
@@ -1265,11 +1547,12 @@ func (a *App) opsRunbookStart(dry bool) {
 		return
 	}
 	if op.rb == nil {
-		op.err = tr("先选择一个 runbook")
+		op.err = tr("先选择一个处置流程（Runbook）")
 		a.opsInvalidate()
 		return
 	}
 	rb := *op.rb
+	host := op.host
 	op.rbConfirm = false
 	op.rbRunning = true
 	op.rbDry = dry
@@ -1280,7 +1563,7 @@ func (a *App) opsRunbookStart(dry bool) {
 		op.rbPanel = newRunbookPanel()
 	}
 	panel := op.rbPanel
-	panel.setReport(opsRunbookSkeleton(rb, op.host, dry))
+	panel.setReport(opsRunbookSkeleton(rb, host, dry))
 	ex := a.opsRunner(rb)
 	a.opsInvalidate()
 
@@ -1306,191 +1589,28 @@ func (a *App) opsRunbookStart(dry bool) {
 		op.rbRunning = false
 		panel.setReport(rep)
 		if rep.Error != "" && len(rep.Steps) == 0 {
-			op.err = rep.Error
+			op.err = tr("处置流程没有跑起来：") + rep.Error
+		}
+		title := op.runbookInfo(rb.ID).Title
+		if title == "" {
+			title = rb.ID
+		}
+		verdict := tr("完成")
+		if rep.Result != runbook.ResultOK {
+			verdict = tr("未通过")
+		}
+		if dry {
+			op.addAction(host, fmt.Sprintf(tr("%s · 试运行 · %s"), tr(title), verdict))
+		} else {
+			op.addAction(host, fmt.Sprintf(tr("%s · 真实运行 · %s"), tr(title), verdict))
+		}
+		if sc, ok := opsSceneByID(op.scenePending); ok && sc.runbook == rb.ID {
+			op.setSceneLast(host, sc.id, time.Now())
+			op.scenePending = ""
 		}
 		a.opsInvalidate()
 	}
 	a.opsJob(work, apply)
-}
-
-// ── view ───────────────────────────────────────────────────────────────────
-
-// The window draws itself out of cards: every section is a rounded, bordered box
-// on the window's own background, the same card the runbook steps and the AI tool
-// cards use, so the four tabs read alike at 1200×900 and at 900×600.
-func opsCard(c *ui.Context, t *ui.Theme, title string, fn func()) {
-	ui.Column(c).FillWidth().Background(t.SurfaceHover).Border(1, t.Border).
-		Radius(radiusCard).Padding(gapMid).Gap(gapSmall).Children(func() {
-		if title != "" {
-			section(c, t, title)
-		}
-		fn()
-	})
-}
-
-// opsTint is a pale wash of one role colour: the badge backgrounds.
-func opsTint(col ui.Color, t *ui.Theme) ui.Color { return col.Mix(t.Background, 0.84) }
-
-// opsButton is one text button of the window. ButtonBase paints only its children
-// and .Label() is the accessible name, so the label has to be a Text child
-// through buttonText (issue #30: without it every button here was an empty box).
-func opsButton(c *ui.Context, t *ui.Theme, key, label string, on func()) {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
-		Height(controlH).Padding(12, 4).Radius(radiusTab).
-		Background(t.Surface).Border(1, t.Border)
-	buttonText(c, el, label, t.Text)
-	if el.Hovered() {
-		el.Background(t.SurfacePressed)
-	}
-	if el.Clicked() {
-		on()
-	}
-}
-
-// opsPrimary is opsButton for the action its tab exists for (run the checks,
-// build the plan, start the run): the accent background makes it the one thing
-// the eye finds first.
-func opsPrimary(c *ui.Context, t *ui.Theme, key, label string, on func()) {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
-		Height(controlH).Padding(12, 4).Radius(radiusTab).
-		Background(t.Accent)
-	buttonText(c, el, label, t.AccentText)
-	if el.Hovered() {
-		el.Background(t.AccentHover)
-	}
-	if el.Clicked() {
-		on()
-	}
-}
-
-// opsChip is a selectable label (a pack, a profile, a safe wrapper, a runbook):
-// the chosen one carries the accent border and a pressed background.
-func opsChip(c *ui.Context, t *ui.Theme, key, label string, active bool, on func()) {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
-		Height(controlH).Padding(10, 4).Radius(radiusTab).
-		Background(t.Surface).Border(1, t.Border)
-	color := t.TextMuted
-	if active {
-		el.Background(t.SurfacePressed).BorderColor(t.Accent)
-		color = t.Text
-	} else if el.Hovered() {
-		el.Background(t.SurfacePressed)
-	}
-	buttonText(c, el, label, color)
-	if el.Clicked() && !active {
-		on()
-	}
-}
-
-// opsBadge is the coloured verdict pill of one finding: the word on a wash of
-// its own colour, so the table scans by colour before it reads.
-func opsBadge(c *ui.Context, t *ui.Theme, text string, col ui.Color) {
-	ui.Row(c).Width(opsResultW).Height(20).Radius(6).
-		Background(opsTint(col, t)).AlignItems(ui.Center).Justify(ui.Center).
-		Children(func() {
-			ui.Text(c, text).FontSize(fontMicro).Bold().TextColor(col)
-		})
-}
-
-// opsEmpty is a tab with nothing in it yet: one sentence and what to press.
-func opsEmpty(c *ui.Context, t *ui.Theme, title, hint string) {
-	opsCard(c, t, "", func() {
-		ui.Text(c, title).FontSize(fontBody)
-		if hint != "" {
-			ui.Text(c, hint).FontSize(fontSmall).TextColor(t.TextMuted)
-		}
-	})
-}
-
-// opsChips lays a set of chips out in a wrapping row: sixteen safe wrappers or
-// five runbook titles do not fit on one line of a 900 pixel window.
-func opsChips(c *ui.Context, fn func()) {
-	ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(fn)
-}
-
-// opsWindowView is the 运维 window's whole content (issue #37): the host it
-// acts on in the header, then the sub tabs 场景 / 巡检 / 事实 / 安全动作 /
-// Runbook. The window opens on 场景, the six built-in cards; the four kernel
-// tabs are the graphical form of what the CLI does. With no connection to act
-// on it says how to add one instead of showing empty controls.
-func (a *App) opsWindowView(c *ui.Context) {
-	t := a.applyTheme(c)
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeOps() })
-	op := a.ensureOps()
-	op.loadLists()
-	hosts := a.opsHostNames()
-	if op.host == "" {
-		op.host = a.opsDefaultHost()
-		op.loadCachedFacts(op.host)
-	}
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
-		a.opsHeader(c, t, op, hosts)
-		ui.Divider(c)
-		if op.host == "" {
-			a.opsNoHostsView(c, t)
-			return
-		}
-		ui.Column(c).Grow(1).FillWidth().Padding(gapWide).Gap(gapMid).Children(func() {
-			a.opsTabBar(c, t, op)
-			if op.err != "" {
-				ui.Text(c, op.err).FontSize(fontSmall).TextColor(t.Danger)
-			}
-			ui.Scroll(c).Grow(1).FillWidth().Gap(gapMid).Children(func() {
-				switch op.tab {
-				case opsTabScenes:
-					a.opsScenesView(c, t, op)
-				case opsTabFacts:
-					a.opsFactsView(c, t)
-				case opsTabSafe:
-					a.opsSafeView(c, t)
-				case opsTabRunbook:
-					a.opsRunbookView(c, t)
-				default:
-					a.opsChecksView(c, t)
-				}
-			})
-		})
-	})
-}
-
-// opsHeader is the window's top row: its name, the host it acts on (a
-// drop-down of the saved connections), the busy hint and the collect button.
-// The host is the window's, not the session's: opening it from the title bar
-// means there may be no session in front at all.
-func (a *App) opsHeader(c *ui.Context, t *ui.Theme, op *opsState, hosts []string) {
-	ui.Row(c).FillWidth().Padding(gapWide, gapMid).Gap(gapMid).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon("wrench")).Size(iconSize, iconSize).TextColor(t.TextMuted)
-		ui.Text(c, tr("运维")).FontSize(fontPage).Bold()
-		if len(hosts) > 0 {
-			ui.Text(c, tr("主机")).FontSize(fontSmall).TextColor(t.TextMuted)
-			labels := hosts
-			// A temporary connection has no saved entry, but the window may
-			// have opened on it: it stays in the list and stays selected.
-			if op.host != "" && !slices.Contains(labels, op.host) {
-				labels = append([]string{op.host}, labels...)
-			}
-			chosen := op.host
-			if ui.Select(c.Key("ops:host"), &chosen, labels).Changed() && chosen != "" {
-				a.opsSetHost(chosen)
-			}
-		}
-		if op.busy {
-			ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
-		}
-		ui.Spacer(c)
-		if op.host != "" {
-			opsButton(c, t, "ops:facts:collect", tr("采集事实"), func() { a.collectFacts() })
-		}
-	})
-}
-
-// opsNoHostsView is the window with nothing to act on: no saved connection and
-// no session. One sentence says what to do instead.
-func (a *App) opsNoHostsView(c *ui.Context, t *ui.Theme) {
-	ui.Column(c).Grow(1).FillWidth().Padding(gapWide).Children(func() {
-		opsEmpty(c, t, tr("先添加或连接主机"),
-			tr("运维窗口按主机工作：到『服务器管理』添加一台，或先连接一个会话。"))
-	})
 }
 
 // ── built-in scenes ────────────────────────────────────────────────────────
@@ -1503,13 +1623,13 @@ type opsScene struct {
 	id      string
 	title   string // Chinese source string, through tr
 	desc    string
-	tab     string // the sub tab the card switches to
-	target  string // the pack or profile it preselects (巡检 scenes)
+	tab     string // the task page the card acts on
+	target  string // the pack or profile it runs (巡检 scenes)
 	profile bool
-	runbook string // the runbook it preselects (Runbook scenes)
+	runbook string // the runbook it previews (处置流程 scenes)
 }
 
-// opsScenes are the scenes the window opens on. The ids are the embedded ones
+// opsScenes are the six built-in cards. The ids are the embedded ones
 // (internal/checks/packs, internal/runbook/runbooks); the words are what the
 // operator reads first.
 var opsScenes = []opsScene{
@@ -1518,418 +1638,44 @@ var opsScenes = []opsScene{
 	{id: "ssh-baseline", title: "SSH 安全基线巡检",
 		desc: "禁止 root 登录、口令认证等 OpenSSH 基础项", tab: opsTabChecks, target: "ssh-baseline"},
 	{id: "ssh-hardening", title: "SSH 安全加固",
-		desc: "逐键改 sshd_config，每步备份校验，失败自动回滚", tab: opsTabRunbook, runbook: "ssh-hardening"},
+		desc: "逐键改 sshd_config，每步备份校验，失败自动回滚", tab: opsTabFix, runbook: "ssh-hardening"},
 	{id: "openssh-upgrade", title: "OpenSSH 升级",
-		desc: "升级 openssh-server 并 reload sshd，再复检", tab: opsTabRunbook, runbook: "openssh-upgrade"},
+		desc: "升级 openssh-server 并 reload sshd，再复检", tab: opsTabFix, runbook: "openssh-upgrade"},
 	{id: "cve-remediate", title: "CVE 整改",
-		desc: "升级 OpenSSL / OpenSSH 补丁并复检版本与配置", tab: opsTabRunbook, runbook: "cve-remediate"},
+		desc: "升级 OpenSSL / OpenSSH 补丁并复检版本与配置", tab: opsTabFix, runbook: "cve-remediate"},
 	{id: "account-rotate", title: "账号口令轮换",
-		desc: "锁定默认/临时账户口令并复检空口令账号", tab: opsTabRunbook, runbook: "account-rotate"},
+		desc: "锁定默认/临时账户口令并复检空口令账号", tab: opsTabFix, runbook: "account-rotate"},
 }
 
-// opsSceneRun is what a card does: switch to the tab that runs it and select
-// the pack or runbook it names, so one click goes from "I need this" to the
-// form that runs it.
+// opsSceneByID finds one built-in scene.
+func opsSceneByID(id string) (opsScene, bool) {
+	for _, sc := range opsScenes {
+		if sc.id == id {
+			return sc, true
+		}
+	}
+	return opsScene{}, false
+}
+
+// opsSceneRun is what a scene card's 运行 button does (issue #41 F): a check
+// scene switches to 巡检, selects the pack and starts 体检 at once; a runbook
+// scene opens its preview and stops at 试运行, never running it by itself.
 func (a *App) opsSceneRun(sc opsScene) {
 	op := a.ensureOps()
-	op.tab = sc.tab
 	op.err = ""
 	switch {
 	case sc.tab == opsTabChecks && sc.target != "":
+		op.tab = opsTabChecks
 		a.opsSelectTarget(sc.target, sc.profile)
+		op.scenePending = sc.id
+		a.opsCheckup()
 	case sc.runbook != "":
+		op.tab = opsTabFix
 		a.opsSelectRunbook(sc.runbook)
+		op.scenePending = sc.id
+		a.opsInvalidate()
+	default:
+		op.tab = sc.tab
+		a.opsInvalidate()
 	}
-	a.opsInvalidate()
-}
-
-// opsScenesView is the 场景 tab: the six built-in scenes of issue #37 as
-// cards, each with its name, the 「内置」 badge, one sentence on what it does
-// and the button that runs it. The cards are the tab the window opens on, so
-// the first thing a human sees is what this window can do for a host, in
-// words — never a raw pack or runbook id.
-func (a *App) opsScenesView(c *ui.Context, t *ui.Theme, op *opsState) {
-	ui.Column(c).FillWidth().Gap(gapSmall).Children(func() {
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("内置场景")).FontSize(fontCard).Bold()
-			ui.Text(c, tr("点一张卡片：切到对应的页，并把策略包或 runbook 选好")).FontSize(fontMicro).TextColor(t.TextMuted)
-		})
-		ui.Row(c).FillWidth().Wrap().GapX(gapMid).GapY(gapMid).Children(func() {
-			for _, sc := range opsScenes {
-				sc := sc
-				a.opsSceneCard(c, t, op, sc)
-			}
-		})
-	})
-}
-
-// opsSceneW is the width of one scene card: at 1200 pixels four fit on a row
-// and at 900 three, so the cards never squeeze their words into a column.
-const opsSceneW = 260
-
-// opsSceneCard is one scene. The whole card is the button, so a click anywhere
-// on it switches the sub tab and preselects the pack or the runbook; the
-// border takes the accent colour for the scene that is selected now.
-func (a *App) opsSceneCard(c *ui.Context, t *ui.Theme, op *opsState, sc opsScene) {
-	active := op.tab == sc.tab &&
-		((sc.tab == opsTabChecks && op.target == sc.target && op.targetProfile == sc.profile) ||
-			(sc.runbook != "" && op.rbSel == sc.runbook))
-	el := ui.ButtonBase(c.Key("ops:scene:"+sc.id)).Label(tr(sc.title)).Tooltip(tr(sc.desc)).
-		Width(opsSceneW).Radius(radiusCard).Padding(gapMid).Gap(gapSmall).
-		Background(t.Surface).Border(1, t.Border)
-	if active {
-		el.BorderColor(t.Accent)
-	}
-	// ButtonBase lays its children out in a row: the card's own column is
-	// what stacks the name, the badge, the sentence and the button.
-	el.Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Start).Gap(gapSmall).Children(func() {
-			ui.Text(c, tr(sc.title)).FontSize(fontBody).Bold().TextColor(t.Text)
-			// The badge says the scene ships inside the binary, so a human
-			// knows there is nothing to write first.
-			ui.Row(c).Padding(6, 1).Radius(5).Background(opsTint(t.Accent, t)).Children(func() {
-				ui.Text(c, tr("内置")).FontSize(fontMicro).TextColor(t.Accent)
-			})
-			ui.Text(c, tr(sc.desc)).FontSize(fontSmall).TextColor(t.TextMuted)
-			action := tr("开始巡检")
-			if sc.tab == opsTabRunbook {
-				action = tr("打开 Runbook")
-			}
-			ui.Row(c).Padding(10, 3).Radius(radiusTab).Background(t.SurfacePressed).Children(func() {
-				ui.Text(c, action).FontSize(fontSmall).TextColor(t.Accent)
-			})
-		})
-	})
-	if el.Hovered() {
-		el.Background(t.SurfaceHover)
-	}
-	if el.Clicked() {
-		a.opsSceneRun(sc)
-	}
-}
-
-// opsTabRows is the sub view list, in the order the segmented control shows.
-var opsTabRows = []struct {
-	key   string
-	label string
-}{
-	{opsTabScenes, "场景"},
-	{opsTabChecks, "巡检"},
-	{opsTabFacts, "事实"},
-	{opsTabSafe, "安全动作"},
-	{opsTabRunbook, "Runbook"},
-}
-
-func (a *App) opsTabBar(c *ui.Context, t *ui.Theme, op *opsState) {
-	sel := 0
-	labels := make([]string, len(opsTabRows))
-	for i, tab := range opsTabRows {
-		labels[i] = tr(tab.label)
-		if op.tab == tab.key {
-			sel = i
-		}
-	}
-	if ui.Segmented(c.Key("ops:tab"), &sel, labels...).Changed() {
-		op.tab = opsTabRows[sel].key
-		op.err = ""
-	}
-}
-
-// ── 巡检 view ──────────────────────────────────────────────────────────────
-
-func (a *App) opsChecksView(c *ui.Context, t *ui.Theme) {
-	op := a.ensureOps()
-	opsCard(c, t, tr("策略包"), func() {
-		opsChips(c, func() {
-			for _, name := range op.packs {
-				name := name
-				opsChip(c, t, "ops:pack:"+name, name, op.target == name && !op.targetProfile, func() {
-					a.opsSelectTarget(name, false)
-				})
-			}
-			for _, name := range op.profiles {
-				name := name
-				opsChip(c, t, "ops:profile:"+name, tr("配置档")+" "+name, op.target == name && op.targetProfile, func() {
-					a.opsSelectTarget(name, true)
-				})
-			}
-		})
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			opsPrimary(c, t, "ops:chk:run", tr("采集并巡检"), func() { a.runChecks(true) })
-			opsButton(c, t, "ops:chk:cached", tr("用缓存事实评估"), func() { a.runChecks(false) })
-			if op.findingsFor != "" {
-				ui.Text(c, tr("策略：")+op.findingsFor).FontSize(fontMicro).TextColor(t.TextMuted)
-			}
-		})
-	})
-	if op.counts == nil {
-		ui.Text(c, tr("选择策略包或配置档，然后运行巡检；用缓存事实评估不连接主机。")).
-			FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	summary := opsCountsText(*op.counts)
-	if op.findingsCache {
-		summary += " · " + tr("基于缓存事实")
-	}
-	opsCard(c, t, summary, func() {
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("结果")).Width(opsResultW).FontSize(fontMicro).TextColor(t.TextMuted)
-			ui.Text(c, tr("检查项")).Width(opsCheckIDW).FontSize(fontMicro).TextColor(t.TextMuted)
-			ui.Text(c, tr("标题")).Width(opsCheckTitleW).FontSize(fontMicro).TextColor(t.TextMuted)
-			ui.Text(c, tr("证据")).FontSize(fontMicro).TextColor(t.TextMuted)
-		})
-		for _, f := range op.findings {
-			f := f
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				opsBadge(c, t, string(f.Result), opsResultColor(f.Result, t))
-				ui.Text(c, f.ID).Width(opsCheckIDW).Font(mono).FontSize(fontSmall).SingleLine()
-				ui.Text(c, f.Title).Width(opsCheckTitleW).FontSize(fontSmall).SingleLine()
-				ui.Text(c, f.Evidence).Grow(1).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-			})
-		}
-	})
-}
-
-// Column widths of the findings table: they leave the evidence column room at
-// 900 pixels.
-const (
-	opsResultW     = 56
-	opsCheckIDW    = 220
-	opsCheckTitleW = 200
-	opsFactKeyW    = 130
-)
-
-// ── 事实 view ──────────────────────────────────────────────────────────────
-
-func (a *App) opsFactsView(c *ui.Context, t *ui.Theme) {
-	op := a.ensureOps()
-	if op.facts == nil {
-		opsEmpty(c, t, tr("还没有这台主机的事实快照"),
-			tr("点『采集事实』跑一次只读采集：系统、sshd、重启需求、账号、监听端口与防火墙。"))
-		return
-	}
-	meta := fmt.Sprintf(tr("采集于 %s"), op.factsAt.Format("2006-01-02 15:04:05"))
-	if op.factsFromCache {
-		meta += " · " + tr("来自缓存")
-	}
-	opsCard(c, t, meta, func() {
-		for _, row := range opsFactRows(*op.facts) {
-			ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, row[0]).Width(opsFactKeyW).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
-				ui.Text(c, row[1]).Grow(1).FontSize(fontSmall).SingleLine()
-			})
-		}
-	})
-}
-
-// ── 安全动作 view ──────────────────────────────────────────────────────────
-
-func (a *App) opsSafeView(c *ui.Context, t *ui.Theme) {
-	op := a.ensureOps()
-	// A form edited after Plan invalidates the plan it was built from.
-	a.opsSafeDropStalePlan()
-	if len(op.safeList) == 0 {
-		ui.Text(c, tr("没有可用的安全动作")).FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	opsCard(c, t, "", func() {
-		opsChips(c, func() {
-			for _, n := range op.safeList {
-				name := n.Name
-				opsChip(c, t, "ops:safe:"+name, name, op.safeSel == name, func() {
-					a.opsSelectSafe(name)
-				})
-			}
-		})
-	})
-	if op.safeSel == "" {
-		ui.Text(c, tr("先选一个安全动作：它先生成 Plan 并跑只读 guard，确认后才会改主机。")).
-			FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	desc, _ := safeops.Describe(op.safeSel)
-	opsCard(c, t, op.safeSel, func() {
-		if desc != "" {
-			ui.Text(c, desc).FontSize(fontSmall).TextColor(t.TextMuted)
-		}
-		for i := range op.fields {
-			f := &op.fields[i]
-			label := f.name
-			if f.required {
-				label += " *"
-			}
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).Width(opsFieldLabelW).Font(mono).FontSize(fontSmall).
-					TextColor(t.TextMuted).SingleLine()
-				switch {
-				case f.kind == "boolean":
-					text := tr("否")
-					if strings.TrimSpace(f.value) == "true" {
-						text = tr("是")
-					}
-					idx := i
-					opsChip(c, t, "ops:safe:bool:"+f.name, text, strings.TrimSpace(f.value) == "true", func() {
-						if op.fields[idx].value == "true" {
-							op.fields[idx].value = "false"
-						} else {
-							op.fields[idx].value = "true"
-						}
-					})
-				case len(f.enum) > 0:
-					idx := i
-					opsChips(c, func() {
-						for _, v := range f.enum {
-							v := v
-							opsChip(c, t, "ops:safe:enum:"+f.name+":"+v, v, strings.TrimSpace(f.value) == v, func() {
-								op.fields[idx].value = v
-							})
-						}
-					})
-				default:
-					ui.TextInput(c.Key("ops:safe:f:"+f.name), &f.value).
-						Placeholder(f.desc).Grow(1)
-				}
-			})
-		}
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			opsPrimary(c, t, "ops:safe:plan", tr("Plan（只读 guard）"), func() { a.opsSafePlan() })
-			if opsRealScript(op.plan) != "" && !op.awaitConfirm {
-				opsButton(c, t, "ops:safe:ask", tr("准备执行"), func() { a.opsSafeAskReal() })
-			}
-		})
-	})
-	a.opsSafePlanView(c, t)
-}
-
-// Column width of the safe form's label column.
-const opsFieldLabelW = 120
-
-func (a *App) opsSafePlanView(c *ui.Context, t *ui.Theme) {
-	op := a.ensureOps()
-	if op.plan != nil {
-		opsCard(c, t, tr("计划"), func() {
-			if len(op.plan.Plan) == 0 {
-				ui.Text(c, tr("（没有计划说明）")).FontSize(fontMicro).TextColor(t.TextMuted)
-			}
-			for _, line := range op.plan.Plan {
-				ui.Text(c, "· "+line).FontSize(fontSmall).SingleLine()
-			}
-			if op.plan.Backup != "" {
-				ui.Text(c, tr("备份")+": "+op.plan.Backup).FontSize(fontMicro).TextColor(t.TextMuted)
-			}
-			if op.plan.Rollback != "" {
-				ui.Text(c, tr("回滚")+": "+op.plan.Rollback).FontSize(fontMicro).TextColor(t.TextMuted)
-			}
-		})
-	}
-	if op.planErr != "" || strings.TrimSpace(op.planOut) != "" {
-		opsCard(c, t, tr("只读 guard"), func() {
-			if op.planErr != "" {
-				ui.Text(c, op.planErr).FontSize(fontSmall).TextColor(t.Danger)
-				return
-			}
-			for _, line := range opsLines(op.planOut, 12) {
-				ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
-			}
-		})
-	}
-	if op.awaitConfirm {
-		ui.Column(c).FillWidth().Background(opsTint(t.Warning, t)).Border(1, t.Warning).
-			Radius(radiusCard).Padding(gapMid).Children(func() {
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("确认执行：")+op.safeSel).FontSize(fontSmall).TextColor(t.Warning).Bold()
-				ui.Spacer(c)
-				opsPrimary(c, t, "ops:safe:confirm:yes", tr("确认"), func() { a.opsSafeExecute() })
-				opsButton(c, t, "ops:safe:confirm:no", tr("取消"), func() {
-					op.awaitConfirm = false
-				})
-			})
-		})
-	}
-	if op.safeAt.IsZero() && op.safeOut == "" && op.safeApproval == "" {
-		return
-	}
-	opsCard(c, t, tr("执行结果"), func() {
-		if op.safeApproval != "" {
-			ui.Text(c, tr("审批")+": "+op.safeApproval).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
-		if strings.TrimSpace(op.safeOut) == "" {
-			ui.Text(c, tr("没有输出")).FontSize(fontSmall).TextColor(t.TextMuted)
-			return
-		}
-		for _, line := range opsLines(op.safeOut, 12) {
-			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
-		}
-	})
-}
-
-// opsLines splits an output block into its first max lines, so a chatty command
-// cannot push the rest of the window away.
-func opsLines(out string, max int) []string {
-	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if max > 0 && len(lines) > max {
-		lines = append(lines[:max], fmt.Sprintf(tr("… 其余 %d 行"), len(lines)-max))
-	}
-	return lines
-}
-
-// ── Runbook view ───────────────────────────────────────────────────────────
-
-func (a *App) opsRunbookView(c *ui.Context, t *ui.Theme) {
-	op := a.ensureOps()
-	if len(op.runbooks) == 0 {
-		ui.Text(c, tr("没有可用的 runbook")).FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	opsCard(c, t, "", func() {
-		opsChips(c, func() {
-			for _, e := range op.runbooks {
-				e := e
-				label := e.ID
-				if e.Title != "" {
-					label += " · " + e.Title
-				}
-				opsChip(c, t, "ops:rb:"+e.ID, label, op.rbSel == e.ID, func() {
-					a.opsSelectRunbook(e.ID)
-				})
-			}
-		})
-	})
-	if op.rb == nil {
-		ui.Text(c, tr("选一个 runbook 预览它的步骤，先跑 dry-run（只跑只读 guard）再决定是否真跑。")).
-			FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	opsCard(c, t, op.rbSel, func() {
-		if op.rb.Description != "" {
-			ui.Text(c, op.rb.Description).FontSize(fontSmall).TextColor(t.TextMuted)
-		}
-		// The preview lists the steps until a run exists: after that the
-		// report cards say the same thing with each step's state.
-		if op.rbPanel == nil {
-			for i, s := range op.rb.Steps {
-				ui.Text(c, opsRunbookLine(i, s)).FontSize(fontSmall).SingleLine()
-			}
-		}
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			opsPrimary(c, t, "ops:rb:dry", tr("dry-run"), func() { a.opsRunbookStart(true) })
-			opsButton(c, t, "ops:rb:real", tr("真实运行"), func() { a.opsRunbookAskReal() })
-		})
-	})
-	if op.rbConfirm {
-		ui.Column(c).FillWidth().Background(opsTint(t.Warning, t)).Border(1, t.Warning).
-			Radius(radiusCard).Padding(gapMid).Children(func() {
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("确认真实运行：")+op.rbSel).FontSize(fontSmall).TextColor(t.Warning).Bold()
-				ui.Spacer(c)
-				opsPrimary(c, t, "ops:rb:confirm:yes", tr("确认"), func() { a.opsRunbookStart(false) })
-				opsButton(c, t, "ops:rb:confirm:no", tr("取消"), func() { a.opsRunbookCancel() })
-			})
-		})
-	}
-	if op.rbPanel == nil {
-		ui.Text(c, tr("还没有 runbook 运行记录")).FontSize(fontSmall).TextColor(t.TextMuted)
-		return
-	}
-	op.rbPanel.view(c, t, "ops:rb")
 }

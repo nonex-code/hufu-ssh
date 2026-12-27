@@ -264,6 +264,10 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo) {
 		}
 		ui.Spacer(c)
 		a.groupButton(c, t, h)
+		// The workbench entry (issue #41 H): open 运维 locked to this host.
+		if ui.Button(c.Key("srv:ops:"+h.Alias), tr("运维…")).Clicked() {
+			a.openOpsHost(h.Alias)
+		}
 		a.stripButton(c, t, "srv:open:"+h.Alias, "terminal", tr("连接 ")+h.Alias, t.TextMuted, func() {
 			a.openTerminal(h.Alias)
 		})
