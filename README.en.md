@@ -132,7 +132,56 @@ diagnostics go to stderr.
   detects PowerShell 7, Windows PowerShell, cmd, Git Bash/MSYS and installed
   WSL distributions; macOS/Linux detect `$SHELL`, zsh, bash, fish, nushell,
   elvish and xonsh. `HUFU_LOCAL_SHELLS` adds custom entries. Local sessions
-  never touch the agent or the vault.
+  never touch the agent or the vault. Local shell tabs also intercept and draw
+  `mdview` / `xup` / `xdn` in the terminal (paths are read as that shell sees
+  them; cmd / PowerShell cannot report their working directory, so relative
+  paths are refused), and they have command completion too.
+- **Command completion**: works in remote sessions and local shell tabs alike.
+  Candidates appear from the first character typed (prefix matches first; after
+  a space it completes the next argument token; word-start, substring and
+  one-typo matches need 3+ characters): they come from this machine's records
+  (`~/.hufu-ssh/complete/`, per host) and the shell's own history files
+  (`~/.bash_history`, `~/.zsh_history`, `$HISTFILE` — hints only, lower weight,
+  scrubbed the same way, never written to local records). `Tab` accepts, `↑` /
+  `↓` picks, `Esc` closes; after moving with arrow keys or pressing `Tab`,
+  typing again reads the draft back off the screen and completion resumes
+  (accepting replaces the whole line). See the 「命令补全」 section of
+  `internal/gui/help/help.html`.
+- **Containers**: the 「容器」 (Containers) pane of the session toolbar has
+  eight sub views — 容器 (containers) / 概览 (overview) / 镜像 (images) / Compose /
+  K8s / 网络 (networks) / 存储卷 (volumes) / 配置 (configs). When two or more
+  runnable runtimes are found the header offers a runtime switch (docker /
+  podman / nerdctl; `kubectl` is not a container runtime and is not in the
+  switch). The overview is read-only: `docker info` / `podman info` + `system
+  df`, and `kubectl cluster-info` / `get nodes` / `get pods -A`. The images sub
+  view pulls, searches, imports (a file on the host, or a local file uploaded
+  first then `load -i`), builds, prunes the build cache or images, and offers
+  per-image push, update (pull the same reference again), save, tag and remove.
+  The Compose sub view can create a project: write `<dir>/docker-compose.yml`
+  (the content travels as base64, never parsed by a shell) and then `up -d`,
+  showing the target path and command first; save-only is also available. The
+  containers sub view creates (`run -d` form), imports, upgrades, edits
+  (`update` for restart policy / CPU / memory, `rename`), commits and backs up
+  (`export`) a container. Every write is "show the exact command → confirm →
+  approve → run"; an upgrade reads the container back with a read-only
+  `inspect` and then does pull + stop + rm + run, and settings that cannot be
+  restored exactly (healthcheck, compose-managed containers, containers created
+  by image ID, privileged / custom network / resource limits / log driver, ...)
+  are refused with the reasons listed. See the 「容器与集群」 section of
+  `internal/gui/help/help.html`.
+- **System**: the 「系统」 (System) button on the session toolbar (not on local
+  shell tabs) reads this session's host and has three sub views: 定时任务
+  (schedules — read `crontab -l`; adding or deleting an entry writes the whole
+  crontab back as base64 after showing the new content and the exact command;
+  also lists `systemctl list-timers` and can start / stop / enable / disable a
+  timer or trigger its service now), 防火墙 (firewall — read-only probe of
+  firewalld / ufw / nftables / iptables and their rules; only firewalld and ufw
+  get an open / close port form, nftables and iptables are read-only), 服务
+  (services — `systemctl list-units` list with a filter, `systemctl show`
+  details and the last 200 `journalctl` lines, start / stop / restart / reload /
+  enable / disable, with `--now` available for enable / disable). Writes again
+  go "show the exact command → confirm → approve → run"; see the 「运维」 section
+  of `internal/gui/help/help.html`.
 - **Servers**: grouped list with search, connect/edit/delete, create/rename/
   ungroup groups, and move a host between groups from its row.
 - **Files**: dual-pane SFTP with upload/download, mkdir, rename, delete,
@@ -497,3 +546,14 @@ packaging/              Linux desktop files, macOS Info.plist
 - GitHub's anonymous API rate limit applies (daily checks are well within it);
 - the Windows `windowsgui` binary does not block PowerShell; use `cmd /c` or
   `Start-Process -Wait` in scripts.
+- an upgrade refuses settings it cannot restore exactly and lists the reasons
+  (healthcheck, compose-managed containers, built from an image ID, privileged /
+  custom network / resource limits / log driver, ...), never guessing;
+- firewall writes cover firewalld and ufw only; nftables and iptables are
+  read-only and this version does not write them;
+- the service list runs `systemctl list-units --type=service --all --no-pager
+  --plain --no-legend`; on an old systemd that does not know `--plain` no state
+  is guessed (only the listed columns are read, tolerating the header and the ●
+  marker);
+- with two session tabs on the same host, each tab reads the shell's own history
+  files once (one extra read, harmless).

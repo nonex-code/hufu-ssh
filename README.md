@@ -111,11 +111,14 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **分屏**：`Ctrl+Shift+\`（左右）/ `Ctrl+Shift+-`（上下）在当前分屏旁开一个同主机（或同本地 shell）的
   新会话，`Ctrl+Alt+Shift+方向键` 或点击切换活动分屏，`Ctrl+Shift+X` 关闭当前分屏（只剩一个分屏时不动，
   关标签用 `Ctrl+Shift+W`），`Ctrl+Shift+M` 放大/还原；每个分屏都是一个完整会话（自己的工具栏、
-  文件/转发/详情/容器面板与健康采样），AI 与补全跟活动分屏走。
+  文件/转发/详情/容器/系统面板与健康采样），AI 与补全跟活动分屏走。
 - **本地终端**：首页和 `+` 菜单可以直接开本机 shell。Windows 探测 PowerShell 7、
   Windows PowerShell、cmd、Git Bash/MSYS 和已安装的 WSL 发行版；macOS/Linux 探测 `$SHELL`、
   zsh、bash、fish、nushell、elvish、xonsh 等。可用 `HUFU_LOCAL_SHELLS` 增加自定义项。
-  本地会话不经过 agent，也不会暴露给 AI。
+  本地会话不经过 agent，也不会暴露给 AI。本地 shell 标签同样拦截并在终端里画 `mdview` / `xup` / `xdn`（路径按该 shell 的视角解释；cmd / PowerShell 读不到当前目录，相对路径会被拒绝），也有命令补全。
+- **命令补全**：远程会话和本地 shell 标签都可用。敲下第一个字符就出候选（前缀匹配；打了空格后补下一个参数 token；词首、子串、拼错一个字母的命中要 3 个字符以上）：候选来自本机记录（`~/.hufu-ssh/complete/`，按主机分开）和 shell 自己的历史文件（`~/.bash_history` / `~/.zsh_history` / `$HISTFILE`，只作提示、权重更低、落盘前同样脱敏，从不写入本机记录）。`Tab` 接受、`↑` / `↓` 选择、`Esc` 关闭；按过方向键或 `Tab` 之后再敲字会从屏幕读回草稿并继续出候选（接受时整行替换）。细节见 `internal/gui/help/help.html` 的「命令补全」一节。
+- **容器**：会话工具栏的「容器」页：容器 / 概览 / 镜像 / Compose / K8s / 网络 / 存储卷 / 配置 八个子页；页头在发现两个以上可运行运行时时提供「运行时」切换（docker / podman / nerdctl；`kubectl` 不是容器运行时，不进这个切换）。概览只读：`docker info` / `podman info` + `system df`，以及 `kubectl cluster-info` / `get nodes` / `get pods -A`。镜像子页支持拉取、搜索、导入（主机文件，或本地文件先上传再 `load -i`）、构建、清理构建缓存 / 镜像，以及单个镜像的推送、更新（对同一引用重新 pull）、导出、打标签、删除。Compose 子页可新建项目：写 `<目录>/docker-compose.yml`（内容以 base64 写入，不经过 shell 解析）再 `up -d`，先显示目标路径与命令，也可以只保存不启动。容器子页可按容器创建（`run -d` 表单）、导入、升级、编辑（`update` 改重启策略 / CPU / 内存，`rename` 改名）、制作镜像（`commit`）、备份（`export`）。所有写操作都是「先显示精确命令 → 确认 → 审批 → 执行」；升级用只读 `inspect` 读回配置后 pull + stop + rm + run，无法精确还原的配置（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 自定义网络 / 资源限额 / 日志驱动等）会明确拒绝并列出原因。细节见 `internal/gui/help/help.html` 的「容器与集群」一节。
+- **系统**：会话工具栏的「系统」按钮（本地 shell 标签没有）在当前标签里读这台主机，三张子页：定时任务（`crontab -l` 读取，新增 / 删除一条都以整份 crontab 的 base64 写回，先显示将写入的内容与精确命令；另列 `systemctl list-timers` 并可启动 / 停止 / 启用 / 禁用 / 立即触发）、防火墙（只读探测 firewalld / ufw / nftables / iptables 并查看规则；只有 firewalld 与 ufw 有打开 / 关闭端口表单，nftables / iptables 只读）、服务（`systemctl list-units` 列表与筛选、`systemctl show` 详情、`journalctl` 最近 200 行，启动 / 停止 / 重启 / 重载 / 启用 / 禁用，启用 / 禁用可带 `--now`）。写操作同样是「先显示精确命令 → 确认 → 审批 → 执行」；细节见 `internal/gui/help/help.html` 的「运维」一节。
 - **服务器管理**：分组显示、搜索、双击/按钮连接、编辑、删除；每行可移动到分组或新建分组；
   分组可以重命名、解散，空分组会保留。分组顺序存在 `defaults.groups`。
 - **文件**：SFTP 双栏，上传下载、目录创建、重命名、删除、权限/大小显示；传输有队列。
@@ -468,4 +471,8 @@ packaging/              Linux desktop/install、macOS Info.plist
 - 更新需要当前用户对可执行文件所在目录有写权限；
 - 从 GitHub API 检查更新受匿名速率限制（默认每天一次足够）；
 - Windows 的 `windowsgui` 二进制在 PowerShell 中不会阻塞，脚本请用 `cmd /c` 或
-  `Start-Process -Wait`。
+  `Start-Process -Wait`；
+- 容器升级无法精确还原的配置会被拒绝并逐条列出原因（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 自定义网络 / 资源限额 / 日志驱动等），不会做猜测性重建；
+- 防火墙只对 firewalld / ufw 提供开 / 关端口；nftables / iptables 只读，本版本不提供直接写入；
+- 服务列表用 `systemctl list-units --type=service --all --no-pager --plain --no-legend`，老版本 systemd 不认 `--plain` 时不猜状态（只认列表里的列，容忍表头与 ● 标记）；
+- 同一主机开两个会话标签时，每个标签各自读一次 shell 自己的历史文件（多读一次，无害）。
