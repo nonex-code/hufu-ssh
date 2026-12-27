@@ -42,7 +42,6 @@ func init() {
 		// Write plan and result.
 		"将写入的 crontab":   "Crontab to write",
 		"… 还有 %d 行":      "… %d more lines",
-		"将执行：%s":         "Will run: %s",
 		"确认写入整份 crontab": "Write the whole crontab now",
 		"写入结果":           "Write result",
 		"写入失败：":          "write failed: ",
@@ -55,11 +54,12 @@ func init() {
 		"这台主机可能没有 systemd，或 list-timers 不可用；上面的 crontab 管理不受影响。": "This host may not run systemd, or list-timers is unavailable; the crontab section above is unaffected.",
 		"选中的 timer":   "Selected timer",
 		"对应的 service": "Activated service",
-		"启用":          "Enable",
-		"禁用":          "Disable",
 		"立即触发":        "Run now",
 		"现在启动这个 timer 触发的 service": "Start the service this timer activates right now",
 		"unit 名不合法：":               "invalid unit name: ",
+		// Not repeated here because another lang file already defines them with the
+		// same English: 将执行：%s (lang_system_firewall.go), 启用 and 禁用
+		// (lang_system_services.go). A second entry would be dead.
 	}
 	for zh, en := range catalog {
 		if _, ok := enCatalog[zh]; !ok {
