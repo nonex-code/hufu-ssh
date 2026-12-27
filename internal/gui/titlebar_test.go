@@ -14,7 +14,7 @@ var titleBarMenuLabels = []string{
 	"服务器管理",
 	"活动日志",
 	"命令补全",
-	"运维",
+	"脚本库",
 	"复制 MCP 配置",
 	"设置",
 	"帮助",
@@ -107,12 +107,12 @@ func TestTitleBarMenuOrderAndGroups(t *testing.T) {
 				titleBarMenuLabels[i], rects[i].X, titleBarMenuLabels[i-1], rects[i-1].X, rects[i-1].X+rects[i-1].W)
 		}
 	}
-	// Gaps: 活动日志→命令补全→运维 are the same group (the tool group, #37);
-	// 服务器管理→活动日志 and 运维→复制 MCP 配置 cross a group boundary.
+	// Gaps: 活动日志→命令补全→脚本库 are the same group (the tool group, #37);
+	// 服务器管理→活动日志 and 脚本库→复制 MCP 配置 cross a group boundary.
 	gap := func(i int) float32 { return rects[i].X - (rects[i-1].X + rects[i-1].W) }
 	inGroup := gap(2)  // 活动日志 → 命令补全
 	between := gap(1)  // 服务器管理 → 活动日志
-	between2 := gap(4) // 运维 → 复制 MCP 配置
+	between2 := gap(4) // 脚本库 → 复制 MCP 配置
 	if between <= inGroup || between2 <= inGroup {
 		t.Errorf("group boundary gaps (%.0f, %.0f) must exceed the in-group gap (%.0f)", between, between2, inGroup)
 	}

@@ -127,7 +127,7 @@ func TestServersViewFitsTheWindow(t *testing.T) {
 			serversLeftOf(t, "已连接", connected, "连接 prod", connect)
 			serversLeftOf(t, "deploy@10.0.0.5:22", addr, "连接 prod", connect)
 			prevName, prev = "连接 prod", connect
-			for _, name := range []string{"运维 prod", "编辑 prod", "把 prod 移到分组"} {
+			for _, name := range []string{"编辑 prod", "把 prod 移到分组"} {
 				cur := serversInside(t, tt, name, sz.w, sz.h, 0)
 				serversLeftOf(t, prevName, prev, name, cur)
 				prevName, prev = name, cur
@@ -173,8 +173,7 @@ func TestServersLongTextElidesAndKeepsTooltip(t *testing.T) {
 				t.Errorf("the long alias wrapped onto %.0fpx instead of eliding", alias.H)
 			}
 			serversLeftOf(t, "alias", alias, "连接 "+long, serversInside(t, tt, "连接 "+long, sz.w, sz.h, 0))
-			serversLeftOf(t, "连接", serversBox(t, tt, "连接 "+long), "运维 "+long, serversInside(t, tt, "运维 "+long, sz.w, sz.h, 0))
-			serversLeftOf(t, "运维", serversBox(t, tt, "运维 "+long), "编辑 "+long, serversInside(t, tt, "编辑 "+long, sz.w, sz.h, 0))
+			serversLeftOf(t, "连接", serversBox(t, tt, "连接 "+long), "编辑 "+long, serversInside(t, tt, "编辑 "+long, sz.w, sz.h, 0))
 			serversLeftOf(t, "编辑", serversBox(t, tt, "编辑 "+long), "移到分组", serversInside(t, tt, "把 "+long+" 移到分组", sz.w, sz.h, 0))
 			serversLeftOf(t, "移到分组", serversBox(t, tt, "把 "+long+" 移到分组"), "删除 "+long, serversInside(t, tt, "删除 "+long, sz.w, sz.h, gapWide))
 
@@ -237,30 +236,20 @@ func TestServersErrorBannerFitsTheWindow(t *testing.T) {
 
 // --- interaction -----------------------------------------------------------
 
-// Every row action keeps its old entry point: 连接 opens a session, 编辑 opens
-// the form on that alias, 运维… opens the ops window locked to the host.
+// Every row action keeps its entry point: 连接 opens a session and 编辑 opens
+// the form on that alias. The host-scoped 运维… action is gone: running a
+// script is the session's 脚本 pane, not a server row action.
 func TestServersRowActions(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tt := ui.NewTester(a.serversView, 900, 600)
 	tt.Frame()
 
-	// One 运维… action per row (the opsbench branch's older 4-line button in
-	// servers.go is gone; a merged tree must not grow a second one).
-	opsButtons := 0
+	// No host-scoped 运维… action any more: running a script is the session's
+	// 脚本 pane, not a server row action.
 	for _, s := range tt.Texts() {
-		if s == "运维…" {
-			opsButtons++
+		if strings.HasPrefix(s, "运维") {
+			t.Fatalf("the server row still offers a host-scoped ops action: %q (%v)", s, tt.Texts())
 		}
-	}
-	if opsButtons != 2 {
-		t.Fatalf("运维… appears %d times for 2 rows, want one per row: %v", opsButtons, tt.Texts())
-	}
-
-	if err := tt.Click("运维 staging"); err != nil {
-		t.Fatalf("click 运维 staging: %v", err)
-	}
-	if a.ops == nil || !a.ops.open || a.ops.host != "staging" {
-		t.Fatalf("运维… did not open the ops window on staging: %+v", a.ops)
 	}
 
 	if err := tt.Click("编辑 prod"); err != nil {

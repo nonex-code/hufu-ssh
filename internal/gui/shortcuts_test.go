@@ -309,7 +309,7 @@ func TestShortcutTooltips(t *testing.T) {
 	for _, want := range []struct{ label, tip string }{
 		{"详情", "详情 (Ctrl+Shift+4)"},
 		{"终端", "终端 (Ctrl+Shift+1)"},
-		{"运维", "运维 (Ctrl+Shift+6)"},
+		{"脚本库", "脚本库 (Ctrl+Shift+6)"},
 		{"命令补全", "命令补全 (Ctrl+Shift+H)"},
 		{"活动日志", "活动日志 (Ctrl+Shift+L)"},
 		{"设置", "设置 (Ctrl+Shift+E)"},
@@ -376,9 +376,9 @@ func TestWithShortcut(t *testing.T) {
 	if got := withShortcut("详情", "mode:mon"); got != "详情 (Ctrl+Shift+4)" {
 		t.Fatalf("withShortcut = %q", got)
 	}
-	// The 运维 window took the reserved sixth slot (Ctrl+Shift+6), under its
+	// The 脚本库 window took the reserved sixth slot (Ctrl+Shift+6), under its
 	// title bar button (#37).
-	if got := withShortcut("运维", "strip:ops"); got != "运维 (Ctrl+Shift+6)" {
+	if got := withShortcut("脚本库", "strip:ops"); got != "脚本库 (Ctrl+Shift+6)" {
 		t.Fatalf("the ops key is not in the tooltip: %q", got)
 	}
 	if got := withShortcut("锁定", "strip:lock"); got != "锁定" {

@@ -23,9 +23,9 @@ func setParticipation(t *testing.T, mode string) {
 	t.Cleanup(func() { _ = opstools.SetAIParticipation("") })
 }
 
-// The AI badge of a scene card is the scene's own declaration (for a runbook:
-// the declaration fused with its steps') resolved against the global AI
-// participation; nothing about the run logic changes.
+// The AI badge of a script card and the detail panel is the script's own
+// declaration (for a runbook: the declaration fused with its steps') resolved
+// against the global AI participation; nothing about the run logic changes.
 func TestOpsSceneAIMark(t *testing.T) {
 	setParticipation(t, "")
 	work := t.TempDir()
@@ -53,16 +53,16 @@ func TestOpsSceneAIMark(t *testing.T) {
   "steps": [{"facts": ["os"]}, {"facts": ["pkg"], "ai": "deny"}]
 }`)
 
-	a := opsApp(opsTab())
-	stubOpsCall(a, opsAnswerFacts)
+	tb := opsTab()
+	a := opsApp(tb)
+	stubScript(tb, opsAnswerFacts)
 	a.openOps()
-	a.ops.tab = opsTabScenes
 
 	byID := map[string]opsScene{}
-	for _, sc := range a.ops.scenes {
+	for _, sc := range a.ops.scripts {
 		byID[sc.id] = sc
 	}
-	// Global default is ask: an undeclared scene shows 需人确认, declarations win.
+	// Global default is ask: an undeclared script shows 需人确认, declarations win.
 	want := map[string]string{
 		"pack-deny":       checks.AIModeDeny,
 		"pack-ask":        checks.AIModeAsk,
@@ -75,17 +75,17 @@ func TestOpsSceneAIMark(t *testing.T) {
 	for id, mode := range want {
 		sc, ok := byID[id]
 		if !ok {
-			t.Fatalf("scene %q is missing: %+v", id, a.ops.scenes)
+			t.Fatalf("script %q is missing: %+v", id, a.ops.scripts)
 		}
 		if sc.ai != mode {
-			t.Errorf("scene %q ai = %q, want %q", id, sc.ai, mode)
+			t.Errorf("script %q ai = %q, want %q", id, sc.ai, mode)
 		}
 	}
 
-	// Global allow: an undeclared scene becomes AI 可执行, declarations stay.
+	// Global allow: an undeclared script becomes AI 可执行, declarations stay.
 	setParticipation(t, "allow")
 	a.opsReloadScenesIfLoaded()
-	for _, sc := range a.ops.scenes {
+	for _, sc := range a.ops.scripts {
 		byID[sc.id] = sc
 	}
 	if byID["pack-none"].ai != checks.AIModeAllow || byID["pack-ask"].ai != checks.AIModeAsk ||
@@ -112,13 +112,25 @@ func TestOpsSceneAIMark(t *testing.T) {
 		}
 	}
 
-	// The card and the detail panel both render the badge.
+	// The library cards and the picker both render the badges.
 	setLanguage("zh")
-	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt := ui.NewTester(a.opsWindowView, 1200, 1600)
 	tt.Frame()
 	for _, label := range []string{"AI 可执行", "需人确认", "仅人处理"} {
 		if !tt.HasText(label) {
-			t.Fatalf("the scene cards show no %q badge: %v", label, tt.Texts())
+			t.Fatalf("the script cards show no %q badge: %v", label, tt.Texts())
+		}
+	}
+	// The session's 脚本 pane picker shows them too.
+	a.showScript(tb)
+	st := tb.scriptPane.state()
+	st.load()
+	st.pickOpen = true
+	pt := ui.NewTester(scriptViewer(a, tb), 1200, 1800)
+	pt.Frame()
+	for _, label := range []string{"AI 可执行", "需人确认", "仅人处理"} {
+		if !pt.HasText(label) {
+			t.Fatalf("the script picker shows no %q badge: %v", label, pt.Texts())
 		}
 	}
 }
