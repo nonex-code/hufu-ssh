@@ -7,17 +7,18 @@ package gui
 // uses.
 func init() {
 	catalog := map[string]string{
-		// The toolbar switch.
+		// The toolbar switch. 导入 is not listed: lang_containers_ops.go already
+		// says "Import" for it, and an entry the init() below skips is a dead
+		// one.
 		"拉取": "Pull",
 		"搜索": "Search",
-		"导入": "Import",
 		"构建": "Build",
 
-		// The per image row actions.
+		// The per image row actions. 删除 is not listed: lang_en.go already says
+		// "Delete".
 		"推送":   "Push",
 		"更新":   "Update",
 		"导出":   "Save",
-		"删除":   "Delete",
 		"拉取镜像": "Pull image",
 		"开始拉取": "Pull now",
 		"开始搜索": "Search now",
@@ -67,7 +68,6 @@ func init() {
 		// Build form.
 		"例如 app:dev":            "e.g. app:dev",
 		"留空 = 上下文里的 Dockerfile": "empty = the Dockerfile in the context",
-		"上下文":                   "Context",
 		"主机上的目录，例如 /srv/app":    "a directory on the host, e.g. /srv/app",
 		"build -t <标签> <上下文>":   "build -t <tag> <context>",
 

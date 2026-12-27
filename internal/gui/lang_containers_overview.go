@@ -28,13 +28,12 @@ func init() {
 		"磁盘占用":        "Disk usage",
 		"磁盘占用没有读到：%s": "Disk usage was not read: %s",
 		"本地存储卷":       "Local volumes",
-		"构建缓存":        "Build cache",
 
 		// The disk usage table's number columns; 类型 comes from the shared
-		// catalog.
+		// catalog, and 大小 from lang_en.go (as does 构建缓存, which the images
+		// tab lists).
 		"总数":  "Total",
 		"活动":  "Active",
-		"大小":  "Size",
 		"可回收": "Reclaimable",
 
 		// The cluster card.
