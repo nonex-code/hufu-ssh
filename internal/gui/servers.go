@@ -48,65 +48,85 @@ func (a *App) closeServers() {
 	}
 }
 
+// serversView is the manager's page: a header (title, groups, 新建分组, 添加服务器),
+// the error banner, the filter row, the selection/bulk row, and the list of
+// group sections. The filters and the bulk actions sit on two rows of their own
+// so neither can push the other out of a narrow window.
 func (a *App) serversView(c *ui.Context) {
 	t := a.applyTheme(c)
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeServers() })
+	c.OnWindowShortcut(0, ui.KeyEscape, func() {
+		// Esc clears an active filter first; with nothing to clear it closes
+		// the manager, which is what it always did.
+		if a.serversFilterActive() {
+			a.clearServerFilters()
+			a.invalidateServers()
+			return
+		}
+		a.closeServers()
+	})
 	s := a.snapshot()
 	query := strings.TrimSpace(a.serverQuery)
 	hosts := a.filterHosts(s.hosts, query)
 	sections := groupSections(s.groups, hosts, query == "")
 
 	ui.Column(c).Fill().Background(t.Background).Children(func() {
-		ui.Row(c).Padding(20, 16).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Textf(c, tr("服务器 · %d"), len(hosts)).FontSize(fontPage).Bold()
-			named := 0
-			for _, g := range sections {
-				if g.name != "" {
-					named++
-				}
-			}
-			if named > 0 {
-				ui.Textf(c, tr("%d 个分组"), named).
-					FontSize(fontSmall).TextColor(t.TextMuted)
-			}
-			ui.Spacer(c)
-			ui.TextInput(c.Key("srv:search"), &a.serverQuery).
-				Placeholder(tr("搜索别名 / 地址 / 分组")).Width(220)
-			if ui.Button(c.Key("srv:newgroup"), tr("新建分组")).Clicked() {
-				a.openGroupCreate("")
-			}
-			a.stripButton(c, t, "srv:add", "plus", tr("添加服务器"), t.TextMuted, func() { a.openEditor("") })
-		})
+		a.serversHeader(c, t, hosts, sections)
 		if s.serversErr != "" {
-			ui.Row(c).Padding(20, 0).Children(func() {
-				ui.Text(c, s.serversErr).FontSize(fontSmall).TextColor(t.Danger)
-			})
+			a.serversErrorBanner(c, t, s.serversErr)
 		}
-		a.hostFilterRow(c, t, s)
+		a.hostFilterRow(c, t)
+		a.hostBulkRow(c, t, s)
 		ui.Divider(c)
 
+		if len(sections) == 0 {
+			// The empty state fills the space the list would take, so it sits
+			// in the middle of the page and not as a line under the divider.
+			a.serversEmpty(c, t)
+			return
+		}
 		ui.Scroll(c).Grow(1).Padding(gapSmall, gapWide, gapSmall, gapWide).Gap(2).Children(func() {
-			if len(sections) == 0 {
-				hint := tr("没有匹配的服务器。")
-				if query == "" {
-					hint = tr("还没有服务器。点右上角的 + 添加一台，或先「新建分组」再往里填。")
-				}
-				ui.Text(c, hint).FontSize(fontBody).TextColor(t.TextMuted).Padding(12, 16)
-				return
-			}
 			for _, g := range sections {
-				a.serverGroupSection(c, t, g)
+				a.serverGroupSection(c, t, g, s.recent)
 			}
 		})
 	})
 }
 
+// serversHeader is the title line: how many servers the list shows, how many
+// groups, whether a filter is narrowing it, and the two ways to add something.
+func (a *App) serversHeader(c *ui.Context, t *ui.Theme, hosts []proto.HostInfo, sections []hostGroup) {
+	ui.Row(c).Padding(14, gapWide).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Textf(c, tr("服务器 · %d"), len(hosts)).FontSize(fontPage).Bold()
+		named := 0
+		for _, g := range sections {
+			if g.name != "" {
+				named++
+			}
+		}
+		if named > 0 {
+			ui.Textf(c, tr("%d 个分组"), named).FontSize(fontSmall).TextColor(t.TextMuted)
+		}
+		if a.serversFilterActive() {
+			serversBadge(c, t, tr("筛选中"), t.Accent)
+		}
+		ui.Spacer(c)
+		ctButton(c, t, "srv:newgroup", tr("新建分组"), ctButtonPlain, tr("新建分组"), func() {
+			a.openGroupCreate("")
+		})
+		ctButton(c, t, "srv:add", tr("添加服务器"), ctButtonPrimary, tr("添加一台服务器"), func() {
+			a.openEditor("")
+		})
+	})
+}
+
 // serverGroupSection is one group header and its rows, foldable. An empty group
-// stays visible: it is how a newly created group is filled.
-func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup) {
+// stays visible: it is how a newly created group is filled. The name, count and
+// folded hint share the free width, so a long group name elides instead of
+// pushing the group actions out of a narrow window.
+func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup, recent []recentConn) {
 	folded := a.collapsedGroup(g.name)
 
-	header := ui.Row(c).FillWidth().Height(34).Padding(8, 0).Radius(radiusTab).
+	header := ui.Row(c).FillWidth().Height(36).Radius(radiusTab).
 		Gap(gapSmall).AlignItems(ui.Center)
 	header.Children(func() {
 		if len(g.hosts) > 0 {
@@ -135,16 +155,21 @@ func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup) {
 			a.toggleGroup(g.name)
 		}
 
-		color := t.Text
-		if g.name == "" {
-			color = t.TextMuted
-		}
-		ui.Text(c, groupLabel(g.name)).FontSize(fontBody).Bold().TextColor(color)
-		ui.Row(c).Padding(7, 1).Radius(5).Background(t.Background).Children(func() {
-			ui.Textf(c, "%d", len(g.hosts)).FontSize(fontMicro).TextColor(t.TextMuted)
+		ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+			color := t.Text
+			if g.name == "" {
+				color = t.TextMuted
+			}
+			ui.Text(c, groupLabel(g.name)).FontSize(fontBody).Bold().TextColor(color).
+				SingleLine().Tooltip(groupLabel(g.name))
+			ui.Row(c).Padding(1, 7).Radius(5).Background(t.Background).Shrink(0).Children(func() {
+				ui.Textf(c, "%d", len(g.hosts)).FontSize(fontMicro).TextColor(t.TextMuted)
+			})
+			if folded {
+				ui.Text(c, tr("已折叠")).FontSize(fontMicro).TextColor(t.TextMuted).Shrink(0)
+			}
 		})
 
-		ui.Spacer(c)
 		if g.name != "" {
 			a.stripButton(c, t, "srv:grpadd:"+g.name, "plus",
 				tr("在 ")+g.name+tr(" 中添加服务器"), t.TextMuted, func() { a.openEditorInGroup(g.name) })
@@ -159,7 +184,7 @@ func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup) {
 		return
 	}
 	if len(g.hosts) == 0 {
-		ui.Row(c).FillWidth().Height(38).Padding(36, 0).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+		ui.Row(c).FillWidth().Height(38).Padding(0, 36).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
 			ui.Text(c, tr("这个分组还没有服务器。")).
 				FontSize(fontSmall).TextColor(t.TextMuted)
 			ui.Spacer(c)
@@ -170,48 +195,76 @@ func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup) {
 		return
 	}
 	for _, h := range g.hosts {
-		a.serverRow(c, t, h)
+		a.serverRow(c, t, h, recent)
 	}
 }
 
-// hostFilterRow is the tag/group filter and the bulk actions. The keyword box
-// lives in the header; everything here narrows or acts on the selection.
-func (a *App) hostFilterRow(c *ui.Context, t *ui.Theme, s uiState) {
-	ui.Row(c).Padding(20, 0, 20, 8).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+// hostFilterRow is the keyword, tag and group filter. The search box takes the
+// free width; Enter on it connects when exactly one server is left, the quick
+// connect the start page already has. 清空筛选 shows only while a filter is on.
+func (a *App) hostFilterRow(c *ui.Context, t *ui.Theme) {
+	ui.Row(c).Padding(0, gapWide, gapSmall, gapWide).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		search := ui.TextInput(c.Key("srv:search"), &a.serverQuery).
+			Placeholder(tr("搜索别名 / 地址 / 分组")).
+			Label(tr("搜索服务器")).
+			Tooltip(tr("搜索别名 / 地址 / 分组；回车连接唯一匹配")).Grow(1)
+		search.OnSubmit(func() {
+			hosts := a.filterHosts(a.snapshot().hosts, strings.TrimSpace(a.serverQuery))
+			if len(hosts) == 1 {
+				a.openTerminal(hosts[0].Alias)
+			}
+		})
 		ui.TextInput(c.Key("srv:tagfilter"), &a.hostsUI.tagFilter).
-			Placeholder(tr("标签过滤 env=prod")).Width(170)
+			Placeholder(tr("标签过滤 env=prod")).Label(tr("标签过滤 env=prod")).Width(170)
 		ui.TextInput(c.Key("srv:groupfilter"), &a.hostsUI.groupFilter).
-			Placeholder(tr("分组过滤")).Width(120)
-		if ui.Button(c.Key("srv:seltag"), tr("全选标签")).Clicked() {
+			Placeholder(tr("分组过滤")).Label(tr("分组过滤")).Width(120)
+		if a.serversFilterActive() {
+			ctButton(c, t, "srv:clearfilter", tr("清空筛选"), ctButtonPlain,
+				tr("清空关键词、标签与分组过滤"), func() {
+					a.clearServerFilters()
+					a.invalidateServers()
+				})
+		}
+	})
+}
+
+// hostBulkRow is the selection and the bulk actions. 批量执行/批量传输 stay
+// disabled while nothing is selected: with no target they could only open a
+// dialog that fails on submit. The buttons are the compact kind so the six of
+// them and the counter fit even in the manager's 560px minimum width.
+func (a *App) hostBulkRow(c *ui.Context, t *ui.Theme, s uiState) {
+	selected := a.selectedCount()
+	ui.Row(c).Padding(0, gapWide, gapSmall, gapWide).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		serversRowButton(c, t, "srv:seltag", tr("全选标签"), true, func() {
 			if n := a.selectTagged(s.hosts); n > 0 {
 				a.invalidateServers()
 			}
-		}
-		if ui.Button(c.Key("srv:selgroup"), tr("全选分组")).Clicked() {
+		})
+		serversRowButton(c, t, "srv:selgroup", tr("全选分组"), true, func() {
 			if n := a.selectGrouped(s.hosts); n > 0 {
 				a.invalidateServers()
 			}
-		}
-		if ui.Button(c.Key("srv:selall"), tr("全选筛选结果")).Clicked() {
+		})
+		serversRowButton(c, t, "srv:selall", tr("全选筛选结果"), true, func() {
 			a.selectMatching(s.hosts, config.HostFilter{
 				Keyword: a.serverQuery,
 				Tags:    config.ParseTags(a.hostsUI.tagFilter),
 				Group:   strings.TrimSpace(a.hostsUI.groupFilter),
 			})
 			a.invalidateServers()
-		}
-		if ui.Button(c.Key("srv:selclear"), tr("清空选择")).Clicked() {
+		})
+		serversRowButton(c, t, "srv:selclear", tr("清空选择"), true, func() {
 			a.clearSelection()
 			a.invalidateServers()
-		}
+		})
 		ui.Spacer(c)
-		ui.Textf(c, tr("已选 %d"), a.selectedCount()).FontSize(fontSmall).TextColor(t.TextMuted)
-		if ui.Button(c.Key("srv:batchexec"), tr("批量执行")).Clicked() {
+		ui.Textf(c, tr("已选 %d"), selected).FontSize(fontSmall).TextColor(t.TextMuted).Shrink(0)
+		serversRowButton(c, t, "srv:batchexec", tr("批量执行"), selected > 0, func() {
 			a.openBatch("exec")
-		}
-		if ui.Button(c.Key("srv:batchtransfer"), tr("批量传输")).Clicked() {
+		})
+		serversRowButton(c, t, "srv:batchtransfer", tr("批量传输"), selected > 0, func() {
 			a.openBatch("transfer")
-		}
+		})
 	})
 }
 
@@ -236,10 +289,13 @@ func (a *App) filterHosts(hosts []proto.HostInfo, query string) []proto.HostInfo
 	return out
 }
 
-// serverRow is one connection: what it is on the left, what can be done with
-// it on the right, and the last test result beside the actions.
-func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo) {
-	row := ui.Row(c).FillWidth().Height(44).Padding(24, 0).Radius(radiusTab).
+// serverRow is one connection, in two lines: the alias, its favourite mark, the
+// auth pill and the 已连接 pill above; the user@address, tags, notes and last
+// connection below. Both lines elide with the window and keep the whole text in
+// their tooltip. On the right, 连接 is the one filled button, then 运维…, 编辑,
+// 移到分组 and 删除.
+func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []recentConn) {
+	row := ui.Row(c).FillWidth().Height(48).Radius(radiusTab).
 		Gap(gapSmall).AlignItems(ui.Center)
 	row.Children(func() {
 		state := a.hostCheckState(h.Alias)
@@ -248,32 +304,30 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo) {
 			a.setHostSelected(h.Alias, state == ui.CheckOn)
 			a.invalidateServers()
 		}
-		ui.Text(c, h.Alias).FontSize(fontBody).Bold()
-		if h.Favorite {
-			ui.Text(c, "★").FontSize(fontSmall).TextColor(t.Warning)
-		}
-		ui.Row(c).Padding(7, 2).Radius(5).Background(t.Background).Children(func() {
-			ui.Text(c, h.Auth).FontSize(fontMicro).TextColor(t.TextMuted)
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, h.Alias).FontSize(fontBody).Bold().SingleLine().Tooltip(h.Alias)
+				if h.Favorite {
+					ui.Text(c, "★").FontSize(fontSmall).TextColor(t.Warning).Tooltip(tr("收藏"))
+				}
+				if h.Auth != "" {
+					ctBadge(c, t, h.Auth, t.TextMuted, 0)
+				}
+				if a.hostConnected(h.Alias) {
+					ctBadge(c, t, tr("已连接"), t.Success, 0)
+				}
+			})
+			at, seen := lastConnected(recent, h.Alias)
+			serverRowNote(c, t, h, at, seen)
 		})
-		ui.Text(c, h.User+"@"+h.Addr).Font(mono).FontSize(fontSmall).TextColor(t.TextMuted)
-		if len(h.Tags) > 0 {
-			ui.Text(c, strings.Join(h.Tags, " ")).FontSize(fontMicro).TextColor(t.Accent)
-		}
-		if h.Notes != "" {
-			ui.Text(c, h.Notes).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-		}
-		ui.Spacer(c)
-		a.groupButton(c, t, h)
-		// The workbench entry (issue #41 H): open 运维 locked to this host.
-		if ui.Button(c.Key("srv:ops:"+h.Alias), tr("运维…")).Clicked() {
-			a.openOpsHost(h.Alias)
-		}
-		a.stripButton(c, t, "srv:open:"+h.Alias, "terminal", tr("连接 ")+h.Alias, t.TextMuted, func() {
-			a.openTerminal(h.Alias)
-		})
+		serversActionButton(c, t, "srv:open:"+h.Alias, tr("连接 ")+h.Alias,
+			"terminal", tr("连接"), true, func() { a.openTerminal(h.Alias) })
+		serversActionButton(c, t, "srv:ops:"+h.Alias, tr("运维 ")+h.Alias,
+			"wrench", tr("运维…"), false, func() { a.openOpsHost(h.Alias) })
 		a.stripButton(c, t, "srv:edit:"+h.Alias, "pencil", tr("编辑 ")+h.Alias, t.TextMuted, func() {
 			a.openEditor(h.Alias)
 		})
+		a.groupButton(c, t, h)
 		a.stripButton(c, t, "srv:del:"+h.Alias, "x", tr("删除 ")+h.Alias, t.Danger, func() {
 			a.confirmDeleteHost(h.Alias)
 		})
