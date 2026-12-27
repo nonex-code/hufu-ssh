@@ -4,7 +4,8 @@ package gui
 // (containers_ops.go): 创建容器, 导入容器, 编辑, 升级, 制作镜像 and 备份. They live
 // in their own file like the other domains (lang_ops.go, lang_health.go, ...),
 // and an entry never replaces one that is already in enCatalog: a word shared
-// with the rest of the window ("关闭" from lang_en.go, "备份" from lang_ops.go).
+// with the rest of the window ("关闭" from lang_en.go, "备份" from lang_ops.go)
+// is not listed here at all — an entry whose key is taken never applies.
 func init() {
 	catalog := map[string]string{
 		// The operations bar and the two forms it opens.
@@ -13,7 +14,6 @@ func init() {
 		"导入容器": "Import container",
 		"import：把主机上的 tar 恢复成镜像": "import: turn a tar on the host into an image",
 		"操作 · ":           "Actions · ",
-		"关闭":              "Close",
 		"收起这个容器的操作":       "Hide this container's actions",
 		"创建容器（run -d）":    "Create a container (run -d)",
 		"镜像名":             "Image name",

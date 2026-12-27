@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -63,6 +64,7 @@ func (a *App) refreshK8s(tb *terminalTab) {
 	a.invalidate()
 	apply := func(out string, err error) {
 		ex.k8sBusy = false
+		cp.lastRefresh = time.Now()
 		if err != nil {
 			ex.k8sOut = ""
 			ex.k8sErr = err.Error()
@@ -241,15 +243,36 @@ type k8sColumn struct {
 	badge  bool
 }
 
-// Column widths of the object table.
+// Column widths of the object table. The fixed columns plus the five gaps (40)
+// come to 512..656px by kind, so at the 780 minimum the name column still gets
+// 52px on the widest kind (deployments) and 196px on pods — it used to collapse
+// to zero and take the object names off the screen. The 操作 column is as wide
+// as the action cluster of the kind (k8sActionsW), which is what buys the room.
 const (
-	ctNsW         = 104
-	ctReadyW      = 62
-	ctK8sStateW   = 130
-	ctIPW         = 118
-	ctAgeW        = 62
-	ctK8sActionsW = 320
+	ctNsW         = 84
+	ctReadyW      = 56
+	ctK8sStateW   = 124
+	ctIPW         = 92
+	ctAgeW        = 40
+	ctK8sActionsW = 168
 )
+
+// k8sActionsW is the width of a row's action cell for one resource kind: a pod
+// carries three verbs, a deployment five, and the cell is as wide as the widest
+// language needs (中文 147px against English 150px for a pod; 265 against 311 for
+// a deployment), so no button is pushed out of the row and the 操作 header lines
+// up with the buttons under it.
+func k8sActionsW(resource string) float32 {
+	switch resource {
+	case "pods":
+		return ctK8sActionsW
+	case "services":
+		return 136
+	case "daemonsets":
+		return 264
+	}
+	return 312
+}
 
 // k8sColumns is the table layout for one resource: only the columns that mean
 // something for that kind, so a pod does not show a service's columns and a
@@ -378,7 +401,7 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			for _, col := range cols {
 				ctColHeader(c, t, col.header, col.width, col.grow)
 			}
-			ctColHeader(c, t, tr("操作"), ctK8sActionsW, false)
+			ctColHeader(c, t, tr("操作"), k8sActionsW(ex.k8sResource), false)
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
 			for i, row := range tab.Rows {
@@ -425,13 +448,19 @@ func (a *App) k8sRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ex *containerE
 			case "AGE", "NAMESPACE", "CLUSTER-IP":
 				el = el.Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
 			}
+			// A column that had to cut its value says the whole of it on
+			// hover: the object name is the one thing on this table a human
+			// cannot do without.
+			if val != "" && val != "—" {
+				el = el.Tooltip(val)
+			}
 			if col.grow {
 				el = el.Grow(1)
 			} else {
 				el = el.Width(col.width)
 			}
 		}
-		ui.Row(c).Width(ctK8sActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Width(k8sActionsW(ex.k8sResource)).Gap(4).AlignItems(ui.Center).Children(func() {
 			for _, act := range k8sRowActions(ex.k8sResource) {
 				act := act
 				kind := ctButtonRow
