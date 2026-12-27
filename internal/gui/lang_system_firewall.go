@@ -46,6 +46,8 @@ func init() {
 		"临时（立即生效，重启丢失）":              "Runtime (takes effect now, lost on reboot)",
 		"生成计划":                       "Generate plan",
 		"先生成计划、看准确命令，确认后才会改主机。": "Plan first to see the exact command; nothing changes on the host until you confirm.",
+		// 将执行：%s lives here only: the 服务 sub view shows the same strip and
+		// reuses this entry instead of defining a second one.
 		"将执行：%s":                         "Will run: %s",
 		"参数已改，请重新生成计划":                   "The form changed; generate the plan again",
 		"端口格式不对：%q":                      "Bad port format: %q",

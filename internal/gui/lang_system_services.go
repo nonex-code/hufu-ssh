@@ -8,13 +8,17 @@ package gui
 // view introduces are listed.
 func init() {
 	catalog := map[string]string{
+		// Not repeated here because another lang file already defines them with the
+		// same English: 描述 (lang_containers_images.go) and 将执行：%s
+		// (lang_system_firewall.go). A second entry would be dead and
+		// TestSystemServicesLangCoversEveryTrInSource red.
+
 		// Host without systemd.
 		"这台主机没有运行 systemd": "This host is not running systemd",
 		"没有 systemctl 或者系统不是由 systemd 启动（容器、sysvinit、WSL 都是这样）：服务子页在这台主机上不可用": "There is no systemctl, or the system was not booted with systemd (containers, sysvinit and WSL all look like this): the Services sub view is not available on this host",
 
 		// List, filter and empty states.
 		"unit 名或描述": "unit name or description",
-		"描述":        "Description",
 		"没有服务":      "No services",
 		"点右上『刷新』重新读取；列表来自 systemctl list-units --type=service": "Press Refresh at the top right to read again; the list comes from systemctl list-units --type=service",
 		"没有匹配的服务":              "No matching services",
@@ -28,7 +32,6 @@ func init() {
 		"启用":            "Enable",
 		"禁用":            "Disable",
 		"同时立即生效（--now）": "Also start / stop it now (--now)",
-		"将执行：%s":        "Will run: %s",
 		"还没有日志输出":       "No log output yet",
 	}
 	for zh, en := range catalog {
