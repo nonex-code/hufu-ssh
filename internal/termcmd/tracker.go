@@ -37,6 +37,10 @@ type Tracker struct {
 	unknown bool
 	paste   bool   // between pasteStart and pasteEnd
 	esc     []byte // an escape sequence not yet told from pasteStart
+	// pasted stays set from the moment a paste block opened until the next
+	// Reset: a line a paste touched is not one a reader may guess at from
+	// what the screen shows (see Lost).
+	pasted bool
 }
 
 // Typed feeds the bytes that went to the remote shell.
@@ -73,6 +77,7 @@ func (t *Tracker) Typed(p []byte) {
 				// the line is unknown from here on: a line read with part of
 				// its text missing would be the wrong command.
 				t.paste = true
+				t.pasted = true
 				t.unknown = true
 				t.esc = nil
 			case bytes.HasPrefix(pasteStartSeq, t.esc):
@@ -138,11 +143,20 @@ func (t *Tracker) Line() (string, bool) {
 // Unknown reports whether something the tracker cannot mirror was typed.
 func (t *Tracker) Unknown() bool { return t.unknown }
 
+// Lost reports whether the line was lost to a key the tracker cannot mirror
+// (an arrow key, Tab, Home/End, Ctrl-A/E/K/R) or to what came after one: the
+// draft is no longer known, but the user is typing at a prompt. A line a
+// paste block touched is not that — its text was not typed at a prompt — so
+// it is not Lost either. An observer that reads the draft off the screen
+// again (the completer) asks this.
+func (t *Tracker) Lost() bool { return t.unknown && !t.pasted }
+
 // Reset starts a fresh line.
 func (t *Tracker) Reset() {
 	t.buf = t.buf[:0]
 	t.unknown = false
 	t.paste = false
+	t.pasted = false
 	t.esc = nil
 }
 
