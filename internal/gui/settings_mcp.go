@@ -341,6 +341,23 @@ func (a *App) copyMCPConfig() {
 	}()
 }
 
+// mcpParticipation is the value the generated MCP config passes in
+// HUFU_AI_PARTICIPATION (issue #44 phase 2): the configured global AI
+// participation when the vault is unlocked, otherwise the safe default ask —
+// the MCP process itself never opens the vault (internal/mcp), so this is how
+// the configured "AI 参与程度" reaches it.
+func (a *App) mcpParticipation() string {
+	if a.ag != nil {
+		if cfg := a.ag.Config(); cfg != nil && cfg.AI != nil && cfg.AI.Policy.Participation != "" {
+			return cfg.AI.Policy.Participation
+		}
+	}
+	return config.AIParticipationAsk
+}
+
+// mcpSnippet is the MCP config the window copies for the AI host. It carries
+// HUFU_AI_PARTICIPATION so the spawned `hufu-ssh mcp` process runs with the
+// same AI participation as the window (ask when the vault is still locked).
 func (a *App) mcpSnippet() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -350,8 +367,11 @@ func (a *App) mcpSnippet() string {
   "mcpServers": {
     "ssh": {
       "command": %q,
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": {
+        "HUFU_AI_PARTICIPATION": %q
+      }
     }
   }
-}`, exe)
+}`, exe, a.mcpParticipation())
 }

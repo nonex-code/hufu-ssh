@@ -17,6 +17,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/mcpclient"
+	"github.com/nonex-code/hufu-ssh/internal/opstools"
 )
 
 // Engine is the embedded AI Copilot: a gocel Agent wired to hufu-ssh's SSH
@@ -51,6 +52,12 @@ func NewEngineWithMCP(cfg config.AIConfig, mcp config.MCPConfig, perm func(strin
 
 	logger := log.New(os.Stderr, "hufu-ssh ai: ", log.LstdFlags)
 	SetMaxConcurrent(cfg.Policy.MaxConcurrent)
+	// The global AI participation (ai.policy.participation) is read by the
+	// shared ops gate (opstools.AIParticipation): install it here so the AI
+	// write tools and runbook_run follow the configured default.
+	if err := opstools.SetAIParticipation(cfg.Policy.Participation); err != nil {
+		return nil, fmt.Errorf("ai: %w", err)
+	}
 
 	modelCfg := cfg.ActiveModelConfig()
 	model, err := newChatModel(cfg, modelCfg)

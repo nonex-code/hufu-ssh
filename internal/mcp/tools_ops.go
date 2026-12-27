@@ -60,7 +60,10 @@ func opsToolDefs() []tool {
 				"nothing changes. With dry_run=false every changing step is an ordinary exec carrying RequireApproval, " +
 				"so a human approves each step. A failing step stops the run; with on_failure=rollback the executed " +
 				"steps are undone in LIFO order only when their runtime backup path was echoed, and the rest is " +
-				"reported as manual (never executed automatically).",
+				"reported as manual (never executed automatically). " +
+				"The AI participation gate also applies (the runbook's own ai declaration and its steps' ai, else " +
+				"ai.policy.participation; default ask): under ask or deny a dry_run=false call is refused (blocked) and " +
+				"a human runs it in the window; this MCP process must be explicitly allowed to execute changes.",
 			InputSchema: object(map[string]any{
 				"host":    str("Server alias from ssh_hosts."),
 				"runbook": str("Runbook id or file path, from runbook_list."),

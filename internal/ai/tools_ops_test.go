@@ -311,7 +311,9 @@ func TestRunbookRunNeedsConfirmAndAsksApproval(t *testing.T) {
 	}
 
 	// 3. confirm=true AND dry_run=false: the real run, changing steps carry
-	// RequireApproval.
+	// RequireApproval. The runbook declares no ai, so the global participation
+	// (ask by default) would refuse it; allow lets it run as before.
+	participation(t, "allow")
 	ep3, requests3 := containerAgent(t, handler)
 	text, err = (&aiRunbookRunCallable{ep: ep3}).Run(ctx, nil,
 		`{"host":"web1","runbook":"openssh-upgrade","dry_run":false,"confirm":true}`)
@@ -335,5 +337,63 @@ func TestRunbookRunNeedsConfirmAndAsksApproval(t *testing.T) {
 	}
 	if approvals < 2 {
 		t.Fatalf("changing steps asked for approval %d times of %d requests, want >= 2", approvals, len(requests3()))
+	}
+}
+
+// runbook_run follows the AI participation: an undeclared runbook under the
+// default ask refuses confirm=true (and sends nothing), the dry run still
+// works, and deny refuses even the dry run.
+func TestAIRunbookRunFollowsParticipation(t *testing.T) {
+	isolateAIHome(t)
+	handler := func(req proto.Request) proto.Response {
+		if len(req.Command) > 0 && strings.Contains(req.Command[0], "## hufu-facts:") {
+			return execOK(aiFactsFixture)
+		}
+		return execOK("guard verdict\n")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// Default (ask): confirm=true + dry_run=false is refused with no request.
+	participation(t, "ask")
+	ep, requests := containerAgent(t, handler)
+	_, err := (&aiRunbookRunCallable{ep: ep}).Run(ctx, nil,
+		`{"host":"web1","runbook":"openssh-upgrade","dry_run":false,"confirm":true}`)
+	if err == nil || !strings.Contains(err.Error(), "ask") {
+		t.Fatalf("ask refusal = %v", err)
+	}
+	if len(requests()) != 0 {
+		t.Fatalf("the ask refusal sent requests: %+v", requests())
+	}
+	// The dry run is still allowed.
+	if _, err := (&aiRunbookRunCallable{ep: ep}).Run(ctx, nil, `{"host":"web1","runbook":"openssh-upgrade"}`); err != nil {
+		t.Fatalf("dry run under ask: %v", err)
+	}
+
+	// deny: even the dry run is refused with no request.
+	participation(t, "deny")
+	ep2, requests2 := containerAgent(t, handler)
+	if _, err := (&aiRunbookRunCallable{ep: ep2}).Run(ctx, nil, `{"host":"web1","runbook":"openssh-upgrade"}`); err == nil || !strings.Contains(err.Error(), "deny") {
+		t.Fatalf("deny refusal = %v", err)
+	}
+	if len(requests2()) != 0 {
+		t.Fatalf("the deny refusal sent requests: %+v", requests2())
+	}
+}
+
+// The runbook_run tool description must not promise that confirm=true and
+// dry_run=false alone executes: the participation gate (default ask) refuses
+// the real run, so the description says so.
+func TestRunbookRunDescriptionMentionsParticipation(t *testing.T) {
+	desc := (&aiRunbookRunCallable{}).Description()
+	for _, want := range []string{"参与程度", "ask", "dry-run"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("runbook_run description is missing %q: %s", want, desc)
+		}
+	}
+	props := (&aiRunbookRunCallable{}).Schema()["properties"].(map[string]any)
+	dr := props["dry_run"].(map[string]any)["description"].(string)
+	if !strings.Contains(dr, "参与程度") {
+		t.Errorf("runbook_run dry_run property does not mention the gate: %q", dr)
 	}
 }

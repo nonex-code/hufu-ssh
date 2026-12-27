@@ -778,6 +778,7 @@ func (a *App) opsSceneCard(c *ui.Context, t *ui.Theme, op *opsState, sc opsScene
 		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(2).AlignItems(ui.Center).Children(func() {
 			opsPill(c, t, tr(sc.category), t.Accent)
 			opsPill(c, t, tr(opsSceneSourceLabel(sc.source)), opsSceneSourceTone(t, sc.source))
+			opsPill(c, t, tr(opsSceneAILabel(sc.ai)), opsSceneAITone(t, sc.ai))
 			ui.Text(c, sc.itemsText()).FontSize(fontMicro).TextColor(t.TextMuted)
 		})
 		ui.Text(c, sc.descText()).FontSize(fontSmall).TextColor(t.TextMuted)
@@ -809,6 +810,7 @@ func (a *App) opsSceneDetail(c *ui.Context, t *ui.Theme, op *opsState, sc opsSce
 		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
 			opsPill(c, t, tr(sc.category), t.Accent)
 			opsPill(c, t, tr(opsSceneSourcePill(sc.source)), opsSceneSourceTone(t, sc.source))
+			opsPill(c, t, tr(opsSceneAILabel(sc.ai)), opsSceneAITone(t, sc.ai))
 			ui.Text(c, sc.id).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
 			ui.Text(c, sc.itemsText()).FontSize(fontMicro).TextColor(t.TextMuted)
 		})
@@ -829,6 +831,31 @@ func (a *App) opsSceneDetail(c *ui.Context, t *ui.Theme, op *opsState, sc opsSce
 			opsRunbookDetailFor(c, t, op, &rb)
 		}
 	})
+}
+
+// opsSceneAILabel is the AI badge of a scene (issue #44 phase 2): what the
+// effective declaration — the scene's (or runbook steps') own `ai`, else the
+// global AI participation — allows the in-app AI to do. It is a label only:
+// the enforcement stays in opstools and the AI write tools.
+func opsSceneAILabel(mode string) string {
+	switch mode {
+	case checks.AIModeAllow:
+		return "AI 可执行"
+	case checks.AIModeDeny:
+		return "仅人处理"
+	}
+	return "需人确认"
+}
+
+// opsSceneAITone is the badge colour: allow green, deny red, ask amber.
+func opsSceneAITone(t *ui.Theme, mode string) ui.Color {
+	switch mode {
+	case checks.AIModeAllow:
+		return t.Success
+	case checks.AIModeDeny:
+		return t.Danger
+	}
+	return t.Warning
 }
 
 // opsSceneMetaRows is the optional metadata of the expanded scene beyond the

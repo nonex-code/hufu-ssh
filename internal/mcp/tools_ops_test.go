@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nonex-code/hufu-ssh/internal/mcp"
+	"github.com/nonex-code/hufu-ssh/internal/opstools"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
@@ -271,7 +272,13 @@ func TestRunbookRunDefaultsToDryRun(t *testing.T) {
 		}
 	}
 
-	// dry_run=false sends the real scripts with RequireApproval.
+	// dry_run=false sends the real scripts with RequireApproval. The runbook
+	// declares no ai, so the MCP process's default participation (ask, the
+	// same reader the AI uses) would refuse it; allow lets it run as before.
+	if err := opstools.SetAIParticipation("allow"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = opstools.SetAIParticipation("") })
 	fa2 := startFakeAgent(t, func(req proto.Request) proto.Response {
 		if strings.Contains(req.Command[0], "## hufu-facts:") {
 			return okReply(req, mcpFactsGolden)
@@ -332,5 +339,121 @@ func TestSafeToolsCarryLinuxGuard(t *testing.T) {
 	}
 	if !real.RequireApproval {
 		t.Fatal("a real safe call must carry RequireApproval")
+	}
+}
+
+// The MCP face reads the same participation gate as the in-app AI: under the
+// default ask a runbook_run with dry_run=false is refused and nothing reaches
+// the host; the dry run still works.
+func TestRunbookRunRefusedUnderAsk(t *testing.T) {
+	isolateHome(t)
+	if err := opstools.SetAIParticipation(""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = opstools.SetAIParticipation("") })
+	fa := startFakeAgent(t, func(req proto.Request) proto.Response {
+		if strings.Contains(req.Command[0], "## hufu-facts:") {
+			return okReply(req, mcpFactsGolden)
+		}
+		return okReply(req, "guard verdict\n")
+	})
+	text, isErr := callTool(t, mcp.Config{Endpoint: fa.ep}, "runbook_run", map[string]any{
+		"host": "web1", "runbook": "openssh-upgrade", "dry_run": false,
+	})
+	if !isErr {
+		t.Fatalf("dry_run=false under ask was accepted: %s", text)
+	}
+	if !strings.Contains(text, "ask") {
+		t.Fatalf("the refusal does not explain the mode: %s", text)
+	}
+	if len(fa.requests) != 0 {
+		t.Fatalf("the refusal sent requests: %+v", fa.requests)
+	}
+	if text, isErr := callTool(t, mcp.Config{Endpoint: fa.ep}, "runbook_run", map[string]any{
+		"host": "web1", "runbook": "openssh-upgrade",
+	}); isErr {
+		t.Fatalf("dry runbook_run under ask failed: %s", text)
+	}
+}
+
+// The MCP runbook_run description must not promise execution from dry_run=false
+// alone: the default participation (ask) refuses it until the host allows it.
+func TestMCPRunbookRunDescriptionMentionsParticipation(t *testing.T) {
+	lines := run(t, mcp.Config{}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
+	tools := lines[0]["result"].(map[string]any)["tools"].([]any)
+	for _, raw := range tools {
+		tool := raw.(map[string]any)
+		if tool["name"] != "runbook_run" {
+			continue
+		}
+		desc := strings.ToLower(tool["description"].(string))
+		for _, want := range []string{"participation", "ask", "refused"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("runbook_run description is missing %q: %s", want, tool["description"])
+			}
+		}
+		return
+	}
+	t.Fatal("runbook_run is not listed")
+}
+
+// The MCP face follows the same three states through opstools.SetAIParticipation
+// (what the mcpcmd process installs from HUFU_AI_PARTICIPATION): allow lets
+// dry_run=false run with approvals, ask refuses it and allows the dry run,
+// deny refuses both.
+func TestRunbookRunFollowsParticipationStates(t *testing.T) {
+	isolateHome(t)
+	handler := func(req proto.Request) proto.Response {
+		if strings.Contains(req.Command[0], "## hufu-facts:") {
+			return okReply(req, mcpFactsGolden)
+		}
+		return okReply(req, "guard verdict\n")
+	}
+	cases := []struct {
+		mode    string
+		dryRun  bool
+		wantErr bool
+	}{
+		{"allow", false, false},
+		{"ask", false, true},
+		{"ask", true, false},
+		{"deny", false, true},
+		{"deny", true, true},
+	}
+	for _, c := range cases {
+		if err := opstools.SetAIParticipation(c.mode); err != nil {
+			t.Fatalf("SetAIParticipation(%q): %v", c.mode, err)
+		}
+		t.Cleanup(func() { _ = opstools.SetAIParticipation("") })
+		fa := startFakeAgent(t, handler)
+		text, isErr := callTool(t, mcp.Config{Endpoint: fa.ep}, "runbook_run", map[string]any{
+			"host": "web1", "runbook": "openssh-upgrade", "dry_run": c.dryRun,
+		})
+		if isErr != c.wantErr {
+			t.Errorf("mode %s dry_run=%v: isError = %v, want %v (%s)", c.mode, c.dryRun, isErr, c.wantErr, text)
+		}
+		if c.wantErr {
+			if len(fa.requests) != 0 {
+				t.Errorf("mode %s dry_run=%v: a refused call sent %d requests", c.mode, c.dryRun, len(fa.requests))
+			}
+			continue
+		}
+		if c.dryRun {
+			for _, r := range fa.requests {
+				if r.RequireApproval {
+					t.Errorf("mode %s dry ran with approval: %+v", c.mode, r)
+				}
+			}
+		} else {
+			approvals := 0
+			for _, r := range fa.requests {
+				if r.RequireApproval {
+					approvals++
+				}
+			}
+			if approvals == 0 {
+				t.Errorf("mode %s real run asked for no approval: %+v", c.mode, fa.requests)
+			}
+		}
 	}
 }

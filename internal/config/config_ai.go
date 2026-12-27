@@ -80,7 +80,21 @@ type AIPolicy struct {
 	// the daemon's policy and approval gate, so the only way in is this
 	// setting, and its default never presses Enter.
 	Terminal string `json:"terminal"` // fill | execute | off
+	// Participation is the global "AI 参与程度" (issue #44 phase 2): how far
+	// the AI may go with a changing ops scene or write tool when the scene
+	// declares no `ai` of its own. ask (default) lets it plan and dry-run and
+	// leaves the real run to a human; allow lets it execute (still through
+	// RequireApproval); deny keeps it out entirely.
+	Participation string `json:"participation"` // allow | ask | deny
 }
+
+// AI participation modes (ai.policy.participation). They are the same three
+// values a scene's `ai` field accepts (checks.AIModeAllow / Ask / Deny).
+const (
+	AIParticipationAllow = "allow"
+	AIParticipationAsk   = "ask"
+	AIParticipationDeny  = "deny"
+)
 
 // AI cockpit terminal modes (ai.policy.terminal).
 const (
@@ -161,6 +175,9 @@ func (c *Config) prepareAI() error {
 	if ai.Policy.Terminal == "" {
 		ai.Policy.Terminal = TerminalFill
 	}
+	if ai.Policy.Participation == "" {
+		ai.Policy.Participation = AIParticipationAsk
+	}
 	if ai.Policy.MaxConcurrent <= 0 {
 		ai.Policy.MaxConcurrent = 5
 	}
@@ -186,7 +203,20 @@ func (c *Config) prepareAI() error {
 	if err := validateApproval("ai.policy.approval", ai.Policy.Approval); err != nil {
 		return err
 	}
-	return validateTerminal("ai.policy.terminal", ai.Policy.Terminal)
+	if err := validateTerminal("ai.policy.terminal", ai.Policy.Terminal); err != nil {
+		return err
+	}
+	return validateParticipation("ai.policy.participation", ai.Policy.Participation)
+}
+
+// validateParticipation mirrors validateTerminal for the global AI
+// participation (allow / ask / deny).
+func validateParticipation(field, mode string) error {
+	switch mode {
+	case AIParticipationAllow, AIParticipationAsk, AIParticipationDeny:
+		return nil
+	}
+	return fmt.Errorf("%s must be allow, ask or deny (got %q)", field, mode)
 }
 
 // validateTerminal mirrors validateApproval for the cockpit's terminal mode.

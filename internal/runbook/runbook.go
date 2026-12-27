@@ -70,6 +70,38 @@ type Step struct {
 	Facts  []string        `json:"facts,omitempty"`
 	SkipIf string          `json:"skip_if,omitempty"`
 	Exec   string          `json:"exec,omitempty"`
+	// AI overrides the runbook's own ai declaration for this step (issue
+	// #44 phase 2): allow, ask, deny or empty (inherit). See AIMode.
+	AI string `json:"ai,omitempty"`
+}
+
+// AIMode returns the effective AI participation of one runbook under the
+// global setting: a step's own ai overrides the runbook-level one, and the
+// steps combine so the strictest declaration wins — any deny is deny, else any
+// ask is ask, else allow; with no declaration at all the global setting
+// decides (see checks.EffectiveAIMode).
+func AIMode(r Runbook, global string) string {
+	mode := ""
+	for _, s := range r.Steps {
+		m := s.AI
+		if m == "" {
+			m = r.AI
+		}
+		switch m {
+		case checks.AIModeDeny:
+			return checks.AIModeDeny
+		case checks.AIModeAsk:
+			mode = checks.AIModeAsk
+		case checks.AIModeAllow:
+			if mode == "" {
+				mode = checks.AIModeAllow
+			}
+		}
+	}
+	if mode == "" {
+		mode = r.AI
+	}
+	return checks.EffectiveAIMode(mode, global)
 }
 
 // Kind reports which kind of step this is, or "" when it is not exactly one.
@@ -380,6 +412,9 @@ func Validate(r Runbook) error {
 	}
 	for i, s := range r.Steps {
 		where := fmt.Sprintf("step %d", i+1)
+		if s.AI != "" && !checks.ValidAIMode(s.AI) {
+			return fmt.Errorf("%s: unknown ai %q (want allow, ask or deny)", where, s.AI)
+		}
 		if strings.TrimSpace(s.Exec) != "" {
 			return fmt.Errorf("%s: exec steps are not supported yet", where)
 		}

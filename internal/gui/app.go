@@ -30,6 +30,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/completer"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
+	"github.com/nonex-code/hufu-ssh/internal/opstools"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 	"github.com/nonex-code/hufu-ssh/internal/update"
@@ -583,6 +584,12 @@ func (a *App) unlock() {
 			a.errMsg = ""
 			a.phase = phaseReady
 			cfg := ag.Config()
+			if cfg.AI != nil {
+				// The global AI participation drives the shared ops gate and the
+				// scene AI badges; it is installed even when the copilot itself is
+				// off, because a runbook_run or a scene card still reads it.
+				_ = opstools.SetAIParticipation(cfg.AI.Policy.Participation)
+			}
 			if cfg.AI != nil && cfg.AI.Enabled {
 				// The tool set is merged when the engine is built, so the
 				// window's own tools have to be registered first.

@@ -17,6 +17,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/checks"
 	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/facts"
+	"github.com/nonex-code/hufu-ssh/internal/opstools"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
 	"github.com/nonex-code/hufu-ssh/internal/safeops"
@@ -1945,6 +1946,11 @@ type opsScene struct {
 	applies  *checks.AppliesTo
 	source   string // opsSceneSourceBuiltin | opsSceneSourceUser | opsSceneSourceProject
 	items    int    // checks of a pack, packs of a profile, steps of a runbook
+	// ai is the effective AI participation of the scene (issue #44 phase 2):
+	// the document's own `ai` declaration (for a runbook fused with its
+	// steps' declarations), else the global setting. It is displayed only:
+	// the enforcement lives in opstools and the AI tools.
+	ai string // checks.AIModeAllow | checks.AIModeAsk | checks.AIModeDeny
 }
 
 // opsSceneCategoryDefaults is the fallback category of the built-in objects:
@@ -2002,6 +2008,9 @@ func (p *opsState) buildScenes() []opsScene {
 		seen[sc.id] = true
 		out = append(out, sc)
 	}
+	// The global AI participation is the fallback of every scene's AI badge
+	// (the declaration wins over it; both are displayed, nothing runs here).
+	globalAI := opstools.AIParticipation()
 	entries := checks.ListEntries()
 	for _, e := range entries {
 		if e.Kind != checks.KindPack {
@@ -2011,6 +2020,7 @@ func (p *opsState) buildScenes() []opsScene {
 			id: e.ID, kind: opsSceneKindPack, title: e.Title, desc: e.Desc,
 			category: opsSceneCategory(e.ID, e.Category), tags: e.Tags,
 			applies: e.AppliesTo, source: opsSceneSource(e.Source), items: e.Items,
+			ai: checks.EffectiveAIMode(e.AI, globalAI),
 		})
 	}
 	for _, e := range entries {
@@ -2021,6 +2031,7 @@ func (p *opsState) buildScenes() []opsScene {
 			id: e.ID, kind: opsSceneKindProfile, title: e.Title, desc: e.Desc,
 			category: opsSceneCategory(e.ID, e.Category), tags: e.Tags,
 			applies: e.AppliesTo, source: opsSceneSource(e.Source), items: e.Items,
+			ai: checks.EffectiveAIMode(e.AI, globalAI),
 		})
 	}
 	for _, e := range p.runbooks {
@@ -2031,10 +2042,17 @@ func (p *opsState) buildScenes() []opsScene {
 		case runbook.InUserDir(e):
 			src = opsSceneSourceUser
 		}
+		// A runbook's AI mode fuses its own declaration with every step's,
+		// so the badge says what runbook_run would really enforce.
+		ai := checks.EffectiveAIMode(e.AI, globalAI)
+		if rb, rerr := runbook.LoadByName(e.ID); rerr == nil {
+			ai = runbook.AIMode(rb, globalAI)
+		}
 		add(opsScene{
 			id: e.ID, kind: opsSceneKindRunbook, title: e.Title, desc: e.Desc,
 			category: opsSceneCategory(e.ID, e.Category), tags: e.Tags,
 			applies: e.AppliesTo, source: src, items: e.Steps,
+			ai: ai,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -2289,9 +2307,9 @@ func opsSceneRunLine(sc opsScene, run opsSceneRun) string {
 
 // ── custom packs (issue #43 phase 2) ───────────────────────────────────────
 
-// opsReloadScenes re-reads the packs, profiles and runbooks after a save or a
-// delete and rebuilds the catalogue, so the cards, the 巡检 chips and the 整改
-// list all show the new state.
+// opsReloadScenes rebuilds the catalogue from the local catalogues after a
+// save or a delete, so the cards, the 巡检 chips and the 整改 list all show
+// the new state.
 func (a *App) opsReloadScenes() {
 	op := a.ensureOps()
 	op.packs = nil
@@ -2301,6 +2319,18 @@ func (a *App) opsReloadScenes() {
 	op.scenes = nil
 	op.rbInfo = nil
 	op.loadLists()
+}
+
+// opsReloadScenesIfLoaded rebuilds the scene catalogue only when the window
+// already built it: changing the global AI participation (ai.policy.
+// participation) must update the AI badges on the cards at once, without
+// forcing the catalogue to load on a window that never opened it.
+func (a *App) opsReloadScenesIfLoaded() {
+	if a.ops == nil {
+		return
+	}
+	a.ops.scenes = nil
+	a.ops.loadLists()
 }
 
 // opsPackFreshID returns base, or base-2, base-3 … when a pack or profile of
