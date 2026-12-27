@@ -222,14 +222,63 @@ func TestSystemServicesBusyFlagsAreItsOwn(t *testing.T) {
 		t.Fatalf("busy flags stayed on after the read: header=%v own=%v", sp.busy, st.busy)
 	}
 
-	// This sub view's own flag still drops a second refresh while one is in
-	// flight (the async path must not stack reads).
+	// This sub view's own flag still refuses a concurrent read, but the
+	// request is remembered instead of dropped (see the coalescing test).
 	st.busy = true
 	a.refreshSystemServices(tb)
 	if len(cmds) != 2 {
 		t.Fatalf("a second refresh ran while the first was in flight: %v", cmds)
 	}
+	if !st.refreshQueued {
+		t.Fatal("the refresh asked for during a read in flight was dropped, not remembered")
+	}
 	st.busy = false
+	st.refreshQueued = false
+}
+
+// A refresh asked for while the 服务 list read is still in flight — a write's
+// read-back after 确认, or 刷新 pressed twice — is not lost: one more read runs
+// when that answer lands, so the pane ends on the state after the write.
+func TestSystemServicesRefreshDuringInFlightRunsOnceMore(t *testing.T) {
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	var a *App
+	calls := 0
+	stubContainerHooks(tb, dockerProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
+		calls++
+		if cmd != systemd.ListCommand {
+			t.Fatalf("unexpected read: %q", cmd)
+		}
+		if calls == 1 {
+			// The first read is still in flight when another refresh is asked
+			// for: the in-flight window only the async path has in production.
+			a.refreshSystemServices(tb)
+		}
+		return guiServiceListFixture, nil
+	})
+	a = containerTabApp(tb)
+	tb.systemPane = &systemPane{tab: systemTabServices}
+	a.showSystem(tb)
+	st := tb.systemPane.serviceState()
+
+	if calls != 2 {
+		t.Fatalf("list reads = %d, want 2 (the read in flight plus the one asked for during it)", calls)
+	}
+	if st.busy || st.refreshQueued || tb.systemPane.busy {
+		t.Fatalf("flags left on: busy=%v queued=%v header=%v", st.busy, st.refreshQueued, tb.systemPane.busy)
+	}
+	if len(st.list) != 3 {
+		t.Fatalf("list = %+v, want the three rows", st.list)
+	}
+	// A queued refresh runs once, not in a loop: asking again after the queue
+	// drained is a plain refresh.
+	st.busy = true
+	st.refreshQueued = false
+	a.refreshSystemServices(tb)
+	if calls != 2 || !st.refreshQueued {
+		t.Fatalf("calls=%d queued=%v after asking during an in-flight read", calls, st.refreshQueued)
+	}
+	st.busy = false
+	st.refreshQueued = false
 }
 
 // Selecting a unit reads `systemctl show` and the journal, both read-only.

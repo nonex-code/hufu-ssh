@@ -42,11 +42,16 @@ type serviceDetailAnswer struct {
 // (its summary and journal) and the armed confirmation. Reached through
 // systemPane.serviceState().
 type serviceState struct {
-	// busy is this sub view's own in-flight flag: a refresh while the 服务
-	// list is already being read is dropped, but a read of another sub view
-	// (定时任务, 防火墙) does not hold this one back. The pane header's
-	// tb.systemPane.busy is a separate, shared "读取中…" hint.
+	// busy is this sub view's own in-flight flag: a read of another sub view
+	// (定时任务, 防火墙) does not hold the 服务 list back, and a refresh asked
+	// for while this one is in flight does not start a second concurrent read.
+	// The pane header's tb.systemPane.busy is a separate, shared "读取中…" hint.
 	busy bool
+	// refreshQueued remembers a refresh asked for while busy: the request is
+	// newer than the answer in flight (a write's read-back, or 刷新 pressed
+	// again), so one more read runs as soon as that answer lands instead of
+	// being dropped and leaving the pre-write state on screen.
+	refreshQueued bool
 
 	list []systemd.Service
 	// notSystemd is set when the host answered "there is no systemd here":
@@ -104,8 +109,11 @@ func (a *App) refreshSystemServices(tb *terminalTab) {
 	st := sp.serviceState()
 	// Guard on this sub view's own in-flight flag: 定时任务 or 防火墙 may be
 	// mid-read (sp.busy up) when the user switches to 服务, and that read must
-	// not swallow this refresh.
+	// not swallow this refresh. A refresh asked for while this list is already
+	// being read does not stack a second read either — it is remembered and
+	// runs when the answer in flight lands.
 	if st.busy {
+		st.refreshQueued = true
 		return
 	}
 	st.busy = true
@@ -129,27 +137,34 @@ func (a *App) refreshSystemServices(tb *terminalTab) {
 				st.notSystemd = false
 				sp.err = err.Error()
 			}
-			a.invalidate()
-			return
-		}
-		st.notSystemd = false
-		sp.err = ""
-		list := systemd.ParseList(out)
-		systemd.SortFailedFirst(list)
-		st.list = list
-		// The selected unit left the list (removed from the box): its detail
-		// goes with it instead of showing a unit that is gone.
-		if st.sel != "" && !serviceListed(list, st.sel) {
-			st.sel = ""
-			st.detail = nil
-			st.journal = ""
-		}
-		// A refresh also re-reads what is open below the table, so a restart
-		// from here (or elsewhere) updates the state the pane shows.
-		if st.sel != "" {
-			a.loadServiceDetail(tb, st.sel)
+		} else {
+			st.notSystemd = false
+			sp.err = ""
+			list := systemd.ParseList(out)
+			systemd.SortFailedFirst(list)
+			st.list = list
+			// The selected unit left the list (removed from the box): its
+			// detail goes with it instead of showing a unit that is gone.
+			if st.sel != "" && !serviceListed(list, st.sel) {
+				st.sel = ""
+				st.detail = nil
+				st.journal = ""
+			}
+			// A refresh also re-reads what is open below the table, so a
+			// restart from here (or elsewhere) updates the state the pane
+			// shows.
+			if st.sel != "" {
+				a.loadServiceDetail(tb, st.sel)
+			}
 		}
 		a.invalidate()
+		// A refresh asked for while this read was in flight (a write's
+		// read-back, or 刷新 pressed again) runs now: it was asked for after
+		// this read started, so this answer is the older one.
+		if st.refreshQueued {
+			st.refreshQueued = false
+			a.refreshSystemServices(tb)
+		}
 	}
 	work := func() (string, error) {
 		return hooks.run(context.Background(), host, systemd.ListCommand, false, containerExecMaxBytes)
