@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/checks"
+	"github.com/nonex-code/hufu-ssh/internal/runbook"
 )
 
 // The 运维 window's task pages and the entries that open it (issue #41). The
@@ -699,69 +701,286 @@ func (a *App) opsFactsView(c *ui.Context, t *ui.Theme, op *opsState) {
 	})
 }
 
-// ── 场景 page ───────────────────────────────────────────────────────────────
+// ── 场景 page (issue #43) ──────────────────────────────────────────────────
 
-// opsScenesView is the 场景 page: the six built-in cards of issue #37, each
-// with its name, the 「内置」 badge, one sentence, when it last ran, and a 运行
-// button that really runs: a check scene runs 体检 at once, a runbook scene
-// opens its preview and stops at 试运行.
+// opsScenesView is the 场景 page: the scene catalogue of this machine — every
+// pack, profile and runbook with its optional metadata. The chips filter by
+// category (全部 plus the categories that really exist), the search box narrows
+// by title, id, description or tag, and each card shows its title, one
+// sentence, category, source, size and last run on the selected host. 详情
+// opens the definition below the grid; 运行 drives the same code 巡检 and 整改
+// use: a check scene runs 体检 at once, a runbook scene opens its preview and
+// stops at 试运行.
 func (a *App) opsScenesView(c *ui.Context, t *ui.Theme, op *opsState) {
 	ui.Column(c).FillWidth().Gap(gapSmall).Children(func() {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("内置场景")).FontSize(fontCard).Bold()
+			ui.Text(c, tr("场景目录")).FontSize(fontCard).Bold()
 			ui.Text(c, tr("点「运行」：巡检类立刻体检；流程类打开预览，停在试运行")).FontSize(fontMicro).TextColor(t.TextMuted)
 		})
+		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+			opsChip(c, t, "ops:scene:cat:all", tr("全部"), op.sceneCat == "", func() { a.opsSceneSetCat("") })
+			for _, cat := range op.sceneCategories() {
+				cat := cat
+				opsChip(c, t, "ops:scene:cat:"+cat, tr(cat), op.sceneCat == cat, func() { a.opsSceneSetCat(cat) })
+			}
+		})
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.TextInput(c.Key("ops:scene:search"), &op.sceneQuery).
+				Label(tr("搜索场景")).
+				Placeholder(tr("搜索场景（标题、id、说明或标签）")).Grow(1)
+			opsButton(c, t, "ops:scene:new", tr("新建自定义策略包"), func() { a.opsPackNew() })
+		})
+		if op.packMsg != "" {
+			ui.Text(c, op.packMsg).FontSize(fontSmall).TextColor(t.Success)
+		}
+		if op.packErr != "" {
+			ui.Text(c, op.packErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
+		scenes := op.visibleScenes()
+		if len(scenes) == 0 {
+			opsEmpty(c, t, tr("这个筛选下没有场景"), tr("换一个分类，或清空搜索再试。"))
+		}
 		ui.Row(c).FillWidth().Wrap().GapX(gapMid).GapY(gapMid).Children(func() {
-			for _, sc := range opsScenes {
+			for _, sc := range scenes {
 				sc := sc
 				a.opsSceneCard(c, t, op, sc)
 			}
 		})
 	})
+	if sc, ok := op.sceneByID(op.sceneSel); ok {
+		a.opsSceneDetail(c, t, op, sc)
+	}
+	if op.packEdit != nil {
+		a.opsPackEditor(c, t, op)
+	}
 }
 
-// opsSceneCard is one scene. The whole card is the button: a click runs it.
+// opsSceneCard is one card of the catalogue: its title (a click opens the
+// definition), category and source pills, size, one sentence, its last run on
+// this host, and the 运行 / 查看详情 buttons. It is not a button itself: a
+// button cannot hold two buttons, so the title is one and 运行 is the other.
 func (a *App) opsSceneCard(c *ui.Context, t *ui.Theme, op *opsState, sc opsScene) {
-	active := false
-	if sc.tab == opsTabChecks {
-		active = op.tab == sc.tab && op.target == sc.target && op.targetProfile == sc.profile
-	} else if sc.runbook != "" {
-		active = op.tab == opsTabFix && op.rbSel == sc.runbook
+	selected := op.sceneSel == sc.id
+	border := t.Border
+	if selected {
+		border = t.Accent
 	}
-	el := ui.ButtonBase(c.Key("ops:scene:"+sc.id)).Label(tr(sc.title)).Tooltip(tr(sc.desc)).
-		Width(opsSceneW).Radius(radiusCard).Padding(gapMid).Gap(gapSmall).
-		Background(t.Surface).Border(1, t.Border)
-	if active {
-		el.BorderColor(t.Accent)
-	}
-	// ButtonBase lays its children out in a row: the card's own column is
-	// what stacks the name, the badge, the sentence and the button.
-	el.Children(func() {
-		ui.Column(c).FillWidth().AlignItems(ui.Start).Gap(gapSmall).Children(func() {
-			ui.Text(c, tr(sc.title)).FontSize(fontBody).Bold().TextColor(t.Text)
-			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				// The badge says the scene ships inside the binary, so a human
-				// knows there is nothing to write first.
-				ui.Row(c).Padding(6, 1).Radius(5).Background(opsTint(t.Accent, t)).Children(func() {
-					ui.Text(c, tr("内置")).FontSize(fontMicro).TextColor(t.Accent)
-				})
-				if at, ok := op.sceneLast(op.host, sc.id); ok {
-					ui.Text(c, fmt.Sprintf(tr("上次跑：%s"), shortAgo(at))).
-						FontSize(fontMicro).TextColor(t.TextMuted)
-				}
-			})
-			ui.Text(c, tr(sc.desc)).FontSize(fontSmall).TextColor(t.TextMuted)
-			ui.Row(c).Padding(10, 3).Radius(radiusTab).Background(t.SurfacePressed).Children(func() {
-				ui.Text(c, tr("运行")).FontSize(fontSmall).TextColor(t.Accent)
-			})
+	ui.Column(c).Width(opsSceneW).Radius(radiusCard).Padding(gapMid).Gap(gapSmall).
+		AlignItems(ui.Start).Background(t.Surface).Border(1, border).Children(func() {
+		title := ui.ButtonBase(c.Key("ops:scene:card:"+sc.id)).Label(sc.titleText()).
+			Tooltip(tr("点开看这个场景的说明与定义")).Radius(radiusTab).Padding(0, 0)
+		title.Children(func() {
+			ui.Text(c, sc.titleText()).FontSize(fontBody).Bold().TextColor(t.Text).SingleLine()
+		})
+		if title.Clicked() {
+			a.opsSceneToggle(sc.id)
+		}
+		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(2).AlignItems(ui.Center).Children(func() {
+			opsPill(c, t, tr(sc.category), t.Accent)
+			opsPill(c, t, tr(opsSceneSourceLabel(sc.source)), opsSceneSourceTone(t, sc.source))
+			ui.Text(c, sc.itemsText()).FontSize(fontMicro).TextColor(t.TextMuted)
+		})
+		ui.Text(c, sc.descText()).FontSize(fontSmall).TextColor(t.TextMuted)
+		if run, ok := op.sceneRun(op.host, sc.id); ok {
+			ui.Text(c, opsSceneRunLine(sc, run)).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			opsRowAction(c, t, "ops:scene:run:"+sc.id, tr("运行"),
+				tr("运行")+"："+sc.titleText(), func() { a.opsSceneRun(sc) })
+			label := tr("查看详情")
+			if selected {
+				label = tr("收起")
+			}
+			opsRowAction(c, t, "ops:scene:detail:"+sc.id, label,
+				label+"："+sc.titleText(), func() { a.opsSceneToggle(sc.id) })
 		})
 	})
-	if el.Hovered() {
-		el.Background(t.SurfaceHover)
+}
+
+// opsSceneDetail is the definition of the expanded card, below the grid: the
+// description, category, tags and what it applies to, then the definition
+// itself — a pack's every check (id, title, severity, operator, value) and raw
+// JSON, a profile's member packs, or the runbook's full definition through
+// opsRunbookDetailFor, the very view the 整改 page shows. The source pill says
+// whether it is read-only; only a custom pack in ~/.hufu-ssh/policies offers
+// 编辑 / 删除, and 复制为自定义 is always offered for a pack.
+func (a *App) opsSceneDetail(c *ui.Context, t *ui.Theme, op *opsState, sc opsScene) {
+	opsCard(c, t, sc.titleText(), func() {
+		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+			opsPill(c, t, tr(sc.category), t.Accent)
+			opsPill(c, t, tr(opsSceneSourcePill(sc.source)), opsSceneSourceTone(t, sc.source))
+			ui.Text(c, sc.id).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
+			ui.Text(c, sc.itemsText()).FontSize(fontMicro).TextColor(t.TextMuted)
+		})
+		ui.Text(c, sc.descText()).FontSize(fontSmall).TextColor(t.TextMuted)
+		opsSceneMetaRows(c, t, sc)
+		switch sc.kind {
+		case opsSceneKindPack:
+			a.opsScenePackDetail(c, t, op, sc)
+		case opsSceneKindProfile:
+			a.opsSceneProfileDetail(c, t, op, sc)
+		default:
+			rb, err := runbook.LoadByName(sc.id)
+			if err != nil {
+				ui.Text(c, fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error())).
+					FontSize(fontSmall).TextColor(t.Danger)
+				return
+			}
+			opsRunbookDetailFor(c, t, op, &rb)
+		}
+	})
+}
+
+// opsSceneMetaRows is the optional metadata of the expanded scene beyond the
+// description: its tags and what it applies to (stored and shown only).
+func opsSceneMetaRows(c *ui.Context, t *ui.Theme, sc opsScene) {
+	if len(sc.tags) > 0 {
+		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("标签")+"：").FontSize(fontMicro).TextColor(t.TextMuted)
+			for _, tag := range sc.tags {
+				opsPill(c, t, tag, t.Accent)
+			}
+		})
 	}
-	if el.Clicked() {
-		a.opsSceneRun(sc)
+	if sc.applies == nil {
+		return
 	}
+	if len(sc.applies.OS) > 0 {
+		ui.Text(c, fmt.Sprintf(tr("适用系统：%s"), strings.Join(sc.applies.OS, ", "))).
+			FontSize(fontMicro).TextColor(t.TextMuted)
+	}
+	if len(sc.applies.Requires) > 0 {
+		ui.Text(c, fmt.Sprintf(tr("依赖：%s"), strings.Join(sc.applies.Requires, ", "))).
+			FontSize(fontMicro).TextColor(t.TextMuted)
+	}
+}
+
+// opsScenePackDetail is the pack half of the detail panel: every check as id,
+// title, severity, operator and value, the copy / edit / delete actions the
+// source allows, and the raw JSON.
+func (a *App) opsScenePackDetail(c *ui.Context, t *ui.Theme, op *opsState, sc opsScene) {
+	pk, err := checks.LoadPack(sc.id)
+	if err != nil {
+		ui.Text(c, fmt.Sprintf(tr("打不开这个策略包：%s"), opsPackErrText(err))).
+			FontSize(fontSmall).TextColor(t.Danger)
+		return
+	}
+	ui.Text(c, tr("检查项")).FontSize(fontSmall).Bold()
+	for _, ck := range pk.Checks {
+		for i, line := range opsPackCheckLines(ck) {
+			if i == 0 {
+				ui.Text(c, "· "+line).FontSize(fontSmall)
+				continue
+			}
+			ui.Text(c, "  "+line).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+	}
+	ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+		opsButton(c, t, "ops:pack:copy", tr("复制为自定义"), func() { a.opsPackCopy() })
+		if sc.source == opsSceneSourceUser {
+			opsButton(c, t, "ops:pack:edit", tr("编辑"), func() { a.opsPackEdit() })
+			opsButton(c, t, "ops:pack:del", tr("删除"), func() { a.opsPackAskDelete() })
+		}
+	})
+	if op.packDel {
+		ui.Text(c, fmt.Sprintf(tr("确认删除自定义策略包 %s？删除后不能恢复。"), sc.id)).
+			FontSize(fontSmall).Bold().TextColor(t.Warning)
+		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+			opsPrimary(c, t, "ops:pack:del:yes", tr("确认删除"), func() { a.opsPackDelete() })
+			opsButton(c, t, "ops:pack:del:no", tr("取消"), func() { a.opsPackCancelDelete() })
+		})
+	}
+	ui.Text(c, tr("原始 JSON")).FontSize(fontSmall).Bold()
+	b, err := json.MarshalIndent(pk, "", "  ")
+	if err != nil {
+		ui.Text(c, err.Error()).FontSize(fontMicro).TextColor(t.Danger)
+		return
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		opsRunbookCode(c, line)
+	}
+}
+
+// opsPackCheckLines is one check of a pack as the detail panel reads it: id and
+// title, severity, then path, operator and value; a combined check (all / any)
+// lists its children below it.
+func opsPackCheckLines(ck checks.Check) []string {
+	head := opsRunbookCheckLine(ck)
+	if ck.Severity != "" {
+		head += " · " + tr("级别") + " " + ck.Severity
+	}
+	switch {
+	case len(ck.All) > 0:
+		out := []string{head + " · all"}
+		for _, child := range ck.All {
+			out = append(out, opsPackCheckLines(child)...)
+		}
+		return out
+	case len(ck.Any) > 0:
+		out := []string{head + " · any"}
+		for _, child := range ck.Any {
+			out = append(out, opsPackCheckLines(child)...)
+		}
+		return out
+	}
+	op := ck.Op
+	if op == "" {
+		op = "eq"
+	}
+	head += fmt.Sprintf(" · %s %s %s", ck.Path, op, checks.Stringify(ck.Value))
+	return []string{head}
+}
+
+// opsSceneProfileDetail is the profile half of the detail panel: the packs it
+// runs together (title and id) and the raw JSON.
+func (a *App) opsSceneProfileDetail(c *ui.Context, t *ui.Theme, op *opsState, sc opsScene) {
+	pf, err := checks.LoadProfile(sc.id)
+	if err != nil {
+		ui.Text(c, fmt.Sprintf(tr("打不开这个配置档：%s"), opsPackErrText(err))).
+			FontSize(fontSmall).TextColor(t.Danger)
+		return
+	}
+	ui.Text(c, tr("包含的策略包")).FontSize(fontSmall).Bold()
+	for _, name := range pf.Packs {
+		ui.Text(c, "· "+fmt.Sprintf("%s（%s）", op.packLabel(name), name)).FontSize(fontSmall)
+	}
+	ui.Text(c, tr("原始 JSON")).FontSize(fontSmall).Bold()
+	b, err := json.MarshalIndent(pf, "", "  ")
+	if err != nil {
+		ui.Text(c, err.Error()).FontSize(fontMicro).TextColor(t.Danger)
+		return
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		opsRunbookCode(c, line)
+	}
+}
+
+// opsPackEditor is the custom-pack JSON editor: one multi-line input, the
+// 校验并保存 / 关闭编辑器 buttons and the Chinese reason the last save was
+// refused. Nothing is written until checks.SavePack accepted the document.
+func (a *App) opsPackEditor(c *ui.Context, t *ui.Theme, op *opsState) {
+	ed := op.packEdit
+	title := tr("新建自定义策略包")
+	switch ed.mode {
+	case "copy":
+		title = tr("复制为自定义策略包")
+	case "edit":
+		title = tr("编辑自定义策略包")
+	}
+	opsCard(c, t, title, func() {
+		ui.Text(c, fmt.Sprintf(tr("写一份策略包（schema %d）：每条检查是 path、all 或 any 加 op / value；保存前会先校验。"), checks.Schema)).
+			FontSize(fontMicro).TextColor(t.TextMuted)
+		ui.TextArea(c.Key("ops:pack:editor"), &ed.text).Height(opsRunbookEditorH)
+		if ed.err != "" {
+			ui.Text(c, ed.err).FontSize(fontSmall).TextColor(t.Danger)
+		}
+		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+			opsPrimary(c, t, "ops:pack:editor:save", tr("校验并保存"), func() { a.opsPackSave() })
+			opsButton(c, t, "ops:pack:editor:close", tr("关闭编辑器"), func() { a.opsPackEditorClose() })
+			ui.Text(c, tr("保存到 ~/.hufu-ssh/policies/<id>.json；内置策略包和仓库里的文件不会被改动。")).
+				FontSize(fontMicro).TextColor(t.TextMuted)
+		})
+	})
 }
 
 // ── entries on the main window ─────────────────────────────────────────────

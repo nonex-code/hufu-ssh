@@ -918,9 +918,24 @@ func TestOpsLangCoversEveryTrInSource(t *testing.T) {
 	for _, r := range opsRemedyRules {
 		need = append(need, r.what, r.rollback)
 	}
-	for _, sc := range opsScenes {
-		need = append(need, sc.title, sc.desc)
+	// The scene catalogue: every card's own title, category and description,
+	// the built-in fallbacks (the table that gives the old objects a category
+	// and a sentence) and the source markers.
+	opsHome(t)
+	p := &opsState{runbooks: runbook.List()}
+	for _, sc := range p.buildScenes() {
+		need = append(need, sc.title, sc.category)
+		if sc.desc != "" {
+			need = append(need, sc.desc)
+		}
 	}
+	for _, c := range opsSceneCategoryDefaults {
+		need = append(need, c)
+	}
+	for _, d := range opsSceneDescDefaults {
+		need = append(need, d)
+	}
+	need = append(need, "内置", "自定义", "工作区", "内置·只读", "工作区·只读")
 	for _, zh := range need {
 		if enCatalog[zh] == "" {
 			t.Errorf("missing English text for %q", zh)
@@ -1139,22 +1154,12 @@ func TestOpsSafeViewEnglishLabels(t *testing.T) {
 
 // ── the 运维 window (#37) ────────────────────────────────────────────────────
 
-// opsSceneByName finds the scene card of one name, for the click tests.
-func opsSceneByName(t *testing.T, name string) opsScene {
-	t.Helper()
-	for _, sc := range opsScenes {
-		if sc.title == name {
-			return sc
-		}
-	}
-	t.Fatalf("no scene named %q in %v", name, opsScenes)
-	return opsScene{}
-}
-
-// #37: the window opens on its scenes. Six cards in words (name, one sentence,
-// the 内置 badge and an action button), never the raw pack or runbook id; a
-// click switches to the tab that runs it and preselects the pack or runbook.
-func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
+// #37 kept by #43: the scene page lists one card per scene of this machine —
+// the packs, profiles and runbooks that ship in the binary, named by their own
+// titles (never the raw id), each with one sentence, its category and source,
+// its size and a 运行 button that really runs: a check scene runs 体检 at once, a
+// runbook scene opens its preview and stops at 试运行.
+func TestOpsScenesAreTheBuiltInCatalogue(t *testing.T) {
 	opsHome(t)
 	tb := opsTab()
 	a := opsApp(tb)
@@ -1165,18 +1170,23 @@ func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
 	}
 	a.ops.tab = opsTabScenes
 
-	want := []struct{ name, tab string }{
-		{"等保 2.0 三级巡检", opsTabChecks},
-		{"SSH 安全基线巡检", opsTabChecks},
-		{"SSH 安全加固", opsTabFix},
-		{"OpenSSH 升级", opsTabFix},
-		{"CVE 整改", opsTabFix},
-		{"账号口令轮换", opsTabFix},
+	// The six scenes of issue #37 plus the net-firewall pack. The *-post packs
+	// are the runbooks' closing re-checks and are no cards of their own, and
+	// the dengbao-l3 profile shares its card with the pack of the same id — so
+	// there is one card per scene and no duplicate.
+	want := []struct{ id, title, kind, category string }{
+		{"dengbao-l3", "等保 2.0 三级 · 主机与 OpenSSH 基线", opsSceneKindPack, checks.CategoryCompliance},
+		{"net-firewall", "端口与防火墙放行巡检", opsSceneKindPack, checks.CategoryPatrol},
+		{"ssh-baseline", "OpenSSH 与基础主机基线", opsSceneKindPack, checks.CategoryPatrol},
+		{"account-rotate", "账户轮换：停用默认/临时账户的口令（单机）", opsSceneKindRunbook, checks.CategoryAccount},
+		{"cve-remediate", "CVE 修复：升级 OpenSSL / OpenSSH 并 reload sshd（单机）", opsSceneKindRunbook, checks.CategoryVuln},
+		{"openssh-upgrade", "OpenSSH 升级与复检（单机）", opsSceneKindRunbook, checks.CategoryUpgrade},
+		{"ssh-hardening", "OpenSSH 加固（单机）", opsSceneKindRunbook, checks.CategoryHardening},
 	}
-	if len(opsScenes) != len(want) {
-		t.Fatalf("%d scenes, want %d", len(opsScenes), len(want))
+	if len(a.ops.scenes) != len(want) {
+		t.Fatalf("%d scenes, want %d: %+v", len(a.ops.scenes), len(want), a.ops.scenes)
 	}
-	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt := ui.NewTester(a.opsWindowView, 1200, 2200)
 	tt.Frame()
 
 	badges := 0
@@ -1188,34 +1198,53 @@ func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
 	if badges != len(want) {
 		t.Fatalf("%d 内置 badges, want one per scene (%d)", badges, len(want))
 	}
-	// The name is the title, the id stays out of the card's words.
 	for _, w := range want {
-		sc := opsSceneByName(t, w.name)
-		if sc.title == sc.id {
-			t.Errorf("scene %q uses the raw id as its title", sc.id)
+		sc, ok := a.ops.sceneByID(w.id)
+		if !ok {
+			t.Fatalf("scene %q is not in the catalogue: %+v", w.id, a.ops.scenes)
 		}
-		if _, ok := tt.Find(w.name); !ok {
-			t.Fatalf("scene %q is not on the window: %v", w.name, tt.Texts())
+		if sc.title != w.title || sc.kind != w.kind || sc.category != w.category {
+			t.Errorf("scene %q = %+v, want title %q kind %q category %q", w.id, sc, w.title, w.kind, w.category)
 		}
-		if enCatalog[sc.title] == "" || enCatalog[sc.desc] == "" {
-			t.Errorf("scene %q has no English text for its title or description", sc.id)
+		if sc.source != opsSceneSourceBuiltin {
+			t.Errorf("scene %q source = %q, want built-in", w.id, sc.source)
 		}
-		// The one sentence is shown, not only the tooltip.
-		if !tt.HasText(tr(sc.desc)) {
-			t.Fatalf("scene %q does not show its description: %q", w.name, tr(sc.desc))
+		if _, ok := tt.Find(sc.titleText()); !ok {
+			t.Fatalf("scene %q is not on the window: %v", w.id, tt.Texts())
+		}
+		if enCatalog[sc.title] == "" || enCatalog[sc.descText()] == "" {
+			t.Errorf("scene %q has no English text for its title or description", w.id)
+		}
+		// The one sentence and the category pill are shown, not only tooltips.
+		if !tt.HasText(sc.descText()) {
+			t.Fatalf("scene %q does not show its description: %q", w.id, sc.descText())
+		}
+		if !tt.HasText(tr(sc.category)) {
+			t.Fatalf("scene %q does not show its category %q", w.id, tr(sc.category))
+		}
+		if !tt.HasText(sc.itemsText()) {
+			t.Fatalf("scene %q does not show its size %q", w.id, sc.itemsText())
 		}
 	}
-	// No raw id is a card title anywhere.
-	for _, id := range []string{"dengbao-l3", "ssh-baseline", "ssh-hardening", "openssh-upgrade", "cve-remediate", "account-rotate"} {
+	// No raw id is a card title anywhere, and neither a *-post pack (the
+	// runbooks' closing re-check) nor the duplicate profile is a card.
+	for _, id := range []string{"dengbao-l3", "ssh-baseline", "ssh-hardening", "openssh-upgrade", "cve-remediate", "account-rotate", "ssh-hardening-post", "ssh-upgrade-post"} {
 		if _, ok := tt.Find(id); ok {
 			t.Errorf("the raw id %q is shown as a title", id)
 		}
+	}
+	if _, ok := a.ops.sceneByID("ssh-hardening-post"); ok {
+		t.Error("a *-post pack is listed as a scene card")
+	}
+	if len(a.ops.scenes) != len(want) {
+		t.Fatalf("the dengbao-l3 pack and profile both became a card: %+v", a.ops.scenes)
 	}
 
 	// Each card's 运行 really runs: a check scene switches to 巡检, selects
 	// the pack and runs 体检 at once; a runbook scene opens its preview and
 	// stops at 试运行 without reaching the host.
 	for _, w := range want {
+		sc, _ := a.ops.sceneByID(w.id)
 		a.ops.tab = opsTabScenes
 		a.ops.target = ""
 		a.ops.counts = nil
@@ -1224,43 +1253,40 @@ func TestOpsScenesAreTheBuiltInSix(t *testing.T) {
 		a.ops.rb = nil
 		a.ops.rbPanel = nil
 		tt.Frame()
-		if err := tt.Click(w.name); err != nil {
-			t.Fatalf("click the card %q: %v", w.name, err)
+		if err := tt.Click(tr("运行") + "：" + sc.titleText()); err != nil {
+			t.Fatalf("click the 运行 button of %q: %v", sc.title, err)
 		}
 		tt.Frame()
-		sc := opsSceneByName(t, w.name)
-		if a.ops.tab != w.tab {
-			t.Fatalf("card %q switched to %q, want %q", w.name, a.ops.tab, w.tab)
-		}
-		if w.tab == opsTabChecks {
-			if a.ops.target != sc.target || a.ops.targetProfile != sc.profile {
-				t.Fatalf("card %q preselected target %q (profile %v), want %q", w.name, a.ops.target, a.ops.targetProfile, sc.target)
+		if sc.kind == opsSceneKindRunbook {
+			if a.ops.tab != opsTabFix {
+				t.Fatalf("runbook scene %q switched to %q, want 整改", sc.id, a.ops.tab)
 			}
-			// The click did not stop at the selection: the checkup ran.
-			if a.ops.counts == nil || len(a.ops.findings) == 0 || a.ops.findingsFor != sc.target {
-				t.Fatalf("card %q did not run 体检: counts = %v, findings = %d, for %q",
-					w.name, a.ops.counts, len(a.ops.findings), a.ops.findingsFor)
+			if a.ops.rbSel != sc.id || a.ops.rb == nil || a.ops.rb.ID != sc.id {
+				t.Fatalf("runbook scene %q preselected %q (loaded %v), want %q", sc.id, a.ops.rbSel, a.ops.rb != nil, sc.id)
 			}
-		} else {
-			if a.ops.rbSel != sc.runbook || a.ops.rb == nil {
-				t.Fatalf("card %q preselected runbook %q (loaded %v), want %q", w.name, a.ops.rbSel, a.ops.rb != nil, sc.runbook)
-			}
-			if a.ops.rb.ID != sc.runbook {
-				t.Fatalf("card %q loaded runbook %q, want %q", w.name, a.ops.rb.ID, sc.runbook)
-			}
-			// It stops at 试运行: nothing was run.
 			if a.ops.rbPanel != nil {
-				t.Fatalf("card %q ran the runbook instead of stopping at the preview", w.name)
+				t.Fatalf("runbook scene %q ran instead of stopping at the preview", sc.id)
 			}
+			continue
+		}
+		if a.ops.tab != opsTabChecks {
+			t.Fatalf("check scene %q switched to %q, want 巡检", sc.id, a.ops.tab)
+		}
+		if a.ops.target != sc.id || a.ops.targetProfile {
+			t.Fatalf("check scene %q preselected target %q (profile %v), want %q", sc.id, a.ops.target, a.ops.targetProfile, sc.id)
+		}
+		if a.ops.counts == nil || len(a.ops.findings) == 0 || a.ops.findingsFor != sc.id {
+			t.Fatalf("check scene %q did not run 体检: counts = %v, findings = %d, for %q",
+				sc.id, a.ops.counts, len(a.ops.findings), a.ops.findingsFor)
 		}
 	}
-	// One click on 等保 2.0 三级巡检 really runs that pack through 巡检.
+	// One click on 等保 2.0 三级's card really runs that pack through 巡检.
 	a.ops.tab = opsTabScenes
 	a.ops.target = ""
 	a.ops.counts = nil
 	a.ops.findings = nil
 	tt.Frame()
-	if err := tt.Click("等保 2.0 三级巡检"); err != nil {
+	if err := tt.Click("运行：等保 2.0 三级 · 主机与 OpenSSH 基线"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -1283,14 +1309,19 @@ func TestOpsScenesEnglishHasNoChinese(t *testing.T) {
 	a.openOps()
 	setLanguage("en")
 	a.ops.tab = opsTabScenes
-	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt := ui.NewTester(a.opsWindowView, 1200, 2200)
 	tt.Frame()
 	for _, text := range tt.Texts() {
 		if containsHan(text) {
 			t.Fatalf("the English scenes tab leaked Chinese: %q", text)
 		}
 	}
-	for _, want := range []string{"Scenes", "Built-in scenes", "Built in", "Run", "SSH hardening", "CVE remediation"} {
+	for _, want := range []string{
+		"Scenes", "Scene catalogue", "All", "Built in", "Run",
+		"Compliance", "Hardening", "Vulnerability",
+		"New custom policy pack", "OpenSSH hardening (single host)",
+		"CVE fix: upgrade OpenSSL / OpenSSH and reload sshd (single host)",
+	} {
 		if !tt.HasText(want) {
 			t.Fatalf("English scenes tab is missing %q: %v", want, tt.Texts())
 		}
@@ -1412,7 +1443,7 @@ func TestOpsWindowEmptyStateWithoutHosts(t *testing.T) {
 	if !tt.HasText("先添加或连接主机") {
 		t.Fatalf("the empty state is missing: %v", tt.Texts())
 	}
-	if tt.HasText("等保 2.0 三级巡检") || tt.HasText("采集事实") {
+	if tt.HasText("等保 2.0 三级 · 主机与 OpenSSH 基线") || tt.HasText("采集事实") {
 		t.Fatalf("the empty state still shows the controls: %v", tt.Texts())
 	}
 	// Nothing is sent anywhere with no host.

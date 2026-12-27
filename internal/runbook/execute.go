@@ -289,31 +289,62 @@ func (e *Executor) runStep(ctx context.Context, step Step, index int, dryRun boo
 	}
 }
 
+// PlanStep plans one safe step the way a run executes it: the step's args plus
+// the run's host and the dry_run/confirm pair (mergeStepArgs), through
+// safeops.Plan. runSafeStep and the window's step preview both call this, so a
+// preview cannot drift from what is sent to the daemon.
+func PlanStep(s Step, host string, dryRun bool) (*safeops.Spec, error) {
+	spec, _, err := planStep(s, host, dryRun)
+	return spec, err
+}
+
+// planStep is PlanStep plus the merged args the rollback frame needs.
+func planStep(s Step, host string, dryRun bool) (*safeops.Spec, json.RawMessage, error) {
+	merged, err := mergeStepArgs(s.Args, host, dryRun)
+	if err != nil {
+		return nil, nil, err
+	}
+	spec, err := safeops.Plan(s.Safe, merged)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", s.Safe, err)
+	}
+	return spec, merged, nil
+}
+
+// StepExecute reports whether a planned safe step asks the host to change
+// anything: confirm=true and dry_run=false. Every other combination is the
+// read-only path.
+func StepExecute(spec *safeops.Spec) bool {
+	return spec.Confirm && !spec.DryRun
+}
+
+// StepScript is the one script runSafeStep hands the daemon for a planned safe
+// step: the real script behind the Linux guard when the step executes, the
+// read-only guard for a dry run, the plan echo otherwise.
+func StepScript(spec *safeops.Spec) string {
+	script := spec.Dry
+	switch {
+	case StepExecute(spec):
+		script = safeops.LinuxGuard + spec.Real
+	case spec.Guard != "":
+		script = safeops.LinuxGuard + spec.Guard
+	}
+	return script
+}
+
 func (e *Executor) runSafeStep(ctx context.Context, step Step, index int, dryRun bool) (StepReport, *frame, bool, bool) {
 	sr := StepReport{Index: index, Name: step.Name, Kind: KindSafe, Safe: step.Safe, DryRun: dryRun}
-	merged, err := mergeStepArgs(step.Args, e.Host, dryRun)
+	spec, merged, err := planStep(step, e.Host, dryRun)
 	if err != nil {
 		sr.State = StateFailed
 		sr.Err = err.Error()
 		return sr, nil, true, false
 	}
-	spec, err := safeops.Plan(step.Safe, merged)
-	if err != nil {
-		sr.State = StateFailed
-		sr.Err = step.Safe + ": " + err.Error()
-		return sr, nil, true, false
-	}
 	sr.Plan = spec.Plan
 	sr.Backup = spec.Backup
 	sr.Rollback = spec.Rollback
-	execute := spec.Confirm && !spec.DryRun
-	script := spec.Dry
-	switch {
-	case execute:
-		script = safeops.LinuxGuard + spec.Real
-	case spec.Guard != "":
-		script = safeops.LinuxGuard + spec.Guard
-	}
+	execute := StepExecute(spec)
+	script := StepScript(spec)
 	start := time.Now()
 	out := e.Exec(ctx, e.Host, script, execute, step.Safe, e.RunID)
 	sr.DurationMs = out.DurationMs

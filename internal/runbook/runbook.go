@@ -47,7 +47,11 @@ type Runbook struct {
 	Title       string `json:"title,omitempty"`
 	Description string `json:"description,omitempty"`
 	OnFailure   string `json:"on_failure,omitempty"`
-	Steps       []Step `json:"steps"`
+	// Meta is the optional scene metadata (category, tags, applies_to) a
+	// runbook shares with a policy pack (issue #43). A runbook written before
+	// it has none of them and keeps validating as before.
+	checks.Meta
+	Steps []Step `json:"steps"`
 }
 
 // Step is one step. Exactly one of Safe, Check or Facts is filled.
@@ -89,12 +93,25 @@ func (s Step) Kind() string {
 	return kind
 }
 
+// UserDir is the per-user runbooks directory (~/.hufu-ssh/runbooks). It is
+// the only level Save and Delete touch: the project level ./.hufu/runbooks and
+// the embedded runbooks stay read-only, so a click in the window can never
+// change a repository file or the binary's own content. Empty when the home
+// directory cannot be located.
+func UserDir() string {
+	d, err := appdir.Dir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(d, "runbooks")
+}
+
 // RunbookDirs are the filesystem levels a runbook can live in, most specific
 // first; the embedded runbooks are the third level.
 func RunbookDirs() []string {
 	dirs := []string{filepath.Join(".", ".hufu", "runbooks")}
-	if d, err := appdir.Dir(); err == nil {
-		dirs = append(dirs, filepath.Join(d, "runbooks"))
+	if d := UserDir(); d != "" {
+		dirs = append(dirs, d)
 	}
 	return dirs
 }
@@ -176,12 +193,127 @@ func Resolve(ref string) (Runbook, error) {
 	return LoadByName(ref)
 }
 
-// Entry is one runbook in a listing.
+// Entry is one runbook in a listing, with its optional scene metadata.
+// Desc and Meta feed the 运维 window's scene catalogue; Steps is the step
+// count.
 type Entry struct {
 	ID     string `json:"id"`
 	Title  string `json:"title,omitempty"`
+	Desc   string `json:"description,omitempty"`
 	Source string `json:"source"`
 	Steps  int    `json:"steps"`
+	checks.Meta
+}
+
+// IsBuiltin reports whether the entry is one of the runbooks compiled into the
+// binary: it is read-only and can neither be edited nor deleted.
+func IsBuiltin(e Entry) bool { return e.Source == "embedded" }
+
+// InUserDir reports whether the entry's file lives in ~/.hufu-ssh/runbooks,
+// the only level Save and Delete write to. A runbook in the project level
+// ./.hufu/runbooks or one embedded in the binary is not.
+func InUserDir(e Entry) bool {
+	dir := UserDir()
+	if dir == "" || e.Source == "" || IsBuiltin(e) {
+		return false
+	}
+	return filepath.Clean(e.Source) == filepath.Clean(dir)
+}
+
+// Save validates one runbook and writes it atomically to
+// ~/.hufu-ssh/runbooks/<id>.json, returning that path. It never writes
+// anywhere else: the embedded runbooks are compiled in and ./.hufu/runbooks is
+// left alone. The document goes to a temporary file in the same directory and
+// is renamed into place, so a crash or a full disk never leaves half a runbook
+// behind. A file with the same id in the user directory is replaced — that is
+// what makes 编辑 work — and by LoadByName's documented order it then shadows
+// an embedded runbook of the same id.
+func Save(r Runbook) (string, error) {
+	r.ID = strings.TrimSpace(r.ID)
+	if err := ValidateName(r.ID); err != nil {
+		return "", err
+	}
+	if err := Validate(r); err != nil {
+		return "", err
+	}
+	dir := UserDir()
+	if dir == "" {
+		return "", errors.New("cannot locate the user runbooks directory")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	b = append(b, '\n')
+	tmp, err := os.CreateTemp(dir, ".runbook-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	target := filepath.Join(dir, r.ID+".json")
+	if err := os.Rename(tmpName, target); err != nil {
+		return "", err
+	}
+	cleanup = false
+	return target, nil
+}
+
+// Delete removes one custom runbook from ~/.hufu-ssh/runbooks. It never
+// touches a built-in runbook or the project level ./.hufu/runbooks: an id that
+// only exists there is refused. The file name either comes from the validated
+// id or is one os.ReadDir listed inside the user directory (a hand-written
+// file whose id differs from its name), never from user input.
+func Delete(id string) error {
+	id = strings.TrimSpace(id)
+	if err := ValidateName(id); err != nil {
+		return err
+	}
+	dir := UserDir()
+	if dir == "" {
+		return errors.New("cannot locate the user runbooks directory")
+	}
+	target := filepath.Join(dir, id+".json")
+	if st, err := os.Stat(target); err == nil && !st.IsDir() {
+		return os.Remove(target)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("runbook %q is not a custom runbook in %s", id, dir)
+		}
+		return err
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		r, lerr := LoadFile(filepath.Join(dir, e.Name()))
+		if lerr != nil || r.ID != id {
+			continue
+		}
+		return os.Remove(filepath.Join(dir, e.Name()))
+	}
+	return fmt.Errorf("runbook %q is not a custom runbook in %s", id, dir)
 }
 
 // List returns every runbook visible on this machine: the two filesystem
@@ -193,7 +325,7 @@ func List() []Entry {
 		if err != nil {
 			continue
 		}
-		seen[r.ID] = Entry{ID: r.ID, Title: r.Title, Source: "embedded", Steps: len(r.Steps)}
+		seen[r.ID] = Entry{ID: r.ID, Title: r.Title, Desc: r.Description, Source: "embedded", Steps: len(r.Steps), Meta: r.Meta}
 	}
 	for _, dir := range RunbookDirs() {
 		entries, err := os.ReadDir(dir)
@@ -208,7 +340,7 @@ func List() []Entry {
 			if err != nil {
 				continue
 			}
-			seen[r.ID] = Entry{ID: r.ID, Title: r.Title, Source: dir, Steps: len(r.Steps)}
+			seen[r.ID] = Entry{ID: r.ID, Title: r.Title, Desc: r.Description, Source: dir, Steps: len(r.Steps), Meta: r.Meta}
 		}
 	}
 	out := make([]Entry, 0, len(seen))
@@ -239,6 +371,12 @@ func Validate(r Runbook) error {
 	case "", OnFailureStop, OnFailureRollback:
 	default:
 		return fmt.Errorf("unknown on_failure %q (want stop or rollback)", r.OnFailure)
+	}
+	if err := checks.ValidateDescription(r.Description); err != nil {
+		return err
+	}
+	if err := checks.ValidateMeta(r.Meta); err != nil {
+		return err
 	}
 	for i, s := range r.Steps {
 		where := fmt.Sprintf("step %d", i+1)
