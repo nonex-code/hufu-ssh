@@ -42,6 +42,12 @@ type serviceDetailAnswer struct {
 // (its summary and journal) and the armed confirmation. Reached through
 // systemPane.serviceState().
 type serviceState struct {
+	// busy is this sub view's own in-flight flag: a refresh while the 服务
+	// list is already being read is dropped, but a read of another sub view
+	// (定时任务, 防火墙) does not hold this one back. The pane header's
+	// tb.systemPane.busy is a separate, shared "读取中…" hint.
+	busy bool
+
 	list []systemd.Service
 	// notSystemd is set when the host answered "there is no systemd here":
 	// the sub view explains the host instead of showing an error.
@@ -92,16 +98,24 @@ var serviceVerbLabels = map[systemd.Verb]string{
 // instead of an error, in the words the host itself used to say so.
 func (a *App) refreshSystemServices(tb *terminalTab) {
 	sp := tb.systemPane
-	if sp == nil || sp.busy {
+	if sp == nil {
 		return
 	}
 	st := sp.serviceState()
+	// Guard on this sub view's own in-flight flag: 定时任务 or 防火墙 may be
+	// mid-read (sp.busy up) when the user switches to 服务, and that read must
+	// not swallow this refresh.
+	if st.busy {
+		return
+	}
+	st.busy = true
 	sp.busy = true
 	host := tb.host
 	hooks := a.systemHooks(tb)
 	a.invalidate()
 
 	apply := func(out string, err error) {
+		st.busy = false
 		sp.busy = false
 		if err != nil {
 			st.list = nil
