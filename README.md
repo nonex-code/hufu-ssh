@@ -475,4 +475,4 @@ packaging/              Linux desktop/install、macOS Info.plist
 - 容器升级无法精确还原的配置会被拒绝并逐条列出原因（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 自定义网络 / 资源限额 / 日志驱动等），不会做猜测性重建；
 - 防火墙只对 firewalld / ufw 提供开 / 关端口；nftables / iptables 只读，本版本不提供直接写入；
 - 服务列表用 `systemctl list-units --type=service --all --no-pager --plain --no-legend`，老版本 systemd 不认 `--plain` 时不猜状态（只认列表里的列，容忍表头与 ● 标记）；
-- 同一主机开两个会话标签时，每个标签各自读一次 shell 自己的历史文件（多读一次，无害）。
+- 同一主机只读一次 shell 的历史文件；两个会话标签几乎同时打开、第一次读还没回来时可能各读一次（多读一次，无害）。
