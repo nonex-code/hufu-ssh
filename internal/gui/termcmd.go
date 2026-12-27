@@ -275,7 +275,16 @@ func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.
 		case key == ui.KeyC && mods&ui.Ctrl != 0:
 			return sess.OnKey(termcmd.KeyCtrlC)
 		default:
-			return sess.OnKey(termcmd.KeyOther)
+			// Every other key is the shell's, and while a handler runs it is
+			// the session's typeahead. Taking it here would lose it: a key
+			// OnKey takes sends neither its text nor its release (mygo
+			// plugins/terminal/view.go keyDown), so the bytes would never
+			// reach Conn and Session.Typed would never see them — the session
+			// would hold nothing to replay. Let the widget type it instead:
+			// shellConn.Write hands it to Session.Typed, which forwards it
+			// when idle and keeps it as typeahead while busy (term.go Typed).
+			// Enter and Ctrl-C above are the two the session acts on itself.
+			return false
 		}
 	}
 }
