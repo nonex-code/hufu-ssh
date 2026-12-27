@@ -21,6 +21,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/onagent"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/update"
 	"github.com/nonex-code/hufu-ssh/internal/version"
@@ -163,6 +164,10 @@ type diagReport struct {
 	Vault    string `json:"vault"`
 	Config   string `json:"config"`
 	Endpoint string `json:"endpoint"`
+	// User is the account the endpoint name is derived from on Windows
+	// (the pipe is \\.\pipe\hufu-ssh-agent-<user>), so a front end started
+	// under another account shows up here at once.
+	User     string `json:"user,omitempty"`
 	AuditLog string `json:"audit_log"`
 	LogPath  string `json:"log_path"`
 	Daemon   string `json:"daemon"`
@@ -214,6 +219,7 @@ func collectDiagnostics(ctx context.Context, ep ipc.Endpoint, vaultPath string, 
 		// log, recordings) instead of printing the same path on two lines.
 		Config:   filepath.Dir(vaultPath),
 		Endpoint: ep.String(),
+		User:     onagent.CurrentUser(),
 		LogPath:  os.Getenv("HUFU_LOG_FILE"),
 	}
 	if rep.LogPath == "" {
@@ -238,6 +244,9 @@ func diagText(r diagReport) string {
 	fmt.Fprintf(&b, "vault: %s\n", r.Vault)
 	fmt.Fprintf(&b, "config dir: %s\n", r.Config)
 	fmt.Fprintf(&b, "endpoint: %s\n", r.Endpoint)
+	if r.User != "" {
+		fmt.Fprintf(&b, "user: %s\n", r.User)
+	}
 	fmt.Fprintf(&b, "audit log: %s\n", r.AuditLog)
 	fmt.Fprintf(&b, "log: %s\n", r.LogPath)
 	if r.Hosts > 0 {

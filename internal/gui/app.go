@@ -6,6 +6,7 @@ package gui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -508,13 +509,46 @@ func (a *App) unlock() {
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())
+		serveDone := make(chan error, 1)
 		go func() {
 			// If an on-demand agent is already serving this endpoint (the CLI
 			// started one while the window was locked), the window takes over:
 			// it is the front end the human is looking at, and two listeners
 			// cannot share one endpoint. OpLock is answered by any agent.
 			a.takeOverEndpoint(ctx)
-			_ = ag.Serve(ctx)
+			serveDone <- ag.Serve(ctx)
+		}()
+		// Wait (bounded) for this process's own listener before anything in
+		// the window talks to the endpoint: a takeover leaves a gap in which
+		// the pipe does not exist at all, and a bind that loses to another
+		// front end must not leave a "ready" window behind.
+		if err := waitServing(ag, serveDone); err != nil {
+			cancel()
+			log.Printf("hufu-ssh: the agent is not serving: %v", err)
+			a.onMain(func() {
+				a.setPhase(phaseLocked)
+				a.setErr(tr("agent 未能监听端点，请重新解锁") + "：" + err.Error())
+				a.invalidate()
+			})
+			return
+		}
+		// From here on the endpoint is ours. If the agent stops without this
+		// window asking — the idle lock fired, or another front end took the
+		// endpoint over — the keys are gone: go back to the unlock screen
+		// instead of leaving a "ready" window whose every call into the
+		// endpoint fails with "hufu-ssh daemon is not running".
+		stopped := make(chan struct{})
+		go func() {
+			err := <-serveDone
+			if ctx.Err() != nil {
+				return // this window is locking or quitting
+			}
+			if err != nil {
+				log.Printf("hufu-ssh: the agent stopped: %v", err)
+			}
+			cancel()
+			close(stopped)
+			a.onAgentStopped()
 		}()
 
 		qctx, qcancel := context.WithCancel(context.Background())
@@ -530,6 +564,16 @@ func (a *App) unlock() {
 			})
 		}
 		a.onMain(func() {
+			// The agent stopped again while the window was still finishing
+			// its unlock: show the unlock screen, not a ready window with no
+			// endpoint behind it.
+			select {
+			case <-stopped:
+				qcancel()
+				a.agentStoppedScreen()
+				return
+			default:
+			}
 			a.mu.Lock()
 			a.ag = ag
 			a.cancel = cancel
@@ -621,6 +665,11 @@ func (a *App) lock() {
 
 // takeOverEndpoint asks an already-running agent to stop, then waits for the
 // endpoint to disappear so this process's Serve can bind it.
+//
+// While this runs the endpoint exists for nobody: the old agent's listener is
+// closed before the new one binds. The poll is therefore short (10ms), because
+// every millisecond in between is a millisecond in which a CLI or MCP call
+// finds no pipe at all.
 func (a *App) takeOverEndpoint(ctx context.Context) {
 	dctx, dcancel := context.WithTimeout(ctx, 600*time.Millisecond)
 	conn, err := a.opts.Endpoint.Dial(dctx)
@@ -631,8 +680,8 @@ func (a *App) takeOverEndpoint(ctx context.Context) {
 	_ = json.NewEncoder(conn).Encode(proto.Request{Op: proto.OpLock, Source: proto.SourceGUI})
 	_ = conn.Close()
 	log.Printf("asked the running agent to step aside for the window")
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	stop := time.Now().Add(3 * time.Second)
+	for time.Now().Before(stop) {
 		dctx, dcancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		c, derr := a.opts.Endpoint.Dial(dctx)
 		dcancel()
@@ -643,9 +692,48 @@ func (a *App) takeOverEndpoint(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+// waitServing waits until this process's agent accepts connections. The other
+// two outcomes are bounded as well: Serve returning means the listener could
+// not bind (another front end won the name) or stopped at once, and the
+// timeout covers a bind that never settles.
+func waitServing(ag *agent.Agent, serveDone <-chan error) error {
+	select {
+	case <-ag.Ready():
+		return nil
+	case err := <-serveDone:
+		if err == nil {
+			return errors.New("the agent stopped before it was listening")
+		}
+		return err
+	case <-time.After(5 * time.Second):
+		return errors.New("the endpoint did not become ready")
+	}
+}
+
+// onAgentStopped puts the window back on the unlock screen after the agent
+// behind it went away on its own: the idle lock fired, or another front end
+// asked for the endpoint (OpLock). Without this the window keeps showing the
+// unlocked UI while every call into the endpoint gets "daemon is not running":
+// the keys are gone, so the honest state is locked.
+func (a *App) onAgentStopped() {
+	a.onMain(func() {
+		if a.curPhase() == phaseLocked {
+			return // locked (or quitting) already
+		}
+		a.agentStoppedScreen()
+	})
+}
+
+// agentStoppedScreen locks the window and says why. Main thread only.
+func (a *App) agentStoppedScreen() {
+	a.lock()
+	a.setErr(tr("agent 已停止（空闲锁定，或已被另一个窗口接管），请重新解锁"))
+	a.invalidate()
 }
 
 // --- approval channel --------------------------------------------------------

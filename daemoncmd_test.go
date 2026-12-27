@@ -133,3 +133,18 @@ func TestRollbackCLI(t *testing.T) {
 		t.Fatalf("successful rollback exit = %d", rc)
 	}
 }
+
+// The doctor names the account the endpoint comes from: a front end started
+// under another account uses another pipe, which is one way the CLI ends up
+// talking to an endpoint nobody listens on.
+func TestDiagTextNamesTheAccount(t *testing.T) {
+	t.Setenv("USERNAME", "alice")
+	got := diagText(diagReport{Version: "1.2.3", Endpoint: `pipe:\\.\pipe\hufu-ssh-agent-alice`, User: "alice", Daemon: "not running"})
+	if !strings.Contains(got, "user: alice") {
+		t.Fatalf("doctor output missing the account:\n%s", got)
+	}
+	rep := collectDiagnostics(context.Background(), testEndpoint(t), "/tmp/vault", nil)
+	if rep.User == "" || rep.User == "?" {
+		t.Fatalf("collectDiagnostics must report the account, got %q", rep.User)
+	}
+}

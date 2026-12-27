@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,5 +101,99 @@ func TestAgentArgs(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("args[%d] = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+// fakeSpawn replaces spawn for one test: it records that Ensure tried to start
+// an agent and reports a child that exited at once.
+func fakeSpawn(t *testing.T) *atomic.Int64 {
+	t.Helper()
+	var n atomic.Int64
+	prev := spawnProc
+	spawnProc = func(Options) (<-chan error, error) {
+		n.Add(1)
+		done := make(chan error, 1)
+		done <- errors.New("test: no agent started")
+		return done, nil
+	}
+	t.Cleanup(func() { spawnProc = prev })
+	return &n
+}
+
+// The desktop window takes the endpoint over by asking the running agent to
+// stop and then binding the same name; while that runs no listener exists. A
+// CLI call landing there must wait for the new listener instead of starting a
+// second agent (which would open a second unlock prompt and lose the bind).
+func TestEnsureWaitsOutAHandoverInsteadOfSpawning(t *testing.T) {
+	ep := testEndpoint(t)
+	spawned := fakeSpawn(t)
+
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		ln, err := ep.Listen()
+		if err != nil {
+			t.Errorf("listen: %v", err)
+			return
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				conn.Close()
+			}
+		}()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := Ensure(ctx, Options{Endpoint: ep, Timeout: time.Minute}); err != nil {
+		t.Fatalf("Ensure must wait for the handing-over endpoint: %v", err)
+	}
+	if got := spawned.Load(); got != 0 {
+		t.Fatalf("Ensure started %d agent(s) during the handover window, want 0", got)
+	}
+}
+
+// The handover wait is a wait, not a refusal to start: with nothing listening
+// Ensure still spawns one agent of its own.
+func TestEnsureStillStartsAnAgentWhenNothingIsThere(t *testing.T) {
+	ep := testEndpoint(t)
+	spawned := fakeSpawn(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	err := Ensure(ctx, Options{Endpoint: ep, Timeout: time.Minute})
+	if err == nil {
+		t.Fatal("expected the fake spawn's failure to surface")
+	}
+	if got := spawned.Load(); got != 1 {
+		t.Fatalf("Ensure started %d agent(s), want exactly 1", got)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("starting took %s; the settle wait must stay short", d)
+	}
+}
+
+// A probe-only Ensure (HUFU_NO_AUTOSTART) never waits on a handover and never
+// spawns: it answers at once.
+func TestNoAutostartDoesNotWaitForAHandover(t *testing.T) {
+	ep := testEndpoint(t)
+	spawned := fakeSpawn(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	start := time.Now()
+	err := Ensure(ctx, Options{Endpoint: ep, NoAutostart: true, Timeout: time.Minute})
+	if !errors.Is(err, ErrNoAutostart) {
+		t.Fatalf("expected ErrNoAutostart, got %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("probe-only Ensure took %s", d)
+	}
+	if spawned.Load() != 0 {
+		t.Fatal("probe-only Ensure must not start anything")
 	}
 }
