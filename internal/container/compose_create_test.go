@@ -7,6 +7,7 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/container"
 	"github.com/nonex-code/hufu-ssh/internal/shellast"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // composeCreateFixture is a small but realistic compose file: quotes, a
@@ -176,8 +177,14 @@ func TestComposeCreateCommandJoinsWriteAndUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd != write+" && "+up {
-		t.Fatalf("create command =\n%s\nwant\n%s && %s", cmd, write, up)
+	// The up part is grouped: `A && B || C` is `(A && B) || C`, and up is
+	// `<v2> || <v1>` itself, so a flattened `write && v2 || v1` would run the
+	// v1 up after a failed write and report its exit code 0 as success.
+	if want := write + " && ( " + up + " )"; cmd != want {
+		t.Fatalf("create command =\n%s\nwant\n%s", cmd, want)
+	}
+	if !strings.Contains(cmd, "&& ( ") || !strings.HasSuffix(cmd, " )") {
+		t.Fatalf("the up fallback is not parenthesised: %s", cmd)
 	}
 	if strings.Count(cmd, "&&") != 1 {
 		t.Fatalf("the write must be guarded by exactly one &&: %s", cmd)
@@ -195,5 +202,37 @@ func TestComposeCreateCommandJoinsWriteAndUp(t *testing.T) {
 	}
 	if strings.Contains(saved, "up -d") {
 		t.Fatalf("只保存不启动 must not start anything: %s", saved)
+	}
+}
+
+// TestComposeCreateCommandGroupingIsStructural reads the command's real shell
+// tree instead of its text: the top level must be `<write> && ( … )`. A string
+// comparison can be kept green by reformatting; the tree cannot, because a
+// flattened command parses as `(<write> && <v2>) || <v1>` and then the v1 up
+// runs after a failed write.
+func TestComposeCreateCommandGroupingIsStructural(t *testing.T) {
+	cmd, err := container.ComposeCreateCommand(container.BackendDocker, "web", "/srv/web", "services: {}\n", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := syntax.NewParser().Parse(strings.NewReader(cmd), "")
+	if err != nil {
+		t.Fatalf("the command does not parse: %v\n%s", err, cmd)
+	}
+	if len(file.Stmts) != 1 {
+		t.Fatalf("the command is %d statements, so it is not one plan: %s", len(file.Stmts), cmd)
+	}
+	top, ok := file.Stmts[0].Cmd.(*syntax.BinaryCmd)
+	if !ok || top.Op != syntax.AndStmt {
+		t.Fatalf("the top level is not `<write> && …`: %T %s", file.Stmts[0].Cmd, cmd)
+	}
+	// The left side is the write, the right side is the grouped up.
+	if _, ok := top.X.Cmd.(*syntax.BinaryCmd); !ok {
+		t.Fatalf("the left side is not the `printf … | base64 -d > …` pipeline: %T", top.X.Cmd)
+	}
+	switch top.Y.Cmd.(type) {
+	case *syntax.Subshell, *syntax.Block:
+	default:
+		t.Fatalf("the up fallback is not grouped (%T), so `up` runs even when the write failed: %s", top.Y.Cmd, cmd)
 	}
 }

@@ -14,8 +14,10 @@ import (
 //     (`printf %s '<b64>' | base64 -d > <path>`), so not one byte of the YAML
 //     is parsed by a shell: a quote, a `$VAR` or a backtick in the user's
 //     content cannot end the string or be expanded;
-//   - the two verbs are one line joined with `&&`, so `up` only runs when the
-//     write actually succeeded, and the human confirms the whole plan once.
+//   - the two verbs are one line joined with `&&`, with the up part (which is
+//     itself a `<v2> || <v1>` fallback) parenthesised, so `up` only runs when
+//     the write actually succeeded and a failed write keeps its own exit code;
+//     the human confirms the whole plan once.
 //
 // Everything here is pure: the same functions build the command the
 // confirmation strip shows and the command that is finally sent, so a
@@ -69,28 +71,20 @@ func ComposeFilePath(dir string) (string, error) {
 	return strings.TrimRight(dir, "/") + "/" + ComposeFileName, nil
 }
 
-// EncodeComposeFile is the base64 body of the write command: validated first,
-// so an empty or oversized file never becomes a command.
-func EncodeComposeFile(content string) (string, error) {
-	if err := ValidateComposeContent(content); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString([]byte(content)), nil
-}
-
-// ComposeFileWriteCommand writes the compose file on the host. The base64 is
-// decoded by the host's base64(1) and redirected into the target path, which
-// Quote wraps; the path's directory must exist already (the form says so), so
-// a typo fails with the shell's own message instead of creating trees.
+// ComposeFileWriteCommand writes the compose file on the host. The content is
+// base64 encoded here and decoded by the host's base64(1) into the target
+// path, which Quote wraps; the path's directory must exist already (the form
+// says so), so a typo fails with the shell's own message instead of creating
+// trees.
 func ComposeFileWriteCommand(dir, content string) (string, error) {
 	path, err := ComposeFilePath(dir)
 	if err != nil {
 		return "", err
 	}
-	body, err := EncodeComposeFile(content)
-	if err != nil {
+	if err := ValidateComposeContent(content); err != nil {
 		return "", err
 	}
+	body := base64.StdEncoding.EncodeToString([]byte(content))
 	return "printf %s " + Quote(body) + " | base64 -d > " + Quote(path), nil
 }
 
@@ -115,6 +109,11 @@ func ComposeUpFileCommand(b Backend, project, dir string) (string, error) {
 // set, bring the project up in the same shell line so `up` runs only if the
 // write succeeded. start=false is the 只保存不启动 option: the file is written
 // and nothing is started.
+//
+// The up part is parenthesised on purpose. `A && B || C` groups as
+// `(A && B) || C`, and up is itself `<v2> || <v1>`, so the bare form
+// `write && v2 || v1` runs the v1 up after a failed write — and then reports
+// v1's exit code, which is 0, so the GUI would call a failed write a success.
 func ComposeCreateCommand(b Backend, project, dir, content string, start bool) (string, error) {
 	if err := ValidateComposeProject(project); err != nil {
 		return "", err
@@ -130,5 +129,5 @@ func ComposeCreateCommand(b Backend, project, dir, content string, start bool) (
 	if err != nil {
 		return "", err
 	}
-	return write + " && " + up, nil
+	return write + " && ( " + up + " )", nil
 }

@@ -81,9 +81,24 @@ func composeCreatePending(b container.Backend, d composeCreateDraft) (*guiPendin
 	return p, nil
 }
 
+// composeContentLines is how many lines the file has as it will be written:
+// a trailing newline ends the last line instead of adding an empty one, the
+// way wc -l counts. It reads the same string the bytes are counted from, so
+// the two numbers in the plan always describe one file.
+func composeContentLines(content string) int {
+	if content == "" {
+		return 0
+	}
+	n := strings.Count(content, "\n")
+	if !strings.HasSuffix(content, "\n") {
+		n++
+	}
+	return n
+}
+
 // composeContentPreview is the one-line glimpse of the file: the first
-// non-blank line, cut short, with the line and byte counts beside it. It is
-// what the plan shows in place of the manifest.
+// non-blank line, cut short, with the line and byte counts of the content as
+// it is written beside it. It is what the plan shows in place of the manifest.
 func composeContentPreview(content string) string {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" {
@@ -93,7 +108,7 @@ func composeContentPreview(content string) string {
 	if runes := []rune(first); len(runes) > ctComposePreviewCols {
 		first = string(runes[:ctComposePreviewCols]) + "…"
 	}
-	return fmt.Sprintf(tr("%s（共 %d 行 / %d 字节）"), first, len(strings.Split(trimmed, "\n")), len(content))
+	return fmt.Sprintf(tr("%s（共 %d 行 / %d 字节）"), first, composeContentLines(content), len(content))
 }
 
 // composeCreatePlanLines is the plan in words, shown above the 写入 button and

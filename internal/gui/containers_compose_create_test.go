@@ -44,8 +44,10 @@ func TestComposeCreatePendingCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd != write+" && "+up {
-		t.Fatalf("armed command =\n%s\nwant\n%s && %s", cmd, write, up)
+	// The up part is grouped, so a failed write keeps its own exit code and
+	// never falls through to the v1 up (`A && B || C` is `(A && B) || C`).
+	if want := write + " && ( " + up + " )"; cmd != want {
+		t.Fatalf("armed command =\n%s\nwant\n%s", cmd, want)
 	}
 	if strings.Contains(cmd, "nginx:1.25") || strings.Contains(cmd, "$HOME") {
 		t.Fatalf("the content must not reach the shell as text: %s", cmd)
@@ -136,6 +138,24 @@ func TestComposeCreatePlanLines(t *testing.T) {
 	}
 	if strings.Contains(lines[0], long) {
 		t.Fatal("the whole file was laid out in the plan")
+	}
+
+	// Blank lines at either end: both counts must describe the same file, the
+	// one that is written. "wc -l" counts a trailing newline as the end of the
+	// last line, not as one more empty line.
+	padded := "\n\nservices: {}\n\n"
+	got := composeContentPreview(padded)
+	if want := fmt.Sprintf("services: {}（共 4 行 / %d 字节）", len(padded)); got != want {
+		t.Fatalf("preview with blank lines = %q, want %q", got, want)
+	}
+	if got := composeContentPreview("services: {}\n"); !strings.Contains(got, "共 1 行") {
+		t.Fatalf("a one line file = %q", got)
+	}
+	if got := composeContentPreview("services: {}"); !strings.Contains(got, "共 1 行") {
+		t.Fatalf("a one line file without a trailing newline = %q", got)
+	}
+	if got := composeContentPreview(" \n\t\n"); got != tr("（还没有内容）") {
+		t.Fatalf("a blank file = %q", got)
 	}
 	if !strings.HasPrefix(lines[1], "启动：docker compose -p 'web'") {
 		t.Fatalf("the plan must show the up command: %q", lines[1])
