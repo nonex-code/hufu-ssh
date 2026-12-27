@@ -189,7 +189,7 @@ func TestContainerRemoteFailureExitCode(t *testing.T) {
 func TestContainerUnknownBackendIsUsage(t *testing.T) {
 	ep, _ := safeCLIDaemon(t, okHandler(""))
 	code, out := captureStdout(t, func() int {
-		return run([]string{"container", "ps", "prod", "--backend", "nerdctl", "--endpoint", ep.Addr})
+		return run([]string{"container", "ps", "prod", "--backend", "cri-o", "--endpoint", ep.Addr})
 	})
 	if code == 0 {
 		t.Fatal("an unknown backend must fail")

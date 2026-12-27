@@ -37,7 +37,11 @@ func Probe(ctx context.Context, ex ExecFunc) ProbeResult {
 }
 
 // ParseProbe turns the probe script's output (have:docker lines) into a
-// result. Unknown lines are ignored: a login shell may print a banner.
+// result. Unknown lines are ignored: a login shell may print a banner, a pty
+// may add a CR (TrimSpace drops it) and the probe's own `true` prints nothing.
+// A line must be exactly `have:<backend>`: the script echo a pty shows while
+// typing contains `echo have:docker` inside a longer line, and matching that
+// would report a backend the host does not have.
 func ParseProbe(out string) ProbeResult {
 	res := emptyProbe()
 	for _, line := range strings.Split(out, "\n") {
@@ -46,6 +50,8 @@ func ParseProbe(out string) ProbeResult {
 			res.Available[BackendDocker] = true
 		case "have:" + string(BackendPodman):
 			res.Available[BackendPodman] = true
+		case "have:" + string(BackendNerdctl):
+			res.Available[BackendNerdctl] = true
 		case "have:" + string(BackendKubectl):
 			res.Available[BackendKubectl] = true
 		}
@@ -54,7 +60,8 @@ func ParseProbe(out string) ProbeResult {
 }
 
 // Pick returns the first available backend in Preference order (docker, then
-// podman). kubectl is reported by Any but never picked automatically.
+// podman, then nerdctl). kubectl is reported by Any but never picked
+// automatically.
 func (r ProbeResult) Pick() (Backend, bool) {
 	for _, b := range Preference {
 		if r.Available[b] {
@@ -64,7 +71,7 @@ func (r ProbeResult) Pick() (Backend, bool) {
 	return "", false
 }
 
-// Any reports whether the host has docker, podman or kubectl at all.
+// Any reports whether the host has docker, podman, nerdctl or kubectl at all.
 func (r ProbeResult) Any() bool {
 	for _, b := range Backends {
 		if r.Available[b] {

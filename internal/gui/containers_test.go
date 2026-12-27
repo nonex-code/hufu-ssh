@@ -403,6 +403,7 @@ func TestContainerLangEntries(t *testing.T) {
 		"读取中…", "已发现：", "重新探测", "日志 · ", "没有日志", "没有容器", "没有镜像",
 		"没有匹配的容器", "查看最近日志", "这台主机上没有发现 docker / podman / nerdctl / kubectl",
 		"这台主机上有 kubectl，但容器页只支持 docker / podman / nerdctl；集群请在 K8s 页查看",
+		"运行时",
 		"在目标主机上安装后点『重新探测』",
 		"启动", "重启", "确认", "确认执行：%s",
 		"容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）",
