@@ -29,6 +29,10 @@ var (
 	ErrTimeout     = errors.New("timed out waiting for the agent to unlock")
 )
 
+// spawnProc is spawn. It is a variable so tests can see whether Ensure tried
+// to start an agent, without starting one.
+var spawnProc = spawn
+
 // Options configures Ensure.
 type Options struct {
 	VaultPath string
@@ -68,6 +72,15 @@ func Ensure(ctx context.Context, o Options) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// An endpoint that is absent can be a handover in progress: the desktop
+	// window takes over from an on-demand agent by asking it to stop (the old
+	// pipe closes) and then binding the same name. Starting a second agent
+	// during that gap opens a second unlock prompt and a listener
+	// that cannot bind, so watch the endpoint for a short, bounded while
+	// before starting anything.
+	if waitListening(ctx, o.Endpoint, settleWait) {
+		return nil
+	}
 
 	deadline := time.Now().Add(o.Timeout)
 	lockPath, err := spawnLockPath(o.VaultPath)
@@ -96,8 +109,9 @@ func Ensure(ctx context.Context, o Options) error {
 			lk.Close()
 			return nil
 		}
-		o.Logger.Printf("starting the agent (vault %s)", o.VaultPath)
-		done, err := spawn(o)
+		o.Logger.Printf("starting the agent (vault %s, endpoint %s, user %s)",
+			o.VaultPath, o.Endpoint, CurrentUser())
+		done, err := spawnProc(o)
 		if err != nil {
 			lk.Close()
 			return fmt.Errorf("start %s: %w", "hufu-ssh agent", err)
@@ -145,6 +159,40 @@ func running(ctx context.Context, ep ipc.Endpoint) bool {
 	}
 	_ = conn.Close()
 	return true
+}
+
+// settleWait is how long Ensure watches an endpoint that was absent on the
+// first probe before it starts an agent of its own. It covers the handover
+// gap between one front end dropping the endpoint and the next one binding
+// it, without making an ordinary start wait long.
+const settleWait = 400 * time.Millisecond
+
+// waitListening polls the endpoint for at most d. It never starts anything.
+func waitListening(ctx context.Context, ep ipc.Endpoint, d time.Duration) bool {
+	until := time.Now().Add(d)
+	for {
+		if running(ctx, ep) {
+			return true
+		}
+		if ctx.Err() != nil || !time.Now().Before(until) {
+			return false
+		}
+		if !sleep(ctx, 25*time.Millisecond) {
+			return false
+		}
+	}
+}
+
+// CurrentUser is the account name the endpoint is derived from on Windows:
+// only for diagnostics, so a front end started under another account (and
+// therefore on another pipe) shows up in the logs and in `doctor`.
+func CurrentUser() string {
+	for _, k := range []string{"USERNAME", "USER", "LOGNAME"} {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return "?"
 }
 
 // Listening reports whether something accepts connections on ep right now. It

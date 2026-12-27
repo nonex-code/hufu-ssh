@@ -59,10 +59,57 @@ func (e Endpoint) Dial(ctx context.Context) (net.Conn, error) {
 // ErrNoDaemon is returned when nothing is listening on the endpoint.
 var ErrNoDaemon = errors.New("hufu-ssh daemon is not running")
 
+// An endpoint can be absent for a moment while an agent is being handed over:
+// the desktop window takes over from an on-demand agent by asking it to stop
+// (the old pipe is closed) and then binding the same name, and a restarted
+// agent leaves the same gap. A request that lands in that gap must not report
+// "daemon is not running" — it waits briefly for the endpoint to come back.
+// Every wait is bounded: after dialWait the caller gets the original error.
+const (
+	// dialWait caps the whole wait for a momentarily absent endpoint.
+	dialWait = 350 * time.Millisecond
+	// dialTryWindow caps a single attempt, so a wedged or permanently busy
+	// endpoint fails instead of spinning forever.
+	dialTryWindow = 150 * time.Millisecond
+	// dialBackoff is the pause between attempts.
+	dialBackoff = 25 * time.Millisecond
+)
+
+// dialRetry connects, giving an endpoint that is momentarily gone a bounded
+// chance to come back. Only the connection is retried, never the request: no
+// byte has been sent, so a request can never run twice.
+func dialRetry(ctx context.Context, ep Endpoint) (net.Conn, error) {
+	until := time.Now().Add(dialWait)
+	var first error
+	for {
+		tryUntil := time.Now().Add(dialTryWindow)
+		if tryUntil.After(until) {
+			tryUntil = until
+		}
+		actx, cancel := context.WithDeadline(ctx, tryUntil)
+		conn, err := ep.Dial(actx)
+		cancel()
+		if err == nil {
+			return conn, nil
+		}
+		if first == nil {
+			first = err
+		}
+		if ctx.Err() != nil || !time.Now().Before(until) {
+			return nil, first
+		}
+		select {
+		case <-ctx.Done():
+			return nil, first
+		case <-time.After(dialBackoff):
+		}
+	}
+}
+
 // RoundTrip performs one stateless request/response exchange over a fresh
 // connection. Simple beats clever here: no session state to desynchronise.
 func RoundTrip(ctx context.Context, ep Endpoint, req proto.Request) (proto.Response, error) {
-	conn, err := ep.Dial(ctx)
+	conn, err := dialRetry(ctx, ep)
 	if err != nil {
 		return proto.Response{}, fmt.Errorf("%w: %v", ErrNoDaemon, err)
 	}

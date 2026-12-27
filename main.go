@@ -336,20 +336,80 @@ func ensureAgent(ctx context.Context, ep ipc.Endpoint) error {
 
 // callAgent is the one path from a CLI command to the agent: make sure one is
 // listening, then send the request.
+//
+// The probe Ensure does and the dial the request does are two separate steps,
+// and an agent can disappear between them: the desktop window takes the
+// endpoint over (the old agent stops before the window binds the same name),
+// the idle lock fires, or the agent exits. Reporting "daemon is not running"
+// there is wrong: the endpoint comes back on its own a moment later, or a
+// fresh Ensure names the real reason (vault locked, no prompt channel, ...).
+// Both waits below are bounded.
 func callAgent(ctx context.Context, ep ipc.Endpoint, req proto.Request) proto.Response {
 	if err := ensureAgent(ctx, ep); err != nil {
-		return proto.Response{
-			OK:     false,
-			Action: req.Op,
-			Host:   req.Host,
-			Error: &proto.Error{
-				Code:    proto.ErrUnlockRequired,
-				Message: unlockMessage(err),
-				Host:    req.Host,
-			},
+		return unlockRequired(req, err)
+	}
+	resp := client.Call(ctx, ep, req)
+	if !daemonGone(resp) {
+		return resp
+	}
+	// Wait the handover out without starting anything: a second agent started
+	// now would open a second unlock prompt and lose the bind.
+	if waitEndpoint(ctx, ep, takeoverWait) {
+		if again := client.Call(ctx, ep, req); !daemonGone(again) {
+			return again
 		}
 	}
+	// Still nothing listening: treat this as a fresh call. Starting an agent
+	// here either serves the request or returns the real reason it cannot.
+	if err := ensureAgent(ctx, ep); err != nil {
+		return unlockRequired(req, err)
+	}
 	return client.Call(ctx, ep, req)
+}
+
+// takeoverWait bounds how long callAgent waits for an endpoint that answered
+// the probe and then vanished. A handover (see daemon's OpLock) leaves the
+// pipe absent for a few milliseconds; a restarted agent is slower but close.
+const takeoverWait = time.Second
+
+// unlockRequired is the reply for a request that could reach no agent and
+// could start none: the human has to unlock the vault first.
+func unlockRequired(req proto.Request, err error) proto.Response {
+	return proto.Response{
+		OK:     false,
+		Action: req.Op,
+		Host:   req.Host,
+		Error: &proto.Error{
+			Code:    proto.ErrUnlockRequired,
+			Message: unlockMessage(err),
+			Host:    req.Host,
+		},
+	}
+}
+
+// daemonGone reports whether the request never reached an agent at all, as
+// opposed to an agent answering with an error (a locked vault, say).
+func daemonGone(resp proto.Response) bool {
+	return resp.Error != nil && resp.Error.Code == proto.ErrDaemonDown
+}
+
+// waitEndpoint polls until the endpoint answers or d elapses. It starts
+// nothing, so waiting out a handover cannot open a prompt.
+func waitEndpoint(ctx context.Context, ep ipc.Endpoint, d time.Duration) bool {
+	until := time.Now().Add(d)
+	for {
+		if onagent.Listening(ctx, ep) {
+			return true
+		}
+		if ctx.Err() != nil || !time.Now().Before(until) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func unlockMessage(err error) string {
