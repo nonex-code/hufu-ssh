@@ -15,6 +15,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/facts"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/runbook"
 	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
 
@@ -873,17 +874,17 @@ func TestOpsFixSuggestionsAndPreview(t *testing.T) {
 	tt.Frame()
 	for _, want := range []string{
 		"针对这次巡检的建议",
-		"禁止 root 直接登录 → SSH 安全加固",
+		"禁止 root 直接登录 → OpenSSH 加固（单机）",
 		"会改什么：",
 		"怎么回滚：",
-		"预览：SSH 安全加固",
+		"预览：OpenSSH 加固（单机）",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("the suggestions are missing %q: %v", want, tt.Texts())
 		}
 	}
 	*seen = nil
-	if err := tt.Click("预览：SSH 安全加固"); err != nil {
+	if err := tt.Click("预览：OpenSSH 加固（单机）"); err != nil {
 		t.Fatalf("click 预览: %v", err)
 	}
 	tt.Frame()
@@ -979,15 +980,18 @@ func TestOpsFixAllActionsAndRunbookMarkers(t *testing.T) {
 
 // ── F: scenes ──────────────────────────────────────────────────────────────
 
-// A check scene really runs 体检 and remembers when it last ran; a runbook
-// scene opens the preview and stops at 试运行 without reaching the host.
+// A check scene really runs 体检 and remembers when it last ran (with the
+// verdict); a runbook scene opens the preview and stops at 试运行 without
+// reaching the host.
 func TestOpsScenesOneClickAndLastRun(t *testing.T) {
 	a, seen := opsBenchApp(t, opsAnswerFacts)
 	a.ops.tab = opsTabScenes
 	tt := ui.NewTester(a.opsWindowView, 1200, 1500)
 	tt.Frame()
-	if err := tt.Click("SSH 安全基线巡检"); err != nil {
-		t.Fatalf("click the check scene: %v", err)
+	// The card's 运行 button runs the pack behind the scene (issue #43: the
+	// title now opens the definition, 运行 is its own button).
+	if err := tt.Click("运行：OpenSSH 与基础主机基线"); err != nil {
+		t.Fatalf("click the check scene's 运行: %v", err)
 	}
 	tt.Frame()
 	if a.ops.tab != opsTabChecks || a.ops.findingsFor != "ssh-baseline" || a.ops.counts == nil {
@@ -996,19 +1000,23 @@ func TestOpsScenesOneClickAndLastRun(t *testing.T) {
 	if len(*seen) != 1 {
 		t.Fatalf("the check scene sent %d requests, want 1", len(*seen))
 	}
-	if _, ok := a.ops.sceneLast("prod", "ssh-baseline"); !ok {
+	run, ok := a.ops.sceneRun("prod", "ssh-baseline")
+	if !ok {
 		t.Fatal("the check scene did not record its last run")
+	}
+	if run.Verdict != opsSceneVerdictFail || run.At.IsZero() {
+		t.Fatalf("the check scene's last run = %+v, want a failed run with a time", run)
 	}
 	a.ops.tab = opsTabScenes
 	tt.Frame()
-	if !tt.HasText("上次跑：") {
-		t.Fatalf("the scene card does not show its last run: %v", tt.Texts())
+	if !tt.HasText("上次运行：有风险 · ") {
+		t.Fatalf("the scene card does not show its last run with the verdict: %v", tt.Texts())
 	}
 
 	// A runbook scene previews only: nothing is sent, 试运行 is offered.
 	*seen = nil
-	if err := tt.Click("SSH 安全加固"); err != nil {
-		t.Fatalf("click the runbook scene: %v", err)
+	if err := tt.Click("运行：OpenSSH 加固（单机）"); err != nil {
+		t.Fatalf("click the runbook scene's 运行: %v", err)
 	}
 	tt.Frame()
 	if a.ops.tab != opsTabFix || a.ops.rbSel != "ssh-hardening" || a.ops.rb == nil {
@@ -1023,7 +1031,8 @@ func TestOpsScenesOneClickAndLastRun(t *testing.T) {
 	if !tt.HasText("试运行（dry-run）") {
 		t.Fatalf("the preview does not offer 试运行: %v", tt.Texts())
 	}
-	// Running its dry-run records the last run too.
+	// Running its dry-run records the last run too, with its verdict and the
+	// dry-run marker.
 	tt.Frame()
 	if err := tt.Click("试运行（dry-run）"); err != nil {
 		t.Fatalf("click 试运行: %v", err)
@@ -1032,8 +1041,19 @@ func TestOpsScenesOneClickAndLastRun(t *testing.T) {
 	if a.ops.rbPanel == nil {
 		t.Fatal("试运行 did not run")
 	}
-	if _, ok := a.ops.sceneLast("prod", "ssh-hardening"); !ok {
+	run, ok = a.ops.sceneRun("prod", "ssh-hardening")
+	if !ok {
 		t.Fatal("the runbook scene did not record its last run")
+	}
+	// The dry run ends on the runbook's own report: ssh-hardening's closing
+	// check pack fails on the golden host (root login allowed), so the
+	// recorded verdict is this run's, not a constant.
+	wantVerdict := opsSceneVerdictOK
+	if a.ops.rbPanel.report.Result != runbook.ResultOK {
+		wantVerdict = opsSceneVerdictFail
+	}
+	if !run.Dry || run.Verdict != wantVerdict {
+		t.Fatalf("the runbook scene's last run = %+v, want a dry run with verdict %q", run, wantVerdict)
 	}
 }
 

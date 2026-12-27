@@ -86,16 +86,53 @@ type opsHostStatus struct {
 	Actions []opsAction      `json:"actions,omitempty"`
 }
 
-// opsStatusFile is ~/.hufu-ssh/ops-status.json: per host the last conclusion
-// and actions, per host the last time each scene ran. A file that is missing or
-// unreadable is an empty state, never a startup failure.
-type opsStatusFile struct {
-	Version int                             `json:"version"`
-	Hosts   map[string]opsHostStatus        `json:"hosts,omitempty"`
-	Scenes  map[string]map[string]time.Time `json:"scenes,omitempty"` // host → scene id → last run
+// opsSceneRun is one scene's last run on a host (issue #43): when it ran and
+// how it ended. Verdict is a machine word (ok / warn / fail) so the file stays
+// language-neutral; the window turns it into words.
+type opsSceneRun struct {
+	At      time.Time `json:"at"`
+	Verdict string    `json:"verdict,omitempty"`
+	Dry     bool      `json:"dry,omitempty"`
 }
 
-const opsStatusVersion = 1
+// Verdicts of a scene's last run.
+const (
+	opsSceneVerdictOK   = "ok"
+	opsSceneVerdictWarn = "warn"
+	opsSceneVerdictFail = "fail"
+)
+
+// UnmarshalJSON reads both the current object shape and the v1 shape, which
+// stored only the time ("scenes": {"prod": {"ssh-baseline": "2026-…"}}), so
+// a status file written by an older build keeps loading.
+func (r *opsSceneRun) UnmarshalJSON(b []byte) error {
+	var at time.Time
+	if err := json.Unmarshal(b, &at); err == nil {
+		*r = opsSceneRun{At: at}
+		return nil
+	}
+	type plain opsSceneRun
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	*r = opsSceneRun(p)
+	return nil
+}
+
+// opsStatusFile is ~/.hufu-ssh/ops-status.json: per host the last conclusion
+// and actions, per host the last run of each scene (its verdict and time). A
+// file that is missing or unreadable is an empty state, never a startup
+// failure.
+type opsStatusFile struct {
+	Version int                               `json:"version"`
+	Hosts   map[string]opsHostStatus          `json:"hosts,omitempty"`
+	Scenes  map[string]map[string]opsSceneRun `json:"scenes,omitempty"` // host → scene id → last run
+}
+
+// opsStatusVersion 1 stored a bare timestamp per scene; 2 stores the verdict
+// beside it. Both shapes load (see opsSceneRun.UnmarshalJSON).
+const opsStatusVersion = 2
 
 func opsStatusPath() (string, error) {
 	dir, err := appdir.Dir()
@@ -109,7 +146,7 @@ func loadOpsStatusFile() opsStatusFile {
 	out := opsStatusFile{
 		Version: opsStatusVersion,
 		Hosts:   map[string]opsHostStatus{},
-		Scenes:  map[string]map[string]time.Time{},
+		Scenes:  map[string]map[string]opsSceneRun{},
 	}
 	p, err := opsStatusPath()
 	if err != nil {
@@ -127,7 +164,7 @@ func loadOpsStatusFile() opsStatusFile {
 		f.Hosts = map[string]opsHostStatus{}
 	}
 	if f.Scenes == nil {
-		f.Scenes = map[string]map[string]time.Time{}
+		f.Scenes = map[string]map[string]opsSceneRun{}
 	}
 	return f
 }
@@ -164,14 +201,14 @@ func (p *opsState) ensureStatuses() {
 	if p.statuses == nil {
 		p.statuses = f.Hosts
 	}
-	if p.sceneLasts == nil {
-		p.sceneLasts = f.Scenes
+	if p.sceneRuns == nil {
+		p.sceneRuns = f.Scenes
 	}
 	if p.statuses == nil {
 		p.statuses = map[string]opsHostStatus{}
 	}
-	if p.sceneLasts == nil {
-		p.sceneLasts = map[string]map[string]time.Time{}
+	if p.sceneRuns == nil {
+		p.sceneRuns = map[string]map[string]opsSceneRun{}
 	}
 }
 
@@ -179,7 +216,7 @@ func (p *opsState) saveStatuses() {
 	saveOpsStatusFile(opsStatusFile{
 		Version: opsStatusVersion,
 		Hosts:   p.statuses,
-		Scenes:  p.sceneLasts,
+		Scenes:  p.sceneRuns,
 	})
 }
 
@@ -239,28 +276,39 @@ func (p *opsState) recentActions(host string, n int) []opsAction {
 	return out
 }
 
-// setSceneLast remembers when a built-in scene last ran on a host.
-func (p *opsState) setSceneLast(host, scene string, at time.Time) {
-	if host == "" || scene == "" {
+// setSceneRun remembers when a scene last ran on a host and how it ended,
+// and persists it, so the card still says it after a restart.
+func (p *opsState) setSceneRun(host, scene string, run opsSceneRun) {
+	if host == "" || scene == "" || run.At.IsZero() {
 		return
 	}
 	p.ensureStatuses()
-	if p.sceneLasts[host] == nil {
-		p.sceneLasts[host] = map[string]time.Time{}
+	if p.sceneRuns[host] == nil {
+		p.sceneRuns[host] = map[string]opsSceneRun{}
 	}
-	p.sceneLasts[host][scene] = at
+	p.sceneRuns[host][scene] = run
 	p.saveStatuses()
 }
 
-// sceneLast is when a built-in scene last ran on a host.
-func (p *opsState) sceneLast(host, scene string) (time.Time, bool) {
+// sceneRun is the last run of one scene on a host.
+func (p *opsState) sceneRun(host, scene string) (opsSceneRun, bool) {
 	p.ensureStatuses()
-	if m := p.sceneLasts[host]; m != nil {
-		if at, ok := m[scene]; ok && !at.IsZero() {
-			return at, true
+	if m := p.sceneRuns[host]; m != nil {
+		if run, ok := m[scene]; ok && !run.At.IsZero() {
+			return run, true
 		}
 	}
-	return time.Time{}, false
+	return opsSceneRun{}, false
+}
+
+// recordSceneRun stores one finished run under its scene id. Only an id that
+// is a scene card of the catalogue is remembered: running a pack that is not a
+// scene (a *-post re-check) leaves the file alone.
+func (p *opsState) recordSceneRun(host, id string, run opsSceneRun) {
+	if _, ok := p.sceneByID(id); !ok {
+		return
+	}
+	p.setSceneRun(host, id, run)
 }
 
 // conclusion is what the window's banner, one-line conclusion and overview
@@ -543,13 +591,9 @@ func (a *App) opsRemedyAvailable(op *opsState, r opsRemedyRule) bool {
 // remedyTitle is the Chinese name of the suggested target.
 func (a *App) opsRemedyTitle(op *opsState, r opsRemedyRule) string {
 	if r.kind == "runbook" {
-		// A built-in runbook is recommended by its scene's name, the one the
-		// operator already knows from the 场景 page (SSH 安全加固, …).
-		for _, sc := range opsScenes {
-			if sc.runbook == r.target {
-				return tr(sc.title)
-			}
-		}
+		// A runbook is recommended by the title of its own file: since issue
+		// #43 the 场景 page names every card by that title too, so the
+		// suggestion and the scene card read the same.
 		op.loadRunbookInfo()
 		if info, ok := op.rbInfo[r.target]; ok && info.Title != "" {
 			return tr(info.Title)

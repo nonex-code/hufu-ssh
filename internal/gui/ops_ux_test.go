@@ -355,7 +355,7 @@ func TestOpsEveryPageFitsBothSizes(t *testing.T) {
 		}, []string{"针对这次巡检的建议", "所有动作", "确认执行"}},
 		{"scenes", func(a *App) {
 			a.ops.tab = opsTabScenes
-		}, []string{"内置场景", "等保 2.0 三级巡检", "账号口令轮换", "运行"}},
+		}, []string{"场景目录", "全部", "等保 2.0 三级 · 主机与 OpenSSH 基线", "账户轮换：停用默认/临时账户的口令（单机）", "运行"}},
 	}
 	for _, size := range []struct{ w, h int }{{1200, 900}, {900, 600}} {
 		for _, s := range setups {
@@ -383,21 +383,34 @@ func TestOpsEmptyStatesAreDrawn(t *testing.T) {
 	})
 }
 
-// The scenes page paints every card: its name, its 「内置」 badge, its one
-// sentence and its 运行 button, at both window sizes, and no card leaves the
-// window.
+// The scenes page paints every card: its title, its category and source pills,
+// its one sentence and its 运行 button, at both window sizes, and no card leaves
+// the window sideways. The page scrolls vertically when the cards do not fit
+// (7 cards at 900×600), so a card below the fold is looked up after scrolling.
 func TestOpsScenesArePainted(t *testing.T) {
 	sceneLabels := []string{
-		"等保 2.0 三级巡检", "SSH 安全基线巡检", "SSH 安全加固",
-		"OpenSSH 升级", "CVE 整改", "账号口令轮换",
+		"等保 2.0 三级 · 主机与 OpenSSH 基线", "端口与防火墙放行巡检", "OpenSSH 与基础主机基线",
+		"账户轮换：停用默认/临时账户的口令（单机）",
+		"CVE 修复：升级 OpenSSL / OpenSSH 并 reload sshd（单机）",
+		"OpenSSH 升级与复检（单机）", "OpenSSH 加固（单机）",
 	}
 	for _, size := range []struct{ w, h int }{{1200, 900}, {900, 600}} {
 		a, _ := opsUxApp(t, func(a *App, tb *terminalTab) { a.ops.tab = opsTabScenes })
 		tt := ui.NewTester(a.opsWindowView, size.w, size.h)
 		tt.Frame()
 		tt.Frame()
-		opsInk(t, tt, "scenes", append([]string{"场景", "内置场景", "内置"}, sceneLabels...))
+		opsInk(t, tt, "scenes", []string{"场景", "场景目录", "全部", "内置", "运行", "查看详情"})
 		for _, label := range sceneLabels {
+			// A card below the fold is clipped by the scroll viewport (a short
+			// rect): scroll it into view before measuring.
+			for i := 0; i < 3; i++ {
+				r, ok := tt.Find(label)
+				if !ok || (r.H >= 14 && r.Y+r.H <= float32(size.h)-4) {
+					break
+				}
+				tt.Scroll(float32(size.w)/2, float32(size.h)/2, 0, r.Y-float32(size.h)/3)
+				tt.Frame()
+			}
 			r, ok := tt.Find(label)
 			if !ok {
 				t.Fatalf("%dx%d: %q is not in the tree", size.w, size.h, label)
@@ -405,9 +418,13 @@ func TestOpsScenesArePainted(t *testing.T) {
 			if r.W < 10 || r.H < 8 {
 				t.Errorf("%dx%d: %q is squeezed to %.0fx%.0f", size.w, size.h, label, r.W, r.H)
 			}
-			if r.X < 0 || r.Y < 0 || r.X+r.W > float32(size.w) || r.Y+r.H > float32(size.h) {
-				t.Errorf("%dx%d: %q leaves the window: (%.0f,%.0f) %.0fx%.0f",
-					size.w, size.h, label, r.X, r.Y, r.W, r.H)
+			if r.X < 0 || r.X+r.W > float32(size.w) {
+				t.Errorf("%dx%d: %q leaves the window sideways: x=%.0f w=%.0f",
+					size.w, size.h, label, r.X, r.W)
+			}
+			if r.Y+r.H > float32(size.h) {
+				t.Errorf("%dx%d: %q is still below the fold after scrolling: y=%.0f h=%.0f",
+					size.w, size.h, label, r.Y, r.H)
 			}
 		}
 		// One 运行 button per card, all painted.

@@ -47,7 +47,11 @@ type Runbook struct {
 	Title       string `json:"title,omitempty"`
 	Description string `json:"description,omitempty"`
 	OnFailure   string `json:"on_failure,omitempty"`
-	Steps       []Step `json:"steps"`
+	// Meta is the optional scene metadata (category, tags, applies_to) a
+	// runbook shares with a policy pack (issue #43). A runbook written before
+	// it has none of them and keeps validating as before.
+	checks.Meta
+	Steps []Step `json:"steps"`
 }
 
 // Step is one step. Exactly one of Safe, Check or Facts is filled.
@@ -189,12 +193,16 @@ func Resolve(ref string) (Runbook, error) {
 	return LoadByName(ref)
 }
 
-// Entry is one runbook in a listing.
+// Entry is one runbook in a listing, with its optional scene metadata.
+// Desc and Meta feed the 运维 window's scene catalogue; Steps is the step
+// count.
 type Entry struct {
 	ID     string `json:"id"`
 	Title  string `json:"title,omitempty"`
+	Desc   string `json:"description,omitempty"`
 	Source string `json:"source"`
 	Steps  int    `json:"steps"`
+	checks.Meta
 }
 
 // IsBuiltin reports whether the entry is one of the runbooks compiled into the
@@ -317,7 +325,7 @@ func List() []Entry {
 		if err != nil {
 			continue
 		}
-		seen[r.ID] = Entry{ID: r.ID, Title: r.Title, Source: "embedded", Steps: len(r.Steps)}
+		seen[r.ID] = Entry{ID: r.ID, Title: r.Title, Desc: r.Description, Source: "embedded", Steps: len(r.Steps), Meta: r.Meta}
 	}
 	for _, dir := range RunbookDirs() {
 		entries, err := os.ReadDir(dir)
@@ -332,7 +340,7 @@ func List() []Entry {
 			if err != nil {
 				continue
 			}
-			seen[r.ID] = Entry{ID: r.ID, Title: r.Title, Source: dir, Steps: len(r.Steps)}
+			seen[r.ID] = Entry{ID: r.ID, Title: r.Title, Desc: r.Description, Source: dir, Steps: len(r.Steps), Meta: r.Meta}
 		}
 	}
 	out := make([]Entry, 0, len(seen))
@@ -363,6 +371,12 @@ func Validate(r Runbook) error {
 	case "", OnFailureStop, OnFailureRollback:
 	default:
 		return fmt.Errorf("unknown on_failure %q (want stop or rollback)", r.OnFailure)
+	}
+	if err := checks.ValidateDescription(r.Description); err != nil {
+		return err
+	}
+	if err := checks.ValidateMeta(r.Meta); err != nil {
+		return err
 	}
 	for i, s := range r.Steps {
 		where := fmt.Sprintf("step %d", i+1)

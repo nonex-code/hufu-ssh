@@ -36,8 +36,9 @@ import (
 // safeops.Plan and runbook.Executor, the same code the CLI runs.
 
 // Task pages of the workbench (issue #41): 概览 opens first, 整改 merges the old
-// 安全动作 and Runbook pages into one remediation flow, 场景 keeps the six
-// built-in cards.
+// 安全动作 and Runbook pages into one remediation flow, 场景 lists the scene
+// catalogue built from the packs, profiles and runbooks on this machine
+// (issue #43).
 const (
 	opsTabOverview = "overview"
 	opsTabChecks   = "checks"
@@ -134,18 +135,29 @@ type opsState struct {
 	rbRunning  bool
 	// The runbook's full definition (查看完整定义) and the custom-runbook
 	// editor (新建 / 复制为自定义 / 编辑 / 删除) live here, never on the tab.
-	rbDetail     bool
-	rbEdit       *opsRbEditor
-	rbDel        bool
-	rbMsg        string
-	rbErr        string
-	scenePending string
+	rbDetail bool
+	rbEdit   *opsRbEditor
+	rbDel    bool
+	rbMsg    string
+	rbErr    string
+
+	// 场景 (scene catalogue, issue #43): the cards built from the packs,
+	// profiles and runbooks on this machine, the category filter and search,
+	// the expanded card, and the custom-pack editor.
+	scenes     []opsScene
+	sceneCat   string
+	sceneQuery string
+	sceneSel   string
+	packEdit   *opsPackEditor
+	packDel    bool
+	packMsg    string
+	packErr    string
 
 	// Per-host state persisted under ~/.hufu-ssh/ops-status.json (issue #41
-	// G): the last conclusion and recent actions of every host, and when each
-	// built-in scene last ran.
+	// G): the last conclusion and recent actions of every host, and the last
+	// run (verdict and time) of every scene.
 	statuses     map[string]opsHostStatus
-	sceneLasts   map[string]map[string]time.Time
+	sceneRuns    map[string]map[string]opsSceneRun
 	statusLoaded bool
 }
 
@@ -162,6 +174,15 @@ type opsRecheck struct {
 // (新建自定义流程), "copy" (复制为自定义) or "edit" (编辑); text is the document
 // being edited and err the Chinese reason the last 校验并保存 refused it.
 type opsRbEditor struct {
+	mode string
+	text string
+	err  string
+}
+
+// opsPackEditor is the in-window JSON editor of a custom policy pack, the same
+// shape as opsRbEditor (issue #43): mode is "new" (新建自定义策略包), "copy"
+// (复制为自定义) or "edit" (编辑).
+type opsPackEditor struct {
 	mode string
 	text string
 	err  string
@@ -369,7 +390,6 @@ func (p *opsState) dropHostResults() {
 	p.recheck = nil
 	p.recheckBase = nil
 	p.exportMsg = ""
-	p.scenePending = ""
 	p.plan = nil
 	p.planArgs = ""
 	p.planOut = ""
@@ -416,6 +436,9 @@ func (p *opsState) loadLists() {
 		}
 	}
 	p.loadRunbookInfo()
+	if p.scenes == nil {
+		p.scenes = p.buildScenes()
+	}
 }
 
 // packLabel is the Chinese title of one pack (the machine name is shown as a
@@ -890,14 +913,10 @@ func (a *App) runChecks(collect bool) {
 		op.findingsAt = time.Now()
 		op.findingsCache = fromCac
 		op.recordConclusion(host, target, profile, *counts, finding, op.findingsAt)
+		op.recordSceneRun(host, target, opsSceneRun{At: op.findingsAt, Verdict: opsCheckVerdict(*counts)})
 		if op.recheckBase != nil {
 			op.recheck = opsDiffRecheck(op.recheckBase, finding, *counts, target, op.findingsAt)
 			op.recheckBase = nil
-		}
-		if sc, ok := opsSceneByID(op.scenePending); ok &&
-			sc.tab == opsTabChecks && sc.target == target && sc.profile == profile {
-			op.setSceneLast(host, sc.id, op.findingsAt)
-			op.scenePending = ""
 		}
 		a.opsInvalidate()
 	}
@@ -1886,52 +1905,79 @@ func (a *App) opsRunbookStart(dry bool) {
 		} else {
 			op.addAction(host, fmt.Sprintf(tr("%s · 真实运行 · %s"), tr(title), verdict))
 		}
-		if sc, ok := opsSceneByID(op.scenePending); ok && sc.runbook == rb.ID {
-			op.setSceneLast(host, sc.id, time.Now())
-			op.scenePending = ""
+		// A finished run is a finished scene run: the card's 上次运行 line
+		// follows the same runbook id the 整改 page ran.
+		runVerdict := opsSceneVerdictOK
+		if rep.Result != runbook.ResultOK {
+			runVerdict = opsSceneVerdictFail
 		}
+		op.recordSceneRun(host, rb.ID, opsSceneRun{At: time.Now(), Verdict: runVerdict, Dry: dry})
 		a.opsInvalidate()
 	}
 	a.opsJob(work, apply)
 }
 
-// ── built-in scenes ────────────────────────────────────────────────────────
+// ── scene catalogue (issue #43) ────────────────────────────────────────────
 
-// opsScene is one built-in scene card (issue #37): a named, described way into
-// the packs and runbooks that ship inside the binary. The title and the
-// one-line description are what the card shows; the kernel id stays in the
-// button key, so the raw id is never the title.
+// A scene is one thing the operator can run from 场景: a policy pack, a profile
+// (several packs run together) or a runbook. There is no new DSL and no new
+// runner: the catalogue is the packs, profiles and runbooks already on this
+// machine plus their optional metadata, and 运行 drives the very same paths 巡检
+// and 整改 use.
+const (
+	opsSceneKindPack    = "pack"
+	opsSceneKindProfile = "profile"
+	opsSceneKindRunbook = "runbook"
+
+	opsSceneSourceBuiltin = "builtin"
+	opsSceneSourceUser    = "user"
+	opsSceneSourceProject = "project"
+)
+
+// opsScene is one card of the scene catalogue.
 type opsScene struct {
-	id      string
-	title   string // Chinese source string, through tr
-	desc    string
-	tab     string // the task page the card acts on
-	target  string // the pack or profile it runs (巡检 scenes)
-	profile bool
-	runbook string // the runbook it previews (处置流程 scenes)
+	id       string
+	kind     string // opsSceneKindPack | opsSceneKindProfile | opsSceneKindRunbook
+	title    string // the document's own title, through tr
+	desc     string // the document's description; empty means a fallback sentence
+	category string // one of checks.Categories
+	tags     []string
+	applies  *checks.AppliesTo
+	source   string // opsSceneSourceBuiltin | opsSceneSourceUser | opsSceneSourceProject
+	items    int    // checks of a pack, packs of a profile, steps of a runbook
 }
 
-// opsScenes are the six built-in cards. The ids are the embedded ones
-// (internal/checks/packs, internal/runbook/runbooks); the words are what the
-// operator reads first.
-var opsScenes = []opsScene{
-	{id: "dengbao-l3", title: "等保 2.0 三级巡检",
-		desc: "按等保 2.0 三级要求检查 sshd 配置与账号基线", tab: opsTabChecks, target: "dengbao-l3"},
-	{id: "ssh-baseline", title: "SSH 安全基线巡检",
-		desc: "禁止 root 登录、口令认证等 OpenSSH 基础项", tab: opsTabChecks, target: "ssh-baseline"},
-	{id: "ssh-hardening", title: "SSH 安全加固",
-		desc: "逐键改 sshd_config，每步备份校验，失败自动回滚", tab: opsTabFix, runbook: "ssh-hardening"},
-	{id: "openssh-upgrade", title: "OpenSSH 升级",
-		desc: "升级 openssh-server 并 reload sshd，再复检", tab: opsTabFix, runbook: "openssh-upgrade"},
-	{id: "cve-remediate", title: "CVE 整改",
-		desc: "升级 OpenSSL / OpenSSH 补丁并复检版本与配置", tab: opsTabFix, runbook: "cve-remediate"},
-	{id: "account-rotate", title: "账号口令轮换",
-		desc: "锁定默认/临时账户口令并复检空口令账号", tab: opsTabFix, runbook: "account-rotate"},
+// opsSceneCategoryDefaults is the fallback category of the built-in objects:
+// they ship without the optional metadata (issue #43 keeps every old file
+// working untouched), so their category comes from here. A document carrying
+// its own category always wins; anything else without one is 自定义.
+var opsSceneCategoryDefaults = map[string]string{
+	"dengbao-l3":         checks.CategoryCompliance, // the pack, and the profile of the same id
+	"ssh-baseline":       checks.CategoryPatrol,
+	"net-firewall":       checks.CategoryPatrol,
+	"ssh-hardening":      checks.CategoryHardening, // the runbook
+	"ssh-hardening-post": checks.CategoryHardening, // its closing re-check
+	"openssh-upgrade":    checks.CategoryUpgrade,   // the runbook
+	"ssh-upgrade-post":   checks.CategoryUpgrade,   // its closing re-check
+	"cve-remediate":      checks.CategoryVuln,
+	"account-rotate":     checks.CategoryAccount,
 }
 
-// opsSceneByID finds one built-in scene.
-func opsSceneByID(id string) (opsScene, bool) {
-	for _, sc := range opsScenes {
+// opsSceneDescDefaults is the one-sentence description of the built-in scenes
+// that predate the description field. A document's own description wins.
+var opsSceneDescDefaults = map[string]string{
+	"dengbao-l3":      "按等保 2.0 三级要求检查 sshd 配置与账号基线",
+	"ssh-baseline":    "禁止 root 登录、口令认证等 OpenSSH 基础项",
+	"net-firewall":    "检查 sshd 端口与监听端口是否被防火墙放行",
+	"ssh-hardening":   "逐键改 sshd_config，每步备份校验，失败自动回滚",
+	"openssh-upgrade": "升级 openssh-server 并 reload sshd，再复检",
+	"cve-remediate":   "升级 OpenSSL / OpenSSH 补丁并复检版本与配置",
+	"account-rotate":  "锁定默认/临时账户口令并复检空口令账号",
+}
+
+// sceneByID finds one card of the catalogue.
+func (p *opsState) sceneByID(id string) (opsScene, bool) {
+	for _, sc := range p.scenes {
 		if sc.id == id {
 			return sc, true
 		}
@@ -1939,25 +1985,557 @@ func opsSceneByID(id string) (opsScene, bool) {
 	return opsScene{}, false
 }
 
-// opsSceneRun is what a scene card's 运行 button does (issue #41 F): a check
-// scene switches to 巡检, selects the pack and starts 体检 at once; a runbook
-// scene opens its preview and stops at 试运行, never running it by itself.
+// buildScenes is the 场景 catalogue: checks.ListEntries() (packs and profiles)
+// plus runbook.List(), one card per id. A shared id resolves the way the window
+// runs it: a pack wins over a profile of the same name (the built-in dengbao-l3
+// is both, and its card has always been the pack), and a runbook answers for an
+// id neither of them claims. A *-post pack is the closing re-check of a runbook
+// (ssh-hardening-post of ssh-hardening, ssh-upgrade-post of openssh-upgrade),
+// so it is no scene card of its own and stays selectable in 巡检.
+func (p *opsState) buildScenes() []opsScene {
+	var out []opsScene
+	seen := map[string]bool{}
+	add := func(sc opsScene) {
+		if sc.id == "" || seen[sc.id] || opsSceneHidden(sc) {
+			return
+		}
+		seen[sc.id] = true
+		out = append(out, sc)
+	}
+	entries := checks.ListEntries()
+	for _, e := range entries {
+		if e.Kind != checks.KindPack {
+			continue
+		}
+		add(opsScene{
+			id: e.ID, kind: opsSceneKindPack, title: e.Title, desc: e.Desc,
+			category: opsSceneCategory(e.ID, e.Category), tags: e.Tags,
+			applies: e.AppliesTo, source: opsSceneSource(e.Source), items: e.Items,
+		})
+	}
+	for _, e := range entries {
+		if e.Kind != checks.KindProfile {
+			continue
+		}
+		add(opsScene{
+			id: e.ID, kind: opsSceneKindProfile, title: e.Title, desc: e.Desc,
+			category: opsSceneCategory(e.ID, e.Category), tags: e.Tags,
+			applies: e.AppliesTo, source: opsSceneSource(e.Source), items: e.Items,
+		})
+	}
+	for _, e := range p.runbooks {
+		src := opsSceneSourceProject
+		switch {
+		case runbook.IsBuiltin(e):
+			src = opsSceneSourceBuiltin
+		case runbook.InUserDir(e):
+			src = opsSceneSourceUser
+		}
+		add(opsScene{
+			id: e.ID, kind: opsSceneKindRunbook, title: e.Title, desc: e.Desc,
+			category: opsSceneCategory(e.ID, e.Category), tags: e.Tags,
+			applies: e.AppliesTo, source: src, items: e.Steps,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if ri, rj := opsSceneKindRank(out[i].kind), opsSceneKindRank(out[j].kind); ri != rj {
+			return ri < rj
+		}
+		return out[i].id < out[j].id
+	})
+	return out
+}
+
+// opsSceneKindRank orders the cards: packs, then profiles, then runbooks.
+func opsSceneKindRank(kind string) int {
+	switch kind {
+	case opsSceneKindPack:
+		return 0
+	case opsSceneKindProfile:
+		return 1
+	}
+	return 2
+}
+
+// opsSceneHidden reports whether a listed object is not a scene card of its
+// own: a *-post pack is the closing re-check of a runbook.
+func opsSceneHidden(sc opsScene) bool {
+	return sc.kind == opsSceneKindPack && strings.HasSuffix(sc.id, "-post")
+}
+
+// opsSceneCategory is the card's category: the document's own, else the
+// built-in table, else 自定义.
+func opsSceneCategory(id, own string) string {
+	if own != "" {
+		return own
+	}
+	if c, ok := opsSceneCategoryDefaults[id]; ok {
+		return c
+	}
+	return checks.CategoryCustom
+}
+
+// opsSceneSource maps a checks source level to a card source.
+func opsSceneSource(level string) string {
+	switch level {
+	case checks.SourceEmbedded:
+		return opsSceneSourceBuiltin
+	case checks.SourceUser:
+		return opsSceneSourceUser
+	}
+	return opsSceneSourceProject
+}
+
+// titleText is the card's title in the current language.
+func (sc opsScene) titleText() string { return tr(sc.title) }
+
+// descText is the card's one sentence: the document's description, the
+// built-in one-sentence, or a sentence naming what the scene holds.
+func (sc opsScene) descText() string {
+	if sc.desc != "" {
+		return tr(sc.desc)
+	}
+	if d, ok := opsSceneDescDefaults[sc.id]; ok {
+		return tr(d)
+	}
+	switch sc.kind {
+	case opsSceneKindPack:
+		return fmt.Sprintf(tr("策略包，共 %d 条检查"), sc.items)
+	case opsSceneKindProfile:
+		return fmt.Sprintf(tr("配置档，合跑 %d 个策略包"), sc.items)
+	}
+	return fmt.Sprintf(tr("处置流程，共 %d 步"), sc.items)
+}
+
+// itemsText is the count on the card: 检查条数, 策略包个数 or 步骤数.
+func (sc opsScene) itemsText() string {
+	switch sc.kind {
+	case opsSceneKindPack:
+		return fmt.Sprintf(tr("%d 条检查"), sc.items)
+	case opsSceneKindProfile:
+		return fmt.Sprintf(tr("%d 个策略包"), sc.items)
+	}
+	return fmt.Sprintf(tr("%d 步"), sc.items)
+}
+
+// opsSceneSourceLabel is the short source marker of a card: 内置 / 自定义 /
+// 工作区.
+func opsSceneSourceLabel(source string) string {
+	switch source {
+	case opsSceneSourceBuiltin:
+		return "内置"
+	case opsSceneSourceUser:
+		return "自定义"
+	}
+	return "工作区"
+}
+
+// opsSceneSourcePill is the source marker of the detail panel: every read-only
+// level says so, only the user level is writable.
+func opsSceneSourcePill(source string) string {
+	switch source {
+	case opsSceneSourceBuiltin:
+		return "内置·只读"
+	case opsSceneSourceUser:
+		return "自定义"
+	}
+	return "工作区·只读"
+}
+
+// opsSceneSourceTone is the pill colour: the writable user level is the green
+// one, the read-only levels are muted.
+func opsSceneSourceTone(t *ui.Theme, source string) ui.Color {
+	if source == opsSceneSourceUser {
+		return t.Success
+	}
+	return t.TextMuted
+}
+
+// sceneCategories lists the categories the catalogue really has, in the
+// vocabulary's order, for the filter chips (全部 is drawn separately).
+func (p *opsState) sceneCategories() []string {
+	have := map[string]bool{}
+	for _, sc := range p.scenes {
+		have[sc.category] = true
+	}
+	var out []string
+	for _, c := range checks.Categories {
+		if have[c] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// visibleScenes is the cards the filters leave: the category chip and the
+// search box (title, id, description, tags and category, case-insensitive).
+func (p *opsState) visibleScenes() []opsScene {
+	q := strings.ToLower(strings.TrimSpace(p.sceneQuery))
+	out := make([]opsScene, 0, len(p.scenes))
+	for _, sc := range p.scenes {
+		if p.sceneCat != "" && sc.category != p.sceneCat {
+			continue
+		}
+		if q != "" && !sc.matches(q) {
+			continue
+		}
+		out = append(out, sc)
+	}
+	return out
+}
+
+// matches reports whether the lower-cased query q names this scene: its title,
+// id, description, category or one of its tags.
+func (sc opsScene) matches(q string) bool {
+	for _, s := range []string{sc.id, sc.title, sc.descText(), sc.category} {
+		if strings.Contains(strings.ToLower(s), q) {
+			return true
+		}
+	}
+	for _, tag := range sc.tags {
+		if strings.Contains(strings.ToLower(tag), q) {
+			return true
+		}
+	}
+	return false
+}
+
+// opsSceneSetCat is a click on one category chip ("" is 全部).
+func (a *App) opsSceneSetCat(cat string) {
+	op := a.ensureOps()
+	if op.sceneCat == cat {
+		return
+	}
+	op.sceneCat = cat
+	a.opsInvalidate()
+}
+
+// opsSceneToggle opens or closes one card's detail panel.
+func (a *App) opsSceneToggle(id string) {
+	op := a.ensureOps()
+	if op.sceneSel == id {
+		op.sceneSel = ""
+	} else {
+		op.sceneSel = id
+	}
+	op.packEdit = nil
+	op.packDel = false
+	op.packMsg = ""
+	op.packErr = ""
+	a.opsInvalidate()
+}
+
+// opsSceneRun is what a card's 运行 button does (issue #41 F, kept by issue
+// #43): a check scene switches to 巡检, selects the pack or profile and starts
+// 体检 at once; a runbook scene opens its preview on 整改 and stops at 试运行,
+// never running it by itself.
 func (a *App) opsSceneRun(sc opsScene) {
 	op := a.ensureOps()
 	op.err = ""
-	switch {
-	case sc.tab == opsTabChecks && sc.target != "":
-		op.tab = opsTabChecks
-		a.opsSelectTarget(sc.target, sc.profile)
-		op.scenePending = sc.id
-		a.opsCheckup()
-	case sc.runbook != "":
+	if sc.kind == opsSceneKindRunbook {
 		op.tab = opsTabFix
-		a.opsSelectRunbook(sc.runbook)
-		op.scenePending = sc.id
+		a.opsSelectRunbook(sc.id)
 		a.opsInvalidate()
-	default:
-		op.tab = sc.tab
-		a.opsInvalidate()
+		return
 	}
+	op.tab = opsTabChecks
+	a.opsSelectTarget(sc.id, sc.kind == opsSceneKindProfile)
+	a.opsCheckup()
+}
+
+// opsCheckVerdict is the persisted one-word verdict of a check run.
+func opsCheckVerdict(c checks.Counts) string {
+	switch {
+	case c.Fail > 0:
+		return opsSceneVerdictFail
+	case c.Warn > 0:
+		return opsSceneVerdictWarn
+	}
+	return opsSceneVerdictOK
+}
+
+// opsSceneRunVerdictText is the word beside 上次运行: a check scene reads 正常 /
+// 需注意 / 有风险, a runbook scene 完成 / 未通过 (with the dry-run note).
+func opsSceneRunVerdictText(sc opsScene, run opsSceneRun) string {
+	if sc.kind != opsSceneKindRunbook {
+		switch run.Verdict {
+		case opsSceneVerdictFail:
+			return tr("有风险")
+		case opsSceneVerdictWarn:
+			return tr("需注意")
+		}
+		return tr("正常")
+	}
+	if run.Dry {
+		if run.Verdict == opsSceneVerdictFail {
+			return tr("未通过（试运行）")
+		}
+		return tr("完成（试运行）")
+	}
+	if run.Verdict == opsSceneVerdictFail {
+		return tr("未通过")
+	}
+	return tr("完成")
+}
+
+// opsSceneRunLine is the card's 上次运行 line: 「上次运行：结论 · 时间」, or just
+// the time when a status file written before issue #43 recorded no verdict.
+func opsSceneRunLine(sc opsScene, run opsSceneRun) string {
+	if run.Verdict == "" {
+		return fmt.Sprintf(tr("上次运行：%s"), shortAgo(run.At))
+	}
+	return fmt.Sprintf(tr("上次运行：%s · %s"), opsSceneRunVerdictText(sc, run), shortAgo(run.At))
+}
+
+// ── custom packs (issue #43 phase 2) ───────────────────────────────────────
+
+// opsReloadScenes re-reads the packs, profiles and runbooks after a save or a
+// delete and rebuilds the catalogue, so the cards, the 巡检 chips and the 整改
+// list all show the new state.
+func (a *App) opsReloadScenes() {
+	op := a.ensureOps()
+	op.packs = nil
+	op.profiles = nil
+	op.packTitles = nil
+	op.profTitles = nil
+	op.scenes = nil
+	op.rbInfo = nil
+	op.loadLists()
+}
+
+// opsPackFreshID returns base, or base-2, base-3 … when a pack or profile of
+// that name exists, so 新建 and 复制为自定义 never silently replace one.
+func (p *opsState) opsPackFreshID(base string) string {
+	taken := map[string]bool{}
+	for _, n := range p.packs {
+		taken[n] = true
+	}
+	for _, n := range p.profiles {
+		taken[n] = true
+	}
+	id := base
+	for n := 2; taken[id]; n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	return id
+}
+
+// opsPackNew opens the JSON editor for a brand-new custom pack, seeded with
+// the smallest valid document.
+func (a *App) opsPackNew() {
+	op := a.ensureOps()
+	tpl := checks.Pack{
+		Schema:   checks.Schema,
+		ID:       op.opsPackFreshID("custom-pack"),
+		Title:    "新自定义策略包",
+		Category: checks.CategoryCustom,
+		Checks: []checks.Check{{
+			ID: "custom.os", Title: "发行版是 ubuntu", Path: "os.id", Op: "eq", Value: "ubuntu",
+		}},
+	}
+	b, err := json.MarshalIndent(tpl, "", "  ")
+	if err != nil {
+		op.packErr = err.Error()
+		a.opsInvalidate()
+		return
+	}
+	op.packEdit = &opsPackEditor{mode: "new", text: string(b)}
+	op.packErr = ""
+	op.packMsg = ""
+	op.packDel = false
+	a.opsInvalidate()
+}
+
+// opsPackCopy opens the JSON editor seeded with the expanded pack under a
+// fresh id (<id>-custom, never colliding with the original), so copying a
+// built-in pack cannot overwrite it.
+func (a *App) opsPackCopy() {
+	op := a.ensureOps()
+	sc, ok := op.sceneByID(op.sceneSel)
+	if !ok || sc.kind != opsSceneKindPack {
+		op.packErr = tr("先展开一个策略包场景")
+		a.opsInvalidate()
+		return
+	}
+	pk, err := checks.LoadPack(sc.id)
+	if err != nil {
+		op.packErr = fmt.Sprintf(tr("打不开这个策略包：%s"), opsPackErrText(err))
+		a.opsInvalidate()
+		return
+	}
+	pk.ID = op.opsPackFreshID(sc.id + "-custom")
+	pk.Title = strings.TrimSpace(pk.Title + " " + tr("（自定义）"))
+	b, err := json.MarshalIndent(pk, "", "  ")
+	if err != nil {
+		op.packErr = err.Error()
+		a.opsInvalidate()
+		return
+	}
+	op.packEdit = &opsPackEditor{mode: "copy", text: string(b)}
+	op.packErr = ""
+	op.packMsg = ""
+	op.packDel = false
+	a.opsInvalidate()
+}
+
+// opsPackEdit opens the expanded custom pack in the JSON editor. A built-in
+// pack, a pack of the project level and a directory-shaped pack are refused:
+// the editor never writes outside ~/.hufu-ssh/policies/<id>.json.
+func (a *App) opsPackEdit() {
+	op := a.ensureOps()
+	sc, ok := op.sceneByID(op.sceneSel)
+	if !ok || sc.kind != opsSceneKindPack || sc.source != opsSceneSourceUser {
+		op.packErr = tr("只能编辑或删除用户目录（~/.hufu-ssh/policies）里的自定义策略包")
+		a.opsInvalidate()
+		return
+	}
+	pk, err := checks.LoadPack(sc.id)
+	if err != nil {
+		op.packErr = fmt.Sprintf(tr("打不开这个策略包：%s"), opsPackErrText(err))
+		a.opsInvalidate()
+		return
+	}
+	b, err := json.MarshalIndent(pk, "", "  ")
+	if err != nil {
+		op.packErr = err.Error()
+		a.opsInvalidate()
+		return
+	}
+	op.packEdit = &opsPackEditor{mode: "edit", text: string(b)}
+	op.packErr = ""
+	op.packMsg = ""
+	op.packDel = false
+	a.opsInvalidate()
+}
+
+// opsPackEditorClose drops the editor without saving anything.
+func (a *App) opsPackEditorClose() {
+	op := a.ensureOps()
+	op.packEdit = nil
+	a.opsInvalidate()
+}
+
+// opsPackSave is 校验并保存: the JSON is parsed, the id checked with
+// ValidateName and the pack with its metadata by checks.SavePack, which writes
+// it atomically to ~/.hufu-ssh/policies/<id>.json. An invalid document is
+// reported in Chinese and nothing is written.
+func (a *App) opsPackSave() {
+	op := a.ensureOps()
+	ed := op.packEdit
+	if ed == nil {
+		return
+	}
+	var pk checks.Pack
+	if err := json.Unmarshal([]byte(ed.text), &pk); err != nil {
+		ed.err = fmt.Sprintf(tr("JSON 解析失败：%s"), err.Error())
+		a.opsInvalidate()
+		return
+	}
+	path, err := checks.SavePack(pk)
+	if err != nil {
+		ed.err = opsPackErrText(err)
+		a.opsInvalidate()
+		return
+	}
+	id := strings.TrimSpace(pk.ID)
+	ed.err = ""
+	op.packEdit = nil
+	a.opsReloadScenes()
+	op.tab = opsTabScenes
+	op.sceneSel = id
+	op.packDel = false
+	op.packMsg = fmt.Sprintf(tr("已保存自定义策略包 %s：%s"), id, path)
+	op.packErr = ""
+	a.opsInvalidate()
+}
+
+// opsPackAskDelete arms the delete confirmation for the expanded custom pack:
+// a built-in, project-level or directory-shaped pack can never be deleted.
+func (a *App) opsPackAskDelete() {
+	op := a.ensureOps()
+	sc, ok := op.sceneByID(op.sceneSel)
+	if !ok || sc.kind != opsSceneKindPack || sc.source != opsSceneSourceUser {
+		op.packErr = tr("只能删除用户目录（~/.hufu-ssh/policies）里的自定义策略包；内置策略包是只读的")
+		a.opsInvalidate()
+		return
+	}
+	op.packDel = true
+	op.packErr = ""
+	a.opsInvalidate()
+}
+
+// opsPackCancelDelete drops the armed delete.
+func (a *App) opsPackCancelDelete() {
+	op := a.ensureOps()
+	op.packDel = false
+	a.opsInvalidate()
+}
+
+// opsPackDelete removes the expanded custom pack from the user directory after
+// the human confirmed it, then rebuilds the catalogue.
+func (a *App) opsPackDelete() {
+	op := a.ensureOps()
+	if !op.packDel {
+		return
+	}
+	id := op.sceneSel
+	op.packDel = false
+	sc, ok := op.sceneByID(id)
+	if !ok || sc.kind != opsSceneKindPack || sc.source != opsSceneSourceUser {
+		op.packErr = tr("只能删除用户目录（~/.hufu-ssh/policies）里的自定义策略包；内置策略包是只读的")
+		a.opsInvalidate()
+		return
+	}
+	if err := checks.DeletePack(id); err != nil {
+		op.packErr = fmt.Sprintf(tr("删除失败：%s"), opsPackErrText(err))
+		a.opsInvalidate()
+		return
+	}
+	op.sceneSel = ""
+	a.opsReloadScenes()
+	op.packMsg = fmt.Sprintf(tr("已删除自定义策略包 %s"), id)
+	op.packErr = ""
+	a.opsInvalidate()
+}
+
+// opsPackErrText says a pack validation or file error in Chinese: the kernel
+// keeps its messages in English (the CLI prints them as they are), so the
+// window maps the known ones and falls back to the original text.
+func opsPackErrText(err error) string {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "pack name is required"):
+		return tr("策略包 id 不能为空")
+	case strings.HasPrefix(msg, "invalid pack name"):
+		return fmt.Sprintf(tr("策略包 id 不合法（不能包含斜杠、冒号或 ..）：%s"), msg)
+	case strings.Contains(msg, "pack has no checks"):
+		return tr("策略包没有检查项（checks 不能为空）")
+	case strings.Contains(msg, "is newer than this build"):
+		return fmt.Sprintf(tr("schema 版本比当前程序新：%s"), msg)
+	case strings.Contains(msg, "unknown category"):
+		return fmt.Sprintf(tr("未知的分类（category）：%s"), msg)
+	case strings.Contains(msg, "must not contain NUL or a line break"):
+		return fmt.Sprintf(tr("元数据不能包含 NUL 或换行：%s"), msg)
+	case strings.Contains(msg, "is too long"):
+		return fmt.Sprintf(tr("元数据超长：%s"), msg)
+	case strings.Contains(msg, "too many"):
+		return fmt.Sprintf(tr("标签或适用项太多：%s"), msg)
+	case strings.Contains(msg, "is empty"):
+		return fmt.Sprintf(tr("标签或适用项不能为空：%s"), msg)
+	case strings.Contains(msg, "duplicate check id"):
+		return fmt.Sprintf(tr("检查项 id 重复：%s"), msg)
+	case strings.Contains(msg, "has no id"):
+		return fmt.Sprintf(tr("有检查项缺少 id：%s"), msg)
+	case strings.Contains(msg, "needs exactly one of path, all or any"):
+		return fmt.Sprintf(tr("每条检查只能填 path、all、any 其中一个：%s"), msg)
+	case strings.Contains(msg, "unknown operator"):
+		return fmt.Sprintf(tr("未知的比较符（op）：%s"), msg)
+	case strings.Contains(msg, "needs a string pattern"):
+		return fmt.Sprintf(tr("matches / not_matches 需要字符串：%s"), msg)
+	case strings.Contains(msg, "cannot locate the user policies directory"):
+		return tr("找不到用户目录（~/.hufu-ssh/policies）")
+	case strings.Contains(msg, "is not a custom pack"):
+		return fmt.Sprintf(tr("这不是用户目录里的自定义策略包，不能删除：%s"), msg)
+	}
+	return msg
 }

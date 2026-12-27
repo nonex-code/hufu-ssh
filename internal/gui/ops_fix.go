@@ -525,12 +525,19 @@ func (a *App) opsRunbookEditor(c *ui.Context, t *ui.Theme, op *opsState) {
 	})
 }
 
-// opsRunbookDetail is the full definition of the selected runbook: every
-// step's kind, target, args (pretty JSON) and what would really run — the
-// script safeops.Plan builds for a safe step, the check pack's checks or the
-// facts sections — then on_failure and the raw JSON.
+// opsRunbookDetail is the full definition of the runbook selected on the 整改
+// page.
 func opsRunbookDetail(c *ui.Context, t *ui.Theme, op *opsState) {
-	rb := op.rb
+	opsRunbookDetailFor(c, t, op, op.rb)
+}
+
+// opsRunbookDetailFor is the full definition of one runbook: every step's kind,
+// target, args (pretty JSON) and what would really run — the script
+// safeops.Plan builds for a safe step, the check pack's checks or the facts
+// sections — then on_failure and the raw JSON. The 整改 page and the 场景 page's
+// detail panel both render through it, so a runbook scene's definition cannot
+// drift from the one the run is planned from.
+func opsRunbookDetailFor(c *ui.Context, t *ui.Theme, op *opsState, rb *runbook.Runbook) {
 	if rb == nil {
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nonex-code/hufu-ssh/internal/checks"
 	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
 
@@ -340,6 +341,98 @@ func TestPlanStepAndStepScriptAreWhatTheExecutorRuns(t *testing.T) {
 		if want := StepScript(wantSpec); sent[0] != want {
 			t.Fatalf("dry=%v sent script differs from the preview:\n got %q\nwant %q", dryRun, sent[0], want)
 		}
+	}
+}
+
+// A runbook carries the same optional scene metadata as a policy pack (issue
+// #43): category, tags and applies_to. A file without them validates as
+// before; the metadata round-trips through Save and List.
+func TestRunbookMetadata(t *testing.T) {
+	dir := chdirTemp(t)
+	// Old file, no metadata: still valid.
+	if err := Validate(customRunbook("plain", "Plain")); err != nil {
+		t.Fatalf("a runbook without metadata must still validate: %v", err)
+	}
+	writeRunbook(t, filepath.Join(dir, ".hufu-ssh", "runbooks", "plain.json"), `{
+  "schema": 1, "id": "plain", "title": "Plain", "steps": [{"facts": ["os"]}]
+}`)
+	if _, err := LoadByName("plain"); err != nil {
+		t.Fatalf("an old runbook file must still load: %v", err)
+	}
+
+	// With metadata: loaded, validated and listed.
+	rb := customRunbook("meta-flow", "带元数据的流程")
+	rb.Description = "采集事实并复检"
+	rb.Category = checks.CategoryHardening
+	rb.Tags = []string{"ssh", "sshd_config"}
+	rb.AppliesTo = &checks.AppliesTo{OS: []string{"ubuntu"}, Requires: []string{"openssh-server"}}
+	if err := Validate(rb); err != nil {
+		t.Fatalf("a runbook with metadata was refused: %v", err)
+	}
+	if _, err := Save(rb); err != nil {
+		t.Fatal(err)
+	}
+	back, err := LoadByName("meta-flow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Category != checks.CategoryHardening || len(back.Tags) != 2 ||
+		back.AppliesTo == nil || back.AppliesTo.OS[0] != "ubuntu" || back.Description != "采集事实并复检" {
+		t.Fatalf("metadata lost through Save: %+v", back)
+	}
+	e, ok := findEntry("meta-flow")
+	if !ok {
+		t.Fatal("List misses the saved runbook")
+	}
+	if e.Desc != "采集事实并复检" || e.Category != checks.CategoryHardening || len(e.Tags) != 2 || e.AppliesTo == nil {
+		t.Fatalf("List entry loses the metadata: %+v", e)
+	}
+	// The built-in runbooks carry no metadata and still list their own title,
+	// description and step count.
+	builtin, ok := findEntry("ssh-hardening")
+	if !ok || IsBuiltin(builtin) == false || builtin.Desc == "" || builtin.Steps == 0 {
+		t.Fatalf("built-in entry = %+v ok=%v", builtin, ok)
+	}
+	for _, cat := range checks.Categories {
+		rb := customRunbook("cat", "Cat")
+		rb.Category = cat
+		if err := Validate(rb); err != nil {
+			t.Errorf("category %q refused: %v", cat, err)
+		}
+	}
+}
+
+// Metadata validation through Validate: an unknown category, an over-long
+// description and a NUL or line break are refused; the existing refusals
+// (exec, skip_if, unknown tools …) are untouched.
+func TestRunbookMetadataValidation(t *testing.T) {
+	chdirTemp(t)
+	long := strings.Repeat("长", checks.MaxDescriptionRunes+1)
+	bad := map[string]func(*Runbook){
+		"unknown-category": func(r *Runbook) { r.Category = "security" },
+		"nul-tag":          func(r *Runbook) { r.Tags = []string{"a\x00b"} },
+		"newline-tag":      func(r *Runbook) { r.Tags = []string{"a\nb"} },
+		"empty-tag":        func(r *Runbook) { r.Tags = []string{strings.Repeat(" ", 2)} },
+		"too-many-tags":    func(r *Runbook) { r.Tags = make([]string, checks.MaxTags+1) },
+		"os-newline":       func(r *Runbook) { r.AppliesTo = &checks.AppliesTo{OS: []string{"ubuntu\n"}} },
+		"requires-too-long": func(r *Runbook) {
+			r.AppliesTo = &checks.AppliesTo{Requires: []string{strings.Repeat("x", checks.MaxApplyRunes+1)}}
+		},
+		"description-newline":  func(r *Runbook) { r.Description = "a\nb" },
+		"description-too-long": func(r *Runbook) { r.Description = long },
+	}
+	for name, mutate := range bad {
+		r := customRunbook("bad", "Bad")
+		mutate(&r)
+		if err := Validate(r); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+		if _, err := Save(r); err == nil {
+			t.Errorf("%s was saved", name)
+		}
+	}
+	if _, err := LoadByName("bad"); err == nil {
+		t.Fatal("an invalid runbook landed in the user directory")
 	}
 }
 
