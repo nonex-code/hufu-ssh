@@ -118,7 +118,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
   本地会话不经过 agent，也不会暴露给 AI。本地 shell 标签同样拦截并在终端里画 `mdview` / `xup` / `xdn`（路径按该 shell 的视角解释；cmd / PowerShell 读不到当前目录，相对路径会被拒绝），也有命令补全。
 - **命令补全**：远程会话和本地 shell 标签都可用。敲下第一个字符就出候选（前缀匹配；打了空格后补下一个参数 token；词首、子串、拼错一个字母的命中要 3 个字符以上）：候选来自本机记录（`~/.hufu-ssh/complete/`，按主机分开）和 shell 自己的历史文件（`~/.bash_history` / `~/.zsh_history` / `$HISTFILE`，只作提示、权重更低、落盘前同样脱敏，从不写入本机记录）。`Tab` 接受、`↑` / `↓` 选择、`Esc` 关闭；按过方向键或 `Tab` 之后再敲字会从屏幕读回草稿并继续出候选（接受时整行替换）。细节见 `internal/gui/help/help.html` 的「命令补全」一节。
 - **容器**：会话工具栏的「容器」页：容器 / 概览 / 镜像 / Compose / K8s / 网络 / 存储卷 / 配置 八个子页；页头在发现两个以上可运行运行时时提供「运行时」切换（docker / podman / nerdctl；`kubectl` 不是容器运行时，不进这个切换）。概览只读：`docker info` / `podman info` + `system df`，以及 `kubectl cluster-info` / `get nodes` / `get pods -A`。镜像子页支持拉取、搜索、导入（主机文件，或本地文件先上传再 `load -i`）、构建、清理构建缓存 / 镜像，以及单个镜像的推送、更新（对同一引用重新 pull）、导出、打标签、删除。Compose 子页可新建项目：写 `<目录>/docker-compose.yml`（内容以 base64 写入，不经过 shell 解析）再 `up -d`，先显示目标路径与命令，也可以只保存不启动。容器子页可按容器创建（`run -d` 表单）、导入、升级、编辑（`update` 改重启策略 / CPU / 内存，`rename` 改名）、制作镜像（`commit`）、备份（`export`）。所有写操作都是「先显示精确命令 → 确认 → 审批 → 执行」；升级用只读 `inspect` 读回配置后 pull + stop + rm + run，无法精确还原的配置（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 自定义网络 / 资源限额 / 日志驱动等）会明确拒绝并列出原因。页头右侧「更新于」按当前子页自己的读取时刻更新，读取时说「读取中…」、确认的写入在飞时说「执行中…」；容器列表的「创建」列只显示日期（完整时间在 tooltip），每行五个按钮（启动 / 停止 / 重启 / 删除 / 更多）都在「操作」列里并与表头对齐；K8s 按资源类型用各自的「操作」列宽；Compose 的「新建编排」与「按目录操作」合并为一张卡；打开的表单限高页面的 55% 并在卡片内滚动（窗口低于 780 高时表单占整页、列表让位）；确认条里的长命令最多换行三行；打开日志时日志卡最高 150px 并与容器列表按 1 : 2 分高度，窄窗下容器列表仍可见；资源卡片读取中只在卡片头说一次。细节见 `internal/gui/help/help.html` 的「容器与集群」一节。
-- **系统**：会话工具栏的「系统」按钮（本地 shell 标签没有）在当前标签里读这台主机，三张子页：定时任务（`crontab -l` 读取，新增 / 删除一条都以整份 crontab 的 base64 写回，先显示将写入的内容与精确命令；另列 `systemctl list-timers` 并可启动 / 停止 / 启用 / 禁用 / 立即触发）、防火墙（只读探测 firewalld / ufw / nftables / iptables 并查看规则；只有 firewalld 与 ufw 有打开 / 关闭端口表单，nftables / iptables 只读）、服务（`systemctl list-units` 列表与筛选、`systemctl show` 详情、`journalctl` 最近 200 行，启动 / 停止 / 重启 / 重载 / 启用 / 禁用，启用 / 禁用可带 `--now`）。写操作同样是「先显示精确命令 → 确认 → 审批 → 执行」。页头有一行统一摘要（定时任务 `crontab N 条 · timers M 个`、防火墙 `当前生效的：…`、服务 `共 N 个服务 · 失败 M 个`），内容整页单层滚动，三个子页的确认条统一固定在页下方（切换子页不串页），危险动作（写整份 crontab、停止 / 禁用 timer、改防火墙规则、停止 / 禁用服务）用红色分级，确认中按钮禁用并显示「执行中…」，成功后给「写入结果」/「执行结果」/「已执行：命令」反馈；读取时页头写「读取中…」；长主机名与长 unit 名省略并在 tooltip 显示全文。细节见 `internal/gui/help/help.html` 的「运维」一节。
+- **系统**：会话工具栏的「系统」按钮（本地 shell 标签没有）在当前标签里读这台主机，三张子页：定时任务（`crontab -l` 读取，新增 / 删除一条都以整份 crontab 的 base64 写回，先显示将写入的内容与精确命令；另列 `systemctl list-timers` 并可启动 / 停止 / 启用 / 禁用 / 立即触发）、防火墙（只读探测 firewalld / ufw / nftables / iptables 并查看规则；只有 firewalld 与 ufw 有打开 / 关闭端口表单，nftables / iptables 只读）、服务（`systemctl list-units` 列表与筛选、`systemctl show` 详情、`journalctl` 最近 200 行；每行操作列直接是 启动 / 停止 / 重启 + 「更多」，「更多」或点 unit 名展开该 unit 的详情面板（再点收起），面板里是 重载 / 启用 / 禁用、「同时立即生效（--now）」开关（只对启用 / 禁用生效）、十一项属性与日志；关键系统服务没有任何写操作 —— 名单 ssh/sshd、network/networking/NetworkManager/systemd-networkd/systemd-resolved、systemd-logind/journald/udevd/timesyncd、dbus/dbus-broker、firewalld/ufw/nftables/iptables、auditd，行内不画按钮也不画「更多」（操作列改写「关键系统服务」）、详情面板只读，连拼命令的函数也拒绝）。写操作同样是「先显示精确命令 → 确认 → 审批 → 执行」。页头有一行统一摘要（定时任务 `crontab N 条 · timers M 个`、防火墙 `当前生效的：…`、服务 `共 N 个服务 · 失败 M 个`），内容整页单层滚动，三个子页的确认条统一固定在页下方（切换子页不串页），危险动作（写整份 crontab、停止 / 禁用 timer、改防火墙规则、停止 / 禁用服务）用红色分级，确认中按钮禁用并显示「执行中…」，成功后给「写入结果」/「执行结果」/「已执行：命令」反馈；读取时页头写「读取中…」；长主机名与长 unit 名省略并在 tooltip 显示全文。细节见 `internal/gui/help/help.html` 的「运维」一节。
 - **服务器管理**：分组显示；每台主机两行（别名 + ★ + 认证方式 +「已连接」／`user@addr` + 标签 + 备注 +「上次连接 X」），行内动作分级（「连接」是实心主按钮，随后「运维…」打开运维窗口并锁定这台主机，再是编辑、移到分组、删除）；筛选与选择各占一行（搜索框占余宽，回车在只剩一台时直接连接；`Esc` 先清筛选再关窗；0 选中时批量执行 / 批量传输不可点）；
   错误横幅可「关闭提示」，空态带下一步引导，折叠的分组写明「已折叠」；分组可以重命名、解散，空分组会保留。分组顺序存在 `defaults.groups`。
 - **文件**：SFTP 双栏，上传下载、目录创建、重命名、删除、权限/大小显示；传输有队列。
@@ -126,8 +126,8 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **详情**：采样负载、内存、磁盘、进程、登录用户，80%/90% 变色告警。
 - **运维窗口（主机工作台）**：标题栏菜单行的「运维」按钮（`Ctrl+Shift+6`）打开独立窗口，不在会话工具栏里；按钮上带状态点（红=有失败、黄=仅警告），右键看这台主机的上次结论并可「体检」或「打开运维」；服务器管理行内的「运维…」与会话标签右键的「对这台主机运维…」也能打开并锁定到那台主机。
   顶栏是主机下拉（每项带状态点：红失败 / 黄仅警告 / 绿干净 / 灰未体检）+ 一句话结论 + 主按钮「体检」（一次点击 = 采集事实 + 跑巡检）+「只读采集事实」+「导出报告…」（写到 `~/.hufu-ssh/exports/ops-report-<host>-<时间>.md`，事实快照写到 `~/.hufu-ssh/exports/ops-facts-<host>-<时间>.json`）。
-  页签是三组五张任务页 `概览 · 巡检 · 事实 ‖ 整改 ‖ 场景`（默认概览）：概览是结论横幅 + 最该处理的前 3 条 + 监听端口摘要 + 最近 3 条动作 + 快捷入口；巡检是中文名 chips 选包 / 配置档、筛选 全部 / 只看失败 / 只看警告 / 只看跳过、默认折叠通过的、按失败→警告→跳过→通过排序、每行「查看详情」展开原条件串、能映射到动作或流程的行才有「整改」；事实是五张分组卡（监听端口标「由 x 在听」）；整改把原安全动作与 Runbook 合并成一页（阶段条 计划→只读预检→确认→执行→复检、计划三句中文、确认条固定在窗口底部、「体检一次」用同一策略包复检并标出变化、上半「针对这次巡检的建议」、下半「所有动作」分组、处置流程 Runbook）；场景是六张内置卡（等保 2.0 三级巡检、SSH 安全基线巡检、SSH 安全加固、OpenSSH 升级、CVE 整改、账号口令轮换），整张卡就是「运行」按钮（巡检类立刻体检，流程类打开预览停在试运行）。
-  每台主机的上次结论与时间跨重启记住（`~/.hufu-ssh/ops-status.json`）。内置巡检包有 `ssh-baseline`、`dengbao-l3`、`ssh-hardening-post`、`ssh-upgrade-post` 与 `net-firewall`（端口与防火墙放行两条检查：`net.ssh-port-allowed`、`net.listening-unfirewalled`，判定不了就是 SKIP）。细节见 `internal/gui/help/help.html` 的「运维」一节。
+  页签是三组五张任务页 `概览 · 巡检 · 事实 ‖ 整改 ‖ 场景`（默认概览）：概览是结论横幅 + 最该处理的前 3 条 + 监听端口摘要 + 最近 3 条动作 + 快捷入口；巡检是中文名 chips 选包 / 配置档、筛选 全部 / 只看失败 / 只看警告 / 只看跳过、默认折叠通过的、按失败→警告→跳过→通过排序、每行「查看详情」展开原条件串、能映射到动作或流程的行才有「整改」；事实是五张分组卡（监听端口标「由 x 在听」）；整改把原安全动作与 Runbook 合并成一页（阶段条 计划→只读预检→确认→执行→复检、计划三句中文、确认条固定在窗口底部、「体检一次」用同一策略包复检并标出变化、上半「针对这次巡检的建议」、下半「所有动作」分组、处置流程 Runbook）；场景是场景目录：卡片来自这台机器现有的策略包、配置档与 Runbook（一个对象一张卡，不再写死列表），带分类 chips（全部 + 体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 / 自定义）与搜索（标题 / id / 说明 / 标签）；每张卡显示分类、来源（内置 / 自定义 / 工作区）、检查数 / 策略包数 / 步数、一句说明与这台主机的上次运行（结论 + 时间），带「运行」（巡检类立刻体检，流程类切到整改并打开预览、停在试运行）与「查看详情」（策略包列每条检查 + 原始 JSON，配置档列成员包，Runbook 复用整改页的完整定义：每步 args、试运行 / 真实运行脚本、检查项、facts 段、on_failure、原始 JSON）；场景页可新建 / 复制 / 编辑 / 删除自定义策略包（存 `~/.hufu-ssh/policies/<id>.json`，内置与项目级只读），`*-post` 包是流程的收尾复检、不单独成卡（仍在巡检可选）。
+  每台主机的上次结论与时间、每个场景上次运行的结论与时间跨重启记住（`~/.hufu-ssh/ops-status.json`，文件版本 2）。策略包 / 配置档 / Runbook 的 JSON 都可以写四个可选字段 `category`、`tags`、`applies_to`、`description`（不写也能用，`category` 只能取那八个枚举值）；自定义 Runbook 在整改页内「新建自定义流程 / 复制为自定义 / 编辑 / 删除」，存 `~/.hufu-ssh/runbooks/<id>.json`，内置与仓库流程只读，选中后可「查看完整定义」展开完整定义。内置巡检包有 `ssh-baseline`、`dengbao-l3`、`ssh-hardening-post`、`ssh-upgrade-post` 与 `net-firewall`（端口与防火墙放行两条检查：`net.ssh-port-allowed`、`net.listening-unfirewalled`，判定不了就是 SKIP）。细节见 `internal/gui/help/help.html` 的「运维」一节。
 - **主机密钥**：默认 TOFU，不依赖 `~/.ssh/known_hosts`（文件不存在也不影响连接）。
   窗口里首次连接显示 SHA256 指纹，确认后钉进该连接的 `host_key`；没有窗口时
   （AI、MCP、脚本）首次连接直接信任并记入审计，下次即按钉住的指纹校验。
@@ -145,6 +145,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
   `ai.policy.terminal` 默认 `fill`；`execute` 需显式开启，且每次发送回车前弹窗确认；`off` 关闭。
 - **终端里问 AI**：在远程终端敲 `ai <自然语言>` 回车，回答画在提示符上方；
   对话与面板共用同一段上下文（多轮 = 再敲一次 `ai`；Ctrl+C 中断）。
+- **运维与只读系统工具**：面板与 `ai` 还能调用 `facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`（`dry_run` 默认 true，真跑要 `confirm=true` 且 `dry_run=false`，仍逐步人工审批），以及只读工具 `ssh_crontab`、`ssh_timers`、`ssh_firewall`、`ssh_services`、`ssh_service_show`、`ssh_service_journal`、`ssh_container_image_search`、`ssh_container_networks` / `ssh_container_volumes` / `ssh_container_configs`、`ssh_container_info`、`ssh_k8s_cluster`；都走同一套策略、审批与审计。
 - **记忆**：可选的长期记忆文件，默认在应用数据目录下。
 
 面板需要先在设置里启用并配置 API 端点与密钥（见下文 `ai` 配置）。AI 的所有动作仍要经过
@@ -189,6 +190,8 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **状态读取**：`ssh_health`、`ssh_sample`、`monitor_history`
 - **安全封装**：`ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
   等写操作走确认过的封装，参数先校验再执行
+- **运维**：`facts_get`、`check_run`、`runbook_list`、`runbook_show`、`runbook_run`
+  （与面板 / `ai` 同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认 true）
 
 `ssh_exec` 支持 `sudo`、PTY、超时和输出截断；所有动作受主机 `policy` 的
 `block`/`review`、`approval` 和可选的路径根限制。MCP 调用方还可通过
@@ -473,7 +476,7 @@ packaging/              Linux desktop/install、macOS Info.plist
   `Start-Process -Wait`；
 - 容器升级无法精确还原的配置会被拒绝并逐条列出原因（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 自定义网络 / 资源限额 / 日志驱动等），不会做猜测性重建；
 - 防火墙只对 firewalld / ufw 提供开 / 关端口；nftables / iptables 只读，本版本不提供直接写入；
-- 服务列表用 `systemctl list-units --type=service --all --no-pager --plain --no-legend`，老版本 systemd 不认 `--plain` 时不猜状态（只认列表里的列，容忍表头与 ● 标记）；
+- 服务列表用 `systemctl list-units --type=service --all --no-pager --plain --no-legend`，老版本 systemd 不认 `--plain` 时不猜状态（只认列表里的列，容忍表头与 ● 标记）；关键系统服务（sshd、网络栈、systemd 核心、dbus、防火墙、auditd）在「服务」页没有任何写操作，要动它们请在终端自己敲 `systemctl`；
 - 定时任务 / 防火墙 / 服务的专用页面在会话的「系统」页（读的是当前会话连的那台主机），不在运维窗口里——运维窗口按自己的主机下拉工作；
 - `net-firewall` 的两条检查在判定不了时是 SKIP（防火墙块没回答、语法认不出、nft 规则集没有挂在 input 上的链、块的行数达到采集上限可能被截断、旧快照缺派生字段），既不当成 PASS 也不当成 FAIL；规则顺序（DROP 写在 ACCEPT 前面）与源地址 / 网卡匹配不模拟；
 - 同一主机只读一次 shell 的历史文件；两个会话标签几乎同时打开、第一次读还没回来时可能各读一次（多读一次，无害）；

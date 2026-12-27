@@ -177,9 +177,18 @@ diagnostics go to stderr.
   timer or trigger its service now), 防火墙 (firewall — read-only probe of
   firewalld / ufw / nftables / iptables and their rules; only firewalld and ufw
   get an open / close port form, nftables and iptables are read-only), 服务
-  (services — `systemctl list-units` list with a filter, `systemctl show`
-  details and the last 200 `journalctl` lines, start / stop / restart / reload /
-  enable / disable, with `--now` available for enable / disable). Writes again
+  (services — `systemctl list-units` list with a filter; each row's action cell
+  carries 启动 / 停止 / 重启 and 更多, and 更多 (or a click on the unit
+  name) opens that unit's detail panel, a second click folding it again; the
+  panel holds 重载 / 启用 / 禁用 with the 同时立即生效（--now） switch (only enable /
+  disable carry `--now`), then the eleven `systemctl show` properties and the
+  last 200 `journalctl` lines. A critical system service gets no write action
+  at all — ssh / sshd, network / networking / NetworkManager /
+  systemd-networkd / systemd-resolved, systemd-logind / systemd-journald /
+  systemd-udevd / systemd-timesyncd, dbus / dbus-broker, firewalld / ufw /
+  nftables / iptables, auditd: the row draws no buttons (the cell says
+  关键系统服务), the panel is read-only with no --now switch, and the function
+  that builds the command refuses too). Writes again
   go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab, stopping / disabling a timer, changing firewall rules, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维」 section
   of `internal/gui/help/help.html`.
 - **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then 运维… which opens the Operations window locked to that host, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and then closes the window; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
@@ -215,10 +224,28 @@ diagnostics go to stderr.
   re-check, a plan in three Chinese sentences, a confirmation strip pinned at
   the bottom of the window, 体检一次 re-checking with the same pack and marking
   what changed, suggestions for this check run on top, all actions grouped below,
-  and the runbooks); scenes holds the six built-in cards where the whole card is
-  the 「运行」 (run) button (check scenes run a checkup at once, runbook scenes
-  open the preview and stop at the dry run). Each host's last conclusion and
-  time survive a restart in `~/.hufu-ssh/ops-status.json`. Built-in packs are
+  and the runbooks); scenes is a catalogue built from the packs, profiles and
+  runbooks on this machine (one card per object, no hardcoded list) with
+  category chips (all + 体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 / 自定义) and a
+  search box (title / id / description / tags); a card shows its category,
+  source (built-in / custom / workspace), check, pack or step count, one
+  sentence and this host's last run (verdict + time), with 运行 (check scenes run
+  a checkup at once, runbook scenes switch to 整改 with the preview opened and
+  stop at the dry run) and 查看详情 (a pack lists every check + raw JSON, a profile
+  its member packs, a runbook the 整改 page's full definition: per-step args, dry
+  and real script previews, checks, facts sections, on_failure, raw JSON); the
+  scenes page creates / copies / edits / deletes custom packs (written to
+  `~/.hufu-ssh/policies/<id>.json`; built-in and project-level ones are
+  read-only), and a `*-post` pack is a runbook's closing re-check with no card
+  of its own (still selectable in 巡检). Each host's last conclusion and time,
+  and each scene's last run (verdict and time), survive a restart in
+  `~/.hufu-ssh/ops-status.json` (file version 2). Packs, profiles and runbooks
+  accept four optional JSON fields `category`, `tags`, `applies_to` and
+  `description` (all optional; `category` only takes the eight listed values);
+  custom runbooks are created / copied / edited / deleted in 整改 and saved to
+  `~/.hufu-ssh/runbooks/<id>.json` (built-in and repository runbooks are
+  read-only), and a selected runbook's 查看完整定义 unrolls its full definition.
+  Built-in packs are
   `ssh-baseline`, `dengbao-l3`, `ssh-hardening-post`, `ssh-upgrade-post` and
   `net-firewall` (two checks about ports and firewall allowance:
   `net.ssh-port-allowed`, `net.listening-unfirewalled`; undecidable means SKIP).
@@ -251,6 +278,15 @@ resize, double-click it to return to the default split.
 - **Asking the AI in the terminal**: type `ai <plain-language request>` in a
   remote terminal and the answer is drawn above the prompt; it shares the same
   conversation as the panel (ask again for another round; Ctrl+C interrupts).
+- **Ops and read-only system tools**: the panel and `ai` can also call
+  `facts_get`, `check_run`, `runbook_list` / `runbook_show` / `runbook_run`
+  (`dry_run` defaults to true; a real run needs `confirm=true` and
+  `dry_run=false` and still asks for approval per changing step), plus the
+  read-only tools `ssh_crontab`, `ssh_timers`, `ssh_firewall`, `ssh_services`,
+  `ssh_service_show`, `ssh_service_journal`, `ssh_container_image_search`,
+  `ssh_container_networks` / `ssh_container_volumes` / `ssh_container_configs`,
+  `ssh_container_info` and `ssh_k8s_cluster`; they all go through the same
+  policy, approval and audit trail.
 - **Memory**: an optional long-term memory file, stored in the app data
   directory by default.
 
@@ -297,6 +333,9 @@ Tools, grouped by purpose:
 - **Safe wrappers**: `ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
   — write operations go through validated wrappers that check arguments before
   running
+- **Operations**: `facts_get`, `check_run`, `runbook_list`, `runbook_show`,
+  `runbook_run` (the same `internal/opstools` implementation the panel and `ai`
+  use; `runbook_run`'s `dry_run` defaults to true)
 
 `ssh_exec` supports `sudo`, PTY, timeouts and output limits; every action is
 checked against the host's `policy` `block`/`review`, `approval` and optional
@@ -577,7 +616,9 @@ packaging/              Linux desktop files, macOS Info.plist
 - the service list runs `systemctl list-units --type=service --all --no-pager
   --plain --no-legend`; on an old systemd that does not know `--plain` no state
   is guessed (only the listed columns are read, tolerating the header and the ●
-  marker);
+  marker); critical system services (sshd, the network stack, the systemd core,
+  dbus, the firewall, auditd) have no write action on the 服务 page at all —
+  run `systemctl` in a terminal yourself;
 - schedules, firewall and services have their own pages in the session's 「系统」
   (System) pane — they read the host the session is connected to — and are not
   in the Operations window, which works off its own host drop-down;

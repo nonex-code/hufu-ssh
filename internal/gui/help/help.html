@@ -976,7 +976,7 @@
       <li><strong>一句话结论</strong>：<code>有风险 / 需注意 / 正常 · 失败 N · 警告 N · X 前体检</code>；没跑过就是「还没体检过」。</li>
       <li><strong>「体检」</strong>是主按钮：点一次 = 采集事实 + 用当前策略包跑巡检（默认 <code>ssh-baseline</code>，没装时第一个内置包）。「只读采集事实」只采集：不审批、不用 sudo，结果缓存到 <code>~/.hufu-ssh/facts/&lt;host&gt;.json</code>；读写期间页头写「读取中…」。「导出报告…」把当前结论写成 Markdown。</li>
       <li><strong>导出路径</strong>：报告 <code>~/.hufu-ssh/exports/ops-report-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.md</code>；事实快照 <code>~/.hufu-ssh/exports/ops-facts-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.json</code>。导出后的完整路径显示在页签下方；文件名里字母、数字、点、横线、下划线以外的字符换成 <code>_</code>。报告包含主机与地址、体检时间、结论与计数、策略、每条失败 / 警告（带原证据）与最近 3 条做过的动作。</li>
-      <li><strong>跨重启记住结论</strong>：每台主机的上次结论与时间、失败 / 警告项、最近做过的改动动作（最多 6 条），以及每个内置场景的上次运行时间，都存在 <code>~/.hufu-ssh/ops-status.json</code>（文件缺失或读不了时当作没体检过，不是启动错误）。重启后重开窗口仍能看到结论横幅、最该处理的与「上次跑」。</li>
+      <li><strong>跨重启记住结论</strong>：每台主机的上次结论与时间、失败 / 警告项、最近做过的改动动作（最多 6 条），以及每个场景（策略包 / 配置档 / Runbook）上次运行的结论与时间，都存在 <code>~/.hufu-ssh/ops-status.json</code>（文件版本 2；只记时间的旧版本照样读，文件缺失或读不了时当作没体检过，不是启动错误）。重启后重开窗口仍能看到结论横幅、最该处理的与「上次跑」。</li>
     </ul>
 
     <h3>五张任务页（三组）</h3>
@@ -988,7 +988,7 @@
         <tr><td>巡检</td><td>顶部「策略包 / 配置档」是中文标题 + 机器名小字的 chips（内置包、配置档与用户包都列在这里），下面「重新体检」（采集事实并重跑）与「用上次采集离线复算」（不连主机）。结果区标题是计数（<code>通过 N / 失败 N / 警告 N / 跳过 N</code>，离线复算会加「基于缓存事实」），其下是筛选 全部 / 只看失败 / 只看警告 / 只看跳过 和「折叠通过的」开关（默认开）。列表按 失败 → 警告 → 跳过 → 通过 排序；每行是结果色块（PASS / FAIL / WARN / SKIP）+ 中文标题 + 检查项 id + 人话证据，「查看详情」展开原条件串；只有失败 / 警告且能映射到动作或流程的行才有「整改」。</td></tr>
         <tr><td>事实</td><td>五张分组卡：系统 / SSH / 账号 / 网络与服务 / 审计与时钟；有状态的行带标记（「需要重启」「sshd 配置 通过 / 失败」「空口令账号 N 个」「没有空口令账号」「免密 sudo N 个」）；监听端口标出已知服务（如「由 sshd 在听」）；顶部写采集时间与「来自缓存」，右上「重新采集」；底部「导出快照」写 JSON。没有快照时给空态与下一步。</td></tr>
         <tr><td>整改</td><td>原来的「安全动作」与「Runbook」合并成一页。最上面是阶段条 ① 计划 → ② 只读预检 → ③ 确认 → ④ 执行 → ⑤ 复检（当前阶段高亮，走过打 ✓）。上半「针对这次巡检的建议」：失败项 → 动作或 Runbook，写明「会改什么」「怎么回滚」，「预览」只选中、不发任何东西；下半「所有动作」：按用途分组成 文件与配置 / 服务与系统 / 账号与安全 / 其它，中文名 + 包装名小字。选中动作后是表单（中文字段名、必填带「*」、中文提示与中文报错）→「计划（Plan）」→ 计划卡的三句中文（会改什么 / 影响 / 怎么回滚，原始计划行收在「技术细节」）→「只读预检（guard）」卡（结论在最前，原始输出收在「原始输出」）→ 确认条 →「执行结果」卡。同一页下半还有「处置流程（Runbook）」：中文名 + 步数 + 只读 / 会改主机标记 + id + 一句说明，选中后预览步骤，「试运行（dry-run）」或「真实运行」。</td></tr>
-        <tr><td>场景</td><td>六张内置场景卡（等保 2.0 三级巡检、SSH 安全基线巡检、SSH 安全加固、OpenSSH 升级、CVE 整改、账号口令轮换），每张写中文名、「内置」徽标、一句说明、上次跑的时间；整张卡就是「运行」按钮：巡检类切到巡检、选好那个策略包并立刻体检一次；流程类切到整改、选好那个 Runbook 并打开预览，<strong>停在试运行</strong>，不自动改主机。跑过的场景会显示「上次跑：X」。</td></tr>
+        <tr><td>场景</td><td><strong>场景目录</strong>：不再写死列表，而是来自这台机器现有的策略包、配置档与 Runbook，一个对象一张卡。顶部是分类 chips（<code>全部</code> 加目录里真有的分类）与搜索框（标题、id、说明、标签），右上「新建自定义策略包」。每张卡显示标题、分类、来源（内置 / 自定义 / 工作区）、规模（<code>N 条检查</code> / <code>N 个策略包</code> / <code>N 步</code>）、一句说明与这台主机的「上次运行：结论 · 时间」，加「运行」与「查看详情 / 收起」两个按钮。<code>*-post</code> 包是流程的收尾复检，不单独成卡，仍可在巡检页选到。</td></tr>
       </tbody>
     </table>
     <p>每个会改主机的动作仍带 <code>RequireApproval</code>，审计里记 <code>Source=gui</code>。</p>
@@ -997,6 +997,30 @@
       <li><strong>改表单作废旧计划</strong>：表单变了，之前的 Plan 与只读预检作废，要重新点「计划（Plan）」。</li>
       <li><strong>结果卡与「体检一次」</strong>：执行后给出结论、审批结果与输出（先 12 行，可「展开全部」）；「体检一次」用同一个策略包重新采集并复检，列出「检查项：旧结果 → 新结果」，没有变化也写明。</li>
       <li><strong>整改页的五步</strong>：① 计划（含只读 guard）→ ② 只读预检给结论 → ③ 点「准备执行」把精确命令布防到底部确认条 → ④ 点「确认执行」发送（daemon 的审批窗口再确认一次，审批与结果都进审计）→ ⑤ 在结果卡上「体检一次」复检。</li>
+    </ul>
+
+    <h3>场景目录：来自策略包、配置档与 Runbook</h3>
+    <p>场景页的卡片是数据，不是写死的清单：策略包与配置档来自 <code>./.hufu/policies</code>、<code>~/.hufu-ssh/policies</code> 与内置，Runbook 来自 <code>./.hufu/runbooks</code>、<code>~/.hufu-ssh/runbooks</code> 与内置。同一个 id 只出一张卡：策略包优先于同名的配置档（内置 <code>dengbao-l3</code> 两者同名，卡片一直是策略包），两者都没有的 id 才由 Runbook 回答。排序是 策略包 → 配置档 → Runbook，同类按 id。</p>
+    <ul>
+      <li><strong>分类 chips</strong>：<code>全部</code> 加上目录里真实出现过的分类，按固定顺序（体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 / 自定义）。分类取文档自己的 <code>category</code>；没写时用内置表（<code>dengbao-l3</code> 合规；<code>ssh-baseline</code>、<code>net-firewall</code> 巡检；<code>ssh-hardening</code> 与 <code>ssh-hardening-post</code> 加固；<code>openssh-upgrade</code> 与 <code>ssh-upgrade-post</code> 升级；<code>cve-remediate</code> 漏洞；<code>account-rotate</code> 账号），再没有就是 <code>自定义</code>。</li>
+      <li><strong>搜索</strong>：一个输入框同时匹配标题、id、说明、分类与每一个标签，不区分大小写，与分类 chip 叠加生效；筛空时给空态与下一步（换分类或清空搜索）。</li>
+      <li><strong>卡片</strong>：标题、分类与来源两个 pill、规模、一句说明、这台主机的上次运行，加「运行」与「查看详情 / 收起」两个按钮（整张卡不是按钮：一个按钮里套不住第二个按钮）。来源：内置（编入二进制）、自定义（<code>~/.hufu-ssh/policies</code> 或 <code>~/.hufu-ssh/runbooks</code>）、工作区（仓库里的 <code>./.hufu/policies</code> 或 <code>./.hufu/runbooks</code>）。</li>
+      <li><strong>上次运行</strong>：按主机记在 <code>~/.hufu-ssh/ops-status.json</code>（版本 2）：巡检类记结论（正常 / 需注意 / 有风险）与时间，流程类记完成 / 未通过与这次是不是试运行、时间；只有时间戳的旧版记录照样显示，只是不写结论。文件缺失或读不了是空状态，不是启动错误。</li>
+      <li><strong>运行</strong>：巡检类切到巡检页、选好那个策略包 / 配置档并立刻体检一次；流程类切到整改页、选好那个 Runbook 并打开预览，<strong>停在试运行</strong>，绝不自己改主机。</li>
+      <li><strong>查看详情</strong>（展开在卡片网格下方，再点「收起」折叠）：先给分类、来源（内置·只读 / 自定义 / 工作区·只读）、id、规模、说明，以及可选的标签、适用系统（<code>applies_to.os</code>）与依赖（<code>applies_to.requires</code>），然后是定义本身。<br>
+        策略包：每条检查的 id 与标题、级别（severity）、<code>path 比较符 值</code>；组合检查（<code>all</code> / <code>any</code>）把子项缩进列在下面；最后是原始 JSON。<br>
+        配置档：合跑的每个策略包（中文标题加 id）与原始 JSON。<br>
+        流程（Runbook）：复用整改页的完整定义视图 —— 每一步的类型、目标与参数（<code>args</code> 格式化后的 JSON）；<code>safe</code> 步骤的计划行、试运行会执行的脚本、真实运行会执行的脚本、备份与回滚；<code>check</code> 步骤列出该检查包的每一条检查；<code>facts</code> 步骤列出采集段（一次往返采集全部段）；最后是失败处理（<code>on_failure</code>）与原始 JSON。两处共用同一个渲染函数，场景里看到的定义不会和运行时的计划漂移。</li>
+    </ul>
+
+    <h3>自定义策略包与可选元数据</h3>
+    <p>场景页可以新建 / 复制 / 编辑 / 删除<strong>自定义策略包</strong>，写回的只有 <code>~/.hufu-ssh/policies/&lt;id&gt;.json</code>：内置策略包（编入二进制）与项目级 <code>./.hufu/policies</code> 都是只读，界面标「内置·只读」/「工作区·只读」且不提供编辑与删除按钮；即使绕过界面直接调保存函数，它也只会写用户目录，删除也只删用户目录里的平铺 JSON 文件（<code>policies/&lt;id&gt;/checks.json</code> 这种目录形式保持只读）。</p>
+    <ul>
+      <li><strong>按钮</strong>：场景页右上「新建自定义策略包」打开 JSON 编辑器；策略包详情里「复制为自定义」对所有来源都提供，「编辑」与「删除」只对用户目录里的自定义包提供；删除前还要再点一次「确认删除」。</li>
+      <li><strong>编辑器</strong>：一个多行 JSON 输入框，写一份策略包（<code>schema</code>、<code>id</code>、<code>title</code>、<code>description</code>、可选元数据，以及 <code>checks</code>：每条检查用 <code>path</code> / <code>all</code> / <code>any</code> 之一加 <code>op</code> 与 <code>value</code>）；「校验并保存」先校验、通过后才原子写盘，「关闭编辑器」丢弃草稿。校验不过时给中文原因（id 为空或不合法、没有检查项、检查项 id 重复、有检查项缺少 id、每条检查只能填 path / all / any 之一、未知比较符、<code>matches</code> / <code>not_matches</code> 需要字符串、<code>schema</code> 版本比程序新……），不写任何文件。</li>
+      <li><strong>不覆盖同名</strong>：新建从 <code>custom-pack</code> 起（流程从 <code>custom-runbook</code> 起），「复制为自定义」另起 <code>&lt;id&gt;-custom</code> 并把标题加上「（自定义）」，遇到已有 id 自动顺延成 <code>-2</code>、<code>-3</code>……，不会悄悄覆盖同名对象；保存或删除后，巡检页的 chips、场景卡和目录一起刷新。</li>
+      <li><strong>可选元数据</strong>：策略包、配置档、Runbook 的 JSON 都可以写四个可选字段：<code>category</code>（分类）、<code>tags</code>（标签字符串数组）、<code>applies_to</code>（<code>{"os": [...], "requires": [...]}</code>）与 <code>description</code>（一句话说明）。四个都不写照样能用：分类落到内置表或 <code>自定义</code>，说明落到内置的一句，或按规模生成的「策略包，共 N 条检查」这类句子。</li>
+      <li><strong>校验</strong>：<code>category</code> 只能取那八个枚举值（体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 / 自定义），写别的值会被拒绝并报错，不猜一个；元数据不能含 NUL 或换行；说明最多 400 字符；标签最多 12 个、每个最多 24 字符；<code>applies_to</code> 的每个列表最多 12 项、每项最多 40 字符。<code>applies_to</code> 目前只记录与展示，不会因为不匹配拒绝运行。</li>
     </ul>
 
     <h3>会话里的「系统」页：定时任务 / 防火墙 / 服务</h3>
@@ -1009,13 +1033,14 @@
       <li><strong>确认中按钮禁用</strong>：命令已经在路上时确认按钮变成「执行中…」且点不动，同一条命令不会发两次。</li>
       <li><strong>成功后有结果反馈</strong>：写 crontab 有「写入结果」卡，timer 与服务操作有「执行结果」，服务详情里写「已执行：命令」。</li>
       <li><strong>页头提示与省略</strong>：任一读取或在飞的写入期间页头写「读取中…」；长主机名与长 unit 名按列宽省略，完整文字在 tooltip（以及下方详情卡）里。</li>
+      <li><strong>关键系统服务只读</strong>：名单里的 unit 不提供任何写操作 —— 行内操作列不画启动 / 停止 / 重启，也不画「更多」，改写「关键系统服务」；详情面板只读并写明「关键系统服务不在此处操作，请在终端自行处理」，连 --now 开关都不画；即使有人绕过界面去拼命令，构造 <code>systemctl</code> 命令的函数同样拒绝。判定忽略大小写、<code>.service</code> 后缀与 <code>@</code> 实例名：ssh / sshd；network / networking / NetworkManager / systemd-networkd / systemd-resolved；systemd-logind / systemd-journald / systemd-udevd / systemd-timesyncd；dbus / dbus-broker；firewalld / ufw / nftables / iptables；auditd。名单外的 unit 不受影响。</li>
     </ul>
     <table>
       <thead><tr><th>子页</th><th>能做什么</th></tr></thead>
       <tbody>
         <tr><td>定时任务</td><td><strong>用户 crontab</strong>：读 <code>crontab -l</code>（<code>no crontab</code> 视为空，不是错误），表格列出 分 / 时 / 日 / 月 / 周 / 命令。新增条目表单（分 0-59、时 0-23、日 1-31、月 1-12、周 0-7，命令不能含换行）先校验，再「生成写入计划」：展示将写入的整份 crontab 与精确命令，确认后整份 base64 写回（<code>printf %s '&lt;base64&gt;' | base64 -d | crontab -</code>），注释与 SHELL/PATH 等设置原样保留。修改一条 = 先删除再新增（删一条也是整份写回计划）；先读到当前 crontab 才能改。<strong>systemd timers</strong>：读 <code>systemctl list-timers --all --no-pager</code>，选中一个 timer 后可 启动 / 停止 / 启用 / 禁用，也可「立即触发」它对应的 service（同样先出确认条）；没有 systemd 或 list-timers 不可用时只影响这一半，crontab 照常可用。</td></tr>
         <tr><td>防火墙</td><td>右上「刷新」跑一次只读探测：看本机装了哪些防火墙工具（firewalld / ufw / nftables / iptables）、哪个在生效（「当前生效的：…」/「未发现」），可点已安装的后端看它的规则（firewalld 按区域、ufw 状态与规则表、nftables、iptables 表；解析不了的展示命令原始输出）。<strong>只有 firewalld 与 ufw 有「修改端口规则」表单</strong>：打开端口 / 关闭端口、端口或范围（如 <code>8080</code> 或 <code>8000-8010</code>）、协议（tcp / udp / sctp / dccp）、生效方式（永久（<code>--permanent + --reload</code>）或临时（立即生效，重启丢失））；「生成计划」→「准备执行」→ 确认条「确认」→ 审批。改过表单后旧计划作废，需重新生成。nftables / iptables 只读，页面写明本版本不提供直接写入；启停防火墙服务去「服务」子页。</td></tr>
-        <tr><td>服务</td><td>列表来自 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>，带筛选框（unit 名或描述）与「清空」，失败的 unit 排在最前。点表格里的 unit 看详情与最近日志：详情是 <code>systemctl show</code> 的 Id / Description / LoadState / ActiveState / SubState / UnitFileState / MainPID / ExecMainStatus / FragmentPath / Triggers / TriggeredBy，日志是 <code>journalctl -u &lt;unit&gt; -n 200 --no-pager</code>。六个动作：启动 / 停止 / 重启 / 重载 / 启用 / 禁用；启用 / 禁用可勾「同时立即生效（--now）」。点一个动作只在卡片里显示「将执行：<code>systemctl …</code>」，点确认后走审批。只支持 <code>.service</code> unit，unit 名必须过白名单校验。主机没有运行 systemd（容器、sysvinit、WSL 等）时显示说明而不是报错。</td></tr>
+        <tr><td>服务</td><td>列表来自 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>，带筛选框（unit 名或描述）与「清空」，失败的 unit 排在最前。每行的操作列直接有 启动 / 停止 / 重启 与「更多」：「更多」（或点 unit 名）展开这个 unit 的详情面板，再点一下收起。面板里是 重载 / 启用 / 禁用 与「同时立即生效（--now）」勾选框（<code>--now</code> 只对启用 / 禁用生效，别的动作忽略它），下面依次是 <code>systemctl show</code> 的十一项属性（Id / Description / LoadState / ActiveState / SubState / UnitFileState / MainPID / ExecMainStatus / FragmentPath / Triggers / TriggeredBy，空值写 —）与 <code>journalctl -u &lt;unit&gt; -n 200 --no-pager</code> 的日志（限高、自带滚动条）。点一个动作只在卡片里显示「将执行：<code>systemctl …</code>」，点确认后走审批。只支持 <code>.service</code> unit，unit 名必须过白名单校验。主机没有运行 systemd（容器、sysvinit、WSL 等）时显示说明而不是报错。</td></tr>
       </tbody>
     </table>
     <h3>事实 facts</h3>
@@ -1102,6 +1127,8 @@
       <li>查找：给出路径，或 <code>./.hufu/runbooks</code>、<code>~/.hufu-ssh/runbooks</code>、内置。内置 4 个：<code>account-rotate</code>、<code>cve-remediate</code>、<code>openssh-upgrade</code>、<code>ssh-hardening</code>。</li>
       <li>MCP：<code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code>（<code>dry_run</code> 默认 true）。</li>
       <li>整改页的「处置流程（Runbook）」区域只读显示步骤卡片（失败自动展开）；<strong>没有「整本一次批准」按钮</strong>：真实运行要先在底部确认条点「确认执行」，每个会改主机的步骤仍是一次独立审批。</li>
+      <li><strong>查看完整定义</strong>：选中一个流程后可点「查看完整定义 / 收起完整定义」，展开与场景详情同一个视图 —— 每一步的类型、目标与参数（<code>args</code> 格式化 JSON）；<code>safe</code> 步骤的计划行、试运行会执行的脚本、真实运行会执行的脚本、备份与回滚；<code>check</code> 步骤的检查项；<code>facts</code> 步骤的采集段；失败处理（<code>on_failure</code>）；以及原始 JSON。两处的定义与运行时计划走同一批函数，不会漂移。</li>
+      <li><strong>自定义流程</strong>：界面内「新建自定义流程」「复制为自定义」「编辑」「删除」，写回的只有 <code>~/.hufu-ssh/runbooks/&lt;id&gt;.json</code>；内置流程与仓库里的 <code>./.hufu/runbooks</code> 只读（编辑 / 删除只对用户目录里的自定义流程出现，删除前要再点「确认删除」）。编辑器是一个多行 JSON 输入框加「校验并保存」/「关闭编辑器」：每一步只能是 <code>safe</code>、<code>check</code> 或 <code>facts</code> 之一；校验不过给中文原因（id 为空或不合法、没有步骤、每步只能填 safe / check / facts 之一、未知的安全动作、<code>args</code> 里不能写 host、<code>args</code> 必须是 JSON 对象、未知的检查包、<code>facts</code> 段名不能为空、<code>on_failure</code> 只能是 stop 或 rollback、<code>exec</code> 与 <code>skip_if</code> 暂不支持……），不写任何文件。新建与复制遇到已有 id 会自动顺延成 <code>-2</code>、<code>-3</code>……，复制另起 <code>&lt;id&gt;-custom</code> 并给标题加上「（自定义）」。</li>
     </ul>
   </section>
 
@@ -1161,6 +1188,26 @@
       <li>面板正在流式输出时会提示「AI 正在忙」；只写 <code>ai</code> 不带内容会打印用法。</li>
       <li>本地 shell 没有这个命令。</li>
     </ul>
+
+    <h3>AI 能用的运维与只读系统工具</h3>
+    <p>面板（Copilot）与终端 <code>ai</code> 用同一段会话、同一份工具表：除通用 SSH / 文件 / 健康工具外，AI 还能调用运维工具（与 MCP 同名、同一实现）和一批只读的系统与容器工具。每次调用照常过主机策略、审批与审计。</p>
+    <table>
+      <thead><tr><th>工具</th><th>做什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>facts_get</code></td><td>采集（或读本机缓存）一台主机的运维事实快照；<code>refresh=true</code> 才重新采集，默认只读缓存。</td></tr>
+        <tr><td><code>check_run</code></td><td>用策略包（<code>pack</code>）或配置档（<code>profile</code>）评估事实，逐条返回 PASS / FAIL / WARN / SKIP、计数与结论；默认用缓存事实，<code>refresh=true</code> 先重新采集。缺失的事实仍是 SKIP。</td></tr>
+        <tr><td><code>runbook_list</code> / <code>runbook_show</code></td><td>列出 / 查看本机的 Runbook 与每一步（哪个安全动作、哪个检查包、哪次事实采集）。只读。</td></tr>
+        <tr><td><code>runbook_run</code></td><td>对一台主机执行 Runbook。<code>dry_run</code> 默认 true（只跑只读守卫）；真正执行必须 <code>confirm=true</code> 且 <code>dry_run=false</code>，届时每个会改主机的步骤仍是一次独立的人工审批并写审计；失败即停，<code>rollback</code> 只回滚能读到运行时备份路径的已执行步骤，其余标为人工处理，绝不自动执行。</td></tr>
+        <tr><td><code>ssh_crontab</code> / <code>ssh_timers</code></td><td>读当前用户的 crontab（<code>crontab -l</code>，拆成条目）与全部 systemd timer（<code>systemctl list-timers</code>）。只读，不改 crontab、不动 timer。</td></tr>
+        <tr><td><code>ssh_firewall</code></td><td>探测并读取防火墙规则（firewalld / ufw / nftables / iptables），可以指定后端；不修改任何规则。</td></tr>
+        <tr><td><code>ssh_services</code> / <code>ssh_service_show</code> / <code>ssh_service_journal</code></td><td>列 systemd 服务（失败排前，可按单元名或描述过滤）/ 看一个 unit 的属性（<code>systemctl show</code> 那十一项）/ 读它最近 200 行 journal。全部只读，unit 名过白名单校验。</td></tr>
+        <tr><td><code>ssh_container_image_search</code></td><td>在镜像仓库里搜索镜像（<code>docker/podman search</code>），不拉取。</td></tr>
+        <tr><td><code>ssh_container_networks</code> / <code>ssh_container_volumes</code> / <code>ssh_container_configs</code></td><td>列容器网络、存储卷、docker swarm config（非 swarm 主机返回空并带说明）。不创建、不删除、不 prune。</td></tr>
+        <tr><td><code>ssh_container_info</code></td><td>容器引擎概览：<code>info</code> 要点加 <code>system df</code> 磁盘占用表；不清理任何东西。</td></tr>
+        <tr><td><code>ssh_k8s_cluster</code></td><td>集群概览：<code>cluster-info</code>、<code>get nodes</code>、<code>get pods -A</code> 的汇总；没有 kubectl 时带说明，不修改集群。</td></tr>
+      </tbody>
+    </table>
+    <p>原有的只读工具也还在（<code>ssh_health</code>、<code>ssh_sample</code>、<code>ssh_read</code>、<code>ssh_tail</code>、<code>ssh_service</code>、<code>ssh_process</code>、<code>ssh_disk</code>、<code>ssh_container_list</code> / <code>ssh_container_logs</code> / <code>ssh_container_images</code>、<code>ssh_k8s_logs</code> / <code>ssh_k8s_describe</code> 等），写操作仍走 <code>ssh_exec</code>、<code>ssh_upload</code> / <code>ssh_download</code>、<code>ssh_safe_*</code> 封装以及容器 / K8s 的写工具。</p>
 
     <h3>记忆</h3>
     <p><code>ai.memory.enabled</code> 与 <code>ai.memory.path</code>（默认 <code>~/.hufu-ssh/ai-memory.md</code>）；设置页里可以直接编辑，保存后重启引擎，下一轮生效。</p>
