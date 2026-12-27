@@ -238,9 +238,15 @@ func parsePackages(sections map[string][]string, f *Facts) {
 // nothing is derived from it (the same rule the firewall block follows).
 const installedLimit = 2000
 
-// parseInstalled reads the installed block: one "<name> <version>" line per
-// package, from `dpkg-query -W` (Debian/Ubuntu) or `rpm -qa` (RHEL family).
-// Both print the same shape, so one parser reads either.
+// parseInstalled reads the installed block. Two shapes are accepted:
+//
+//   - "<name> <version>" (rpm -qa);
+//   - "<selection> <flag> <status> <name> <version>" (dpkg-query -W asking for
+//     ${Status} too), where only status "installed" counts. `dpkg-query -W`
+//     also lists a package that was removed but kept its configuration files
+//     ("deinstall ok config-files") with its old version; that package is not
+//     installed, so a stale version must not become a CVE hit. A held package
+//     is still "installed" whatever its selection word is.
 //
 // An architecture suffix ("libssl3:amd64") is stripped so the name matches the
 // package name a CVE list entry carries. The field stays nil -- so
@@ -263,10 +269,18 @@ func parseInstalled(sections map[string][]string, f *Facts) {
 	out := make([]Package, 0, len(lines))
 	for _, line := range lines {
 		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			continue // not a "<name> <version>" row: guessing would invent a version
+		var name, ver string
+		switch len(fields) {
+		case 2:
+			name, ver = fields[0], fields[1]
+		case 5:
+			if fields[2] != "installed" {
+				continue // removed with config files kept, or not installed: not a package
+			}
+			name, ver = fields[3], fields[4]
+		default:
+			continue // not a row this parser knows: guessing would invent a version
 		}
-		name, ver := fields[0], fields[1]
 		if i := strings.IndexByte(name, ':'); i > 0 {
 			name = name[:i]
 		}

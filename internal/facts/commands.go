@@ -43,8 +43,13 @@ var defaultPackages = []string{"openssh-server"}
 //
 // The installed block (issue #43 phase 3) lists every installed package for the
 // CVE baseline: `dpkg-query -W` on Debian/Ubuntu, `rpm -qa` on the RHEL family,
-// whichever exists, still without sudo and still read-only. Both print one
-// "<name> <version>" line per package, so the parser needs no distribution
+// whichever exists, still without sudo and still read-only. rpm prints one
+// "<name> <version>" line per package; dpkg-query is asked for the three status
+// words too ("<selection> <flag> <status> <name> <version>"), because `-W`
+// also lists a package that was removed but kept its configuration files
+// ("deinstall ok config-files") with its old version -- reporting that as
+// installed would invent a hit for a CVE the host already got rid of. Both
+// shapes are parsed in Go (parseInstalled), so the script needs no distribution
 // switch. The list is capped at 2000 lines; a list that reaches the cap may
 // have lost the package a CVE names, so the parser derives nothing from it.
 // An empty block (no package manager, unreadable database) is not an empty
@@ -54,7 +59,7 @@ printf '## hufu-facts:sshd-ver\n'; command -v sshd >/dev/null 2>&1 && sshd -V 2>
 printf '## hufu-facts:sshd-conf\n'; sshd -T 2>/dev/null | grep -Ev '^(hostkey|listenaddress)'
 printf '## hufu-facts:sshd-files\n'; stat -c '%a %U %n' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null; sshd -t >/dev/null 2>&1; echo "rc=$?"
 printf '## hufu-facts:pkg\n'; for p in 'openssh-server'; do v=$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$p" 2>/dev/null) && [ -n "$v" ] || v=$(dpkg-query -W -f='${Version}\n' "$p" 2>/dev/null) || v=; if [ -n "$v" ]; then printf '%s %s\n' "$p" "$v"; elif command -v rpm >/dev/null 2>&1 || command -v dpkg-query >/dev/null 2>&1; then printf '%s not-installed\n' "$p"; else printf '%s unknown\n' "$p"; fi; done
-printf '## hufu-facts:installed\n'; if command -v dpkg-query >/dev/null 2>&1; then dpkg-query -W -f='${Package} ${Version}\n' 2>/dev/null | head -2000; elif command -v rpm >/dev/null 2>&1; then rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' 2>/dev/null | head -2000; fi
+printf '## hufu-facts:installed\n'; if command -v dpkg-query >/dev/null 2>&1; then dpkg-query -W -f='${Status} ${Package} ${Version}\n' 2>/dev/null | head -2000; elif command -v rpm >/dev/null 2>&1; then rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' 2>/dev/null | head -2000; fi
 printf '## hufu-facts:reboot\n'; ls /var/run/reboot-required 2>/dev/null; (needs-restarting -r >/dev/null 2>&1; echo "rc=$?"); true
 printf '## hufu-facts:users\n'; if [ -r /etc/shadow ]; then awk -F: '$2==""{print "empty:"$1}' /etc/shadow 2>/dev/null | head -20; else echo 'UNSUPPORTED: /etc/shadow is not readable'; fi; if [ -r /etc/sudoers ]; then grep -hE '^[^#].*NOPASSWD' /etc/sudoers /etc/sudoers.d/* 2>/dev/null | head -20; else echo 'UNSUPPORTED: /etc/sudoers is not readable'; fi
 printf '## hufu-facts:keys\n'; for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do [ -f "$f" ] || continue; awk -v F="$f" 'NF>=2 && $1 !~ /^#/ {print F" "$1" "$2}' "$f"; done | head -50

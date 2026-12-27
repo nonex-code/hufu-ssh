@@ -25,21 +25,28 @@ func installedBlock(lines ...string) string {
 	return "## hufu-facts:installed\n" + strings.Join(lines, "\n") + "\n## hufu-facts:end\n"
 }
 
-// The installed block is one "<name> <version>" row per package. dpkg-query
-// and rpm print the same shape, so the same parser reads either sample.
+// The installed block is one row per package: dpkg-query prints the status
+// words as well, rpm prints only name and version. A package removed but kept
+// with its config files ("deinstall ok config-files") must not count as
+// installed, or a CVE would be reported for a package the host no longer has.
 func TestParseInstalledDpkgAndRpmSamples(t *testing.T) {
 	dpkg := installedBlock(
-		"openssh-server 9.6p1-3ubuntu13.5",
-		"openssl 3.0.13-0ubuntu3.5",
-		"libssl3 3.0.13-0ubuntu3.5",
-		"sudo 1.9.5p2-1ubuntu1",
+		"install ok installed openssh-server 9.6p1-3ubuntu13.5",
+		"install ok installed openssl 3.0.13-0ubuntu3.5",
+		"hold ok installed libssl3 3.0.13-0ubuntu3.5",
+		"deinstall ok config-files sudo 1.8.31",
+		"purge ok not-installed nginx 1.18.0",
 	)
 	f := ParseWithCVEs(dpkg, time.Now(), nil)
-	if len(f.Installed) != 4 {
-		t.Fatalf("dpkg installed = %+v", f.Installed)
+	if len(f.Installed) != 3 {
+		t.Fatalf("dpkg installed = %+v, want the 3 installed packages only", f.Installed)
 	}
 	if f.Installed[0] != (Package{Name: "openssh-server", Version: "9.6p1-3ubuntu13.5"}) {
 		t.Fatalf("dpkg row 0 = %+v", f.Installed[0])
+	}
+	// A held package is installed: its selection word must not filter it out.
+	if f.Installed[2] != (Package{Name: "libssl3", Version: "3.0.13-0ubuntu3.5"}) {
+		t.Fatalf("held package = %+v", f.Installed[2])
 	}
 
 	rpm := installedBlock(
@@ -53,9 +60,33 @@ func TestParseInstalledDpkgAndRpmSamples(t *testing.T) {
 	}
 
 	// A multi-arch row carries :arch; the name is what a list entry matches.
-	arch := ParseWithCVEs(installedBlock("libssl3:amd64 3.0.13-0ubuntu3.5"), time.Now(), nil)
+	arch := ParseWithCVEs(installedBlock("install ok installed libssl3:amd64 3.0.13-0ubuntu3.5"), time.Now(), nil)
 	if len(arch.Installed) != 1 || arch.Installed[0].Name != "libssl3" {
 		t.Fatalf("arch suffix not stripped: %+v", arch.Installed)
+	}
+}
+
+// A package that was only removed-with-config-files leaves a stale version in
+// dpkg's database. It must never become a CVE hit.
+func TestRemovedPackageWithConfigFilesIsNotVulnerable(t *testing.T) {
+	entries := []CVEEntry{
+		{ID: "CVE-2021-3156", Package: "sudo", Fixed: "1.9.5p2", Severity: "high"},
+		{ID: "CVE-2024-6387", Package: "openssh-server", Fixed: "9.8p1", Severity: "high"},
+	}
+	f := ParseWithCVEs(installedBlock(
+		"install ok installed openssh-server 9.8p1",
+		"deinstall ok config-files sudo 1.8.31",
+	), time.Now(), entries)
+	if f.CVE.Vulnerable == nil {
+		t.Fatalf("a decided snapshot must carry the array: %+v", f)
+	}
+	if len(f.CVE.Vulnerable) != 0 {
+		t.Fatalf("a removed package became a hit: %+v", f.CVE.Vulnerable)
+	}
+	for _, p := range f.Installed {
+		if p.Name == "sudo" {
+			t.Fatalf("a removed package was listed as installed: %+v", f.Installed)
+		}
 	}
 }
 
@@ -99,9 +130,7 @@ func TestParseInstalledUnavailable(t *testing.T) {
 	if noise.Installed != nil {
 		t.Fatalf("installed = %+v, want nil from noise", noise.Installed)
 	}
-}
-
-// ComparePkgVersion decides only what it can decide: digits compare, letters
+} // ComparePkgVersion decides only what it can decide: digits compare, letters
 // compare for equality, and everything a packager's convention could order
 // differently (epochs, letters, missing parts) is left undecided.
 func TestComparePkgVersion(t *testing.T) {
@@ -280,6 +309,42 @@ func TestBuiltinCVEListIsUsable(t *testing.T) {
 	}
 }
 
+// A list file with a row that cannot be used is refused as a whole and
+// reported: a half-read list must not quietly shrink to "nothing found".
+func TestParseCVEListRejectsBrokenEntries(t *testing.T) {
+	cases := []struct{ name, body, want string }{
+		{"missing id", `{"schema":1,"entries":[{"package":"sudo","fixed":"1.9.5p2"}]}`, "needs id, package and fixed"},
+		{"missing package", `{"schema":1,"entries":[{"id":"CVE-2099-0001","fixed":"1.0"}]}`, "needs id, package and fixed"},
+		{"missing fixed", `{"schema":1,"entries":[{"id":"CVE-2099-0001","package":"sudo"}]}`, "needs id, package and fixed"},
+		{"blank fixed", `{"schema":1,"entries":[{"id":"CVE-2099-0001","package":"sudo","fixed":"  "}]}`, "needs id, package and fixed"},
+		{"duplicate id", `{"schema":1,"entries":[{"id":"CVE-2099-0001","package":"sudo","fixed":"1.0"},{"id":"CVE-2099-0001","package":"sudo","fixed":"2.0"}]}`, "duplicate entry CVE-2099-0001"},
+		{"future schema", `{"schema":2,"entries":[]}`, "is newer than this build"},
+		{"broken json", `{`, ""},
+	}
+	for _, c := range cases {
+		got, err := parseCVEList([]byte(c.body), "x.json")
+		if err == nil {
+			t.Errorf("%s: accepted as %+v", c.name, got)
+			continue
+		}
+		if got != nil {
+			t.Errorf("%s: returned %+v together with an error", c.name, got)
+		}
+		if c.want != "" && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+	// The whole file goes, even when only one of its rows is broken: the one
+	// good row must not survive as a partial list.
+	mixed := `{"schema":1,"entries":[
+	  {"id":"CVE-2099-0001","package":"sudo","fixed":"1.9.5p2"},
+	  {"id":"CVE-2099-0002","package":"openssl"}
+	]}`
+	if got, err := parseCVEList([]byte(mixed), "mixed.json"); err == nil || len(got) != 0 {
+		t.Fatalf("a partly broken file was accepted: %+v err=%v", got, err)
+	}
+}
+
 // A user file in ~/.hufu-ssh/cve is merged with the built-in list; the same id
 // overrides the built-in entry, a new id is added, and a broken file is
 // reported and ignored rather than taken as an empty list.
@@ -304,6 +369,13 @@ func TestCVEsMergeUserDirectory(t *testing.T) {
 }`)
 	writeCVE("20-broken.json", `{not json`)
 	writeCVE("30-future.json", `{"schema": 99, "entries": []}`)
+	writeCVE("40-missing-fixed.json", `{
+  "schema": 1,
+  "entries": [
+    {"id": "CVE-2099-0002", "package": "curl", "fixed": "8.0.0", "severity": "low", "title": "usable row"},
+    {"id": "CVE-2099-0003", "package": "curl", "severity": "low", "title": "no fixed version"}
+  ]
+}`)
 	writeCVE("notes.txt", `ignored: not a .json file`)
 
 	entries, notes := CVEs()
@@ -321,8 +393,19 @@ func TestCVEsMergeUserDirectory(t *testing.T) {
 		t.Fatalf("built-in entry disappeared: %+v", got)
 	}
 	joined := strings.Join(notes, "\n")
-	if !strings.Contains(joined, "20-broken.json") || !strings.Contains(joined, "30-future.json") {
+	if !strings.Contains(joined, "20-broken.json") || !strings.Contains(joined, "30-future.json") || !strings.Contains(joined, "40-missing-fixed.json") {
 		t.Fatalf("broken user files were not reported: %q", notes)
+	}
+	// A file whose row lacks a fixed version is refused as a whole: neither of
+	// its entries is used, not even the complete one next to it.
+	if _, ok := byID["CVE-2099-0002"]; ok {
+		t.Fatalf("an entry from a partly broken file was merged in: %+v", byID["CVE-2099-0002"])
+	}
+	if _, ok := byID["CVE-2099-0003"]; ok {
+		t.Fatalf("an entry without a fixed version was merged in: %+v", byID["CVE-2099-0003"])
+	}
+	if !strings.Contains(joined, "needs id, package and fixed") {
+		t.Fatalf("the reason for refusing the file is missing: %q", notes)
 	}
 	if strings.Contains(joined, "notes.txt") {
 		t.Fatalf("a non-json file was read as a list: %q", notes)
@@ -395,7 +478,7 @@ func TestCollectCommandInstalledBlock(t *testing.T) {
 	}
 	for _, want := range []string{
 		"command -v dpkg-query >/dev/null 2>&1",
-		`dpkg-query -W -f='${Package} ${Version}\n'`,
+		`dpkg-query -W -f='${Status} ${Package} ${Version}\n'`,
 		"command -v rpm >/dev/null 2>&1",
 		`rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n'`,
 		"head -2000",
@@ -419,8 +502,10 @@ func TestCollectCommandInstalledBlock(t *testing.T) {
 	}
 
 	// Run the exact line the remote host gets with a stub dpkg-query: the
-	// output must be the rows the parser reads.
-	cmd := exec.Command(sh, "-c", "dpkg-query() { printf 'openssh-server 9.6p1\\n'; printf 'openssl 3.0.13\\n'; }\n"+probe+"\ntrue\n")
+	// output must be the rows the parser reads, and a package that was removed
+	// with its config files kept must not survive the parse.
+	cmd := exec.Command(sh, "-c",
+		"dpkg-query() { printf 'install ok installed openssh-server 9.6p1\\n'; printf 'install ok installed openssl 3.0.13\\n'; printf 'deinstall ok config-files sudo 1.8.31\\n'; }\n"+probe+"\ntrue\n")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("sh failed: %v\n%s", err, out)
