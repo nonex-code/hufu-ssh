@@ -392,7 +392,9 @@ func opsWorst(in []checks.Finding, n int) []checks.Finding {
 // pack that left the title out.
 func opsFindingTitle(f checks.Finding) string {
 	if strings.TrimSpace(f.Title) != "" {
-		return f.Title
+		// A check's title comes from the pack's JSON (Chinese); the English
+		// catalog carries it when there is one (lang_checks_packs.go).
+		return tr(f.Title)
 	}
 	return f.ID
 }
