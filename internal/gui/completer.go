@@ -55,10 +55,19 @@ func (s completerScreen) Size() (int, int) {
 	return s.h.w.Size()
 }
 
-// wireCompleter builds a remote tab's completer and hooks it to the termcmd
-// session: OnTyped sees the idle bytes that went to the shell, OnOutput says
-// a chunk of the shell's output reached the screen. It returns nil when there
-// is no store — the tab then behaves exactly as before.
+// wireCompleter builds a tab's completer and hooks it to the termcmd session:
+// OnTyped sees the idle bytes that went to the shell, OnOutput says a chunk
+// of the shell's output reached the screen. It returns nil when there is no
+// store — the tab then behaves exactly as before.
+//
+// Every session the window routes through termcmd.Session (wireCommands)
+// gets here, a remote one and a local shell alike: without a session there is
+// no typed-line feed and no key hook, which is why a tab that never reaches
+// wireCommands has no completion at all.
+//
+// The shell's own history file is read once per host, off the main thread,
+// and handed to the completer as suggestions: this store starts empty on a
+// fresh install, while the user's shell has a record from years before.
 func (a *App) wireCompleter(tb *terminalTab, host *termHost, sess *termcmd.Session) *completer.Completer {
 	st := a.completeStore()
 	if st == nil {
@@ -78,6 +87,16 @@ func (a *App) wireCompleter(tb *terminalTab, host *termHost, sess *termcmd.Sessi
 	sess.OnTyped = comp.Typed
 	sess.OnOutput = comp.OutputArrived
 	tb.completer = comp
+	if comp.NeedsShellHistory() {
+		// Reading the history is a file read (over SFTP on a remote tab): a
+		// tab's prompt must not wait for it, and the bar fills in when it
+		// lands (LoadShellHistory recomputes the candidates and redraws).
+		// An empty answer still counts as read — the host is asked once.
+		shell, local := host.sh, tb.isLocal()
+		go func() {
+			comp.LoadShellHistory(completerHistoryFiles(shell, local))
+		}()
+	}
 	return comp
 }
 
@@ -107,11 +126,17 @@ func (a *App) isClientCommand(word string) bool {
 	return a.cmdEngine().Decide(word).Verdict == termcmd.VerdictRun
 }
 
+// completerBarMaxRunes bounds one candidate's label in the strip: a long
+// command line must not push the rest of the bar (or its hint) out of the
+// window. Only the label is cut — Tab still inserts the whole candidate.
+const completerBarMaxRunes = 48
+
 // completerBar is the candidate strip under the terminal. It is plain text:
 // no element in it takes the keyboard, so the terminal keeps the focus and
 // the keys still arrive through Options.OnKey (Tab accepts, Up/Down move,
 // Escape closes — plan §2.4, candidate strip instead of an overlay since the
-// widget exposes no cursor position).
+// widget exposes no cursor position). Each label is one line: a row that does
+// not fit ellipsizes instead of wrapping or running past the window.
 func (a *App) completerBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	if tb.completer == nil {
 		return
@@ -127,9 +152,9 @@ func (a *App) completerBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			if i == sel {
 				color = t.Accent
 			}
-			ui.Text(c, cd.Text).FontSize(fontMicro).TextColor(color)
+			ui.Text(c, truncateRunes(cd.Text, completerBarMaxRunes)).FontSize(fontMicro).TextColor(color).SingleLine()
 		}
 		ui.Spacer(c)
-		ui.Text(c, tr("Tab 接受 · ↑↓ 选择 · Esc 关闭")).FontSize(fontMicro).TextColor(t.TextMuted)
+		ui.Text(c, tr("Tab 接受 · ↑↓ 选择 · Esc 关闭")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 	})
 }
