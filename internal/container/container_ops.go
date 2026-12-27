@@ -16,10 +16,15 @@ package container
 //     with Quote, so a name, a path or an environment value cannot end its own
 //     quoting and start a second command.
 //   - The rebuild of a container (upgrade) never guesses. `docker inspect` is
-//     read back into RunSpec for the fields this package can reproduce exactly
-//     (ports, environment, mounts, restart policy, entrypoint, user, workdir,
-//     command); anything else the container carries makes the rebuild refuse
-//     with a reason a human reads, instead of silently dropping it.
+//     read back into RunSpec for everything `run` can replay exactly (ports,
+//     environment, mounts with their :ro and propagation, restart policy,
+//     entrypoint, user, workdir, command, stop signal and timeout, hostname,
+//     domainname, labels); anything else the container carries makes the
+//     rebuild refuse with a reason a human reads, instead of silently dropping
+//     it. The field's location matters too: StopSignal, StopTimeout, Hostname,
+//     Domainname and Healthcheck live in Config, not HostConfig, so a value
+//     read from the wrong place would be an empty string on every real host
+//     and the refusal would never fire.
 //
 // The refusal and plan lines are Chinese on purpose: like WritePlan and
 // ComposePlan they are shown verbatim in the pane, in the CLI and in the AI
@@ -64,6 +69,12 @@ var (
 	memRe = regexp.MustCompile(`^[0-9]{1,12}[bkmgBKMG]?$`)
 	// userRe is a user or user:group for --user.
 	userRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(:[A-Za-z0-9_.-]+)?$`)
+	// labelKeyRe is the key half of a --label value.
+	labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	// signalRe is a --stop-signal value: a signal name or its number.
+	signalRe = regexp.MustCompile(`^[A-Za-z0-9+_][A-Za-z0-9+_-]{0,15}$`)
+	// hostnameRe is a --hostname / --domainname value.
+	hostnameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
 )
 
 // mountModes are the -v options this package accepts (docker and podman share
@@ -71,7 +82,7 @@ var (
 var mountModes = map[string]bool{
 	"ro": true, "rw": true, "z": true, "copy": true, "nocopy": true,
 	"cached": true, "delegated": true, "consistent": true,
-	"shared": true, "rshared": true, "rslave": true,
+	"shared": true, "rshared": true, "slave": true, "rslave": true,
 }
 
 // restartNames are the restart policies of `--restart`.
@@ -309,6 +320,42 @@ func ValidateArg(arg string) error {
 	return nil
 }
 
+// ValidateLabel checks one --label value: KEY=VALUE. The key is a dotted label
+// name (com.example.app), the value is anything but a newline or NUL.
+func ValidateLabel(pair string) error {
+	if len(pair) > maxOpsValueLen {
+		return fmt.Errorf("container: 标签超过 %d 个字符", maxOpsValueLen)
+	}
+	if strings.ContainsAny(pair, "\x00\r\n") {
+		return fmt.Errorf("container: 标签 %q 不能包含换行或 NUL", pair)
+	}
+	i := strings.Index(pair, "=")
+	if i < 0 {
+		return fmt.Errorf("container: 标签 %q 要写成 名字=值", pair)
+	}
+	if !labelKeyRe.MatchString(pair[:i]) {
+		return fmt.Errorf("container: 标签名 %q 只允许字母、数字和 . _ / -", pair[:i])
+	}
+	return nil
+}
+
+// ValidateSignal checks a --stop-signal value: a signal name (SIGQUIT, KILL) or
+// its number. It cannot start with '-', so it can never read as a flag.
+func ValidateSignal(sig string) error {
+	if !signalRe.MatchString(sig) {
+		return fmt.Errorf("container: 停止信号 %q 不是信号名或编号", sig)
+	}
+	return nil
+}
+
+// ValidateHostname checks a --hostname / --domainname value.
+func ValidateHostname(h string) error {
+	if len(h) > maxOpsRefLen || !hostnameRe.MatchString(h) {
+		return fmt.Errorf("container: 主机名 %q 只允许字母、数字和 . -", h)
+	}
+	return nil
+}
+
 // ValidateCPUs checks a --cpus value.
 func ValidateCPUs(v string) error {
 	v = strings.TrimSpace(v)
@@ -404,17 +451,25 @@ func SplitCommandArgs(s string) ([]string, error) {
 // RunSpec is one `docker run -d`: the fields the pane's 创建容器 form fills in,
 // and the fields a rebuild reads back from `docker inspect`. One builder builds
 // both, so a create and an upgrade cannot disagree about where a flag goes.
+// Every field beyond the form's own is here because a rebuild knows its value
+// exactly and can replay it: what cannot be replayed is refused by RebuildSpec
+// instead of being dropped.
 type RunSpec struct {
-	Image      string
-	Name       string
-	Ports      []string
-	Env        []string
-	Volumes    []string
-	Restart    string
-	Entrypoint string
-	User       string
-	Workdir    string
-	Command    []string
+	Image       string
+	Name        string
+	Hostname    string
+	Domainname  string
+	Ports       []string
+	Env         []string
+	Volumes     []string
+	Labels      []string
+	Restart     string
+	Entrypoint  string
+	User        string
+	Workdir     string
+	StopSignal  string
+	StopTimeout int // 0: the runtime default
+	Command     []string
 }
 
 // RunCommand builds `<runtime> run -d ...` and validates every field first: a
@@ -450,10 +505,34 @@ func RunCommand(b Backend, spec RunSpec) (string, error) {
 			return "", err
 		}
 	}
+	if h := strings.TrimSpace(spec.Hostname); h != "" {
+		if err := ValidateHostname(h); err != nil {
+			return "", err
+		}
+	}
+	if d := strings.TrimSpace(spec.Domainname); d != "" {
+		if err := ValidateHostname(d); err != nil {
+			return "", err
+		}
+	}
+	if sig := strings.TrimSpace(spec.StopSignal); sig != "" {
+		if err := ValidateSignal(sig); err != nil {
+			return "", err
+		}
+	}
+	if spec.StopTimeout < 0 || spec.StopTimeout > 3600 {
+		return "", fmt.Errorf("container: 停止超时 %d 秒超出 0-3600", spec.StopTimeout)
+	}
 
 	args := []string{exe, "run", "-d"}
 	if name != "" {
 		args = append(args, "--name", Quote(name))
+	}
+	if h := strings.TrimSpace(spec.Hostname); h != "" {
+		args = append(args, "--hostname", Quote(h))
+	}
+	if d := strings.TrimSpace(spec.Domainname); d != "" {
+		args = append(args, "--domainname", Quote(d))
 	}
 	for _, p := range spec.Ports {
 		mapping := strings.TrimSpace(p)
@@ -476,6 +555,13 @@ func RunCommand(b Backend, spec RunSpec) (string, error) {
 		}
 		args = append(args, "-v", Quote(m))
 	}
+	for _, l := range spec.Labels {
+		pair := strings.TrimSpace(l)
+		if err := ValidateLabel(pair); err != nil {
+			return "", err
+		}
+		args = append(args, "--label", Quote(pair))
+	}
 	if r := strings.TrimSpace(spec.Restart); r != "" {
 		args = append(args, "--restart", Quote(r))
 	}
@@ -487,6 +573,12 @@ func RunCommand(b Backend, spec RunSpec) (string, error) {
 	}
 	if wd := strings.TrimSpace(spec.Workdir); wd != "" {
 		args = append(args, "--workdir", Quote(wd))
+	}
+	if sig := strings.TrimSpace(spec.StopSignal); sig != "" {
+		args = append(args, "--stop-signal", Quote(sig))
+	}
+	if spec.StopTimeout > 0 {
+		args = append(args, "--stop-timeout", Quote(strconv.Itoa(spec.StopTimeout)))
 	}
 	args = append(args, Quote(strings.TrimSpace(spec.Image)))
 	for _, c := range spec.Command {
@@ -648,13 +740,21 @@ type InspectRestartPolicy struct {
 
 // InspectMount is one mount of a container (docker and podman share the shape;
 // HostConfig.Mounts spells the target "Target", the top level list
-// "Destination", so only the top level list is read).
+// "Destination", so only the top level list is read). Propagation is the
+// :rshared / :rslave / :rprivate half of a bind mount.
 type InspectMount struct {
 	Type        string `json:"Type"`
 	Name        string `json:"Name"`
 	Source      string `json:"Source"`
 	Destination string `json:"Destination"`
 	RW          bool   `json:"RW"`
+	Propagation string `json:"Propagation"`
+}
+
+// InspectHealthcheck is the Test half of a container's healthcheck: enough to
+// tell a configured healthcheck (which a rebuild cannot replay) from none.
+type InspectHealthcheck struct {
+	Test []string `json:"Test"`
 }
 
 // InspectContainer is the part of `docker inspect` this package reads. Unknown
@@ -671,6 +771,15 @@ type InspectContainer struct {
 		User       string            `json:"User"`
 		WorkingDir string            `json:"WorkingDir"`
 		Labels     map[string]string `json:"Labels"`
+		// StopSignal, StopTimeout, Hostname, Domainname and Healthcheck live
+		// in Config, not HostConfig (docker's API has no StopSignal there, so
+		// reading it from HostConfig silently saw an empty value on every real
+		// host).
+		StopSignal  string              `json:"StopSignal"`
+		StopTimeout *int                `json:"StopTimeout"`
+		Hostname    string              `json:"Hostname"`
+		Domainname  string              `json:"Domainname"`
+		Healthcheck *InspectHealthcheck `json:"Healthcheck"`
 	} `json:"Config"`
 	HostConfig struct {
 		PortBindings   map[string][]InspectPortBinding `json:"PortBindings"`
@@ -703,7 +812,6 @@ type InspectContainer struct {
 		ReadonlyRootfs bool                            `json:"ReadonlyRootfs"`
 		AutoRemove     bool                            `json:"AutoRemove"`
 		Init           *bool                           `json:"Init"`
-		StopSignal     string                          `json:"StopSignal"`
 		ShmSize        int64                           `json:"ShmSize"`
 		LogConfig      struct {
 			Type string `json:"Type"`
@@ -764,6 +872,22 @@ func rebuildNetworkOK(mode string) bool {
 		return true
 	}
 	return false
+}
+
+// rebuildDefaultHostname reports whether a hostname is the one the runtime
+// derived itself: the first 12 characters of the container id (or the id
+// itself). Any other value was set by --hostname and has to be replayed.
+func rebuildDefaultHostname(id, hostname string) bool {
+	id = strings.TrimPrefix(strings.TrimSpace(id), "sha256:")
+	hostname = strings.TrimSpace(hostname)
+	if id == "" || hostname == "" {
+		return hostname == ""
+	}
+	short := id
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	return hostname == short || hostname == id
 }
 
 // rebuildLogOK reports whether a log driver is a runtime default. A container on
@@ -880,9 +1004,6 @@ func RebuildSpec(ins InspectContainer) (RunSpec, error) {
 	if ins.HostConfig.Init != nil && *ins.HostConfig.Init {
 		add("init 进程（--init）")
 	}
-	if sig := strings.TrimSpace(ins.HostConfig.StopSignal); sig != "" {
-		add("停止信号（--stop-signal %s）", sig)
-	}
 	if ins.HostConfig.ShmSize != 0 && ins.HostConfig.ShmSize != 67108864 {
 		add("共享内存大小（--shm-size）")
 	}
@@ -933,6 +1054,70 @@ func RebuildSpec(ins InspectContainer) (RunSpec, error) {
 		spec.Workdir = wd
 	}
 
+	// StopSignal and StopTimeout live in Config (not HostConfig): docker's API
+	// has no StopSignal there, so reading it from HostConfig saw an empty value
+	// on every real host and silently rebuilt a container that stops on SIGTERM
+	// with whatever signal it was created with. Both replay exactly.
+	if sig := strings.TrimSpace(ins.Config.StopSignal); sig != "" {
+		if err := ValidateSignal(sig); err != nil {
+			add("停止信号 %q 无法还原：%s", sig, err.Error())
+		} else {
+			spec.StopSignal = sig
+		}
+	}
+	if ins.Config.StopTimeout != nil && *ins.Config.StopTimeout > 0 {
+		spec.StopTimeout = *ins.Config.StopTimeout
+	}
+
+	// Hostname: docker fills it with the first 12 characters of the container
+	// id unless --hostname was given, and with the host's own name on
+	// --network host (where --hostname is a conflicting option). Only a value
+	// that is neither is replayed; there is nothing to guess.
+	hostname := strings.TrimSpace(ins.Config.Hostname)
+	if hostname != "" && !rebuildDefaultHostname(ins.ID, hostname) &&
+		!strings.EqualFold(strings.TrimSpace(ins.HostConfig.NetworkMode), "host") {
+		if err := ValidateHostname(hostname); err != nil {
+			add("主机名 %q 无法还原：%s", hostname, err.Error())
+		} else {
+			spec.Hostname = hostname
+		}
+	}
+	if domain := strings.TrimSpace(ins.Config.Domainname); domain != "" {
+		if err := ValidateHostname(domain); err != nil {
+			add("域名 %q 无法还原：%s", domain, err.Error())
+		} else {
+			spec.Domainname = domain
+		}
+	}
+
+	// Labels replay as --label KEY=VALUE. They are sorted so one container
+	// always yields one command, and an image's own labels (maintainer, ...)
+	// come back unchanged instead of being dropped.
+	if len(ins.Config.Labels) > 0 {
+		keys := make([]string, 0, len(ins.Config.Labels))
+		for k := range ins.Config.Labels {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			pair := k + "=" + ins.Config.Labels[k]
+			if err := ValidateLabel(pair); err != nil {
+				add("%s", err.Error())
+				continue
+			}
+			spec.Labels = append(spec.Labels, pair)
+		}
+	}
+
+	// A healthcheck cannot be replayed with `run` flags: --health-cmd only
+	// writes the CMD-SHELL form of Test, and the interval, timeout, retries,
+	// start period and start interval have no flag at all. Refuse rather than
+	// rebuild a container that is no longer watched.
+	if hc := ins.Config.Healthcheck; hc != nil && len(hc.Test) > 0 &&
+		!(len(hc.Test) == 1 && strings.EqualFold(strings.TrimSpace(hc.Test[0]), "NONE")) {
+		add("健康检查（HEALTHCHECK / --health-cmd）：run 的命令行标志无法原样还原 Test 与间隔/重试")
+	}
+
 	// Mounts: only bind and named volume can be replayed with -v.
 	if len(ins.Mounts) == 0 && (len(ins.HostConfig.Binds) > 0 || len(ins.HostConfig.Mounts) > 0) {
 		add("读不到挂载明细（HostConfig 有挂载，Mounts 是空的）")
@@ -956,9 +1141,20 @@ func RebuildSpec(ins InspectContainer) (RunSpec, error) {
 			add("挂载 %s 读不到源或目标", dst)
 			continue
 		}
-		volume := src + ":" + dst
+		// The :ro and the propagation (:rshared / :rslave) both replay through
+		// -v. rprivate is the default and stays out of the command.
+		var modes []string
 		if !m.RW {
-			volume += ":ro"
+			modes = append(modes, "ro")
+		}
+		switch prop := strings.ToLower(strings.TrimSpace(m.Propagation)); prop {
+		case "", "rprivate", "private":
+		default:
+			modes = append(modes, prop)
+		}
+		volume := src + ":" + dst
+		if len(modes) > 0 {
+			volume += ":" + strings.Join(modes, ",")
 		}
 		if err := ValidateMount(volume); err != nil {
 			add("%s", err.Error())
@@ -1111,6 +1307,15 @@ func RebuildPlan(ins InspectContainer) []string {
 	}
 	if spec.Entrypoint != "" {
 		lines = append(lines, "入口点："+spec.Entrypoint)
+	}
+	if spec.Hostname != "" {
+		lines = append(lines, "主机名："+spec.Hostname)
+	}
+	if spec.StopSignal != "" {
+		lines = append(lines, "停止信号："+spec.StopSignal)
+	}
+	if len(spec.Labels) > 0 {
+		lines = append(lines, fmt.Sprintf("标签：%d 条", len(spec.Labels)))
 	}
 	if len(spec.Command) > 0 {
 		lines = append(lines, "命令："+strings.Join(spec.Command, " "))

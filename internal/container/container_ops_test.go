@@ -11,7 +11,7 @@ import (
 // of one argument and a command. It is the fixture every rebuild test starts
 // from, and each refusal test flips exactly one field of it.
 const opsInspectJSON = `[{
-  "Id": "c1",
+  "Id": "a1b2c3d4e5f6a7b8",
   "Name": "/web",
   "Config": {
     "Image": "nginx:1.25",
@@ -290,6 +290,130 @@ func TestRebuildSpecReadsTheContainerBack(t *testing.T) {
 	}
 }
 
+// Everything a rebuild can replay is replayed instead of dropped, and each of
+// these fields is read from where the runtime actually puts it.
+func TestRebuildSpecRestoresTheRestOfTheConfig(t *testing.T) {
+	ins := opsInspect(t)
+	ins.Config.StopSignal = "SIGQUIT"
+	timeout := 20
+	ins.Config.StopTimeout = &timeout
+	ins.Config.Hostname = "web01"
+	ins.Config.Domainname = "example.local"
+	ins.Config.Labels = map[string]string{"maintainer": "team", "com.example.app": "web"}
+	ins.Mounts[0].Propagation = "rshared"
+
+	spec, err := RebuildSpec(ins)
+	if err != nil {
+		t.Fatalf("RebuildSpec: %v", err)
+	}
+	if spec.StopSignal != "SIGQUIT" || spec.StopTimeout != 20 {
+		t.Errorf("stop signal/timeout = %q / %d", spec.StopSignal, spec.StopTimeout)
+	}
+	if spec.Hostname != "web01" || spec.Domainname != "example.local" {
+		t.Errorf("hostname/domain = %q / %q", spec.Hostname, spec.Domainname)
+	}
+	if strings.Join(spec.Labels, ",") != "com.example.app=web,maintainer=team" {
+		t.Errorf("labels = %v (want them sorted)", spec.Labels)
+	}
+	if strings.Join(spec.Volumes, ",") != "/srv/a:/data:ro,rshared,appdata:/var/lib/app" {
+		t.Errorf("volumes = %v", spec.Volumes)
+	}
+
+	cmd, err := UpgradeCommand(BackendDocker, ins)
+	if err != nil {
+		t.Fatalf("UpgradeCommand: %v", err)
+	}
+	for _, want := range []string{
+		"--name 'web' --hostname 'web01' --domainname 'example.local' -p '8080:80/tcp'",
+		"-v '/srv/a:/data:ro,rshared'",
+		"--label 'com.example.app=web' --label 'maintainer=team' --restart 'unless-stopped'",
+		"--workdir '/srv' --stop-signal 'SIGQUIT' --stop-timeout '20' 'nginx:1.25'",
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("the rebuilt command does not carry %q:\n%s", want, cmd)
+		}
+	}
+
+	// A healthcheck of NONE is how the runtime writes "none": not a refusal.
+	none := opsInspect(t)
+	none.Config.Healthcheck = &InspectHealthcheck{Test: []string{"NONE"}}
+	if _, err := RebuildSpec(none); err != nil {
+		t.Fatalf("an inherited HEALTHCHECK NONE must not refuse the rebuild: %v", err)
+	}
+}
+
+// The hostname docker derives itself is not replayed: it would pin the old
+// container id as the new container's name, and on --network host the flag
+// conflicts with the network mode.
+func TestRebuildSkipsTheDerivedHostname(t *testing.T) {
+	// The first 12 characters of the id: docker's own default.
+	ins := opsInspect(t)
+	ins.Config.Hostname = "a1b2c3d4e5f6"
+	spec, err := RebuildSpec(ins)
+	if err != nil {
+		t.Fatalf("RebuildSpec: %v", err)
+	}
+	if spec.Hostname != "" {
+		t.Errorf("the derived hostname was replayed: %q", spec.Hostname)
+	}
+	// --network host: docker writes the host's own name in there, and --hostname
+	// is a conflicting option there.
+	ins = opsInspect(t)
+	ins.HostConfig.NetworkMode = "host"
+	ins.Config.Hostname = "prod-host"
+	spec, err = RebuildSpec(ins)
+	if err != nil {
+		t.Fatalf("RebuildSpec (host network): %v", err)
+	}
+	if spec.Hostname != "" {
+		t.Errorf("a host network container replayed a hostname: %q", spec.Hostname)
+	}
+	// No hostname at all: nothing to say.
+	ins = opsInspect(t)
+	if spec, err = RebuildSpec(ins); err != nil || spec.Hostname != "" {
+		t.Fatalf("plain container hostname = %q (%v)", spec.Hostname, err)
+	}
+}
+
+// The rebuild-only flags are built and validated like every other field: a
+// value that could read as a flag or carry a newline never reaches the command.
+func TestRunCommandRebuildOnlyFlags(t *testing.T) {
+	got, err := RunCommand(BackendDocker, RunSpec{
+		Image:       "nginx:1.25",
+		Name:        "web",
+		Hostname:    "web01",
+		Domainname:  "example.local",
+		Labels:      []string{"com.example.app=web"},
+		StopSignal:  "SIGQUIT",
+		StopTimeout: 30,
+	})
+	if err != nil {
+		t.Fatalf("RunCommand: %v", err)
+	}
+	want := "docker run -d --name 'web' --hostname 'web01' --domainname 'example.local' " +
+		"--label 'com.example.app=web' --stop-signal 'SIGQUIT' --stop-timeout '30' 'nginx:1.25'"
+	if got != want {
+		t.Fatalf("RunCommand = %q\nwant %q", got, want)
+	}
+	bad := []struct {
+		name string
+		spec RunSpec
+	}{
+		{"signal as a flag", RunSpec{Image: "nginx", StopSignal: "-SIGKILL"}},
+		{"signal with a shell", RunSpec{Image: "nginx", StopSignal: "SIGKILL; id"}},
+		{"timeout too long", RunSpec{Image: "nginx", StopTimeout: 9999}},
+		{"label without a value", RunSpec{Image: "nginx", Labels: []string{"justakey"}}},
+		{"label with a newline", RunSpec{Image: "nginx", Labels: []string{"a=b\nc"}}},
+		{"hostname with a slash", RunSpec{Image: "nginx", Hostname: "a/b"}},
+		{"domainname as a flag", RunSpec{Image: "nginx", Domainname: "-x"}},
+	}
+	for _, tc := range bad {
+		if out, err := RunCommand(BackendDocker, tc.spec); err == nil {
+			t.Errorf("%s: must be refused, got %q", tc.name, out)
+		}
+	}
+}
+
 // Every configuration the rebuild cannot reproduce exactly is a refusal with a
 // reason, never a silently dropped flag.
 func TestRebuildSpecRefusesWhatItCannotRestore(t *testing.T) {
@@ -325,7 +449,15 @@ func TestRebuildSpecRefusesWhatItCannotRestore(t *testing.T) {
 		{"read only rootfs", func(ins *InspectContainer) { ins.HostConfig.ReadonlyRootfs = true }, "read-only"},
 		{"auto remove", func(ins *InspectContainer) { ins.HostConfig.AutoRemove = true }, "--rm"},
 		{"init", func(ins *InspectContainer) { yes := true; ins.HostConfig.Init = &yes }, "--init"},
-		{"stop signal", func(ins *InspectContainer) { ins.HostConfig.StopSignal = "SIGINT" }, "stop-signal"},
+		// StopSignal / StopTimeout / Hostname / Domainname / Healthcheck are
+		// Config fields: a check read from HostConfig would be an empty string
+		// on every real host (the bug this case list now guards against).
+		{"healthcheck", func(ins *InspectContainer) {
+			ins.Config.Healthcheck = &InspectHealthcheck{Test: []string{"CMD-SHELL", "curl -f http://localhost/ || exit 1"}}
+		}, "健康检查"},
+		{"bad hostname", func(ins *InspectContainer) { ins.Config.Hostname = "bad host" }, "主机名"},
+		{"bad label key", func(ins *InspectContainer) { ins.Config.Labels = map[string]string{"bad key": "v"} }, "标签名"},
+		{"label with a newline", func(ins *InspectContainer) { ins.Config.Labels = map[string]string{"a": "x\ny"} }, "换行"},
 		{"shm size", func(ins *InspectContainer) { ins.HostConfig.ShmSize = 1024 }, "shm-size"},
 		{"log driver", func(ins *InspectContainer) { ins.HostConfig.LogConfig.Type = "fluentd" }, "log-driver"},
 		{"memory", func(ins *InspectContainer) { ins.HostConfig.Memory = 536870912 }, "资源限额"},
