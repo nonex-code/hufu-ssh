@@ -3,6 +3,7 @@ package gui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -292,6 +293,44 @@ func TestCompleterRecoversAfterAClientCommand(t *testing.T) {
 	cands := tb.completer.Suggest()
 	if len(cands) != 1 || cands[0].Text != "kubectl get pods" || cands[0].Insert != "ectl get pods" {
 		t.Fatalf("no candidates after a client-side command (draft line stale): %+v", cands)
+	}
+}
+
+// TestCompleterSuggestsAfterAnArrowKeyThroughTheWiring: ↑ makes termcmd's
+// tracker lose the line (unknown until Enter); typing on the recalled line
+// still completes, read off the screen, and Tab replaces the shell's line
+// whole (^A ^K then the command) because the cursor's place is unknown.
+func TestCompleterSuggestsAfterAnArrowKeyThroughTheWiring(t *testing.T) {
+	a, tb, sh, scr, opts := wiredCompleterTab(t, &fakeCmdHandler{name: "xup"})
+	seedRecord(t, a, "prod", "kubectl get pods")
+	scr.setText("user@host:~$ ")
+	if _, err := opts.Conn.Write([]byte("k")); err != nil {
+		t.Fatal(err)
+	}
+	tb.completer.Refresh()
+	scr.setText("user@host:~$ k")
+	// ↑: the shell recalls a command; the tracker loses the line.
+	if _, err := opts.Conn.Write([]byte("\x1b[A")); err != nil {
+		t.Fatal(err)
+	}
+	tb.completer.Refresh()
+	if got := tb.completer.Suggest(); len(got) != 0 {
+		t.Fatalf("the bar opened on an arrow key alone: %+v", got)
+	}
+	scr.setText("user@host:~$ kubectl get po")
+	if _, err := opts.Conn.Write([]byte("o")); err != nil {
+		t.Fatal(err)
+	}
+	tb.completer.Refresh()
+	cands := tb.completer.Suggest()
+	if len(cands) != 1 || cands[0].Text != "kubectl get pods" {
+		t.Fatalf("candidates after typing on a recalled line = %+v", cands)
+	}
+	if !opts.OnKey(0, ui.KeyTab) {
+		t.Fatal("Tab did not accept the candidate")
+	}
+	if got := sh.writtenString(); !strings.HasSuffix(got, "\x01\x0bkubectl get pods") {
+		t.Fatalf("the shell got %q, want the line replaced whole", got)
 	}
 }
 

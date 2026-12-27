@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -60,7 +61,9 @@ type Config struct {
 	Host string
 	// Store is the shared history store.
 	Store Store
-	// Screen reads the terminal's text for the prompt cross-check.
+	// Screen reads the terminal's text: for the prompt cross-check at Enter,
+	// and to read the draft line off the screen again when the line tracker
+	// lost it (see refreshLocked).
 	Screen Screen
 	// Send writes bytes to the remote shell as if typed, bypassing the line
 	// tracker (gui's termHost.Send). It is how a suggestion or an abbreviation
@@ -115,7 +118,30 @@ type Completer struct {
 	pending   *pendingCapture
 	quietT    *time.Timer
 	debounceT *time.Timer
+
+	// prompt is the prompt in front of the draft as the screen showed it
+	// (termcmd.ScreenPrompt): it is what a lost line is read off the screen
+	// by, so it is kept from the last time the screen confirmed a line.
+	// promptStale is set when the prompt no longer stands at the front of
+	// the screen's last line (the shell changed it, or the screen is not on
+	// a prompt line) and has to be learned again.
+	prompt      string
+	promptStale bool
+	// screenQuery is set once the user types text on a line the tracker
+	// cannot mirror (an arrow key, Home/End, Tab, Ctrl-A/E/K/R came first):
+	// only then is the draft read off the screen, so moving about on a line
+	// does not pop the bar open.
+	screenQuery bool
+	// replace is set when the candidates on offer were computed for a draft
+	// read off the screen: where the cursor stands in that line is unknown,
+	// so accepting one writes the whole line (see acceptLocked).
+	replace bool
 }
+
+// replaceLineSeq makes the shell drop its line from its start (^A, ^K) so a
+// candidate can be written whole: it works wherever the cursor stands, which
+// is what a draft read off the screen needs (its cursor position is unknown).
+const replaceLineSeq = "\x01\x0b"
 
 // New builds a tab's completer.
 func New(cfg Config) *Completer {
@@ -143,6 +169,19 @@ func (c *Completer) Typed(p []byte) {
 	if c.closed {
 		return
 	}
+	if c.prompt == "" {
+		// With nothing typed on the line, the last thing on the screen is the
+		// prompt. Knowing it is what lets a line the tracker loses be read off
+		// the screen again (screenDraftLocked); the screen text costs a copy
+		// of the scrollback, so it is read once, not per key. A prompt that
+		// went stale is learned again from a line the tracker knows
+		// (learnPromptLocked), where termcmd.ScreenPrompt confirms it.
+		if line, ok := c.line.Line(); ok && line == "" {
+			if row, _, ok := lastScreenRow(c.screenTextLocked()); ok {
+				c.prompt = row
+			}
+		}
+	}
 	for i := 0; i < len(p); i++ {
 		b := p[i]
 		if b == '\r' || b == '\n' {
@@ -152,6 +191,7 @@ func (c *Completer) Typed(p []byte) {
 			c.cands = nil
 			c.sel = 0
 			c.dismissed = false
+			c.replace = false
 			continue
 		}
 		c.line.Typed(p[i : i+1])
@@ -160,7 +200,41 @@ func (c *Completer) Typed(p []byte) {
 		}
 	}
 	c.dismissed = false
+	if _, ok := c.line.Line(); ok {
+		c.screenQuery = false
+	} else if typedText(p) && c.line.Lost() {
+		// Text was typed on a line the tracker lost (an arrow key, Tab, Home/
+		// End, Ctrl-A/E/K/R came before it): from here the draft is read off
+		// the screen. Typing nothing — just moving about — opens no bar, and
+		// a paste block is not typing at a prompt (Lost excludes it).
+		c.screenQuery = true
+	}
 	c.scheduleLocked()
+}
+
+// typedText reports whether p carries a character the user typed rather than
+// a control key or an escape sequence (an arrow key is ESC [ A, whose "[" and
+// "A" are printable bytes).
+func typedText(p []byte) bool {
+	for i := 0; i < len(p); i++ {
+		b := p[i]
+		switch {
+		case b == 0x1b:
+			// Skip the sequence: CSI/SS3 (parameters, then a final byte in
+			// 0x40..0x7e) or ESC and one character (Alt).
+			if i+1 < len(p) && (p[i+1] == '[' || p[i+1] == 'O') {
+				i += 2
+				for i < len(p) && (p[i] < 0x40 || p[i] > 0x7e) {
+					i++
+				}
+			} else {
+				i++
+			}
+		case b >= 0x20 && b != 0x7f:
+			return true
+		}
+	}
+	return false
 }
 
 // maybeExpandAbbrLocked expands an abbreviation when the space that follows
@@ -205,9 +279,13 @@ func (c *Completer) onEnterLocked() {
 	if c.cfg.IsClient != nil && c.cfg.IsClient(firstWord(line)) {
 		return
 	}
-	if _, ok := termcmd.ScreenPrompt(c.screenTextLocked(), line); !ok {
+	prompt, ok := termcmd.ScreenPrompt(c.screenTextLocked(), line)
+	if !ok {
 		return
 	}
+	// The prompt in front of the line is remembered: it is what a line the
+	// tracker loses later is read off the screen by.
+	c.prompt, c.promptStale = prompt, false
 	c.pending = &pendingCapture{line: line, at: c.cfg.Now().UnixMilli()}
 	c.armQuietLocked()
 }
@@ -338,9 +416,16 @@ func (c *Completer) Refresh() {
 
 // refreshLocked asks the store for candidates for the draft line: the next
 // token when the line ends in a space, the whole command otherwise.
+//
+// The draft is the shadow tracker's line. A key the tracker cannot mirror
+// (arrows, Home/End, Tab, Ctrl-A/E/K/R) makes that line unknown until Enter;
+// once the user types on such a line anyway, the draft is read off the screen
+// instead (screenDraftLocked), so moving about in a command line no longer
+// blanks the bar for the rest of it.
 func (c *Completer) refreshLocked() {
 	c.cands = nil
 	c.sel = 0
+	c.replace = false
 	if c.cfg.Store == nil || c.obs.alt || c.dismissed {
 		return
 	}
@@ -348,28 +433,136 @@ func (c *Completer) refreshLocked() {
 		return
 	}
 	line, ok := c.line.Line()
-	if !ok || strings.TrimSpace(line) == "" {
-		// Zero preset: an empty line (or a line the tracker could not mirror)
-		// offers nothing.
-		return
+	fromScreen := false
+	if ok {
+		if strings.TrimSpace(line) == "" {
+			// Zero preset: an empty line offers nothing.
+			return
+		}
+		c.learnPromptLocked(line)
+	} else {
+		if !c.screenQuery || !c.line.Lost() {
+			return
+		}
+		line, ok = c.screenDraftLocked()
+		if !ok || strings.TrimSpace(line) == "" {
+			return
+		}
+		fromScreen = true
 	}
 	var cands []Candidate
-	trimmed := strings.TrimRight(line, " ")
-	if len(trimmed) < len(line) {
-		// The line ends in a space: a new token is being started, so the next
-		// token is what history can offer.
-		cands = c.cfg.Store.NextTokens(c.cfg.Host, words(trimmed))
-	}
-	if len(cands) == 0 {
+	if fromScreen {
+		// Where the cursor stands in a line read off the screen is unknown, so
+		// only whole-command candidates are safe: a token to append (NextTokens)
+		// would have to know where the cursor is, and every candidate replaces
+		// the shell's line whole when accepted (acceptLocked).
 		cands = c.cfg.Store.Complete(c.cfg.Host, line)
+		for i := range cands {
+			cands[i].Insert = replaceLineSeq + cands[i].Text
+		}
+	} else {
+		trimmed := strings.TrimRight(line, " ")
+		if len(trimmed) < len(line) {
+			// The line ends in a space: a new token is being started, so the next
+			// token is what history can offer.
+			cands = c.cfg.Store.NextTokens(c.cfg.Host, words(trimmed))
+		}
+		if len(cands) == 0 {
+			cands = c.cfg.Store.Complete(c.cfg.Host, line)
+		}
 	}
 	if len(cands) > maxCandidates {
 		cands = cands[:maxCandidates]
 	}
 	c.cands = cands
+	c.replace = fromScreen && len(cands) > 0
 	if c.sel >= len(c.cands) {
 		c.sel = 0
 	}
+}
+
+// learnPromptLocked remembers the prompt in front of a line the tracker
+// knows, so a line it loses later can be read off the screen. It reads the
+// screen only while the prompt is unknown or was marked stale, never on an
+// ordinary keystroke (the screen text copies the whole scrollback).
+func (c *Completer) learnPromptLocked(line string) {
+	if c.prompt != "" && !c.promptStale {
+		return
+	}
+	if prompt, ok := termcmd.ScreenPrompt(c.screenTextLocked(), line); ok {
+		c.prompt, c.promptStale = prompt, false
+	}
+}
+
+// screenDraftLocked reads the draft line off the screen for a line the
+// tracker lost: the last non-empty screen line, with the remembered prompt
+// taken off its front. Fewer candidates are better than a candidate for a
+// line the user did not type, so it answers false — no candidates — unless
+// there is an anchor to trust the reading by:
+//
+//   - the prompt is known and really stands at the front of that line;
+//   - the line has not wrapped: the row above it would be full width then,
+//     which would leave only the tail of the line on the last row.
+func (c *Completer) screenDraftLocked() (string, bool) {
+	if c.prompt == "" {
+		return "", false
+	}
+	row, above, ok := lastScreenRow(c.screenTextLocked())
+	if !ok {
+		return "", false
+	}
+	rest, ok := promptRemainder(row, c.prompt)
+	if !ok {
+		// The prompt moved (cd, a prompt that changes with the directory) or
+		// the screen is not on a prompt line: learn it again on a line the
+		// tracker still knows.
+		c.promptStale = true
+		return "", false
+	}
+	cols := 0
+	if c.cfg.Screen != nil {
+		cols, _ = c.cfg.Screen.Size()
+	}
+	if screenRowFull(above, cols) {
+		return "", false
+	}
+	return rest, true
+}
+
+// lastScreenRow is the last non-empty row of the screen text and the row
+// right above it ("" when there is none).
+func lastScreenRow(text string) (row, above string, ok bool) {
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimRight(lines[i], "\r")
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		if i > 0 {
+			above = strings.TrimRight(lines[i-1], "\r")
+		}
+		return l, above, true
+	}
+	return "", "", false
+}
+
+// promptRemainder is what stands on the screen line after the prompt. The
+// screen text drops a row's trailing spaces, so the prompt's own trailing
+// spaces are trimmed on both sides of the comparison.
+func promptRemainder(row, prompt string) (string, bool) {
+	p := strings.TrimRight(prompt, " ")
+	if p == "" || !strings.HasPrefix(row, p) {
+		return "", false
+	}
+	return strings.TrimLeft(row[len(p):], " "), true
+}
+
+// screenRowFull reports whether a screen row reaches the terminal's width, as
+// the row above a wrapped line does. Runes count one column each, so a row of
+// wide (CJK) characters may look shorter than it is: the guard then lets more
+// through, never less, and the prompt anchor still has to hold.
+func screenRowFull(row string, cols int) bool {
+	return cols > 0 && utf8.RuneCountInString(row) >= cols
 }
 
 // ResetLine forgets the draft line. The window calls it when termcmd took
@@ -388,6 +581,8 @@ func (c *Completer) ResetLine() {
 	c.line.Reset()
 	c.cands = nil
 	c.sel = 0
+	c.replace = false
+	c.screenQuery = false
 	if c.debounceT != nil {
 		c.debounceT.Stop()
 		c.debounceT = nil
@@ -527,6 +722,7 @@ func (c *Completer) OnKey(mods ui.Modifiers, key ui.Key) bool {
 		if len(c.cands) > 0 {
 			c.cands = nil
 			c.sel = 0
+			c.replace = false
 			c.notifyLocked()
 		}
 		return false
@@ -563,6 +759,7 @@ func (c *Completer) OnKey(mods ui.Modifiers, key ui.Key) bool {
 		}
 		c.cands = nil
 		c.sel = 0
+		c.replace = false
 		c.dismissed = true
 		c.notifyLocked()
 		return true
@@ -571,6 +768,7 @@ func (c *Completer) OnKey(mods ui.Modifiers, key ui.Key) bool {
 		// Any other key: the bar goes away and the key is the shell's.
 		c.cands = nil
 		c.sel = 0
+		c.replace = false
 		c.notifyLocked()
 	}
 	return false
@@ -579,11 +777,25 @@ func (c *Completer) OnKey(mods ui.Modifiers, key ui.Key) bool {
 // acceptLocked inserts one candidate into the shell's line: Send writes it
 // straight to the shell (never through the tracker), and the shadow tracker
 // is fed the same bytes so the completer's line matches what the shell has.
+//
+// A candidate computed for a draft read off the screen replaces the whole
+// line instead (its Insert starts with ^A ^K, which clears the shell's line
+// wherever the cursor stands): where the cursor was in that draft is unknown,
+// so appending to it would put the text in the wrong place. The shadow
+// tracker is then told the line that results, so the next Enter's screen
+// cross-check and the recording see a line it knows.
 func (c *Completer) acceptLocked(cand Candidate) {
 	b := []byte(cand.Insert)
+	replace := c.replace
 	c.cands = nil
 	c.sel = 0
-	c.line.Typed(b)
+	c.replace = false
+	if replace {
+		c.line.Reset()
+		c.line.Typed([]byte(cand.Text))
+	} else {
+		c.line.Typed(b)
+	}
 	c.cfg.Send(b)
 	c.notifyLocked()
 	c.scheduleLocked()
