@@ -127,9 +127,12 @@ func TestContainerBackendPickerSwitchesRuntime(t *testing.T) {
 	if !tt.HasText("docker-row") {
 		t.Fatalf("the docker list is missing: %v", tt.Texts())
 	}
-	// The header still names every runtime the probe found.
-	if !tt.HasText("docker, podman, nerdctl") {
-		t.Fatalf("the 已发现 line does not name the runtimes: %v", tt.Texts())
+	// With a picker drawn the 「已发现：…」 line is left out: the segments
+	// already name the runtimes, and that line is what pushed the segments
+	// into the 刷新 button on a narrow window (see
+	// TestContainerHeaderPickerClearsTheRefreshButton).
+	if tt.HasText("已发现") {
+		t.Fatalf("the 已发现 line is redundant once the picker is drawn: %v", tt.Texts())
 	}
 
 	before := cp.gen
@@ -410,4 +413,105 @@ func TestContainerPaneNerdctlOnly(t *testing.T) {
 	if cp.note != "" || cp.err != "" {
 		t.Fatalf("note=%q err=%q", cp.note, cp.err)
 	}
+}
+
+// The picker must not run into the header's 刷新 button. reviewer-2 measured
+// the nerdctl segment's text ending 8px inside it at 900px once all three
+// runtimes were present (board #72). The fix is on the containers.go side:
+// with a picker drawn, the 「已发现：…」 line is left out (~230px of the same
+// names). These are the measured rectangles, so a future header change that
+// brings the overlap back fails here rather than on someone's screen.
+func TestContainerHeaderPickerClearsTheRefreshButton(t *testing.T) {
+	cases := []struct {
+		host   string
+		probe  container.ProbeResult
+		last   string
+		widths []int
+	}{
+		// The reported case, plus the widths around it.
+		{"prod", compatProbe(), "nerdctl", []int{860, 900, 960, 1000, 1200}},
+		// A long host name eats the same row from the left; from 960 up it
+		// still has to clear. (At 860/900 with a 26 character host name it is
+		// still tight: board #84 records that, and
+		// TestContainerHeaderLongHostNarrowWindowIsMeasured pins the 900 one.)
+		{"prod-eu-central-1.internal", compatProbe(), "nerdctl", []int{960, 1000, 1200}},
+		// Two runtimes: one segment less, so the row was never over full.
+		{"prod", container.ProbeResult{
+			Available: map[container.Backend]bool{container.BackendDocker: true, container.BackendPodman: true},
+			Version:   map[container.Backend]string{},
+		}, "podman", []int{860, 900, 1200}},
+	}
+	for _, tc := range cases {
+		for _, w := range tc.widths {
+			var cmds []string
+			tb := &terminalTab{id: 1, host: tc.host, forwardPane: newForwardPane()}
+			stubContainerHooks(tb, tc.probe, compatRun(&cmds))
+			a := containerTabApp(tb)
+			a.showContainer(tb)
+			tt := ui.NewTester(a.view, w, 900)
+			tt.Frame()
+			seg, ok := tt.Find(tc.last)
+			if !ok {
+				t.Fatalf("host=%s w=%d: no %q segment: %v", tc.host, w, tc.last, tt.Texts())
+			}
+			btn, ok := tt.Find("刷新")
+			if !ok {
+				t.Fatalf("host=%s w=%d: no 刷新 button: %v", tc.host, w, tt.Texts())
+			}
+			if seg.X+seg.W > btn.X {
+				t.Fatalf("host=%s w=%d: the %q segment runs %.1fpx into 刷新 (%q ends at %.1f, 刷新 starts at %.1f)",
+					tc.host, w, tc.last, seg.X+seg.W-btn.X, tc.last, seg.X+seg.W, btn.X)
+			}
+		}
+	}
+}
+
+// Without a picker (one runtime, or kubectl next to it) the 「已发现：…」 line
+// stays: it is the only place that names kubectl on a docker+kubectl host, and
+// there is no segmented control to say the names instead.
+func TestContainerHeaderKeepsFoundLineWhenThereIsNoPicker(t *testing.T) {
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	stubContainerHooks(tb, container.ProbeResult{
+		Available: map[container.Backend]bool{container.BackendDocker: true, container.BackendKubectl: true},
+		Version:   map[container.Backend]string{},
+	}, containerFakeRun(t))
+	a := containerTabApp(tb)
+	a.showContainer(tb)
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+
+	if tt.HasText("运行时") {
+		t.Fatalf("one runnable runtime leaves nothing to switch: %v", tt.Texts())
+	}
+	if !tt.HasText("已发现：docker, kubectl") {
+		t.Fatalf("the 已发现 line must stay when no picker is drawn: %v", tt.Texts())
+	}
+}
+
+// A 900px window with a 26 character host name and all three runtimes is the
+// one combination where the row is still over full: the segment touches the
+// 刷新 label by about a pixel (measured 1.4px, board #84 records it). Pinned as
+// a measurement so that a change which makes it worse  -  not one that leaves it
+// at a pixel  -  is caught: the guard trips past 4px.
+func TestContainerHeaderLongHostNarrowWindowIsMeasured(t *testing.T) {
+	var cmds []string
+	tb := &terminalTab{id: 1, host: "prod-eu-central-1.internal", forwardPane: newForwardPane()}
+	stubContainerHooks(tb, compatProbe(), compatRun(&cmds))
+	a := containerTabApp(tb)
+	a.showContainer(tb)
+	tt := ui.NewTester(a.view, 900, 900)
+	tt.Frame()
+	seg, ok := tt.Find("nerdctl")
+	if !ok {
+		t.Fatalf("no nerdctl segment: %v", tt.Texts())
+	}
+	btn, ok := tt.Find("刷新")
+	if !ok {
+		t.Fatalf("no 刷新 button: %v", tt.Texts())
+	}
+	overlap := seg.X + seg.W - btn.X
+	if overlap > 4 {
+		t.Fatalf("the known 1px touch grew to %.1fpx: the header row got wider (host=%s w=900)", overlap, tb.host)
+	}
+	t.Logf("long host at 900px: nerdctl ends at %.1f, 刷新 starts at %.1f (overlap %.1fpx)", seg.X+seg.W, btn.X, overlap)
 }
