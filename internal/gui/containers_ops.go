@@ -455,9 +455,9 @@ func (a *App) prepareUpgrade(tb *terminalTab) {
 	cp := &tb.containerPane
 	ops := cp.opsState()
 	name := ops.forName
-	if cp.backend == "" || name == "" {
-		return
-	}
+	// No guard on backend or name: a host whose probe failed still draws the
+	// card, and InspectCommand refuses an empty backend or reference with a
+	// reason the error line can show.
 	cmd, err := container.InspectCommand(cp.backend, name)
 	if err != nil {
 		cp.err = err.Error()

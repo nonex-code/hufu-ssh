@@ -562,13 +562,9 @@ type UpdateSpec struct {
 	Memory  string
 }
 
-// Empty reports whether the spec asks for nothing. `docker update` with no flag
-// changes nothing, so the pane refuses to arm one.
-func (u UpdateSpec) Empty() bool {
-	return strings.TrimSpace(u.Restart) == "" && strings.TrimSpace(u.CPUs) == "" && strings.TrimSpace(u.Memory) == ""
-}
-
 // UpdateCommand builds `<runtime> update [--restart] [--cpus] [--memory] <ref>`.
+// An empty spec is refused: `docker update` with no flag changes nothing, so
+// the pane must not arm a confirmation that does nothing.
 func UpdateCommand(b Backend, ref string, u UpdateSpec) (string, error) {
 	exe, err := commandExe(b)
 	if err != nil {
@@ -578,7 +574,7 @@ func UpdateCommand(b Backend, ref string, u UpdateSpec) (string, error) {
 	if err := ValidateRef(ref); err != nil {
 		return "", err
 	}
-	if u.Empty() {
+	if strings.TrimSpace(u.Restart) == "" && strings.TrimSpace(u.CPUs) == "" && strings.TrimSpace(u.Memory) == "" {
 		return "", fmt.Errorf("container: docker update 至少要改一项（重启策略 / CPU / 内存）")
 	}
 	if err := ValidateRestartPolicy(u.Restart); err != nil {
