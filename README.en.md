@@ -556,4 +556,8 @@ packaging/              Linux desktop files, macOS Info.plist
   is guessed (only the listed columns are read, tolerating the header and the ●
   marker);
 - the shell's own history files are read once per host; two session tabs opened
-  at almost the same moment may each read them once (one extra read, harmless).
+  at almost the same moment may each read them once (one extra read, harmless);
+- a remote session sets only `TERM`, not `LANG` / `LC_ALL`: when the remote
+  account's locale is not UTF-8, non-ASCII input such as Chinese is sent
+  correctly but may echo back as `?` or garbled text; set `LANG=...UTF-8` in the
+  remote shell's profile (e.g. `~/.bashrc`).
