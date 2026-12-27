@@ -75,8 +75,9 @@ type opsAction struct {
 
 // opsHostStatus is what the workbench remembers about one host across
 // restarts: the last conclusion and when it was taken, the pack it came from,
-// the non-pass findings (so the overview still says what to fix), and the last
-// few changing actions the window ran there.
+// the non-pass findings (so the overview still says what to fix), the last
+// few changing actions the window ran there, and the history of its checkups
+// (issue #41 phase 3, see ops_history.go).
 type opsHostStatus struct {
 	At      time.Time        `json:"at"`
 	Target  string           `json:"target,omitempty"`
@@ -84,6 +85,13 @@ type opsHostStatus struct {
 	Counts  checks.Counts    `json:"counts"`
 	Worst   []checks.Finding `json:"worst,omitempty"`
 	Actions []opsAction      `json:"actions,omitempty"`
+	// History is the host's last opsHistoryMax finished checkups, oldest
+	// first. Absent in a v1/v2 file; migration seeds it from the fields
+	// above (ops_history.go).
+	History []opsHistoryEntry `json:"history,omitempty"`
+	// TrendOpen is whether the overview's history list is expanded. It is
+	// view state, never written to the file.
+	TrendOpen bool `json:"-"`
 }
 
 // opsSceneRun is one scene's last run on a host (issue #43): when it ran and
@@ -130,9 +138,10 @@ type opsStatusFile struct {
 	Scenes  map[string]map[string]opsSceneRun `json:"scenes,omitempty"` // host → scene id → last run
 }
 
-// opsStatusVersion 1 stored a bare timestamp per scene; 2 stores the verdict
-// beside it. Both shapes load (see opsSceneRun.UnmarshalJSON).
-const opsStatusVersion = 2
+// opsStatusVersion 1 stored a bare timestamp per scene; 2 added the verdict
+// beside it; 3 adds each host's checkup history (ops_history.go). All three
+// shapes load: see opsSceneRun.UnmarshalJSON and migrateHistory.
+const opsStatusVersion = 3
 
 func opsStatusPath() (string, error) {
 	dir, err := appdir.Dir()
@@ -166,6 +175,7 @@ func loadOpsStatusFile() opsStatusFile {
 	if f.Scenes == nil {
 		f.Scenes = map[string]map[string]opsSceneRun{}
 	}
+	f.migrateHistory()
 	return f
 }
 
@@ -231,7 +241,9 @@ func (p *opsState) status(host string) (opsHostStatus, bool) {
 }
 
 // recordConclusion stores one check run's outcome for the host and persists
-// it, keeping the action list that already belonged to the host.
+// it, keeping the action list that already belonged to the host. A run that
+// explored the cached snapshot offline is not a new checkup, so it updates the
+// last conclusion but appends nothing to the history (ops_history.go).
 func (p *opsState) recordConclusion(host, target string, profile bool, counts checks.Counts, findings []checks.Finding, at time.Time) {
 	if host == "" {
 		return
@@ -244,6 +256,9 @@ func (p *opsState) recordConclusion(host, target string, profile bool, counts ch
 	st.Counts = counts
 	st.Worst = opsWorst(findings, 20)
 	p.statuses[host] = st
+	if !p.findingsCache {
+		p.recordHistory(host, target, profile, counts, findings, at)
+	}
 	p.saveStatuses()
 }
 
