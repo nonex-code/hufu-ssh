@@ -757,7 +757,12 @@ func (a *App) containerHeader(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			if cp.backend != "" {
 				ctBadge(c, t, "backend: "+string(cp.backend), t.TextMuted, 0)
 			}
-			if len(cp.backendList) > 0 {
+			// The picker (containers_compat.go) already draws these names as
+			// its segments, so this line is printed only when there is no picker
+			// to say them: it is what still names kubectl on a host with one
+			// runtime, and it frees the ~230px that let a three runtime header
+			// row run into the 刷新 button on a narrow window.
+			if len(cp.backendList) > 0 && len(compatRuntimes(cp.backendList)) < 2 {
 				names := make([]string, 0, len(cp.backendList))
 				for _, b := range cp.backendList {
 					names = append(names, string(b))
