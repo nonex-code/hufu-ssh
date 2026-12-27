@@ -204,23 +204,30 @@ func opsNormalizeHistory(in []opsHistoryEntry) []opsHistoryEntry {
 
 // opsRunDiff is the outcome of comparing one run with the run before it.
 type opsRunDiff struct {
-	First    bool     // no earlier checkup to compare with
-	Unknown  bool     // the earlier checkup recorded no counts: nothing to compare
-	NewFails []string // ids failing now that did not fail last time
-	Fixed    []string // ids that failed last time and pass now
+	First     bool     // no earlier checkup to compare with
+	Unknown   bool     // the earlier checkup recorded no counts or no target: nothing to compare
+	Different bool     // the earlier checkup evaluated another pack or profile
+	Other     string   // the target the earlier checkup evaluated (when Different)
+	OtherProf bool     // whether Other was a profile
+	NewFails  []string // ids failing now that did not fail last time
+	Fixed     []string // ids that failed last time and pass now
 }
 
 // comparable reports whether there is a real comparison to draw.
-func (d opsRunDiff) comparable() bool { return !d.First && !d.Unknown }
+func (d opsRunDiff) comparable() bool { return !d.First && !d.Unknown && !d.Different }
 
 // opsCompareRuns compares the current run's findings with the checkup before
 // it. entries is the host's history, oldest first; curAt is when the current
-// run finished (op.findingsAt, zero when nothing ran in this session). When
-// the last history entry is the current run itself, the one before it is 上次;
-// when the current run was not recorded (an offline rerun against cached
-// facts), the last recorded checkup is 上次. A history with no earlier entry
-// is 第一次体检, and an earlier entry without counts is not compared at all.
-func opsCompareRuns(entries []opsHistoryEntry, curAt time.Time, findings []checks.Finding) opsRunDiff {
+// run finished (op.findingsAt, zero when nothing ran in this session); target
+// and profile are what the current run evaluated. When the last history entry
+// is the current run itself, the one before it is 上次; when the current run
+// was not recorded (an offline rerun against cached facts), the last recorded
+// checkup is 上次. A history with no earlier entry is 第一次体检, an earlier
+// entry without counts (or without a target) is not compared at all, and an
+// earlier run of another pack or profile is not compared either: check ids of
+// two packs are not the same set of checks, so every failure would read as new
+// and every old failure as fixed.
+func opsCompareRuns(entries []opsHistoryEntry, curAt time.Time, target string, profile bool, findings []checks.Finding) opsRunDiff {
 	prev := -1
 	if n := len(entries); n > 0 {
 		prev = n - 1
@@ -232,8 +239,11 @@ func opsCompareRuns(entries []opsHistoryEntry, curAt time.Time, findings []check
 		return opsRunDiff{First: true}
 	}
 	last := entries[prev]
-	if !last.hasCounts() || last.Verdict == "" {
+	if !last.hasCounts() || last.Verdict == "" || last.Target == "" {
 		return opsRunDiff{Unknown: true}
+	}
+	if last.Target != target || last.Profile != profile {
+		return opsRunDiff{Different: true, Other: last.Target, OtherProf: last.Profile}
 	}
 	now := map[string]checks.Result{}
 	for _, f := range findings {

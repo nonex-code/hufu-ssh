@@ -144,7 +144,7 @@ func opsTrendRow(c *ui.Context, t *ui.Theme, e opsHistoryEntry) {
 // an old snapshot without counts says it cannot compare. An offline rerun is
 // not appended to the history, so it is compared with the last real checkup.
 func (a *App) opsCheckCompare(c *ui.Context, t *ui.Theme, op *opsState) {
-	diff := opsCompareRuns(op.history(op.host), op.findingsAt, op.findings)
+	diff := opsCompareRuns(op.history(op.host), op.findingsAt, op.target, op.targetProfile, op.findings)
 	opsCard(c, t, tr("上次 vs 本次"), func() {
 		switch {
 		case diff.First:
@@ -152,7 +152,11 @@ func (a *App) opsCheckCompare(c *ui.Context, t *ui.Theme, op *opsState) {
 			ui.Text(c, tr("这是这台主机的第一次体检；下一次体检后这里会列出新失败和已修复。")).
 				FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 		case diff.Unknown:
-			ui.Text(c, tr("上次体检没有记录计数，这次不做对比。")).
+			ui.Text(c, tr("上次体检的记录不完整（没有计数或目标包），这次不做对比。")).
+				FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
+		case diff.Different:
+			other := opsHistoryTargetText(opsHistoryEntry{Target: diff.Other, Profile: diff.OtherProf})
+			ui.Text(c, fmt.Sprintf(tr("上次体检用的是另一个目标（%s），不对比。"), other)).
 				FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
 		default:
 			ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {

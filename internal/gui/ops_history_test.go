@@ -92,7 +92,7 @@ func TestOpsStatusV2LoadsAsHistoryOfOne(t *testing.T) {
 	if len(le) != 1 || le[0].Verdict != "" || le[0].hasCounts() {
 		t.Fatalf("legacy host history = %+v, want one entry without counts", le)
 	}
-	if d := opsCompareRuns(le, time.Time{}, nil); !d.Unknown || d.comparable() {
+	if d := opsCompareRuns(le, time.Time{}, "ssh-baseline", false, nil); !d.Unknown || d.comparable() {
 		t.Fatalf("a snapshot without counts compared: %+v", d)
 	}
 	// The scene runs of v2 still load.
@@ -270,6 +270,7 @@ func TestOpsCompareRunsNewFailsAndFixed(t *testing.T) {
 			Pass: 5, Fail: len(fails), Target: "ssh-baseline", Fails: fails,
 		}
 	}
+	const pack = "ssh-baseline"
 	cur := []checks.Finding{
 		opsFindID("a", checks.Fail),
 		opsFindID("b", checks.Pass),
@@ -278,18 +279,18 @@ func TestOpsCompareRunsNewFailsAndFixed(t *testing.T) {
 	}
 
 	// No history at all: the first checkup.
-	if d := opsCompareRuns(nil, now, cur); !d.First || d.comparable() {
+	if d := opsCompareRuns(nil, now, pack, false, cur); !d.First || d.comparable() {
 		t.Fatalf("no history: %+v, want First", d)
 	}
 	// One entry and it is this run: there is nothing before it.
 	one := []opsHistoryEntry{entry(now, "a", "c")}
-	if d := opsCompareRuns(one, now, cur); !d.First {
+	if d := opsCompareRuns(one, now, pack, false, cur); !d.First {
 		t.Fatalf("the first recorded run compared against itself: %+v", d)
 	}
 	// Last run failed a and b; this run fails a and c: c is a 新失败, b is 已修复.
 	prev := entry(now.Add(-time.Hour), "a", "b")
 	two := []opsHistoryEntry{prev, entry(now, "a", "c")}
-	d := opsCompareRuns(two, now, cur)
+	d := opsCompareRuns(two, now, pack, false, cur)
 	if !d.comparable() {
 		t.Fatalf("two runs did not compare: %+v", d)
 	}
@@ -313,33 +314,54 @@ func TestOpsCompareRunsNewFailsAndFixed(t *testing.T) {
 		opsFindID("e", checks.Fail),
 		// "gone" is not in this pack at all any more.
 	}
-	d = opsCompareRuns([]opsHistoryEntry{prevFail}, now.Add(time.Minute), skipped)
+	d = opsCompareRuns([]opsHistoryEntry{prevFail}, now.Add(time.Minute), pack, false, skipped)
 	if strings.Join(d.Fixed, ",") != "" {
 		t.Fatalf("SKIP counted as 已修复: fixed = %v", d.Fixed)
 	}
-	d = opsCompareRuns([]opsHistoryEntry{prevFail}, now.Add(time.Minute), held)
+	d = opsCompareRuns([]opsHistoryEntry{prevFail}, now.Add(time.Minute), pack, false, held)
 	if got := strings.Join(d.Fixed, ","); got != "c" {
 		t.Fatalf("fixed = %q, want only [c] (WARN and a check gone from the pack are not repairs)", got)
 	}
 	// An offline rerun (not appended) compares with the last recorded run.
-	d = opsCompareRuns([]opsHistoryEntry{prev}, now.Add(time.Minute), cur)
+	d = opsCompareRuns([]opsHistoryEntry{prev}, now.Add(time.Minute), pack, false, cur)
 	if got := strings.Join(d.Fixed, ","); !d.comparable() || got != "b" || strings.Join(d.NewFails, ",") != "c" {
 		t.Fatalf("offline rerun compare = %+v", d)
 	}
 	// A previous run with no counts (an old snapshot) is not compared.
 	old := opsHistoryEntry{At: now.Add(-time.Hour)}
-	d = opsCompareRuns([]opsHistoryEntry{old}, now.Add(time.Minute), cur)
+	d = opsCompareRuns([]opsHistoryEntry{old}, now.Add(time.Minute), pack, false, cur)
 	if !d.Unknown || d.comparable() {
 		t.Fatalf("a previous snapshot without counts compared: %+v", d)
 	}
+	// A previous run of another pack is not compared: its check ids are a
+	// different set of checks. Nor is a previous profile run, nor an old
+	// snapshot that recorded no target at all.
+	other := entry(now.Add(-time.Hour), "x", "y")
+	other.Target = "dengbao-l3"
+	d = opsCompareRuns([]opsHistoryEntry{other}, now.Add(time.Minute), pack, false, cur)
+	if !d.Different || d.comparable() || d.Other != "dengbao-l3" || d.OtherProf {
+		t.Fatalf("a run of another pack compared: %+v", d)
+	}
+	prof := entry(now.Add(-time.Hour), "a")
+	prof.Target, prof.Profile = pack, true
+	d = opsCompareRuns([]opsHistoryEntry{prof}, now.Add(time.Minute), pack, false, cur)
+	if !d.Different || d.comparable() || !d.OtherProf {
+		t.Fatalf("a run of another profile compared: %+v", d)
+	}
+	noTarget := entry(now.Add(-time.Hour), "a")
+	noTarget.Target = ""
+	d = opsCompareRuns([]opsHistoryEntry{noTarget}, now.Add(time.Minute), pack, false, cur)
+	if !d.Unknown || d.comparable() {
+		t.Fatalf("a previous snapshot without a target compared: %+v", d)
+	}
 	// A clean previous run (counts, no failed ids) makes every current failure new.
-	clean := []opsHistoryEntry{{At: now.Add(-time.Hour), Verdict: opsSceneVerdictOK, Pass: 9, Target: "ssh-baseline"}}
-	d = opsCompareRuns(clean, now.Add(time.Minute), cur)
+	clean := []opsHistoryEntry{{At: now.Add(-time.Hour), Verdict: opsSceneVerdictOK, Pass: 9, Target: pack}}
+	d = opsCompareRuns(clean, now.Add(time.Minute), pack, false, cur)
 	if strings.Join(d.NewFails, ",") != "a,c" || len(d.Fixed) != 0 {
 		t.Fatalf("after a clean run: new = %v fixed = %v", d.NewFails, d.Fixed)
 	}
 	// Same failures twice: nothing new, nothing fixed.
-	d = opsCompareRuns([]opsHistoryEntry{entry(now.Add(-time.Hour), "a", "c")}, now.Add(time.Minute), cur)
+	d = opsCompareRuns([]opsHistoryEntry{entry(now.Add(-time.Hour), "a", "c")}, now.Add(time.Minute), pack, false, cur)
 	if len(d.NewFails) != 0 || len(d.Fixed) != 0 {
 		t.Fatalf("identical runs differ: %+v", d)
 	}
@@ -397,6 +419,31 @@ func TestOpsCheckCompareView(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("和上次一致：没有新失败，也没有已修复。") {
 		t.Fatalf("an unchanged host does not say 和上次一致: %v", tt.Texts())
+	}
+}
+
+// Switching the pack between checkups: the previous run evaluated another pack,
+// whose check ids are not this pack's checks, so the card says so and draws no
+// 新失败 / 已修复 at all.
+func TestOpsCheckCompareDifferentTargetNotCompared(t *testing.T) {
+	a, _ := opsBenchApp(t, opsAnswerFacts)
+	a.ops.tab = opsTabChecks
+	a.opsSelectTarget("ssh-baseline", false)
+	// An earlier dengbao-l3 checkup with two failures of that pack.
+	a.ops.recordConclusion("prod", "dengbao-l3", false, checks.Counts{Pass: 10, Fail: 2},
+		[]checks.Finding{
+			opsFindID("db.sshd.no-root-login", checks.Fail),
+			opsFindID("db.sshd.config-perms", checks.Fail),
+		},
+		time.Now().Add(-time.Hour))
+	a.runChecks(true) // ssh-baseline now
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt.Frame()
+	if !tt.HasText("上次体检用的是另一个目标（dengbao-l3），不对比。") {
+		t.Fatalf("a run of another pack is compared anyway: %v", tt.Texts())
+	}
+	if tt.HasText("新失败") || tt.HasText("已修复") {
+		t.Fatalf("the card drew a diff across two packs: %v", tt.Texts())
 	}
 }
 
