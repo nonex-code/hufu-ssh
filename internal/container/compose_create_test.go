@@ -58,7 +58,15 @@ func TestComposeFileWriteCommandRoundTrip(t *testing.T) {
 		t.Fatalf("path = %s", cmd)
 	}
 	const open, close = "'", "' | base64 -d"
-	body := cmd[strings.Index(cmd, open)+len(open) : strings.Index(cmd, close)]
+	from := strings.Index(cmd, open)
+	to := strings.Index(cmd, close)
+	// A missing marker means the command stopped being base64 at all (the
+	// degradation the case above pins); fail cleanly instead of slicing -1,
+	// so the rest of the package's tests still run.
+	if from < 0 || to <= from {
+		t.Fatalf("the command is no longer `printf %%s '<base64>' | base64 -d`: %s", cmd)
+	}
+	body := cmd[from+len(open) : to]
 	got, err := base64.StdEncoding.DecodeString(body)
 	if err != nil {
 		t.Fatalf("the body is not base64: %v", err)
