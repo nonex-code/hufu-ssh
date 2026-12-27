@@ -445,32 +445,45 @@ func TestResourceTabsWithoutBackend(t *testing.T) {
 	}
 }
 
-// A resource tab opened while the probe was still running fills itself in once
-// the backend is known, without a manual 刷新.
-func TestResourceTabFillsInAfterProbe(t *testing.T) {
+// refreshResources reads the list of whichever resource tab is current: it is
+// the one entry point containers.go calls on 刷新, when the tab is opened, when
+// the probe answers with a backend and after a write of kind "resource"
+// settles, so a wrong dispatch would leave a tab showing the other tab's list.
+func TestRefreshResourcesFollowsTheCurrentTab(t *testing.T) {
 	var cmds []string
 	run := func(cmd string) (string, error) {
 		cmds = append(cmds, cmd)
-		if strings.Contains(cmd, " network ls ") {
+		switch {
+		case strings.Contains(cmd, " network ls "):
 			return guiNetworksFixture, nil
+		case strings.Contains(cmd, " volume ls "):
+			return guiVolumesFixture, nil
+		case strings.Contains(cmd, " config ls "):
+			return guiConfigsFixture, nil
 		}
 		return "", nil
 	}
-	a, tb := resourcePage(t, containerTabNetwork, nothingProbe(), run)
-	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
-	if !tt.HasText("无法管理网络") {
-		t.Fatalf("the note is missing before the backend is known: %v", tt.Texts())
+	a, tb := resourcePage(t, containerTabNetwork, dockerProbe(), run)
+	nv := tb.containerPane.netVolState()
+	cases := []struct {
+		tab  containerTab
+		want string
+		out  func() string
+	}{
+		{containerTabNetwork, " network ls ", func() string { return nv.net.out }},
+		{containerTabVolume, " volume ls ", func() string { return nv.vol.out }},
+		{containerTabConfig, " config ls ", func() string { return nv.cfg.out }},
 	}
-	// The probe answers: the pane now has docker.
-	tb.containerPane.backend = container.BackendDocker
-	tb.containerPane.probed = true
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText("app-net") {
-		t.Fatalf("the tab did not fill in after the probe: %v (cmds=%v)", tt.Texts(), cmds)
-	}
-	if len(cmds) == 0 || !strings.Contains(cmds[len(cmds)-1], " network ls ") {
-		t.Fatalf("the network list was not read: %v", cmds)
+	for _, tc := range cases {
+		cmds = nil
+		nv.net.out, nv.vol.out, nv.cfg.out = "", "", ""
+		tb.containerPane.tab = tc.tab
+		a.refreshResources(tb)
+		if len(cmds) != 1 || !strings.Contains(cmds[0], tc.want) {
+			t.Fatalf("tab %v read %v, want one command with %q", tc.tab, cmds, tc.want)
+		}
+		if tc.out() == "" {
+			t.Fatalf("tab %v: the answer did not land in its own list", tc.tab)
+		}
 	}
 }

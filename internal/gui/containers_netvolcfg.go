@@ -17,7 +17,9 @@ import (
 //
 // The three tabs are dispatched before containers.go looks at cp.note, so they
 // are rendered on a host without docker/podman too: each of them answers with
-// a note instead of an error (see resourceGuard).
+// a note instead of an error (see resourceGuard). Reads are scheduled by
+// containers.go: on 刷新, on opening the tab, when the probe answers with a
+// backend, and after a write of kind "resource" settles (runPendingWrite).
 //
 // podman answers network and volume with the same sub-commands docker has.
 // `config` is a docker swarm object: podman has none, and a docker host that
@@ -39,17 +41,15 @@ const (
 // replaces the list (a host that is not a swarm manager), and why a read
 // failed. Per kind, so a failure on 网络 cannot paint the 存储卷 card red.
 type resList struct {
-	out       string
-	note      string
-	err       string
-	busy      bool
-	noBackend bool
+	out  string
+	note string
+	err  string
+	busy bool
 }
 
 // netVolState is the state shared by the 网络, 存储卷 and 配置 tabs: one list per
-// resource kind, the three create forms, the volume inspect summary and the
-// flag that says a kind's write has to be re-read. Reached through
-// containerPane.netVolState().
+// resource kind, the three create forms and the volume inspect summary.
+// Reached through containerPane.netVolState().
 type netVolState struct {
 	net, vol, cfg resList
 
@@ -62,10 +62,6 @@ type netVolState struct {
 	volSel       string
 	volDetail    container.VolumeDetail
 	volDetailErr string
-
-	// stale[kind] is set when a write of that kind was armed: once the shared
-	// strip settles the tab re-reads its own list (resourceAutoRead).
-	stale [3]bool
 }
 
 // list is the resList of one kind.
@@ -116,12 +112,11 @@ func (a *App) refreshResource(tb *terminalTab, kind resourceKind) {
 	}
 	st.err = ""
 	st.note = ""
-	st.noBackend = false
-	// Nothing to read with: the view says so and the next probe (or 重新探测)
-	// clears noBackend, which is what makes the tab fill itself in then.
+	// Nothing to read with: the view says so. The tab is read again when the
+	// probe answers with a backend (refreshContainers), on 刷新 and when the
+	// tab is opened, so nothing has to be remembered here.
 	if cp.backend == "" {
 		st.out = ""
-		st.noBackend = true
 		a.invalidate()
 		return
 	}
@@ -177,35 +172,6 @@ func (a *App) refreshResource(tb *terminalTab, kind resourceKind) {
 	}()
 }
 
-// resourceAutoRead fills a resource tab when a read is due although nobody
-// pressed 刷新, which happens twice:
-//
-//   - the pane has just learned which backend to use. These tabs are
-//     dispatched before containers.go looks at cp.note, so a tab opened while
-//     the probe was still running drew the "no docker / podman" note and has
-//     to fill itself in once the answer is there;
-//   - an armed write of this kind has settled. The shared confirmation strip
-//     refreshes the container list after a write (its kinds are container /
-//     compose / k8s), so a network / volume / config write is re-read here —
-//     waiting for cp.busy, because the write itself is still in flight until
-//     then.
-func (a *App) resourceAutoRead(tb *terminalTab, kind resourceKind) {
-	cp := &tb.containerPane
-	nv := cp.netVolState()
-	st := nv.list(kind)
-	if cp.busy || st.busy || cp.pendingWrite() != nil {
-		return
-	}
-	if nv.stale[kind] {
-		nv.stale[kind] = false
-		a.refreshResource(tb, kind)
-		return
-	}
-	if st.noBackend && cp.backend != "" {
-		a.refreshResource(tb, kind)
-	}
-}
-
 // loadVolumeInspect reads one volume's inspect JSON and keeps the summary the
 // detail card shows. Read-only.
 func (a *App) loadVolumeInspect(tb *terminalTab, name string) {
@@ -257,65 +223,63 @@ func (a *App) loadVolumeInspect(tb *terminalTab, name string) {
 
 // --- writes ───────────────────────────────────────────────────────────────
 
-// armResource arms the confirmation strip for one changing resource action and
-// remembers that this kind's list has to be re-read once the strip settles.
-// The build func is the pure command builder of internal/container, so a name
-// or a path that cannot be acted on never arms the strip: armPendingWrite
-// shows the reason in the page's error line instead.
-func (a *App) armResource(tb *terminalTab, kind resourceKind, action, name string, build func(container.Backend) (string, error)) {
-	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: action, name: name, build: build})
-	if tb.containerPane.pendingWrite() != nil {
-		tb.containerPane.netVolState().stale[kind] = true
-	}
-}
-
-// The form values are read once, here, so what the strip shows is what the
-// click found — editing a field afterwards cannot quietly change an armed
-// command.
+// The arm funcs below put the arm of one changing resource action in one
+// place: the build func is the pure command builder of internal/container, so
+// a name or a path that cannot be acted on never arms the strip —
+// armPendingWrite shows the reason in the page's error line instead. The form
+// values are read once, here, so what the strip shows is what the click found:
+// editing a field afterwards cannot quietly change an armed command. The list
+// re-reads itself after the write because runPendingWrite refreshes the
+// resource tabs for kind "resource".
 func (a *App) armNetworkCreate(tb *terminalTab) {
 	nv := tb.containerPane.netVolState()
 	name := strings.TrimSpace(nv.netName)
 	driver := strings.TrimSpace(nv.netDriver)
 	subnet := strings.TrimSpace(nv.netSubnet)
-	a.armResource(tb, resNetwork, "create", name, func(b container.Backend) (string, error) {
-		return container.NetworkCreateCommand(b, name, driver, subnet)
-	})
+	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "create", name: name,
+		build: func(b container.Backend) (string, error) {
+			return container.NetworkCreateCommand(b, name, driver, subnet)
+		}})
 }
 
 func (a *App) armVolumeCreate(tb *terminalTab) {
 	nv := tb.containerPane.netVolState()
 	name := strings.TrimSpace(nv.volName)
 	driver := strings.TrimSpace(nv.volDriver)
-	a.armResource(tb, resVolume, "create", name, func(b container.Backend) (string, error) {
-		return container.VolumeCreateCommand(b, name, driver)
-	})
+	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "create", name: name,
+		build: func(b container.Backend) (string, error) {
+			return container.VolumeCreateCommand(b, name, driver)
+		}})
 }
 
 func (a *App) armVolumePrune(tb *terminalTab) {
-	a.armResource(tb, resVolume, "prune", "", func(b container.Backend) (string, error) {
-		return container.VolumePruneCommand(b)
-	})
+	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "prune",
+		build: func(b container.Backend) (string, error) {
+			return container.VolumePruneCommand(b)
+		}})
 }
 
 func (a *App) armConfigCreate(tb *terminalTab) {
 	nv := tb.containerPane.netVolState()
 	name := strings.TrimSpace(nv.cfgName)
 	path := strings.TrimSpace(nv.cfgPath)
-	a.armResource(tb, resConfig, "create", name, func(b container.Backend) (string, error) {
-		return container.ConfigCreateCommand(b, name, path)
-	})
+	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "create", name: name,
+		build: func(b container.Backend) (string, error) {
+			return container.ConfigCreateCommand(b, name, path)
+		}})
 }
 
 func (a *App) armResourceRemove(tb *terminalTab, kind resourceKind, name string) {
-	a.armResource(tb, kind, "rm", name, func(b container.Backend) (string, error) {
-		switch kind {
-		case resVolume:
-			return container.VolumeRemoveCommand(b, name)
-		case resConfig:
-			return container.ConfigRemoveCommand(b, name)
-		}
-		return container.NetworkRemoveCommand(b, name)
-	})
+	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "rm", name: name,
+		build: func(b container.Backend) (string, error) {
+			switch kind {
+			case resVolume:
+				return container.VolumeRemoveCommand(b, name)
+			case resConfig:
+				return container.ConfigRemoveCommand(b, name)
+			}
+			return container.NetworkRemoveCommand(b, name)
+		}})
 }
 
 // --- view ─────────────────────────────────────────────────────────────────
@@ -404,7 +368,6 @@ func resourceTableHead(c *ui.Context, t *ui.Theme, title string, busy bool) {
 // containerNetworkView renders the 网络 tab: the list, the create form and 删除
 // per row.
 func (a *App) containerNetworkView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	a.resourceAutoRead(tb, resNetwork)
 	cp := &tb.containerPane
 	nv := cp.netVolState()
 	if !resourceGuard(c, t, cp, resNetwork) {
@@ -469,7 +432,6 @@ func (a *App) containerNetworkView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 // containerVolumeView renders the 存储卷 tab: the list (a volume name opens its
 // inspect summary), the create form and the prune action.
 func (a *App) containerVolumeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	a.resourceAutoRead(tb, resVolume)
 	cp := &tb.containerPane
 	nv := cp.netVolState()
 	if !resourceGuard(c, t, cp, resVolume) {
@@ -576,7 +538,6 @@ func volumeDetailText(d container.VolumeDetail, errText string) string {
 // containerConfigView renders the 配置 tab: docker's swarm configs. podman has
 // no such resource and a host that never joined a swarm answers with a note.
 func (a *App) containerConfigView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	a.resourceAutoRead(tb, resConfig)
 	cp := &tb.containerPane
 	nv := cp.netVolState()
 	if !resourceGuard(c, t, cp, resConfig) {
