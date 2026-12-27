@@ -15,6 +15,7 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/opstools"
 )
 
 // aiSettings is the AI Copilot settings page.
@@ -279,6 +280,27 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 		}
 	})
 
+	// The global AI participation (issue #44 phase 2): how far the AI may go
+	// with a changing ops scene or write tool that declares no `ai` of its
+	// own. It lives in the vault config (ai.policy.participation) and is read
+	// by the shared ops gate (opstools.AIParticipation).
+	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tr("AI 参与程度")).FontSize(fontSmall).TextColor(t.TextMuted)
+		partModes := []string{config.AIParticipationAsk, config.AIParticipationAllow, config.AIParticipationDeny}
+		partSel := indexOf(partModes, aiCfg.Policy.Participation)
+		if partSel < 0 {
+			partSel = 0
+		}
+		if ui.Segmented(c.Key("ai:participation"), &partSel,
+			tr("ask 只规划"), tr("allow 可执行"), tr("deny 仅人处理")).Changed() {
+			a.updateAIConfig(func(cfg *AIConfigUpdate) {
+				cfg.Participation = partModes[partSel]
+			})
+		}
+	})
+	ui.Text(c, tr("AI 参与程度：场景未声明 ai 时生效——ask 只让 AI dry-run、真正执行由人在界面完成；allow 允许 AI 执行（每次改动仍弹人工审批）；deny 让 AI 不碰任何改动。")).
+		FontSize(fontMicro).TextColor(t.TextMuted)
+
 	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "工具并发上限").FontSize(fontSmall).TextColor(t.TextMuted)
 		conc := float64(aiCfg.Policy.MaxConcurrent)
@@ -504,6 +526,7 @@ type AIConfigUpdate struct {
 	Endpoint, APIKey, Model                               string
 	Approval                                              string
 	Terminal                                              string
+	Participation                                         string
 	IncludeRecentOutput, IncludeServerInfo, IncludeHealth *bool
 	RecentLines                                           *int
 	MemoryEnabled                                         *bool
@@ -546,6 +569,9 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 		if upd.Terminal != "" {
 			aiCfg.Policy.Terminal = upd.Terminal
 		}
+		if upd.Participation != "" {
+			aiCfg.Policy.Participation = upd.Participation
+		}
 		if upd.Models != nil {
 			aiCfg.Models = upd.Models
 		}
@@ -573,13 +599,21 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 		return nil
 	})
 
+	// Install the global AI participation for the shared ops gate and rebuild
+	// the scene catalogue, so the AI badges on the scene cards follow the new
+	// value even when the AI engine is off.
+	newCfg := a.ag.Config()
+	if newCfg.AI != nil {
+		_ = opstools.SetAIParticipation(newCfg.AI.Policy.Participation)
+	}
+	a.opsReloadScenesIfLoaded()
+
 	// Restart AI engine with new config.
 	if a.aiEng != nil {
 		a.aiEng.Close()
 		a.aiEng = nil
 		a.aiErr = ""
 	}
-	newCfg := a.ag.Config()
 	if newCfg.AI != nil && newCfg.AI.Enabled {
 		// The tool set is merged when the engine is built; registerAITools is
 		// a sync.Once, so restarting the engine does not pile providers up.
