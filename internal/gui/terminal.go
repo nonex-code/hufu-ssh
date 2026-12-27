@@ -170,8 +170,14 @@ func (a *App) dialPane(tb *terminalTab) {
 // tab's title/exit callbacks, and records the outcome on the tab. It reports
 // whether the terminal was created.
 func (a *App) attachTerminal(tb *terminalTab, opts terminal.Options) bool {
-	light, dark := terminalThemes(a.prefs.Terminal)
-	opts.Theme, opts.DarkTheme = light, dark
+	p := a.prefs.normalized()
+	look := terminalThemes(p.Terminal, p.Theme)
+	opts.Theme, opts.DarkTheme = look.Light, look.Dark
+	// The picture themes leave the terminal's own background undrawn so the
+	// window's photograph shows through it (issue #38). mygo fixes
+	// Options.Transparent when the terminal is made; the colors follow a
+	// theme switch at once through refreshTerminalThemes.
+	opts.Transparent = look.Transparent
 	opts.Font = terminal.Font{Family: monoFont, Size: 13, Weight: 400}
 	opts.Padding = terminal.Padding{X: 10, Y: 8}
 	opts.OnTitle = func(title string) {
@@ -212,6 +218,27 @@ func (a *App) attachTerminal(tb *terminalTab, opts terminal.Options) bool {
 	tb.status = tabLive
 	a.invalidate()
 	return true
+}
+
+// refreshTerminalThemes repaints every open terminal with the colors the
+// current preferences choose (issue #38): switching the app theme or the
+// terminal palette changes a live terminal at once, without opening a new tab.
+// Transparent is fixed when mygo makes the terminal (Options has no setter), so
+// a terminal opened under a picture theme keeps letting the photograph through
+// even after switching to a plain theme, and one opened under a plain theme
+// keeps its own background after switching to a picture theme (with the
+// picture's veiled page color as its background, so it still blends in); the
+// next terminal created gets the new transparency. Main thread only.
+func (a *App) refreshTerminalThemes() {
+	p := a.prefs.normalized()
+	look := terminalThemes(p.Terminal, p.Theme)
+	for i := range a.tabs {
+		for _, tb := range a.groupAt(i).panes() {
+			if tb != nil && tb.term != nil {
+				tb.term.SetTheme(look.Light, look.Dark)
+			}
+		}
+	}
 }
 
 // agentRef is the running agent, read under the lock.
