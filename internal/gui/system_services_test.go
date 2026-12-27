@@ -35,9 +35,15 @@ const (
 		"May 02 09:00:01 prod nginx[1234]: bind() to 0.0.0.0:80 failed\n"
 )
 
-// svcApp builds a tab with the read seam stubbed and opens 系统 → 服务, the way
-// a click on the 服务 segment does. It returns the tab, the app and a pointer
-// to every read command the pane sent.
+// svcApp builds a tab with the read seam stubbed and opens 系统 on the 服务
+// sub view, the way a click on the 服务 segment does. It returns the tab, the
+// app and a pointer to every read command the pane sent.
+//
+// The sub view is picked before showSystem so this file never reads the 系统
+// pane's other sub views: showSystem refreshes whichever tab is current, and
+// 定时任务 reads crontab / systemd timers there (another file's tests own
+// those). Asserting on the commands the pane sent must stay the 服务 view's
+// own three reads.
 func svcApp(t *testing.T, run func(cmd string, tail bool, maxBytes int64) (string, error)) (*terminalTab, *App, *[]string) {
 	t.Helper()
 	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
@@ -47,9 +53,8 @@ func svcApp(t *testing.T, run func(cmd string, tail bool, maxBytes int64) (strin
 		return run(cmd, tail, maxBytes)
 	})
 	a := containerTabApp(tb)
+	tb.systemPane = &systemPane{tab: systemTabServices}
 	a.showSystem(tb)
-	tb.systemPane.tab = systemTabServices
-	a.refreshSystem(tb)
 	return tb, a, cmds
 }
 
