@@ -109,6 +109,10 @@ func (a *App) refreshSystemServices(tb *terminalTab) {
 				st.notSystemd = true
 				sp.err = ""
 			} else {
+				// A different failure: the explanation of the previous answer
+				// is stale and would sit beside the error banner as if both
+				// were true.
+				st.notSystemd = false
 				sp.err = err.Error()
 			}
 			a.invalidate()
