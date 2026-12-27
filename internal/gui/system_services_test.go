@@ -900,20 +900,33 @@ func TestSystemServicesVerbSplitCoversEveryVerbOnce(t *testing.T) {
 }
 
 // The rendered page obeys the same split: one 启动 / 停止 / 重启 / 更多 button per
-// row, and one detail card holding 重载 / 启用 / 禁用 and the --now switch.
+// row that may be changed (the critical units have none), and one panel holding
+// 重载 / 启用 / 禁用 and the --now switch.
 func TestSystemServicesPageOffersEachVerbOnce(t *testing.T) {
-	_, a, _ := svcApp(t, svcFakeRun(t))
-	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
-	// One button is two label nodes; the three rows carry each row verb.
-	for _, verb := range serviceRowVerbs() {
-		label := tr(serviceVerbLabels[verb])
-		if got := svcTextCount(tt, label); got != 2*3 {
-			t.Errorf("%q is drawn %d times in the table, want %d (one button per row of 3)", label, got, 2*3)
+	tb, a, _ := svcApp(t, svcFakeRun(t))
+	st := tb.systemPane.serviceState()
+	// The fixture holds one critical unit (ssh.service) and two ordinary ones,
+	// so only the ordinary rows carry buttons.
+	ordinary := 0
+	for _, s := range st.list {
+		if !systemd.IsCritical(s.Unit) {
+			ordinary++
 		}
 	}
-	if got := svcTextCount(tt, tr("更多")); got != 2*3 {
-		t.Errorf("更多 is drawn %d times, want one button per row (%d)", got, 2*3)
+	if ordinary == 0 {
+		t.Fatal("the fixture has no ordinary unit: the row buttons cannot be counted")
+	}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	// One button is two label nodes; each ordinary row carries each row verb.
+	for _, verb := range serviceRowVerbs() {
+		label := tr(serviceVerbLabels[verb])
+		if got, want := svcTextCount(tt, label), 2*ordinary; got != want {
+			t.Errorf("%q is drawn %d times in the table, want %d (one button per ordinary row)", label, got, want)
+		}
+	}
+	if got, want := svcTextCount(tt, tr("更多")), 2*ordinary; got != want {
+		t.Errorf("更多 is drawn %d times, want one button per ordinary row (%d)", got, want)
 	}
 	// Before a unit is open, the detail card's verbs are not on the page.
 	for _, verb := range serviceDetailVerbs() {
@@ -933,11 +946,11 @@ func TestSystemServicesPageOffersEachVerbOnce(t *testing.T) {
 		}
 	}
 	// The row verbs are not repeated in the detail card: still one button per
-	// row and nothing more.
+	// ordinary row and nothing more.
 	for _, verb := range serviceRowVerbs() {
 		label := tr(serviceVerbLabels[verb])
-		if got := svcTextCount(tt, label); got != 2*3 {
-			t.Errorf("%q is drawn %d times with a unit open, want %d (the rows only)", label, got, 2*3)
+		if got, want := svcTextCount(tt, label), 2*ordinary; got != want {
+			t.Errorf("%q is drawn %d times with a unit open, want %d (the rows only)", label, got, want)
 		}
 	}
 	if got := svcTextCount(tt, tr("同时立即生效（--now）")); got == 0 {
@@ -1044,11 +1057,12 @@ func TestSystemServicesRowActionsArmTheirOwnUnit(t *testing.T) {
 		t.Fatalf("sel = %q after the write, want nothing opened", st.sel)
 	}
 
-	// 取消 drops what the row armed and still sends nothing.
+	// 取消 drops what the row armed and still sends nothing. nginx is an
+	// ordinary unit: ssh.service is critical and has no row button at all.
 	writes := len(wrote)
-	svcRowAction(t, tt, "ssh.service", tr("停止"))
-	if st.pending == nil || st.pending.cmd != "systemctl stop 'ssh.service'" {
-		t.Fatalf("pending = %+v, want the quoted stop of ssh.service", st.pending)
+	svcRowAction(t, tt, "nginx.service", tr("停止"))
+	if st.pending == nil || st.pending.cmd != "systemctl stop 'nginx.service'" {
+		t.Fatalf("pending = %+v, want the quoted stop of nginx.service", st.pending)
 	}
 	if err := tt.Click(tr("取消")); err != nil {
 		t.Fatalf("click 取消: %v", err)
@@ -1261,5 +1275,269 @@ func TestSystemServicesRowActionsLayoutAtEveryWidth(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// ── critical system services ─────────────────────────────────────────────────
+
+// svcSameLine reports whether two boxes are drawn on the same row of the table.
+func svcSameLine(a, b ui.Rect) bool {
+	return a.Y < b.Y+b.H && b.Y < a.Y+a.H
+}
+
+// The critical units of the fixture (ssh.service) carry no action button at
+// all: the cell says why instead, and the buttons of the ordinary rows stay on
+// their own rows.
+func TestSystemServicesCriticalUnitHasNoRowActions(t *testing.T) {
+	tb, a, _ := svcApp(t, svcFakeRun(t))
+	svcNoWrite(t, tb)
+	st := tb.systemPane.serviceState()
+	if !systemd.IsCritical("ssh.service") {
+		t.Fatal("the fixture's ssh.service must be a critical unit for this case")
+	}
+
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	ssh := svcBox(t, tt, "ssh.service")
+	why := svcBox(t, tt, tr("关键系统服务"))
+	if !svcSameLine(ssh, why) {
+		t.Fatalf("the reason at %+v is not on ssh.service's line %+v", why, ssh)
+	}
+	if why.X < svcBox(t, tt, tr("操作")).X-1 || why.X+why.W > svcBox(t, tt, tr("操作")).X+svcActionsW+1 {
+		t.Errorf("the reason at %.0f..%.0f is outside the 操作 column", why.X, why.X+why.W)
+	}
+	labels := []string{tr("更多")}
+	for _, verb := range serviceRowVerbs() {
+		labels = append(labels, tr(serviceVerbLabels[verb]))
+	}
+	for _, label := range labels {
+		r := svcBox(t, tt, label)
+		if svcSameLine(r, ssh) {
+			t.Errorf("the critical row ssh.service still has a %q button on its line: %+v vs %+v", label, r, ssh)
+		}
+		if !svcSameLine(r, svcBox(t, tt, "nginx.service")) && !svcSameLine(r, svcBox(t, tt, "cron.service")) {
+			t.Errorf("the %q button at %+v belongs to no ordinary row", label, r)
+		}
+	}
+	// The ordinary rows keep their buttons: one per ordinary row, found by the
+	// y of the row it belongs to.
+	for _, unit := range []string{"nginx.service", "cron.service"} {
+		name := svcBox(t, tt, unit)
+		if svcSameLine(name, why) {
+			t.Errorf("the reason was drawn on %s's line too", unit)
+		}
+	}
+	if st.sel != "" {
+		t.Fatalf("sel = %q, want nothing opened by the rendering alone", st.sel)
+	}
+}
+
+// The arm refuses a critical unit on its own: even with no button to click, a
+// caller that reaches armServiceAction cannot arm it, the reason is on screen
+// in the operator's language, and nothing is ever written.
+func TestSystemServicesArmRefusesCriticalUnits(t *testing.T) {
+	tb, a, _ := svcApp(t, svcFakeRun(t))
+	svcNoWrite(t, tb)
+	sp := tb.systemPane
+	st := sp.serviceState()
+
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+
+	units := []string{"ssh.service", "sshd.service", "SSH.SERVICE", "sshd@1.service", "dbus.service", "systemd-networkd.service", "firewalld.service", "auditd.service"}
+	for _, unit := range units {
+		for _, verb := range systemd.Verbs {
+			a.armServiceAction(tb, verb, unit, verb.TakesNow())
+			if st.pending != nil {
+				t.Fatalf("%s %s armed: %+v", verb, unit, st.pending)
+			}
+			if sp.err == "" || !strings.Contains(sp.err, tr("关键系统服务不在此处操作，请在终端自行处理")) {
+				t.Fatalf("%s %s: err = %q, want the critical-service reason", verb, unit, sp.err)
+			}
+			if !strings.Contains(sp.err, unit) {
+				t.Errorf("%s %s: err = %q, want it to name the unit", verb, unit, sp.err)
+			}
+		}
+	}
+	tt.Frame()
+	if !tt.HasText(tr("关键系统服务不在此处操作，请在终端自行处理")) {
+		t.Fatalf("the refusal is not on screen: %v", tt.Texts())
+	}
+
+	// An ordinary unit still arms right after: the refusal is about the unit,
+	// not about the view.
+	a.armServiceAction(tb, systemd.Restart, "nginx.service", false)
+	if st.pending == nil || st.pending.cmd != "systemctl restart 'nginx.service'" {
+		t.Fatalf("pending = %+v, want the ordinary unit's restart", st.pending)
+	}
+	if sp.err != "" {
+		t.Fatalf("err = %q after an ordinary arm", sp.err)
+	}
+}
+
+// Opening a critical unit's panel shows its summary and journal (both reads)
+// and says why it cannot be changed: no verb, no --now switch, nothing armed,
+// nothing written.
+func TestSystemServicesCriticalPanelIsReadOnly(t *testing.T) {
+	tb, a, cmds := svcApp(t, svcFakeRun(t))
+	svcNoWrite(t, tb)
+	sp := tb.systemPane
+	st := sp.serviceState()
+
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	reads := len(*cmds)
+	if err := tt.Click("ssh.service"); err != nil {
+		t.Fatalf("click ssh.service: %v", err)
+	}
+	tt.Frame()
+	if st.sel != "ssh.service" {
+		t.Fatalf("sel = %q, want ssh.service", st.sel)
+	}
+	showCmd, _ := systemd.ShowCommand("ssh.service")
+	journalCmd, _ := systemd.JournalCommand("ssh.service")
+	got := strings.Join((*cmds)[reads:], "\n")
+	if len(*cmds) != reads+2 || !strings.Contains(got, showCmd) || !strings.Contains(got, journalCmd) {
+		t.Fatalf("opening the panel did not read show + journal only: %v", (*cmds)[reads:])
+	}
+	for _, want := range []string{
+		tr("详情 · ") + "ssh.service", tr("关键系统服务不在此处操作，请在终端自行处理"),
+		tr("日志 · ") + "ssh.service",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in the critical unit's panel: %v", want, tt.Texts())
+		}
+	}
+	for _, verb := range serviceDetailVerbs() {
+		if got := svcTextCount(tt, tr(serviceVerbLabels[verb])); got != 0 {
+			t.Errorf("%q is drawn %d times in a critical unit's panel, want none", verb, got)
+		}
+	}
+	if got := svcTextCount(tt, tr("同时立即生效（--now）")); got != 0 {
+		t.Errorf("the --now switch is drawn %d times for a critical unit, want none", got)
+	}
+	if st.pending != nil {
+		t.Fatalf("opening the panel armed an action: %+v", st.pending)
+	}
+	if sp.err != "" {
+		t.Fatalf("err = %q", sp.err)
+	}
+
+	// The panel fits the narrow window too, with the reason on the row.
+	tt2 := ui.NewTester(a.view, 780, 600)
+	tt2.Frame()
+	for _, problem := range systemPaneLayoutProblems(tt2, "prod", 780, 600) {
+		t.Errorf("780x600: %s", problem)
+	}
+}
+
+// ── the panel toggles open and closed ───────────────────────────────────────
+
+// 更多 (and the unit's own name) opens the unit's panel, and a second click on
+// the same place closes it again: the operator asked for "点一下展开，再点一下
+// 关闭". Both directions read and write nothing beyond the read of the unit's
+// own summary and journal, and one unit is open at a time.
+func TestSystemServicesPanelTogglesOpenAndClosed(t *testing.T) {
+	tb, a, cmds := svcApp(t, svcFakeRun(t))
+	svcNoWrite(t, tb)
+	sp := tb.systemPane
+	st := sp.serviceState()
+
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	hint := tr("点表格里的 unit 查看详情和最近日志")
+	if !tt.HasText(hint) {
+		t.Fatalf("the closed page lost its hint: %v", tt.Texts())
+	}
+	if tt.HasText(tr("详情 · ")+"nginx.service") || tt.HasText(tr("日志 · ")+"nginx.service") {
+		t.Fatalf("a panel is open before anything was clicked: %v", tt.Texts())
+	}
+
+	// 1. One click opens it: the summary and the journal are read (read-only).
+	reads := len(*cmds)
+	svcRowAction(t, tt, "nginx.service", tr("更多"))
+	if st.sel != "nginx.service" {
+		t.Fatalf("sel = %q after 更多, want nginx.service", st.sel)
+	}
+	showCmd, _ := systemd.ShowCommand("nginx.service")
+	journalCmd, _ := systemd.JournalCommand("nginx.service")
+	got := strings.Join((*cmds)[reads:], "\n")
+	if len(*cmds) != reads+2 || !strings.Contains(got, showCmd) || !strings.Contains(got, journalCmd) {
+		t.Fatalf("opening the panel did not read show + journal only: %v", (*cmds)[reads:])
+	}
+	if !tt.HasText(tr("详情 · ") + "nginx.service") {
+		t.Fatalf("the panel did not open: %v", tt.Texts())
+	}
+	if !tt.HasText(tr("日志 · ") + "nginx.service") {
+		t.Fatalf("the journal card did not open with the panel: %v", tt.Texts())
+	}
+	if tt.HasText(hint) {
+		t.Fatalf("the hint card is still on the page under an open panel: %v", tt.Texts())
+	}
+
+	// 2. A second click on the same button closes it: the panel, its journal
+	// and its summary leave the page, and no read or write is sent.
+	gen := st.detailGen
+	svcRowAction(t, tt, "nginx.service", tr("更多"))
+	if st.sel != "" || st.detail != nil || st.journal != "" {
+		t.Fatalf("closing left state behind: sel=%q detail=%v journal=%q", st.sel, st.detail, st.journal)
+	}
+	if st.detailGen == gen {
+		t.Error("closing did not bump detailGen: an answer still in flight would reopen the panel")
+	}
+	if len(*cmds) != reads+2 {
+		t.Fatalf("closing read the host: %v", (*cmds)[reads+2:])
+	}
+	for _, gone := range []string{tr("详情 · ") + "nginx.service", tr("日志 · ") + "nginx.service", "ActiveState"} {
+		if tt.HasText(gone) {
+			t.Errorf("%q is still on the page after closing the panel: %v", gone, tt.Texts())
+		}
+	}
+	if !tt.HasText(hint) {
+		t.Fatalf("the hint did not come back after closing: %v", tt.Texts())
+	}
+
+	// 3. The unit's name is the same toggle: a click opens, a second closes.
+	if err := tt.Click("nginx.service"); err != nil {
+		t.Fatalf("click nginx.service: %v", err)
+	}
+	tt.Frame()
+	if st.sel != "nginx.service" || !tt.HasText(tr("详情 · ")+"nginx.service") {
+		t.Fatalf("the name click did not open the panel: sel=%q", st.sel)
+	}
+	if err := tt.Click("nginx.service"); err != nil {
+		t.Fatalf("click nginx.service again: %v", err)
+	}
+	tt.Frame()
+	if st.sel != "" || tt.HasText(tr("详情 · ")+"nginx.service") {
+		t.Fatalf("the second name click did not close the panel: sel=%q", st.sel)
+	}
+
+	// 4. One panel at a time: opening another unit replaces the open one, and
+	// the page draws exactly one summary and one journal.
+	svcRowAction(t, tt, "nginx.service", tr("更多"))
+	svcRowAction(t, tt, "cron.service", tr("更多"))
+	if st.sel != "cron.service" {
+		t.Fatalf("sel = %q, want cron.service", st.sel)
+	}
+	if tt.HasText(tr("详情 · ") + "nginx.service") {
+		t.Fatalf("the first unit's panel is still on the page: %v", tt.Texts())
+	}
+	if !tt.HasText(tr("详情 · ")+"cron.service") || !tt.HasText(tr("日志 · ")+"cron.service") {
+		t.Fatalf("the second unit's panel is missing: %v", tt.Texts())
+	}
+	headers := 0
+	for _, s := range tt.Texts() {
+		if strings.HasPrefix(s, tr("详情 · ")) {
+			headers++
+		}
+	}
+	if headers != 1 {
+		t.Errorf("the page draws %d panels, want exactly one", headers)
+	}
+	// 5. Closing the second one leaves the page closed again.
+	svcRowAction(t, tt, "cron.service", tr("更多"))
+	if st.sel != "" || tt.HasText(tr("详情 · ")+"cron.service") {
+		t.Fatalf("the second unit's panel did not close: sel=%q", st.sel)
 	}
 }

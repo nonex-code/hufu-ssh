@@ -292,10 +292,19 @@ func (a *App) loadServiceDetail(tb *terminalTab, unit string) {
 // after checking that the command builds. An action that cannot be built (a
 // unit name outside the whitelist, a non-.service unit, --now on a verb that
 // does not take it) never arms the strip: the reason shows in the pane's error
-// banner and nothing can be sent.
+// banner and nothing can be sent. A critical system service is refused before
+// the command is even built: the row draws no button for it, and this is the
+// second belt for anything that calls the arm without a button.
 func (a *App) armServiceAction(tb *terminalTab, verb systemd.Verb, unit string, now bool) {
 	sp := tb.systemPane
 	st := sp.serviceState()
+	if systemd.IsCritical(unit) {
+		// The reason in the operator's language: unlike the builder's
+		// messages below, this one is the app's own decision.
+		sp.err = tr("关键系统服务不在此处操作，请在终端自行处理") + " · " + unit
+		a.invalidate()
+		return
+	}
 	cmd, err := systemd.WriteCommand(verb, unit, now)
 	if err != nil {
 		sp.err = err.Error()
@@ -305,6 +314,31 @@ func (a *App) armServiceAction(tb *terminalTab, verb systemd.Verb, unit string, 
 	sp.err = ""
 	st.pending = &servicePending{verb: verb, unit: unit, now: now, cmd: cmd}
 	st.done = ""
+	a.invalidate()
+}
+
+// toggleServiceDetail opens or closes the unit panel. The unit's name and the
+// row's 更多 button both call it: a closed unit opens (reading `systemctl show`
+// and the journal), the unit that is already open closes again — the operator
+// asked for "再点一下关闭" — and any other unit replaces what is open, so one
+// panel is on the page at a time. Opening reads through loadServiceDetail,
+// which is read-only; closing reads nothing, writes nothing and arms nothing.
+func (a *App) toggleServiceDetail(tb *terminalTab, unit string) {
+	sp := tb.systemPane
+	st := sp.serviceState()
+	if st.sel != unit {
+		a.loadServiceDetail(tb, unit)
+		return
+	}
+	// Closing: bump the generation so an answer still in flight for this unit
+	// is dropped instead of reopening the card, and drop what was read.
+	st.detailGen++
+	st.sel = ""
+	st.detail = nil
+	st.journal = ""
+	sp.err = ""
+	// st.done is kept: the last action's result is the page's report, not the
+	// closed panel's.
 	a.invalidate()
 }
 
@@ -492,7 +526,9 @@ func (a *App) serviceRow(c *ui.Context, t *ui.Theme, tb *terminalTab, s systemd.
 			name.Background(t.SurfaceHover)
 		}
 		if name.Clicked() {
-			a.loadServiceDetail(tb, s.Unit)
+			// A click opens the unit's panel and a second click closes it: the
+			// name is the same toggle as the row's 更多 button.
+			a.toggleServiceDetail(tb, s.Unit)
 		}
 		ui.Text(c, s.Load).Width(svcLoadW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 		ctBadge(c, t, s.Active, serviceActiveColor(s, t), svcActiveW)
@@ -503,9 +539,20 @@ func (a *App) serviceRow(c *ui.Context, t *ui.Theme, tb *terminalTab, s systemd.
 		// header above them, the way the container rows do it. 启动 / 停止 / 重启
 		// are the verbs the row carries; none of them takes --now, so the
 		// click passes false. 停止 is destructive and painted as such. 更多
-		// opens this unit's detail card, where the remaining verbs
-		// (重载 / 启用 / 禁用) and the --now switch live.
+		// toggles this unit's panel, where the remaining verbs (重载 / 启用 /
+		// 禁用), the --now switch, the properties and the journal are; it is
+		// highlighted while the panel is open so a second click reads as
+		// "close".
+		//
+		// A critical system service gets no button at all: the cell says so
+		// instead, with the reason in its tooltip, and armServiceAction
+		// refuses it as well.
 		ui.Row(c).Width(svcActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
+			if systemd.IsCritical(s.Unit) {
+				ui.Text(c, tr("关键系统服务")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine().
+					Tooltip(tr("关键系统服务不在此处操作，请在终端自行处理"))
+				return
+			}
 			for _, verb := range serviceRowVerbs() {
 				verb := verb
 				label := tr(serviceVerbLabels[verb])
@@ -518,10 +565,17 @@ func (a *App) serviceRow(c *ui.Context, t *ui.Theme, tb *terminalTab, s systemd.
 						a.armServiceAction(tb, verb, s.Unit, false)
 					})
 			}
-			ctButton(c, t, "sys:svc:more:"+s.Unit, tr("更多"), ctButtonRow,
-				tr("打开详情：重载 / 启用 / 禁用"), func() {
-					a.loadServiceDetail(tb, s.Unit)
+			moreTip := tr("展开：详情、日志和更多动作")
+			if st.sel == s.Unit {
+				moreTip = tr("收起：详情、日志和更多动作")
+			}
+			more := ctButton(c, t, "sys:svc:more:"+s.Unit, tr("更多"), ctButtonRow,
+				moreTip, func() {
+					a.toggleServiceDetail(tb, s.Unit)
 				})
+			if st.sel == s.Unit {
+				more.Background(t.SurfaceHover)
+			}
 		})
 	})
 }
@@ -553,32 +607,46 @@ func serviceActiveColor(s systemd.Service, t *ui.Theme) ui.Color {
 	return t.Text
 }
 
-// serviceDetailCard is the selected unit: the `systemctl show` summary, the
-// verbs the row does not carry (each only arms the confirmation strip) and the
-// --now switch that decides whether enable / disable carries --now.
+// serviceDetailCard is the open unit's panel: the `systemctl show` summary,
+// the verbs the row does not carry (each only arms the confirmation strip) and
+// the --now switch that decides whether enable / disable carries --now. It is
+// opened and closed by toggleServiceDetail (the unit's name or the row's 更多),
+// and it is the only place those things are drawn: the same unit is never
+// rendered twice on the page.
+//
+// A critical system service has no write action here either: its card says why
+// and offers no verb and no --now switch, so the panel cannot become a way
+// round the missing row buttons.
 func (a *App) serviceDetailCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	st := tb.systemPane.serviceState()
+	critical := systemd.IsCritical(st.sel)
 	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("详情 · ")+st.sel).Font(mono).FontSize(fontSmall).Bold().SingleLine().
 				Grow(1).Shrink(1).Tooltip(st.sel)
-			ui.Checkbox(c.Key("sys:svc:now"), &st.now, tr("同时立即生效（--now）"))
-		})
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			for _, verb := range serviceDetailVerbs() {
-				verb := verb
-				kind := ctButtonRow
-				if serviceVerbDanger(verb) {
-					kind = ctButtonRowDanger
-				}
-				ctButton(c, t, "sys:svc:detail:act:"+st.sel+":"+string(verb), tr(serviceVerbLabels[verb]), kind,
-					string(verb)+" · "+st.sel, func() {
-						// --now is only carried by the verbs that have it; the
-						// switch does not turn a restart into an error.
-						a.armServiceAction(tb, verb, st.sel, st.now && verb.TakesNow())
-					})
+			if !critical {
+				ui.Checkbox(c.Key("sys:svc:now"), &st.now, tr("同时立即生效（--now）"))
 			}
 		})
+		if critical {
+			ui.Text(c, tr("关键系统服务不在此处操作，请在终端自行处理")).FontSize(fontSmall).TextColor(t.TextMuted)
+		} else {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				for _, verb := range serviceDetailVerbs() {
+					verb := verb
+					kind := ctButtonRow
+					if serviceVerbDanger(verb) {
+						kind = ctButtonRowDanger
+					}
+					ctButton(c, t, "sys:svc:detail:act:"+st.sel+":"+string(verb), tr(serviceVerbLabels[verb]), kind,
+						string(verb)+" · "+st.sel, func() {
+							// --now is only carried by the verbs that have it; the
+							// switch does not turn a restart into an error.
+							a.armServiceAction(tb, verb, st.sel, st.now && verb.TakesNow())
+						})
+				}
+			})
+		}
 		serviceDoneLine(c, t, st)
 		if st.detail == nil {
 			ui.Text(c, tr("正在读取 unit 详情…")).FontSize(fontSmall).TextColor(t.TextMuted)

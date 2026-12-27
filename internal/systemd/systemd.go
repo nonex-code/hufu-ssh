@@ -73,6 +73,58 @@ func IsServiceUnit(unit string) bool {
 	return len(unit) > len(".service") && strings.HasSuffix(unit, ".service")
 }
 
+// criticalUnits names the machine's own core services: the ones whose stop or
+// disable takes the host — or the very session the operator is working through
+// — away. They are read-only in the 服务 sub view (no buttons, the reason on
+// screen) and WriteCommand refuses them too, so a caller that gets past the
+// view is still blocked.
+//
+// The keys are base names without the .service suffix:
+//
+//   - ssh, sshd: the session itself. Stopping sshd ends the SSH connection the
+//     operator is typing into, and the host cannot be reached again.
+//   - network, networking, NetworkManager, systemd-networkd, systemd-resolved:
+//     the network stack. Without it the host is unreachable and no further
+//     command arrives; resolved is the DNS every name lookup goes through.
+//   - systemd-logind, systemd-journald, systemd-udevd, systemd-timesyncd: the
+//     systemd core. logind owns the login sessions (including sudo), journald
+//     is the only record of what happened, udevd owns the devices and
+//     timesyncd the clock.
+//   - dbus, dbus-broker: the message bus every service and session talks over.
+//   - firewalld, ufw, nftables, iptables: the host firewall. Disabling it
+//     opens the box up while the operator believes it is protected.
+//   - auditd: the audit trail.
+var criticalUnits = map[string]bool{
+	"ssh": true, "sshd": true,
+	"network": true, "networking": true, "networkmanager": true,
+	"systemd-networkd": true, "systemd-resolved": true,
+	"systemd-logind": true, "systemd-journald": true,
+	"systemd-udevd": true, "systemd-timesyncd": true,
+	"dbus": true, "dbus-broker": true,
+	"firewalld": true, "ufw": true, "nftables": true, "iptables": true,
+	"auditd": true,
+}
+
+// criticalBase normalises a unit name to the base name criticalUnits is written
+// in: no surrounding space, lower case, no .service suffix and no @instance, so
+// "sshd@1.service" and "SSHD.SERVICE" both come out as "sshd". systemctl
+// prints the unit file's own spelling, so the lookup must not depend on it.
+func criticalBase(unit string) string {
+	name := strings.ToLower(strings.TrimSpace(unit))
+	name = strings.TrimSuffix(name, ".service")
+	if i := strings.Index(name, "@"); i >= 0 {
+		name = name[:i]
+	}
+	return name
+}
+
+// IsCritical reports whether the unit is one of the critical system services
+// (criticalUnits) this application never changes. An unknown unit is not
+// critical: the list is a denylist, so a new service keeps its actions.
+func IsCritical(unit string) bool {
+	return criticalUnits[criticalBase(unit)]
+}
+
 // shellQuote wraps one argument in single quotes for a POSIX shell: a value
 // from a caller can never break out and become a second command. Same rule as
 // internal/safeops and internal/container (the literal escape sequence is kept
@@ -227,6 +279,12 @@ func WriteCommand(verb Verb, unit string, now bool) (string, error) {
 	}
 	if !IsServiceUnit(unit) {
 		return "", fmt.Errorf("only .service units can be changed: %q", unit)
+	}
+	// A critical system service is refused here as well as in the view: this
+	// is the function that builds the command, so nothing that calls it — now
+	// or later — can build a stop for sshd.
+	if IsCritical(unit) {
+		return "", fmt.Errorf("refusing to change a critical system service: %q", unit)
 	}
 	switch verb {
 	case Start, Stop, Restart, Reload, Enable, Disable:

@@ -37,10 +37,16 @@ func init() {
 		"同时立即生效（--now）": "Also start / stop it now (--now)",
 		"还没有日志输出":       "No log output yet",
 
-		// The row's 操作 column: the tooltip of 更多, which opens the detail
-		// card where 重载 / 启用 / 禁用 live. 操作 and 更多 themselves are the
-		// container table's words and keep its English (Actions, More).
-		"打开详情：重载 / 启用 / 禁用": "Open the details: Reload / Enable / Disable",
+		// The row's 操作 column: 更多 opens and closes the unit's panel. 操作
+		// and 更多 themselves are the container table's words and keep its
+		// English (Actions, More).
+		"展开：详情、日志和更多动作": "Open: details, journal and more actions",
+		"收起：详情、日志和更多动作": "Close: details, journal and more actions",
+
+		// A critical system service is read-only here: no row buttons, no verbs
+		// in the panel, and the reason on screen.
+		"关键系统服务": "Critical system service",
+		"关键系统服务不在此处操作，请在终端自行处理": "Critical system services are not changed here: handle them in a terminal",
 	}
 	for zh, en := range catalog {
 		if _, ok := enCatalog[zh]; !ok {

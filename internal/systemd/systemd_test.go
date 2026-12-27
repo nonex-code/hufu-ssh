@@ -402,3 +402,71 @@ func TestIsNotSystemd(t *testing.T) {
 		t.Error(`"Failed to connect to bus" must classify as not-systemd`)
 	}
 }
+
+// The critical list: the machine's own core services are named without the
+// .service suffix and look up regardless of spelling, case, padding or a
+// template instance. Everything else keeps its actions.
+func TestIsCritical(t *testing.T) {
+	critical := []string{
+		"ssh.service", "sshd.service", "SSHD.SERVICE", "  ssh.service  ",
+		"sshd@1.service", "ssh@.service", "sshd", "ssh",
+		"network.service", "networking.service", "NetworkManager.service",
+		"systemd-networkd.service", "systemd-resolved.service",
+		"systemd-logind.service", "systemd-journald.service",
+		"systemd-udevd.service", "systemd-timesyncd.service",
+		"dbus.service", "dbus-broker.service",
+		"firewalld.service", "ufw.service", "nftables.service", "iptables.service",
+		"auditd.service",
+	}
+	for _, unit := range critical {
+		if !IsCritical(unit) {
+			t.Errorf("IsCritical(%q) = false, want true", unit)
+		}
+	}
+	// The denylist must not swallow ordinary services, near names or a unit
+	// that only mentions a critical one.
+	for _, unit := range []string{
+		"nginx.service", "cron.service", "redis.service", "postgresql.service",
+		"docker.service", "getty@tty1.service", "user@1000.service",
+		"my-ssh.service", "sshproxy.service", "openssh.service",
+		"network-manager-extra.service", "systemd-journald-audit.socket",
+		"audit.service", "ufwd.service", "dbus.socket", "", "   ",
+	} {
+		if IsCritical(unit) {
+			t.Errorf("IsCritical(%q) = true, want false", unit)
+		}
+	}
+	// The list itself is spelled in base names: no suffix, lower case.
+	for name := range criticalUnits {
+		if strings.Contains(name, ".") || name != strings.ToLower(name) {
+			t.Errorf("criticalUnits key %q must be a lower-case base name", name)
+		}
+	}
+}
+
+// A changing command for a critical unit cannot be built at all: the view
+// refuses first, and this is the second belt for any other caller.
+func TestWriteCommandRefusesCriticalUnits(t *testing.T) {
+	for _, verb := range Verbs {
+		for _, unit := range []string{
+			"ssh.service", "sshd.service", "sshd@1.service",
+			"dbus.service", "systemd-networkd.service", "firewalld.service", "auditd.service",
+		} {
+			cmd, err := WriteCommand(verb, unit, false)
+			if err == nil {
+				t.Errorf("WriteCommand(%s, %q) = %q, want a refusal", verb, unit, cmd)
+				continue
+			}
+			if !strings.Contains(err.Error(), "critical") {
+				t.Errorf("%s %s: err = %q, want it to name the critical service", verb, unit, err)
+			}
+		}
+	}
+	// An ordinary unit is unchanged by the guard.
+	if cmd, err := WriteCommand(Restart, "nginx.service", false); err != nil || cmd != "systemctl restart 'nginx.service'" {
+		t.Errorf("WriteCommand(restart, nginx.service) = %q, %v", cmd, err)
+	}
+	if cmd, err := WriteCommand(Enable, "nginx.service", true); err != nil || cmd != "systemctl enable --now 'nginx.service'" {
+		t.Errorf("WriteCommand(enable --now, nginx.service) = %q, %v", cmd, err)
+	}
+}
