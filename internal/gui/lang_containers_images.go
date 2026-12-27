@@ -12,13 +12,11 @@ func init() {
 		"搜索": "Search",
 		"导入": "Import",
 		"构建": "Build",
-		"清理": "Prune",
 
 		// The per image row actions.
 		"推送":   "Push",
 		"更新":   "Update",
 		"导出":   "Save",
-		"标签":   "Tag",
 		"删除":   "Delete",
 		"拉取镜像": "Pull image",
 		"开始拉取": "Pull now",

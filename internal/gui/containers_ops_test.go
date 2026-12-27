@@ -159,7 +159,9 @@ func TestCreateContainerRefusesBadFields(t *testing.T) {
 	if tb.containerPane.pendingWrite() != nil {
 		t.Fatalf("a refused field must not arm the strip: %+v", tb.containerPane.pendingWrite())
 	}
-	if !tt.HasText("拒绝镜像名") {
+	// The image reference check is image.go's ValidateImageRef — the one both
+	// tabs share — so its wording is that one's (English).
+	if !tt.HasText("refusing image reference") {
 		t.Fatalf("the refusal is not shown: %v", tt.Texts())
 	}
 	if len(rec.wrote) != 0 {

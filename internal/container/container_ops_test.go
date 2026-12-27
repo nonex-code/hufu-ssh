@@ -123,9 +123,9 @@ func TestRunCommandRefusesBadFields(t *testing.T) {
 		spec RunSpec
 		want string
 	}{
-		{"no image", RunSpec{Name: "web"}, "镜像名"},
-		{"image with a shell", RunSpec{Image: "nginx; rm -rf /"}, "拒绝镜像名"},
-		{"image with a newline", RunSpec{Image: "nginx\nsh"}, "换行"},
+		{"no image", RunSpec{Name: "web"}, "image reference"},
+		{"image with a shell", RunSpec{Image: "nginx; rm -rf /"}, "refusing image reference"},
+		{"image with a newline", RunSpec{Image: "nginx\nsh"}, "no newline"},
 		{"bad name", RunSpec{Image: "nginx", Name: "-rf"}, "refusing"},
 		{"bad port", RunSpec{Image: "nginx", Ports: []string{"8080:"}}, "端口"},
 		{"port out of range", RunSpec{Image: "nginx", Ports: []string{"70000:80"}}, "65535"},
@@ -470,7 +470,9 @@ func TestRebuildSpecRefusesWhatItCannotRestore(t *testing.T) {
 		{"image id", func(ins *InspectContainer) {
 			ins.Config.Image = "sha256:3f8a1b2c9d0e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a"
 		}, "镜像 ID"},
-		{"no image", func(ins *InspectContainer) { ins.Config.Image = "" }, "镜像名"},
+		// RebuildSpec names its own missing image in Chinese before
+		// ValidateImageRef is ever called; that message still stands.
+		{"no image", func(ins *InspectContainer) { ins.Config.Image = "" }, "读不到镜像名"},
 		{"bad name", func(ins *InspectContainer) { ins.Name = "/-web" }, "refusing"},
 		{"tmpfs mount", func(ins *InspectContainer) {
 			ins.Mounts = append(ins.Mounts, InspectMount{Type: "tmpfs", Destination: "/run"})
@@ -588,5 +590,42 @@ func TestParseLines(t *testing.T) {
 	}
 	if ParseLines("") != nil {
 		t.Fatal("an empty field has no items")
+	}
+}
+
+// The 容器 tab checks an image reference with image.go's ValidateImageRef —
+// the single implementation both tabs share — so a '+' is allowed here exactly
+// as it is there (Quote keeps it one word), and the hostile shapes are refused
+// by that one list.
+func TestOpsShareImageRefCheck(t *testing.T) {
+	cmd, err := RunCommand(BackendDocker, RunSpec{Image: "nginx:1.25+patched", Name: "web"})
+	if err != nil {
+		t.Fatalf("a '+' is quoted, not refused: %v", err)
+	}
+	if !strings.Contains(cmd, "nginx:1.25+patched") {
+		t.Errorf("the image is missing from the run command: %q", cmd)
+	}
+	for _, ref := range []string{"", "   ", "nginx; rm -rf /", "-rf", "nginx 1.25", "nginx\nsh", "nginx\x00:1"} {
+		if _, err := RunCommand(BackendDocker, RunSpec{Image: ref, Name: "web"}); err == nil {
+			t.Errorf("RunCommand must refuse image %q", ref)
+		}
+	}
+}
+
+// The 容器 tab's host path check is ValidateHostFilePath, named apart from
+// resources.go's ValidateHostPath (what, path) so both live in this package and
+// neither shadows the other.
+func TestValidateHostFilePathIsTheOpsCheck(t *testing.T) {
+	if err := ValidateHostFilePath("/tmp/rootfs.tar"); err != nil {
+		t.Errorf("an absolute host path must pass: %v", err)
+	}
+	for _, p := range []string{"", "   ", "rootfs.tar", "/tmp/a\nb", "/tmp/a\x00b"} {
+		if err := ValidateHostFilePath(p); err == nil {
+			t.Errorf("ValidateHostFilePath(%q) must fail", p)
+		}
+	}
+	// resources.go's two argument check still names what it is checking.
+	if err := ValidateHostPath("config file", "a\nb"); err == nil {
+		t.Error("ValidateHostPath must keep refusing a newline")
 	}
 }

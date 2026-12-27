@@ -33,7 +33,6 @@ func init() {
 		"证据":  "Evidence",
 
 		// 事实.
-		"系统":           "OS",
 		"内核":           "Kernel",
 		"sshd 版本":      "sshd version",
 		"sshd 配置检查":    "sshd config test",
@@ -90,7 +89,6 @@ func init() {
 		"真实运行":             "Run for real",
 		"确认真实运行：":          "Run for real: ",
 		"还没有 runbook 运行记录": "No runbook run yet",
-		"运行中":              "running",
 
 		// The runbook panel's own text (runbook.go, review S5).
 		"合规检查": "Compliance check",

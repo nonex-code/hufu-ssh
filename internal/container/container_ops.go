@@ -30,7 +30,12 @@ package container
 // ComposePlan they are shown verbatim in the pane, in the CLI and in the AI
 // tool, and the three front ends must not describe the same action
 // differently. The validation errors are shown in the pane as they are, for
-// the same reason.
+// the same reason — except an image reference: it goes through ValidateImageRef
+// in image.go, the one implementation the 镜像 tab and the 容器 tab share (so a
+// reference one tab sends is never refused by the other one, and its error is
+// English). '+' is allowed there and Quote keeps it one word like any other.
+// A host path uses ValidateHostFilePath, named apart from resources.go's
+// ValidateHostPath so the two can live in this one package.
 
 import (
 	"encoding/json"
@@ -50,10 +55,6 @@ const (
 )
 
 var (
-	// imageRe is the shape of an image reference: a repository path, a tag and
-	// optionally a digest. No blank and no shell metacharacter, and it cannot
-	// start with '-' (that would parse as a flag).
-	imageRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]*$`)
 	// envKeyRe is the name half of -e NAME=VALUE.
 	envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	// ipv4Re is the optional host address of a -p mapping.
@@ -87,25 +88,6 @@ var mountModes = map[string]bool{
 
 // restartNames are the restart policies of `--restart`.
 var restartNames = map[string]bool{"no": true, "always": true, "unless-stopped": true, "on-failure": true}
-
-// ValidateImageRef checks an image reference (create, commit target, the image
-// of a rebuild).
-func ValidateImageRef(ref string) error {
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return fmt.Errorf("container: 需要一个镜像名（例如 nginx:1.25）")
-	}
-	if len(ref) > maxOpsRefLen {
-		return fmt.Errorf("container: 镜像名超过 %d 个字符", maxOpsRefLen)
-	}
-	if strings.ContainsAny(ref, "\x00\r\n") {
-		return fmt.Errorf("container: 镜像名不能包含换行或 NUL")
-	}
-	if !imageRe.MatchString(ref) {
-		return fmt.Errorf("container: 拒绝镜像名 %q：只允许字母、数字和 . _ / : @ -", ref)
-	}
-	return nil
-}
 
 // ValidateEnvPair checks one -e value: NAME=VALUE.
 func ValidateEnvPair(pair string) error {
@@ -290,9 +272,12 @@ func ValidateRestartPolicy(policy string) error {
 	return nil
 }
 
-// ValidateHostPath checks a path on the target host (the tar of an import, the
-// file of an export). It stays a path: an absolute one, no newline, no NUL.
-func ValidateHostPath(p string) error {
+// ValidateHostFilePath checks a path on the target host (the tar of an import,
+// the file of an export). It stays a path: an absolute one, no newline, no NUL.
+// It is not resources.go's ValidateHostPath (that one takes what it is checking
+// and only rules out an empty path, a length past 4096, a newline or a NUL);
+// the two share this package and keep their own names.
+func ValidateHostFilePath(p string) error {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return fmt.Errorf("container: 需要主机上的文件路径")
@@ -501,7 +486,7 @@ func RunCommand(b Backend, spec RunSpec) (string, error) {
 		return "", fmt.Errorf("container: 用户 %q 只允许字母、数字和 . _ - :", u)
 	}
 	if wd := strings.TrimSpace(spec.Workdir); wd != "" {
-		if err := ValidateHostPath(wd); err != nil {
+		if err := ValidateHostFilePath(wd); err != nil {
 			return "", err
 		}
 	}
@@ -598,7 +583,7 @@ func ImportCommand(b Backend, path, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := ValidateHostPath(path); err != nil {
+	if err := ValidateHostFilePath(path); err != nil {
 		return "", err
 	}
 	cmd := exe + " import " + Quote(strings.TrimSpace(path))
@@ -639,7 +624,7 @@ func ExportCommand(b Backend, ref, path string) (string, error) {
 	if err := ValidateRef(ref); err != nil {
 		return "", err
 	}
-	if err := ValidateHostPath(path); err != nil {
+	if err := ValidateHostFilePath(path); err != nil {
 		return "", err
 	}
 	return exe + " export " + Quote(ref) + " -o " + Quote(strings.TrimSpace(path)), nil
@@ -1048,7 +1033,7 @@ func RebuildSpec(ins InspectContainer) (RunSpec, error) {
 		spec.User = u
 	}
 	if wd := strings.TrimSpace(ins.Config.WorkingDir); wd != "" {
-		if err := ValidateHostPath(wd); err != nil {
+		if err := ValidateHostFilePath(wd); err != nil {
 			add("工作目录 %q 无法还原", wd)
 		}
 		spec.Workdir = wd

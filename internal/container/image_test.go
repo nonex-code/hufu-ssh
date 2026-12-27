@@ -83,6 +83,18 @@ func TestSearchImageCommandFormat(t *testing.T) {
 	}
 }
 
+// The reference shape allows '+': the value goes through Quote, so it stays one
+// word. The 容器 tab calls this same ValidateImageRef (TestOpsShareImageRefCheck
+// pins it from the other side), so the two tabs agree on it.
+func TestImageRefAllowsPlus(t *testing.T) {
+	if err := ValidateImageRef("nginx:1.25+patched"); err != nil {
+		t.Errorf("a '+' is one quoted word, not a refusal: %v", err)
+	}
+	if err := ValidateImageRef("+nginx"); err == nil {
+		t.Error("a reference still cannot start with '+'")
+	}
+}
+
 // Nothing that is not an image reference, a path or a search term is ever
 // built: the value is refused before Quote sees it.
 func TestImageCommandsRefuseHostileValues(t *testing.T) {
