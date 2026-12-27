@@ -201,7 +201,7 @@ func (j *mdJob) feed(line string) {
 // expanded (xdn does not either), so it is looked up as a relative name.
 // Remote paths are POSIX paths: path, never filepath.
 func (j *mdJob) resolve(p string) (string, error) {
-	if p == "~" || strings.HasPrefix(p, "~/") {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		home, err := j.remoteHome()
 		if err != nil {
 			return "", err
@@ -212,7 +212,10 @@ func (j *mdJob) resolve(p string) (string, error) {
 			p = joinPosix(home, p[2:])
 		}
 	}
-	if strings.HasPrefix(p, "/") {
+	// An absolute path in the shell's own notation — /... on a POSIX shell
+	// and the remote, C:\... on a local Windows shell — names the file as it
+	// stands; nothing on this side expands or rewrites it.
+	if xfer.IsAbsShellPath(p) {
 		return path.Clean(p), nil
 	}
 	cwd, err := j.remoteCwd()

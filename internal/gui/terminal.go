@@ -768,12 +768,11 @@ func (a *App) splitPaneAt(g *tabGroup, at *terminalTab, dir splitDir) bool {
 	}
 	a.askTerminalFocus()
 	if newPane.isLocal() {
-		sh := *newPane.localShell
 		a.onMain(func() {
 			if newPane.closed {
 				return
 			}
-			a.attachTerminal(newPane, terminal.Options{Command: sh.Command})
+			a.startLocalPane(newPane)
 		})
 	} else {
 		a.dialPane(newPane)
@@ -842,12 +841,11 @@ func (a *App) redialPane(tb *terminalTab) {
 	// instead of reopening whatever mode pane the failed session left showing.
 	a.showTerminal(tb)
 	if tb.isLocal() {
-		sh := *tb.localShell
 		a.onMain(func() {
 			if tb.closed {
 				return
 			}
-			a.attachTerminal(tb, terminal.Options{Command: sh.Command})
+			a.startLocalPane(tb)
 		})
 		a.invalidate()
 		return

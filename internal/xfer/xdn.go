@@ -403,7 +403,7 @@ func (j *xdnJob) resolveConflict(dest string, say func(string, ...any)) (conflic
 // expandOne resolves one source operand: ~, wildcards (client-side: the shell
 // never sees the line), and relative paths against the remote shell's cwd.
 func (j *xdnJob) expandOne(a string) ([]string, error) {
-	if a == "~" || strings.HasPrefix(a, "~/") {
+	if HasTildePrefix(a) {
 		home, err := j.remoteHome()
 		if err != nil {
 			return nil, err
@@ -452,7 +452,7 @@ func (j *xdnJob) resolveRemote(p string) (string, error) {
 	if p == "" {
 		p = "."
 	}
-	if strings.HasPrefix(p, "/") {
+	if IsAbsShellPath(p) {
 		return path.Clean(p), nil
 	}
 	cwd, err := j.remoteCwd()
