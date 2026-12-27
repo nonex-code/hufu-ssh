@@ -174,6 +174,64 @@ func TestSystemServicesListAndFilter(t *testing.T) {
 	}
 }
 
+// The 服务 sub view guards on its own in-flight flag, not on the pane header's
+// shared 读取中… hint: a read of another sub view (定时任务, 防火墙) that is
+// still in flight when the user switches to 服务 must not swallow this
+// refresh. The header hint still follows this read.
+func TestSystemServicesBusyFlagsAreItsOwn(t *testing.T) {
+	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
+	var cmds []string
+	headerBusyDuringRead := false
+	stubContainerHooks(tb, dockerProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
+		cmds = append(cmds, cmd)
+		if tb.systemPane != nil && tb.systemPane.busy {
+			headerBusyDuringRead = true
+		}
+		if cmd != systemd.ListCommand {
+			t.Fatalf("unexpected read: %q", cmd)
+		}
+		return guiServiceListFixture, nil
+	})
+	a := containerTabApp(tb)
+	tb.systemPane = &systemPane{tab: systemTabServices}
+	a.showSystem(tb)
+	sp := tb.systemPane
+	st := sp.serviceState()
+
+	if !headerBusyDuringRead {
+		t.Fatal("the pane header did not show 读取中… (sp.busy) while the list was read")
+	}
+	if sp.busy || st.busy {
+		t.Fatalf("busy flags stayed on: header=%v own=%v", sp.busy, st.busy)
+	}
+	if len(cmds) != 1 {
+		t.Fatalf("commands = %v, want one list read", cmds)
+	}
+
+	// Another sub view's read is in flight: the shared header flag is up.
+	// 服务 must still read its list instead of returning early.
+	sp.busy = true
+	a.refreshSystemServices(tb)
+	if len(cmds) != 2 {
+		t.Fatalf("the 服务 refresh was swallowed while another sub view was reading: %v", cmds)
+	}
+	if len(st.list) != 3 {
+		t.Fatalf("list = %+v, want the three rows read", st.list)
+	}
+	if sp.busy || st.busy {
+		t.Fatalf("busy flags stayed on after the read: header=%v own=%v", sp.busy, st.busy)
+	}
+
+	// This sub view's own flag still drops a second refresh while one is in
+	// flight (the async path must not stack reads).
+	st.busy = true
+	a.refreshSystemServices(tb)
+	if len(cmds) != 2 {
+		t.Fatalf("a second refresh ran while the first was in flight: %v", cmds)
+	}
+	st.busy = false
+}
+
 // Selecting a unit reads `systemctl show` and the journal, both read-only.
 func TestSystemServicesDetailAndJournal(t *testing.T) {
 	tb, a, cmds := svcApp(t, svcFakeRun(t))
