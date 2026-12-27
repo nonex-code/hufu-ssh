@@ -146,6 +146,11 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **终端里问 AI**：在远程终端敲 `ai <自然语言>` 回车，回答画在提示符上方；
   对话与面板共用同一段上下文（多轮 = 再敲一次 `ai`；Ctrl+C 中断）。
 - **运维与只读系统工具**：面板与 `ai` 还能调用 `facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`（`dry_run` 默认 true，真跑要 `confirm=true` 且 `dry_run=false`，仍逐步人工审批），以及只读工具 `ssh_crontab`、`ssh_timers`、`ssh_firewall`、`ssh_services`、`ssh_service_show`、`ssh_service_journal`、`ssh_container_image_search`、`ssh_container_networks` / `ssh_container_volumes` / `ssh_container_configs`、`ssh_container_info`、`ssh_k8s_cluster`；都走同一套策略、审批与审计。
+- **AI 写工具（35 个，plan-first）**：服务 6 动词（`ssh_service_start` / `stop` / `restart` / `reload` / `enable` / `disable`，`enable` / `disable` 可带 `now=true`）、timers 5（`ssh_timer_start` / `stop` / `enable` / `disable` / `trigger`）、crontab 整份写回（`ssh_crontab_write`，base64 经 `crontab -`）、firewalld / ufw 端口写（`ssh_firewall_write`，nftables / iptables 拒绝）、镜像 8（`ssh_image_pull` / `build` / `push` / `tag` / `save` / `rm` / `prune` / `builder_prune`）、容器 6（`ssh_container_create` / `import` / `upgrade` / `edit` / `commit` / `export`）、资源 7（`ssh_container_network_create` / `network_rm`、`ssh_container_volume_create` / `volume_rm` / `volume_prune`、`ssh_container_config_create` / `config_rm`）、compose 创建（`ssh_compose_create`）。全部默认 dry-run（只返回精确命令与计划，有的先做只读守卫），`confirm=true` 且 `dry_run=false` 才真跑，且仍要审批（`RequireApproval`）并写审计；命令由界面确认条同一批构建器生成，参数先校验；关键系统服务（sshd、网络栈、logind / journald、dbus、防火墙、auditd）一律拒绝，任何声明与全局设置都放不开。
+- **`ai: allow | ask | deny` 声明**：可写在策略包 / 配置档 / Runbook 的 JSON 顶层 `ai`，也可写在 Runbook 每一步的 `steps[].ai`（步覆盖 Runbook；合并取最严：任一步 `deny` ⇒ `deny`，否则任一步 `ask` ⇒ `ask`，否则用场景声明，再否则全局）。`allow` = AI 可发起真跑（仍走审批与审计）；`ask`（默认）= AI 只能 dry-run / 出计划，真跑被拒、由人在界面执行；`deny` = 连 dry-run 也拒。写死的 deny：关键系统服务写、vault / 密钥材料、审计与策略文件。
+- **全局「AI 参与程度」**：设置 → AI 页「执行策略」段的选择器：`ask 只规划`（默认）/ `allow 可执行` / `deny 仅人处理`，存在加密配置的 `ai.policy.participation`；只在场景 / 步骤未声明 `ai` 时作为缺省口径。
+- **场景 AI 标记**：场景卡片与详情多一个 pill：`AI 可执行`（allow）/ `需人确认`（ask）/ `仅人处理`（deny），取该场景的 `ai` 声明（Runbook 会合并每步）与全局的合成结果，即 `runbook_run` 真正会执行的口径。
+- **MCP 与参与程度**：`hufu-ssh mcp` 不读加密配置、默认 `ask`；用 `HUFU_AI_PARTICIPATION=allow|ask|deny` 显式指定（非法值忽略并打日志、仍按 `ask`）；窗口「复制 MCP 配置」已带上当前生效值的 `env`（vault 锁着时写 `ask`）。
 - **记忆**：可选的长期记忆文件，默认在应用数据目录下。
 
 面板需要先在设置里启用并配置 API 端点与密钥（见下文 `ai` 配置）。AI 的所有动作仍要经过
@@ -161,6 +166,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 | 外观 | 跟随系统 / 白 / 黑 + 6 个主题（暖纸/薄荷/墨蓝/暖炭/树影/灯火）；标题栏主题按钮一键选全部 9 个 |
 | 终端 | 终端配色（默认跟随主题）、16 色预览、字体说明 |
 | 安全 | 验证当前密码并重新加密 vault（不需要锁定或重启） |
+| AI Copilot | 端点 / 密钥 / 模型 / 审批口径 / 终端策略（`fill` / `execute` / `off`）/ 全局「AI 参与程度」（`ask 只规划` / `allow 可执行` / `deny 仅人处理`）/ 上下文 / 记忆 |
 | 关于 | 版本、检查更新、自动更新开关、开源项目列表 |
 
 `关于` 页从 GitHub Releases 检查更新（默认启动时每天一次，可关闭），也可以手动检查。
@@ -191,7 +197,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **安全封装**：`ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
   等写操作走确认过的封装，参数先校验再执行
 - **运维**：`facts_get`、`check_run`、`runbook_list`、`runbook_show`、`runbook_run`
-  （与面板 / `ai` 同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认 true）
+  （与面板 / `ai` 同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认 true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被拒，用环境变量 `HUFU_AI_PARTICIPATION=allow|ask|deny` 显式放开）
 
 `ssh_exec` 支持 `sudo`、PTY、超时和输出截断；所有动作受主机 `policy` 的
 `block`/`review`、`approval` 和可选的路径根限制。MCP 调用方还可通过
@@ -285,7 +291,7 @@ vault 内的 JSON 结构：
   （密钥同样支持 `env:` / `file:` 引用）；`models` 列出可选模型，`active_model` 指定当前使用的；
   `ai.policy.approval` 是 AI 动作的审批口径（`auto` / `elevate` / `always`），`max_concurrent`
   限并发；`ai.policy.terminal` 决定 AI 能否写当前终端（`fill` 默认只填 / `execute` 确认后执行 /
-  `off` 关闭）；`context` 决定模型能看到哪些终端与主机信息；`memory` 是长期记忆文件的开关与路径。
+  `off` 关闭）；`ai.policy.participation` 是全局「AI 参与程度」（`ask` 默认只让 AI 规划 / dry-run、`allow` 允许 AI 执行（每次改动仍弹审批）、`deny` AI 不碰改动；只在场景 / 步骤未声明 `ai` 时生效）；`context` 决定模型能看到哪些终端与主机信息；`memory` 是长期记忆文件的开关与路径。
 
 配置命令：
 
@@ -337,6 +343,7 @@ hufu-ssh passwd           # 先锁定窗口或停掉 daemon
 | `HUFU_MASTER_PASSWORD` | 无人值守时提供主密码（显式降级） |
 | `HUFU_ASKPASS` / `SSH_ASKPASS` | 无 TTY 时的外部取密码程序 |
 | `HUFU_NO_AUTOSTART` | 禁止 CLI/MCP 自动拉起 agent |
+| `HUFU_AI_PARTICIPATION` | 把全局 AI 参与程度交给 `hufu-ssh mcp` 进程：`allow` / `ask` / `deny`（大小写与空白容忍；未设或非法值按 `ask`，非法值打日志） |
 | `HUFU_LOCAL_SHELLS` | 本地 shell 自定义项：`标签=命令 参数…`，多项用系统路径分隔符 |
 | `MYGO_GHOSTTY_VT` | 指定 libghostty-vt 路径（覆盖内嵌库） |
 | `MYGO_MIRROR` | `make native` 的下载镜像前缀 |
@@ -480,5 +487,8 @@ packaging/              Linux desktop/install、macOS Info.plist
 - 定时任务 / 防火墙 / 服务的专用页面在会话的「系统」页（读的是当前会话连的那台主机），不在运维窗口里——运维窗口按自己的主机下拉工作；
 - `net-firewall` 的两条检查在判定不了时是 SKIP（防火墙块没回答、语法认不出、nft 规则集没有挂在 input 上的链、块的行数达到采集上限可能被截断、旧快照缺派生字段），既不当成 PASS 也不当成 FAIL；规则顺序（DROP 写在 ACCEPT 前面）与源地址 / 网卡匹配不模拟；
 - 漏洞检查（`cve-baseline`）只做能明确判定的版本比较：不联网、没有回移（backport）与 epoch 知识；带 epoch / 字母约定不同 / 段数对不上 / 同一包多版本 / 没有包列表（无 `dpkg-query` 或 `rpm`）/ 清单为空 / 旧缓存快照（schema 4 之前）/ 包列表顶到 2000 行采集上限时一律 SKIP，既不当 PASS 也不当 FAIL；「已装 < fixed」会把只影响某个版本区间（如 regreSSHion 8.5p1–9.7p1）的更老版本也标出来，回移补丁后仍可能误报；内置清单是手工整理的起步清单、未联网核对，请以发行版公告为准，可在 `~/.hufu-ssh/cve/` 用同 id 条目覆盖；
+- AI 参与程度默认 `ask`：写工具与 `runbook_run` 的真跑默认被拒（AI 只能 dry-run / 出计划，由人在界面执行），要放开必须有该场景 / 步骤的 `ai: allow`，或把全局设为 `allow`（每次改动仍弹审批）；`hufu-ssh mcp` 不读加密配置、默认 `ask`，要用 `HUFU_AI_PARTICIPATION` 显式设，非法值仍按 `ask`；
+- 关键系统服务（sshd、网络栈、systemd 核心、dbus、防火墙、auditd）除服务子页外，AI 的服务 / timer 写工具也一律拒绝（任何 `ai` 声明与全局设置都放不开）——要动请自己在终端敲 `systemctl`；
+- 「AI 参与程度」只加在 35 个 plan-first 写工具与 `runbook_run` 上；`ssh_exec` / `ssh_upload` / `ssh_download` / `ssh_safe_*` 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束；vault / 密钥、审计日志、daemon 策略与审批配置、窗口命令策略没有任何 AI 写工具（也不允许添加）；
 - 同一主机只读一次 shell 的历史文件；两个会话标签几乎同时打开、第一次读还没回来时可能各读一次（多读一次，无害）；
 - 远端会话只设置 `TERM`，不设置 `LANG` / `LC_ALL`：远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 `?` 或乱码，请在远端 shell 的 profile（如 `~/.bashrc`）里设 `LANG=…UTF-8`。

@@ -293,6 +293,47 @@ resize, double-click it to return to the default split.
   `ssh_container_networks` / `ssh_container_volumes` / `ssh_container_configs`,
   `ssh_container_info` and `ssh_k8s_cluster`; they all go through the same
   policy, approval and audit trail.
+- **AI write tools (35, plan-first)**: six service verbs (`ssh_service_start` /
+  `stop` / `restart` / `reload` / `enable` / `disable`; enable / disable take
+  `now=true`), five timer tools (`ssh_timer_start` / `stop` / `enable` /
+  `disable` / `trigger`), whole-crontab write-back (`ssh_crontab_write`, base64
+  through `crontab -`), firewalld / ufw port write (`ssh_firewall_write`;
+  nftables / iptables refused), eight image tools (`ssh_image_pull` / `build` /
+  `push` / `tag` / `save` / `rm` / `prune` / `builder_prune`), six container
+  tools (`ssh_container_create` / `import` / `upgrade` / `edit` / `commit` /
+  `export`), seven resource tools (`ssh_container_network_create` /
+  `network_rm`, `ssh_container_volume_create` / `volume_rm` / `volume_prune`,
+  `ssh_container_config_create` / `config_rm`) and compose create
+  (`ssh_compose_create`). All default to a dry run that returns the exact
+  command and plan (some do a read-only guard first); a real run needs
+  `confirm=true` and `dry_run=false` and still asks for approval
+  (`RequireApproval`) and writes the audit log. Commands come from the same
+  builders the window's confirmation strip uses and arguments are validated
+  first; critical system services (sshd, the network stack, logind / journald,
+  dbus, the firewall, auditd) are refused outright — no declaration and no
+  global setting can lift that.
+- **The `ai: allow | ask | deny` declaration**: write it at the top level of a
+  pack / profile / runbook JSON (`ai`) or on one runbook step (`steps[].ai`; a
+  step overrides its runbook, and the steps combine to the strictest: any
+  `deny` ⇒ `deny`, else any `ask` ⇒ `ask`, else the scene's declaration, else
+  the global setting). `allow` lets the AI execute (approval and audit still
+  apply); `ask` (default) lets it plan and dry-run only, a real run is refused
+  and a human runs it in the window; `deny` refuses even the dry run.
+  Hard-coded deny: critical system service writes, the vault / key material,
+  audit and policy files.
+- **Global “AI participation”**: the selector in Settings → AI under 执行策略 —
+  `ask 只规划` (default) / `allow 可执行` / `deny 仅人处理` — stored in the
+  encrypted config as `ai.policy.participation`; it only fills in where a scene
+  or step declares no `ai`.
+- **Scene AI badge**: scene cards and their detail add a pill — `AI 可执行`
+  (allow) / `需人确认` (ask) / `仅人处理` (deny) — resolved from the scene's own
+  `ai` declaration (a runbook also fuses every step's) and the global setting,
+  i.e. exactly what `runbook_run` would enforce.
+- **MCP and participation**: `hufu-ssh mcp` never opens the vault and defaults
+  to `ask`; pass `HUFU_AI_PARTICIPATION=allow|ask|deny` to change it (an invalid
+  value is logged and ignored, staying `ask`); the window's copied MCP config
+  already carries `env` with the current value (`ask` while the vault is
+  locked).
 - **Memory**: an optional long-term memory file, stored in the app data
   directory by default.
 
@@ -310,6 +351,7 @@ The gear button opens a two-pane settings window:
 | Appearance | Follow system / Light / Dark + 6 themes (Warm Paper / Mint / Ink Navy / Warm Charcoal / Forest / Night Lights); the title-bar theme button picks any of the 9 in one click |
 | Terminal | Palette (follows the theme by default), 16-colour preview, font notes |
 | Security | Change the vault master password in place |
+| AI Copilot | Endpoint / key / models / approval stance / terminal policy (`fill` / `execute` / `off`) / global “AI participation” (`ask 只规划` / `allow 可执行` / `deny 仅人处理`) / context / memory |
 | About | Version, update check, auto-update options and the open-source list |
 
 Updates are checked against GitHub Releases (once a day by default; dev builds
@@ -341,7 +383,9 @@ Tools, grouped by purpose:
   running
 - **Operations**: `facts_get`, `check_run`, `runbook_list`, `runbook_show`,
   `runbook_run` (the same `internal/opstools` implementation the panel and `ai`
-  use; `runbook_run`'s `dry_run` defaults to true)
+  use; `runbook_run`'s `dry_run` defaults to true; the MCP process never opens
+  the vault and therefore defaults to `ask`, so `dry_run=false` is refused —
+  pass `HUFU_AI_PARTICIPATION=allow|ask|deny` to lift it)
 
 `ssh_exec` supports `sudo`, PTY, timeouts and output limits; every action is
 checked against the host's `policy` `block`/`review`, `approval` and optional
@@ -445,7 +489,11 @@ The JSON inside the vault looks like this:
   actions (`auto` / `elevate` / `always`) and `max_concurrent` caps concurrency;
   `ai.policy.terminal` decides whether the AI may write into the active
   terminal (`fill` types only / `execute` asks first / `off`);
-  `context` decides what terminal and host information the model may see;
+  `ai.policy.participation` is the global “AI participation” (`ask` lets the AI
+  plan and dry-run only, `allow` lets it execute with an approval on every
+  change, `deny` keeps it out of every change; it applies where a scene or step
+  declares no `ai`); `context` decides what terminal and host information the
+  model may see;
   `memory` toggles the long-term memory file and sets its path.
 
 Commands:
@@ -505,6 +553,7 @@ Not implemented:
 | `HUFU_MASTER_PASSWORD` | unattended master password (explicit downgrade) |
 | `HUFU_ASKPASS` / `SSH_ASKPASS` | external password helper |
 | `HUFU_NO_AUTOSTART` | do not auto-start the agent from CLI/MCP |
+| `HUFU_AI_PARTICIPATION` | hand the global AI participation to the `hufu-ssh mcp` process: `allow` / `ask` / `deny` (case-insensitive and trimmed; unset or invalid stays `ask`, an invalid value is logged) |
 | `HUFU_LOCAL_SHELLS` | add local shells: `label=command args…`, OS path-list separator |
 | `MYGO_GHOSTTY_VT` | override the libghostty-vt path |
 | `MYGO_MIRROR` | mirror prefix for `make native` |
@@ -644,6 +693,22 @@ packaging/              Linux desktop files, macOS Info.plist
   false-positive after a distribution backport; the built-in list is a
   hand-curated starter list, not verified online — the distribution's advisory
   is the authority, and a same-id entry in `~/.hufu-ssh/cve/` overrides one;
+- AI participation defaults to `ask`: a real run from a write tool or
+  `runbook_run` is refused (the AI may only dry-run / plan; a human runs it in
+  the window) until the scene / step declares `ai: allow` or the global setting
+  is `allow` (every change still asks for approval); `hufu-ssh mcp` never opens
+  the vault and defaults to `ask`, so it needs `HUFU_AI_PARTICIPATION` to be set
+  explicitly, and an invalid value stays `ask`;
+- critical system services (sshd, the network stack, the systemd core, dbus,
+  the firewall, auditd) are refused by the AI's service / timer write tools as
+  well as by the 服务 page — no `ai` declaration and no global setting can lift
+  that; run `systemctl` yourself in a terminal;
+- “AI participation” applies only to the 35 plan-first write tools and to
+  `runbook_run`; `ssh_exec` / `ssh_upload` / `ssh_download` / `ssh_safe_*` and
+  the existing container / K8s / Compose write tools are still governed only by
+  host policy, the approval gate and the audit trail; there is no AI write tool
+  for the vault / keys, the audit log, the daemon policy or approval config, or
+  the window's command policy (none may be added);
 - the shell's own history files are read once per host; two session tabs opened
   at almost the same moment may each read them once (one extra read, harmless);
 - a remote session sets only `TERM`, not `LANG` / `LC_ALL`: when the remote
