@@ -1,41 +1,49 @@
 package gui
 
-// English text of the scene catalogue and the custom-pack editor (issue #43):
-// the labels, sentences and error messages of the 场景 page in ops_view.go and
-// ops.go. Like lang_ops_bench.go, an entry never replaces one that is already
-// in enCatalog — the shared words (全部 / 编辑 / 删除 / 取消 / 收起 / 标签 /
-// 检查项 / 原始 JSON / 校验并保存 …) keep the translations the rest of the
-// window already uses.
+// English text of the 脚本库 window and the custom-pack editor: the labels,
+// sentences and error messages of the library that used to be the 场景 page
+// (ops_view.go and ops.go). Like lang_ops_bench.go, an entry never replaces
+// one that is already in enCatalog — the shared words (全部 / 编辑 / 删除 /
+// 取消 / 收起 / 标签 / 检查项 / 原始 JSON / 校验并保存 …) keep the
+// translations the rest of the window already uses.
 func init() {
 	catalog := map[string]string{
 		// Categories, description fallbacks, cards.
-		"合规":   "Compliance",
-		"漏洞":   "Vulnerability",
-		"加固":   "Hardening",
-		"场景目录": "Scene catalogue",
+		"合规":  "Compliance",
+		"漏洞":  "Vulnerability",
+		"加固":  "Hardening",
+		"脚本库": "Script library",
+		"只维护脚本：执行在会话的「脚本」页":       "Maintenance only: run scripts from the Scripts pane of a session",
+		"点开看这个脚本的完整定义":            "Open the full definition of this script",
 		"检查 sshd 端口与监听端口是否被防火墙放行": "Checks that sshd's port and the listening ports are allowed by the firewall",
-		"点开看这个场景的说明与定义":           "Open this scene's description and definition",
-		"上次运行：%s":           "Last run: %s",
-		"上次运行：%s · %s":      "Last run: %s · %s",
-		"完成（试运行）":           "Done (dry run)",
-		"未通过（试运行）":          "Not passed (dry run)",
-		"策略包，共 %d 条检查":      "Policy pack with %d checks",
-		"配置档，合跑 %d 个策略包":    "Profile running %d packs together",
-		"处置流程，共 %d 步":       "Runbook with %d steps",
-		"%d 条检查":            "%d checks",
-		"%d 个策略包":           "%d packs",
-		"搜索场景":              "Search scenes",
-		"搜索场景（标题、id、说明或标签）": "Search scenes (title, id, description or tag)",
-		"这个筛选下没有场景":         "No scene matches this filter",
-		"换一个分类，或清空搜索再试。":    "Pick another category or clear the search.",
+		"上次运行：%s":        "Last run: %s",
+		"上次运行：%s · %s":   "Last run: %s · %s",
+		"完成（试运行）":        "Done (dry run)",
+		"未通过（试运行）":       "Not passed (dry run)",
+		"策略包，共 %d 条检查":   "Policy pack with %d checks",
+		"配置档，合跑 %d 个策略包": "Profile running %d packs together",
+		"处置流程，共 %d 步":    "Runbook with %d steps",
+		"%d 条检查":         "%d checks",
+		"%d 个策略包":        "%d packs",
+		"换一个分类，或清空搜索再试。": "Pick another category or clear the search.",
 
 		// Detail panel.
-		"适用系统：%s":     "Applies to OS: %s",
-		"依赖：%s":       "Requires: %s",
-		"级别":          "Severity",
-		"包含的策略包":      "Included packs",
-		"打不开这个策略包：%s": "Cannot open this policy pack: %s",
-		"打不开这个配置档：%s": "Cannot open this profile: %s",
+		"适用系统：%s":            "Applies to OS: %s",
+		"依赖：%s":              "Requires: %s",
+		"级别":                 "Severity",
+		"包含的策略包":             "Included packs",
+		"打不开这个策略包：%s":        "Cannot open this policy pack: %s",
+		"打不开这个配置档：%s":        "Cannot open this profile: %s",
+		"导出 JSON":            "Export JSON",
+		"导入 JSON":            "Import JSON",
+		"已导出脚本 JSON：":        "Script JSON exported: ",
+		"已导入脚本 %s：%s":        "Imported script %s: %s",
+		"先展开一个脚本":            "Expand a script first",
+		"先展开一个策略包":           "Expand a policy pack first",
+		"先展开一个处置流程（Runbook）": "Expand a runbook first",
+		"先把要导入的 JSON 粘贴进来":   "Paste the JSON to import first",
+		"粘贴一份脚本（runbook 或策略包）的 JSON；校验通过后保存到 ~/.hufu-ssh 的用户目录。": "Paste one script's JSON (a runbook or a policy pack); once validated it is saved into the user directory under ~/.hufu-ssh.",
+		"校验并导入": "Validate and import",
 
 		// Custom packs.
 		"新建自定义策略包":               "New custom policy pack",
@@ -43,7 +51,6 @@ func init() {
 		"复制为自定义策略包":              "Copy as custom pack",
 		"编辑自定义策略包":               "Edit custom policy pack",
 		"发行版是 ubuntu":            "The distribution is ubuntu",
-		"先展开一个策略包场景":             "Expand a policy pack scene first",
 		"已保存自定义策略包 %s：%s":        "Saved custom policy pack %s: %s",
 		"已删除自定义策略包 %s":           "Deleted custom policy pack %s",
 		"确认删除自定义策略包 %s？删除后不能恢复。": "Delete the custom policy pack %s? This cannot be undone.",
@@ -53,7 +60,7 @@ func init() {
 		"只能删除用户目录（~/.hufu-ssh/policies）里的自定义策略包；内置策略包是只读的":             "Only custom policy packs in the user directory (~/.hufu-ssh/policies) can be deleted; built-in packs are read-only",
 
 		// Pack validation and file errors (internal/checks keeps its English
-		// messages; the window maps the known ones to Chinese, and here back).
+		// messages; the library maps the known ones to Chinese, and here back).
 		"策略包 id 不能为空": "The pack id is required",
 		"策略包 id 不合法（不能包含斜杠、冒号或 ..）：%s":   "Invalid pack id (no slash, colon or ..): %s",
 		"策略包没有检查项（checks 不能为空）":          "The pack has no checks (checks must not be empty)",

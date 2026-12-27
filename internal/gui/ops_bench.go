@@ -2,6 +2,7 @@ package gui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -21,12 +22,12 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
 
-// This file is the host workbench's shared vocabulary (issue #41): the
-// per-host conclusion that survives a restart, the plain-language text of a
-// finding, the mapping from a failed check to the action or runbook that fixes
-// it, and the facts grouped the way an operator reads them. Nothing here talks
-// to a host or changes a kernel: it is the presentation layer the 运维 window
-// and its entries on the title bar, the server manager and a session tab read.
+// This file is the script pane's shared vocabulary (issue #41): the per-host
+// conclusion that survives a restart, the plain-language text of a finding,
+// the mapping from a failed check to the action or runbook that fixes it, and
+// the facts grouped the way an operator reads them. Nothing here talks to a
+// host or changes a kernel: it is the presentation layer the session's 脚本
+// pane and the 脚本库 window read.
 
 // opsTone is a verdict colour role shared by the status dot, the conclusion
 // banner and the fact markers.
@@ -201,86 +202,94 @@ func saveOpsStatusFile(f opsStatusFile) {
 	}
 }
 
-// ensureStatuses loads the persisted workbench state once.
-func (p *opsState) ensureStatuses() {
-	if p.statusLoaded {
-		return
-	}
-	p.statusLoaded = true
-	f := loadOpsStatusFile()
-	if p.statuses == nil {
-		p.statuses = f.Hosts
-	}
-	if p.sceneRuns == nil {
-		p.sceneRuns = f.Scenes
-	}
-	if p.statuses == nil {
-		p.statuses = map[string]opsHostStatus{}
-	}
-	if p.sceneRuns == nil {
-		p.sceneRuns = map[string]map[string]opsSceneRun{}
-	}
+// opsStore is the persisted per-host memory of the script pane
+// (~/.hufu-ssh/ops-status.json): the last conclusion of every host, its recent
+// changing actions, the history of its checkups and the last run of every
+// script. It hangs off the App-level opsState (a.ops.store) so every session's
+// 脚本 pane reads and writes the same one file; the 脚本库 window itself never
+// touches it.
+type opsStore struct {
+	loaded    bool
+	statuses  map[string]opsHostStatus
+	sceneRuns map[string]map[string]opsSceneRun
 }
 
-func (p *opsState) saveStatuses() {
+// opsStore returns the window-wide status store, loading the file once.
+func (a *App) opsStore() *opsStore {
+	s := &a.ensureOps().store
+	if s.loaded {
+		return s
+	}
+	s.loaded = true
+	f := loadOpsStatusFile()
+	s.statuses = f.Hosts
+	s.sceneRuns = f.Scenes
+	if s.statuses == nil {
+		s.statuses = map[string]opsHostStatus{}
+	}
+	if s.sceneRuns == nil {
+		s.sceneRuns = map[string]map[string]opsSceneRun{}
+	}
+	return s
+}
+
+// save writes the store back to ~/.hufu-ssh/ops-status.json.
+func (s *opsStore) save() {
 	saveOpsStatusFile(opsStatusFile{
 		Version: opsStatusVersion,
-		Hosts:   p.statuses,
-		Scenes:  p.sceneRuns,
+		Hosts:   s.statuses,
+		Scenes:  s.sceneRuns,
 	})
 }
 
 // status returns the last remembered conclusion of one host.
-func (p *opsState) status(host string) (opsHostStatus, bool) {
+func (s *opsStore) status(host string) (opsHostStatus, bool) {
 	if host == "" {
 		return opsHostStatus{}, false
 	}
-	p.ensureStatuses()
-	st, ok := p.statuses[host]
+	st, ok := s.statuses[host]
 	return st, ok
 }
 
 // recordConclusion stores one check run's outcome for the host and persists
-// it, keeping the action list that already belonged to the host. A run that
-// explored the cached snapshot offline is not a new checkup, so it updates the
-// last conclusion but appends nothing to the history (ops_history.go).
-func (p *opsState) recordConclusion(host, target string, profile bool, counts checks.Counts, findings []checks.Finding, at time.Time) {
+// it, keeping the action list that already belonged to the host. appendHistory
+// is false for a rerun against cached facts: it updates the last conclusion
+// but appends nothing to the history (ops_history.go).
+func (s *opsStore) recordConclusion(host, target string, profile bool, counts checks.Counts, findings []checks.Finding, at time.Time, appendHistory bool) {
 	if host == "" {
 		return
 	}
-	p.ensureStatuses()
-	st := p.statuses[host]
+	st := s.statuses[host]
 	st.At = at
 	st.Target = target
 	st.Profile = profile
 	st.Counts = counts
 	st.Worst = opsWorst(findings, 20)
-	p.statuses[host] = st
-	if !p.findingsCache {
-		p.recordHistory(host, target, profile, counts, findings, at)
+	s.statuses[host] = st
+	if appendHistory {
+		s.recordHistory(host, target, profile, counts, findings, at)
 	}
-	p.saveStatuses()
+	s.save()
 }
 
-// addAction remembers one changing action the window ran on the host (safe
-// run or runbook), newest last, at most six.
-func (p *opsState) addAction(host, text string) {
+// addAction remembers one changing action the script pane ran on the host
+// (safe run or runbook), newest last, at most six.
+func (s *opsStore) addAction(host, text string) {
 	if host == "" || strings.TrimSpace(text) == "" {
 		return
 	}
-	p.ensureStatuses()
-	st := p.statuses[host]
+	st := s.statuses[host]
 	st.Actions = append(st.Actions, opsAction{At: time.Now(), Text: text})
 	if len(st.Actions) > 6 {
 		st.Actions = st.Actions[len(st.Actions)-6:]
 	}
-	p.statuses[host] = st
-	p.saveStatuses()
+	s.statuses[host] = st
+	s.save()
 }
 
 // recentActions is the host's action log, newest first, capped at n.
-func (p *opsState) recentActions(host string, n int) []opsAction {
-	st, ok := p.status(host)
+func (s *opsStore) recentActions(host string, n int) []opsAction {
+	st, ok := s.status(host)
 	if !ok || len(st.Actions) == 0 {
 		return nil
 	}
@@ -291,24 +300,22 @@ func (p *opsState) recentActions(host string, n int) []opsAction {
 	return out
 }
 
-// setSceneRun remembers when a scene last ran on a host and how it ended,
-// and persists it, so the card still says it after a restart.
-func (p *opsState) setSceneRun(host, scene string, run opsSceneRun) {
+// setSceneRun remembers when a script last ran on a host and how it ended,
+// and persists it, so the picker still says it after a restart.
+func (s *opsStore) setSceneRun(host, scene string, run opsSceneRun) {
 	if host == "" || scene == "" || run.At.IsZero() {
 		return
 	}
-	p.ensureStatuses()
-	if p.sceneRuns[host] == nil {
-		p.sceneRuns[host] = map[string]opsSceneRun{}
+	if s.sceneRuns[host] == nil {
+		s.sceneRuns[host] = map[string]opsSceneRun{}
 	}
-	p.sceneRuns[host][scene] = run
-	p.saveStatuses()
+	s.sceneRuns[host][scene] = run
+	s.save()
 }
 
-// sceneRun is the last run of one scene on a host.
-func (p *opsState) sceneRun(host, scene string) (opsSceneRun, bool) {
-	p.ensureStatuses()
-	if m := p.sceneRuns[host]; m != nil {
+// sceneRun is the last run of one script on a host.
+func (s *opsStore) sceneRun(host, scene string) (opsSceneRun, bool) {
+	if m := s.sceneRuns[host]; m != nil {
 		if run, ok := m[scene]; ok && !run.At.IsZero() {
 			return run, true
 		}
@@ -316,37 +323,26 @@ func (p *opsState) sceneRun(host, scene string) (opsSceneRun, bool) {
 	return opsSceneRun{}, false
 }
 
-// recordSceneRun stores one finished run under its scene id. Only an id that
-// is a scene card of the catalogue is remembered: running a pack that is not a
-// scene (a *-post re-check) leaves the file alone.
-func (p *opsState) recordSceneRun(host, id string, run opsSceneRun) {
-	if _, ok := p.sceneByID(id); !ok {
-		return
+// scriptConclusion is what the pane's banner and one-line conclusion read: the
+// current run when there is one, else the persisted conclusion of the host.
+func (a *App) scriptConclusion(st *scriptState) (checks.Counts, time.Time, bool) {
+	if st.counts != nil {
+		return *st.counts, st.findingsAt, true
 	}
-	p.setSceneRun(host, id, run)
-}
-
-// conclusion is what the window's banner, one-line conclusion and overview
-// read: the current session's run when there is one, else the persisted
-// conclusion of the host.
-func (p *opsState) conclusion() (checks.Counts, time.Time, bool) {
-	if p.counts != nil {
-		return *p.counts, p.findingsAt, true
-	}
-	if st, ok := p.status(p.host); ok && !st.At.IsZero() {
-		return st.Counts, st.At, true
+	if s, ok := a.opsStore().status(st.host); ok && !s.At.IsZero() {
+		return s.Counts, s.At, true
 	}
 	return checks.Counts{}, time.Time{}, false
 }
 
-// currentFindings returns the findings the overview and the report list: the
-// current session's run, or the persisted worst findings after a restart.
-func (p *opsState) currentFindings() []checks.Finding {
-	if len(p.findings) > 0 {
-		return p.findings
+// scriptFindings is the findings the report and the suggestion links read: the
+// current run, or the persisted worst findings after a restart.
+func (a *App) scriptFindings(st *scriptState) []checks.Finding {
+	if len(st.findings) > 0 {
+		return st.findings
 	}
-	if st, ok := p.status(p.host); ok {
-		return st.Worst
+	if s, ok := a.opsStore().status(st.host); ok {
+		return s.Worst
 	}
 	return nil
 }
@@ -382,17 +378,6 @@ func opsConclusionLine(st opsHostStatus, ok bool) string {
 	}
 	return fmt.Sprintf(tr("%s · 失败 %d · 警告 %d · %s"),
 		opsVerdictWord(c), c.Fail, c.Warn, opsCheckedAgo(st.At))
-}
-
-// opsMenuConclusion is the title-bar button's right-click line:
-// 「通过 6 · 失败 3 · 警告 3 · 10 分钟前」.
-func opsMenuConclusion(st opsHostStatus, ok bool) string {
-	if !ok || st.At.IsZero() {
-		return tr("还没体检过")
-	}
-	c := st.Counts
-	return fmt.Sprintf(tr("通过 %d · 失败 %d · 警告 %d · %s"),
-		c.Pass, c.Fail, c.Warn, shortAgo(st.At))
 }
 
 // ── findings in plain words ────────────────────────────────────────────────
@@ -591,26 +576,26 @@ func opsRuleFor(f checks.Finding) (opsRemedyRule, bool) {
 
 // opsRemedyAvailable reports whether the action or runbook a rule names exists
 // on this machine: a suggestion never points at something that cannot run.
-func (a *App) opsRemedyAvailable(op *opsState, r opsRemedyRule) bool {
+func (a *App) opsRemedyAvailable(cat *opsCatalogue, r opsRemedyRule) bool {
 	switch r.kind {
 	case "safe":
 		return safeops.Known(r.target)
 	case "runbook":
-		op.loadRunbookInfo()
-		_, ok := op.rbInfo[r.target]
+		cat.loadRunbookInfo()
+		_, ok := cat.rbInfo[r.target]
 		return ok
 	}
 	return false
 }
 
 // remedyTitle is the Chinese name of the suggested target.
-func (a *App) opsRemedyTitle(op *opsState, r opsRemedyRule) string {
+func (a *App) opsRemedyTitle(cat *opsCatalogue, r opsRemedyRule) string {
 	if r.kind == "runbook" {
-		// A runbook is recommended by the title of its own file: since issue
-		// #43 the 场景 page names every card by that title too, so the
-		// suggestion and the scene card read the same.
-		op.loadRunbookInfo()
-		if info, ok := op.rbInfo[r.target]; ok && info.Title != "" {
+		// A runbook is recommended by the title of its own file: the script
+		// list names every item by that title too, so the suggestion and the
+		// list read the same.
+		cat.loadRunbookInfo()
+		if info, ok := cat.rbInfo[r.target]; ok && info.Title != "" {
 			return tr(info.Title)
 		}
 		return r.target
@@ -619,9 +604,9 @@ func (a *App) opsRemedyTitle(op *opsState, r opsRemedyRule) string {
 }
 
 // opsSuggestionFor is the suggestion for one finding, if it has one.
-func (a *App) opsSuggestionFor(op *opsState, f checks.Finding) (opsSuggestion, bool) {
+func (a *App) opsSuggestionFor(cat *opsCatalogue, f checks.Finding) (opsSuggestion, bool) {
 	r, ok := opsRuleFor(f)
-	if !ok || !a.opsRemedyAvailable(op, r) {
+	if !ok || !a.opsRemedyAvailable(cat, r) {
 		return opsSuggestion{}, false
 	}
 	return opsSuggestion{
@@ -629,29 +614,10 @@ func (a *App) opsSuggestionFor(op *opsState, f checks.Finding) (opsSuggestion, b
 		FindingTitle: opsFindingTitle(f),
 		Kind:         r.kind,
 		Target:       r.target,
-		Title:        a.opsRemedyTitle(op, r),
+		Title:        a.opsRemedyTitle(cat, r),
 		What:         tr(r.what),
 		Rollback:     tr(r.rollback),
 	}, true
-}
-
-// opsSuggestions lists the fixes for the host's failed findings, one per
-// target, in the severity order the checks page uses.
-func (a *App) opsSuggestions(op *opsState) []opsSuggestion {
-	var out []opsSuggestion
-	seen := map[string]bool{}
-	for _, f := range opsSortedFindings(op.currentFindings()) {
-		if f.Result != checks.Fail {
-			continue
-		}
-		s, ok := a.opsSuggestionFor(op, f)
-		if !ok || seen[s.Kind+"\x00"+s.Target] {
-			continue
-		}
-		seen[s.Kind+"\x00"+s.Target] = true
-		out = append(out, s)
-	}
-	return out
 }
 
 // ── safe actions: Chinese names, purpose groups, plan wording ──────────────
@@ -928,14 +894,14 @@ type opsRunbookInfo struct {
 	Changes bool // has a safe step, so it may change the host
 }
 
-// loadRunbookInfo loads the runbook metadata once, after loadLists filled the
+// loadRunbookInfo loads the runbook metadata once, after load filled the
 // entry list.
-func (p *opsState) loadRunbookInfo() {
-	if p.rbInfo != nil {
+func (c *opsCatalogue) loadRunbookInfo() {
+	if c.rbInfo != nil {
 		return
 	}
-	p.rbInfo = map[string]opsRunbookInfo{}
-	for _, e := range p.runbooks {
+	c.rbInfo = map[string]opsRunbookInfo{}
+	for _, e := range c.runbooks {
 		info := opsRunbookInfo{ID: e.ID, Title: e.Title, Steps: e.Steps}
 		if rb, err := runbook.LoadByName(e.ID); err == nil {
 			if rb.Title != "" {
@@ -950,14 +916,14 @@ func (p *opsState) loadRunbookInfo() {
 				}
 			}
 		}
-		p.rbInfo[e.ID] = info
+		c.rbInfo[e.ID] = info
 	}
 }
 
 // runbookInfo returns one runbook's metadata.
-func (p *opsState) runbookInfo(id string) opsRunbookInfo {
-	p.loadRunbookInfo()
-	if info, ok := p.rbInfo[id]; ok {
+func (c *opsCatalogue) runbookInfo(id string) opsRunbookInfo {
+	c.loadRunbookInfo()
+	if info, ok := c.rbInfo[id]; ok {
 		return info
 	}
 	return opsRunbookInfo{ID: id, Title: id}
@@ -1178,18 +1144,18 @@ func (a *App) opsHostAddr(host string) string {
 	return ""
 }
 
-// opsReportMarkdown is the exported report: host, time, counts, every
-// failed/warned finding with its evidence, and the actions this window ran.
-func (a *App) opsReportMarkdown(op *opsState) string {
+// scriptReportMarkdown is the exported report: host, time, counts, every
+// failed/warned finding with its evidence, and the actions the pane ran.
+func (a *App) scriptReportMarkdown(st *scriptState) string {
 	var b strings.Builder
-	host := op.host
+	host := st.host
 	b.WriteString(fmt.Sprintf(tr("# 主机体检报告 — %s"), host) + "\n\n")
 	if addr := a.opsHostAddr(host); addr != "" {
 		b.WriteString(fmt.Sprintf(tr("- 主机：%s（%s）"), host, addr) + "\n")
 	} else {
 		b.WriteString(fmt.Sprintf(tr("- 主机：%s"), host) + "\n")
 	}
-	counts, at, ok := op.conclusion()
+	counts, at, ok := a.scriptConclusion(st)
 	if ok {
 		if !at.IsZero() {
 			b.WriteString(fmt.Sprintf(tr("- 体检时间：%s"), at.Format("2006-01-02 15:04:05")) + "\n")
@@ -1200,14 +1166,14 @@ func (a *App) opsReportMarkdown(op *opsState) string {
 	} else {
 		b.WriteString(tr("- 结论：还没体检过") + "\n")
 	}
-	if op.findingsFor != "" {
-		b.WriteString(fmt.Sprintf(tr("- 策略：%s"), op.findingsFor) + "\n")
-	} else if st, ok := op.status(host); ok && st.Target != "" {
-		b.WriteString(fmt.Sprintf(tr("- 策略：%s"), st.Target) + "\n")
+	if st.findingsFor != "" {
+		b.WriteString(fmt.Sprintf(tr("- 策略：%s"), st.findingsFor) + "\n")
+	} else if s, ok := a.opsStore().status(host); ok && s.Target != "" {
+		b.WriteString(fmt.Sprintf(tr("- 策略：%s"), s.Target) + "\n")
 	}
 	b.WriteString("\n" + tr("## 失败与警告") + "\n\n")
 	n := 0
-	for _, f := range opsSortedFindings(op.currentFindings()) {
+	for _, f := range opsSortedFindings(a.scriptFindings(st)) {
 		if f.Result != checks.Fail && f.Result != checks.Warn {
 			continue
 		}
@@ -1221,7 +1187,7 @@ func (a *App) opsReportMarkdown(op *opsState) string {
 		b.WriteString(tr("（没有失败或警告项）") + "\n")
 	}
 	b.WriteString("\n" + tr("## 做过的动作") + "\n\n")
-	if acts := op.recentActions(host, 3); len(acts) > 0 {
+	if acts := a.opsStore().recentActions(host, 3); len(acts) > 0 {
 		for _, act := range acts {
 			b.WriteString(fmt.Sprintf("- %s %s\n", act.At.Format("2006-01-02 15:04"), act.Text))
 		}
@@ -1229,4 +1195,310 @@ func (a *App) opsReportMarkdown(op *opsState) string {
 		b.WriteString(tr("（还没有做过改动主机的动作）") + "\n")
 	}
 	return b.String()
+}
+
+// ── evaluating a pack or profile ───────────────────────────────────────────
+
+// opsEvaluate runs the selected pack or profile against one snapshot. It is
+// purely local, which is what makes the offline rerun (cached facts) work.
+func opsEvaluate(target string, isProfile bool, snap facts.Facts) ([]checks.Finding, *checks.Counts, error) {
+	var (
+		findings []checks.Finding
+		err      error
+	)
+	if isProfile {
+		p, e := checks.LoadProfile(target)
+		if e != nil {
+			return nil, nil, e
+		}
+		findings, err = checks.RunProfile(p, snap)
+	} else {
+		p, e := checks.LoadPack(target)
+		if e != nil {
+			return nil, nil, e
+		}
+		findings = checks.RunPack(p, snap)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	counts := checks.Count(findings)
+	return findings, &counts, nil
+}
+
+// firstLine is the shortest useful text of a failed command: stderr when it has
+// anything, stdout otherwise.
+func firstLine(stderr, stdout string) string {
+	msg := strings.TrimSpace(stderr)
+	if msg == "" {
+		msg = strings.TrimSpace(stdout)
+	}
+	if i := strings.IndexByte(msg, '\n'); i > 0 {
+		msg = msg[:i]
+	}
+	return msg
+}
+
+// opsResultColor is the verdict colour of one finding: green pass, red fail,
+// amber warn, muted skip.
+func opsResultColor(res checks.Result, t *ui.Theme) ui.Color {
+	switch res {
+	case checks.Pass:
+		return t.Success
+	case checks.Fail:
+		return t.Danger
+	case checks.Warn:
+		return t.Warning
+	}
+	return t.TextMuted
+}
+
+// opsCountsText is the one-line summary of a pack run.
+func opsCountsText(c checks.Counts) string {
+	return fmt.Sprintf(tr("通过 %d / 失败 %d / 警告 %d / 跳过 %d"), c.Pass, c.Fail, c.Warn, c.Skip)
+}
+
+// opsConfigTestText is the sshd -t verdict. -1 means the host did not report
+// one, which is not the same as a passing config.
+func opsConfigTestText(rc int) string {
+	switch {
+	case rc < 0:
+		return "—"
+	case rc == 0:
+		return tr("通过")
+	}
+	return fmt.Sprintf(tr("失败（rc=%d）"), rc)
+}
+
+func opsYesNo(b bool) string {
+	if b {
+		return tr("需要")
+	}
+	return tr("不需要")
+}
+
+// opsNamesText lists the accounts a users fact found. A nil slice is "could not
+// read" (that is a SKIP for the pack, #17 D-7) and must not read as "none".
+func opsNamesText(names []string) string {
+	if names == nil {
+		return "—"
+	}
+	if len(names) == 0 {
+		return tr("没有")
+	}
+	shown := names
+	if len(shown) > 5 {
+		shown = shown[:5]
+	}
+	out := fmt.Sprintf(tr("%d 个：%s"), len(names), strings.Join(shown, ", "))
+	if len(names) > len(shown) {
+		out += " …"
+	}
+	return out
+}
+
+// opsListText joins a list fact and caps what it shows, so a host with fifty
+// listening sockets does not push the rest of the table off the window.
+func opsListText(items []string, max int) string {
+	if len(items) == 0 {
+		return "—"
+	}
+	shown := items
+	if max > 0 && len(shown) > max {
+		shown = shown[:max]
+	}
+	out := strings.Join(shown, " · ")
+	if len(items) > len(shown) {
+		out += fmt.Sprintf(tr(" … 共 %d 条"), len(items))
+	}
+	return out
+}
+
+// opsAuditText is the audit/NTP row: which audit services answered and whether
+// NTP says it is synchronised.
+func opsAuditText(a facts.AuditFact) string {
+	var parts []string
+	if len(a.Services) > 0 {
+		names := make([]string, 0, len(a.Services))
+		for n := range a.Services {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			parts = append(parts, n+"="+a.Services[n])
+		}
+	}
+	if a.NTPSynchronized != nil {
+		if *a.NTPSynchronized {
+			parts = append(parts, tr("NTP 已同步"))
+		} else {
+			parts = append(parts, tr("NTP 未同步"))
+		}
+	}
+	if len(parts) == 0 {
+		return "—"
+	}
+	return strings.Join(parts, " · ")
+}
+
+// ── safe actions: the form fields and the plan arguments ───────────────────
+
+// opsFieldRank pins the three arguments the pane owns first, then names the
+// rest alphabetically, so the form never reorders between opens.
+func opsFieldRank(name string) int {
+	switch name {
+	case "host":
+		return 0
+	case "confirm":
+		return 1
+	case "dry_run":
+		return 2
+	}
+	return 3
+}
+
+// opsFields lists the properties of one safe tool's JSON schema in a stable
+// order, with the type, the description and whether the tool requires it.
+func opsFields(schema map[string]any) []opsField {
+	props, _ := schema["properties"].(map[string]any)
+	required := map[string]bool{}
+	switch r := schema["required"].(type) {
+	case []string:
+		for _, n := range r {
+			required[n] = true
+		}
+	case []any:
+		for _, v := range r {
+			if s, ok := v.(string); ok {
+				required[s] = true
+			}
+		}
+	}
+	out := make([]opsField, 0, len(props))
+	for name, raw := range props {
+		f := opsField{name: name, kind: "string", required: required[name]}
+		if m, ok := raw.(map[string]any); ok {
+			if t, ok := m["type"].(string); ok && t != "" {
+				f.kind = t
+			}
+			if d, ok := m["description"].(string); ok {
+				f.desc = d
+			}
+			if items, ok := m["items"].(map[string]any); ok {
+				if t, ok := items["type"].(string); ok {
+					f.itemKind = t
+				}
+			}
+			switch e := m["enum"].(type) {
+			case []any:
+				for _, v := range e {
+					if s, ok := v.(string); ok {
+						f.enum = append(f.enum, s)
+					}
+				}
+			case []string:
+				f.enum = append(f.enum, e...)
+			}
+		}
+		out = append(out, f)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ri, rj := opsFieldRank(out[i].name), opsFieldRank(out[j].name)
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i].name < out[j].name
+	})
+	return out
+}
+
+// opsEditableFields drops the three arguments the pane owns: the host is the
+// tab's, and confirm/dry_run are the plan-first switches the buttons drive. A
+// form that let a human type confirm=true by hand would defeat the point.
+func opsEditableFields(schema map[string]any) []opsField {
+	all := opsFields(schema)
+	out := make([]opsField, 0, len(all))
+	for _, f := range all {
+		if opsFieldRank(f.name) < 3 {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// opsFieldValue converts one text field to the JSON type its schema names, so
+// the pane sends the same shape an AI or MCP caller sends. A bad value is
+// refused in Chinese: what is wrong and what to type instead.
+func opsFieldValue(f opsField, raw string) (any, error) {
+	switch f.kind {
+	case "boolean":
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "true", "1", "yes":
+			return true, nil
+		case "false", "0", "no":
+			return false, nil
+		}
+		return nil, errors.New(tr("要填 true 或 false"))
+	case "integer":
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil {
+			return nil, errors.New(tr("要填整数"))
+		}
+		return n, nil
+	case "number":
+		n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		if err != nil {
+			return nil, errors.New(tr("要填数字"))
+		}
+		return n, nil
+	case "array":
+		out, err := opsArrayValue(strings.TrimSpace(raw))
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	return raw, nil
+}
+
+// opsArrayValue reads an array argument two ways: as JSON when the field starts
+// with a bracket (an operator pasting a real array), otherwise as a list
+// separated by commas, semicolons or newlines.
+func opsArrayValue(raw string) ([]string, error) {
+	if strings.HasPrefix(raw, "[") {
+		var out []string
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			return nil, errors.New(tr("JSON 数组格式不对，例如 [\"/etc/a\",\"/etc/b\"]"))
+		}
+		return out, nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' || r == '\n' })
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// opsPlanArgs builds the JSON arguments safeops.Plan reads: the pane's field
+// values plus the host and the intent (a plan is always confirm=false,
+// dry_run=true, a real run the opposite). An empty field is left out so the
+// tool's own default applies.
+func opsPlanArgs(fields []opsField, host string, confirm, dryRun bool) (json.RawMessage, error) {
+	m := map[string]any{"host": host, "confirm": confirm, "dry_run": dryRun}
+	for _, f := range fields {
+		raw := strings.TrimSpace(f.value)
+		if raw == "" {
+			continue
+		}
+		v, err := opsFieldValue(f, raw)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", opsFieldLabel(f), err)
+		}
+		m[f.name] = v
+	}
+	return json.Marshal(m)
 }

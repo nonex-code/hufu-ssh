@@ -40,6 +40,7 @@ const (
 	modeMonitor
 	modeContainer
 	modeSystem
+	modeScript
 )
 
 type terminalTab struct {
@@ -81,6 +82,9 @@ type terminalTab struct {
 	// systemPane is the 系统 pane (定时任务 / 防火墙 / 服务), a pointer so a tab
 	// that never opens it pays nothing (perf_test.go).
 	systemPane *systemPane
+	// scriptPane is the 脚本 pane (run a script, see its result), a pointer so a
+	// tab that never opens it pays nothing (perf_test.go).
+	scriptPane *scriptPane
 
 	// health is the session sampler's last snapshot, refreshed by the watcher
 	// in app_health.go; healthStop ends that watcher with the tab.
@@ -901,6 +905,8 @@ func (tb *terminalTab) mode() tabMode {
 		return modeContainer
 	case tb.systemPane != nil && tb.systemPane.open:
 		return modeSystem
+	case tb.scriptPane != nil && tb.scriptPane.open:
+		return modeScript
 	case tb.forwardPane.open:
 		return modeForward
 	case tb.filesPane.open:
@@ -1064,6 +1070,8 @@ func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab, titled b
 			a.containerView(c, t, tb)
 		case tb.systemPane != nil && tb.systemPane.open:
 			a.systemView(c, t, tb)
+		case tb.scriptPane != nil && tb.scriptPane.open:
+			a.scriptView(c, t, tb)
 		case tb.forwardPane.open:
 			a.forwardView(c, t, tb)
 		case tb.filesPane.open:
@@ -1090,6 +1098,7 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab, title
 			a.modeButton(c, t, "gauge", tr("详情"), "mode:mon", tb.mode() == modeMonitor, func() { a.showMonitor(tb) })
 			a.modeButton(c, t, "cube", tr("容器"), "mode:ct", tb.mode() == modeContainer, func() { a.showContainer(tb) })
 			a.modeButton(c, t, "gear", tr("系统"), "mode:sys", tb.mode() == modeSystem, func() { a.showSystem(tb) })
+			a.modeButton(c, t, "log", tr("脚本"), "mode:script", tb.mode() == modeScript, func() { a.showScript(tb) })
 		}
 		a.splitButton(c, t, tb)
 		a.stripButton(c, t, "duplicate", "duplicate", tr("新会话（复制标签）"), t.TextMuted, func() {

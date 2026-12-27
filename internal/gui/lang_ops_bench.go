@@ -23,12 +23,6 @@ func init() {
 		"%s · 失败 %d · 警告 %d":         "%s · %d failed · %d warnings",
 		"%s · 失败 %d · 警告 %d · %s":    "%s · %d failed · %d warnings · %s",
 		"通过 %d · 失败 %d · 警告 %d · %s": "pass %d · fail %d · warn %d · %s",
-		"状态点":                        "Status dot",
-		"主机状态":                       "Host status",
-		"还没有可运维的主机":                  "No host to work on yet",
-		"打开运维":                       "Open Operations",
-		"对这台主机运维…":                   "Operations for this host…",
-		"运维…":                        "Operations…",
 
 		// ── overview ───────────────────────────────────────────────────────
 		"体检时间 ": "Checked ",
@@ -41,9 +35,8 @@ func init() {
 		"看监听端口":    "Show listening sockets",
 		"最近做过的动作":  "Recent actions",
 		"还没有做过改动主机的动作。": "No changing action has run on this host yet.",
-		"快捷入口":  "Shortcuts",
-		"看事实":   "Show facts",
-		"按场景做…": "By scene…",
+		"快捷入口": "Shortcuts",
+		"看事实":  "Show facts",
 
 		// ── checks page ────────────────────────────────────────────────────
 		"策略包 / 配置档": "Policy pack / profile",

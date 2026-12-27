@@ -166,12 +166,10 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			// without an open session, so it lives here and not in a tab's
 			// toolbar.
 			a.stripButton(c, t, "complete", "history", tr("命令补全"), t.TextMuted, func() { a.openCompleterPanel() })
-			// The 运维 window (issue #37) sits beside the other window-wide
-			// tools on the title bar menu, not in a session's toolbar: it has
-			// its own host selector and acts on whichever host it names. Its
-			// button carries a status dot and a right-click conclusion
-			// (issue #41 H).
-			a.opsStripButton(c, t)
+			// 脚本库 is the script library window: it only keeps the scripts
+			// (built-in and custom) and never connects to a host, so it sits
+			// beside the other window-wide tools with a plain button.
+			a.stripButton(c, t, "ops", "wrench", tr("脚本库"), t.TextMuted, func() { a.openOps() })
 			if a.aiEng != nil {
 				clr := t.TextMuted
 				if a.aiPanel.open {
@@ -606,12 +604,6 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tabW float32) {
 		a.tabDrop = tabDropTarget{id: g.id, after: dropAfter}
 	}
 	row.ContextMenu(func(m *ui.Menu) {
-		if tb.host != "" && !tb.isLocal() {
-			if m.Item(tr("对这台主机运维…")).Chosen() {
-				a.openOpsHost(tb.host)
-			}
-			m.Separator()
-		}
 		if m.Item(tr("新会话（复制标签）")).Chosen() {
 			a.duplicateTab(tb)
 		}

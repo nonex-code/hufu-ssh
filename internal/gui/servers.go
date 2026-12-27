@@ -322,8 +322,6 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []r
 		})
 		serversActionButton(c, t, "srv:open:"+h.Alias, tr("连接 ")+h.Alias,
 			"terminal", tr("连接"), true, func() { a.openTerminal(h.Alias) })
-		serversActionButton(c, t, "srv:ops:"+h.Alias, tr("运维 ")+h.Alias,
-			"wrench", tr("运维…"), false, func() { a.openOpsHost(h.Alias) })
 		a.stripButton(c, t, "srv:edit:"+h.Alias, "pencil", tr("编辑 ")+h.Alias, t.TextMuted, func() {
 			a.openEditor(h.Alias)
 		})

@@ -95,23 +95,21 @@ func opsFailedIDs(findings []checks.Finding) []string {
 
 // history is the host's recorded checkups, oldest first. The caller must not
 // modify the returned slice.
-func (p *opsState) history(host string) []opsHistoryEntry {
+func (s *opsStore) history(host string) []opsHistoryEntry {
 	if host == "" {
 		return nil
 	}
-	p.ensureStatuses()
-	return p.statuses[host].History
+	return s.statuses[host].History
 }
 
 // recordHistory appends one finished checkup to the host's history and trims
 // it to the last opsHistoryMax entries. It persists nothing by itself: the
 // caller (recordConclusion) saves the status file once.
-func (p *opsState) recordHistory(host, target string, profile bool, counts checks.Counts, findings []checks.Finding, at time.Time) {
+func (s *opsStore) recordHistory(host, target string, profile bool, counts checks.Counts, findings []checks.Finding, at time.Time) {
 	if host == "" || at.IsZero() {
 		return
 	}
-	p.ensureStatuses()
-	st := p.statuses[host]
+	st := s.statuses[host]
 	e := opsHistoryEntry{
 		At:      at,
 		Verdict: opsCheckVerdict(counts),
@@ -124,7 +122,7 @@ func (p *opsState) recordHistory(host, target string, profile bool, counts check
 		Fails:   opsFailedIDs(findings),
 	}
 	st.History = opsAppendHistory(st.History, e)
-	p.statuses[host] = st
+	s.statuses[host] = st
 }
 
 // opsAppendHistory appends one entry and keeps the newest opsHistoryMax.
@@ -291,24 +289,21 @@ func opsFindingTitleByID(findings []checks.Finding, id string) string {
 
 // trendOpen reports whether the host's history list is expanded. The flag
 // lives on the host's status object with json:"-" — it is view state, never
-// written to ops-status.json — so it survives switching to another host and
-// back without adding a field to opsState (issue #41 phase 3 keeps this
-// file's neighbours untouched).
-func (p *opsState) trendOpen(host string) bool {
+// written to ops-status.json — so it survives switching to another script and
+// back without adding a field to scriptState.
+func (s *opsStore) trendOpen(host string) bool {
 	if host == "" {
 		return false
 	}
-	p.ensureStatuses()
-	return p.statuses[host].TrendOpen
+	return s.statuses[host].TrendOpen
 }
 
 // toggleTrend flips the host's history list between open and closed.
-func (p *opsState) toggleTrend(host string) {
+func (s *opsStore) toggleTrend(host string) {
 	if host == "" {
 		return
 	}
-	p.ensureStatuses()
-	st := p.statuses[host]
+	st := s.statuses[host]
 	st.TrendOpen = !st.TrendOpen
-	p.statuses[host] = st
+	s.statuses[host] = st
 }

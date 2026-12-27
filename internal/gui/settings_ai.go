@@ -298,7 +298,7 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 			})
 		}
 	})
-	ui.Text(c, tr("AI 参与程度：场景未声明 ai 时生效——ask 只让 AI dry-run、真正执行由人在界面完成；allow 允许 AI 执行（每次改动仍弹人工审批）；deny 让 AI 不碰任何改动。")).
+	ui.Text(c, tr("AI 参与程度：脚本未声明 ai 时生效——ask 只让 AI dry-run、真正执行由人在界面完成；allow 允许 AI 执行（每次改动仍弹人工审批）；deny 让 AI 不碰任何改动。")).
 		FontSize(fontMicro).TextColor(t.TextMuted)
 
 	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {

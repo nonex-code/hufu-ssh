@@ -11,26 +11,22 @@ import (
 )
 
 // 体检趋势与历史 (issue #41 phase 3) are the two places the recorded history
-// (ops_history.go) is read: the 概览 page's 体检趋势 card — the mini bar of
-// recent verdicts, the 上次体检 line, the expandable history list and 导出历史
-// 报告… — and the 巡检 page's 上次 vs 本次 card, which names the checks that
-// fail now but did not last time (新失败) and the ones that failed last time
-// and pass now (已修复). Nothing here evaluates a check or talks to a host:
-// it only presents what recordHistory stored.
+// (ops_history.go) is read, both on the 脚本 pane's result screen: the
+// 体检趋势 card — the mini bar of recent verdicts, the 上次体检 line, the
+// expandable history list and 导出历史报告… — and the 上次 vs 本次 card, which
+// names the checks that fail now but did not last time (新失败) and the ones
+// that failed last time and pass now (已修复). Nothing here evaluates a check
+// or talks to a host: it only presents what recordHistory stored.
 
-// opsTrendCard is the 概览 page's 体检趋势 card: one coloured square per kept
-// checkup (red any failure, amber warnings only, green clean, grey an old
-// snapshot without counts), newest last, the last checkup's 失败/警告 counts
-// and when it ran, and — once the bar is clicked — the history list (time,
-// verdict, counts, target pack) and 导出历史报告…. The bar's open state is
-// per host: switching to another host and back keeps it as it was.
-//
-// Everything sits on one row so the card costs the overview a single line of
-// height: the page has to fit a 900×600 window without scrolling (see
-// TestOpsEveryPageFitsBothSizes). The history list only appears once the bar
-// is clicked.
-func (a *App) opsTrendCard(c *ui.Context, t *ui.Theme, op *opsState) {
-	entries := op.history(op.host)
+// scriptTrendCard is the 体检趋势 card: one coloured square per kept checkup
+// (red any failure, amber warnings only, green clean, grey an old snapshot
+// without counts), newest last, the last checkup's 失败/警告 counts and when it
+// ran, and — once the bar is clicked — the history list (time, verdict,
+// counts, target pack) and 导出历史报告…. The bar's open state is per host:
+// switching to another host and back keeps it as it was.
+func (a *App) scriptTrendCard(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scriptState) {
+	store := a.opsStore()
+	entries := store.history(st.host)
 	opsCard(c, t, "", func() {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("体检趋势")).FontSize(fontSmall).Bold().SingleLine()
@@ -39,13 +35,13 @@ func (a *App) opsTrendCard(c *ui.Context, t *ui.Theme, op *opsState) {
 					FontSize(fontMicro).TextColor(t.TextMuted).Grow(1).Shrink(1).SingleLine()
 				return
 			}
-			open := op.trendOpen(op.host)
-			a.opsTrendBar(c, t, op, entries, open)
+			open := store.trendOpen(st.host)
+			a.scriptTrendBar(c, t, st, entries, open)
 			ui.Text(c, opsTrendLastLine(entries[len(entries)-1])).
 				FontSize(fontSmall).TextColor(t.TextMuted).Grow(1).Shrink(1).SingleLine()
-			opsButton(c, t, "ops:trend:export", tr("导出历史报告…"), func() { a.opsExportHistory() })
+			opsButton(c, t, "script:trend:export", tr("导出历史报告…"), func() { a.scriptExportHistory(tb) })
 		})
-		if len(entries) == 0 || !op.trendOpen(op.host) {
+		if len(entries) == 0 || !store.trendOpen(st.host) {
 			return
 		}
 		for i := len(entries) - 1; i >= 0; i-- {
@@ -54,15 +50,15 @@ func (a *App) opsTrendCard(c *ui.Context, t *ui.Theme, op *opsState) {
 	})
 }
 
-// opsTrendBar is the clickable mini bar: one square per kept checkup, oldest
-// left. Its accessible name says what a click does, and each square carries
-// its position so a test (or a reader) can tell them apart.
-func (a *App) opsTrendBar(c *ui.Context, t *ui.Theme, op *opsState, entries []opsHistoryEntry, open bool) {
+// scriptTrendBar is the clickable mini bar: one square per kept checkup,
+// oldest left. Its accessible name says what a click does, and each square
+// carries its position so a test (or a reader) can tell them apart.
+func (a *App) scriptTrendBar(c *ui.Context, t *ui.Theme, st *scriptState, entries []opsHistoryEntry, open bool) {
 	aria := tr("体检趋势：点开历史列表")
 	if open {
 		aria = tr("体检趋势：收起历史列表")
 	}
-	bar := ui.ButtonBase(c.Key("ops:trend:bar")).Label(aria).Tooltip(aria).
+	bar := ui.ButtonBase(c.Key("script:trend:bar")).Label(aria).Tooltip(aria).
 		Height(controlH).Padding(8, 4).Radius(radiusTab).
 		Background(t.Surface).Border(1, t.Border).Gap(3).AlignItems(ui.Center)
 	bar.Children(func() {
@@ -76,7 +72,7 @@ func (a *App) opsTrendBar(c *ui.Context, t *ui.Theme, op *opsState, entries []op
 		bar.Background(t.SurfaceHover)
 	}
 	if bar.Clicked() {
-		op.toggleTrend(op.host)
+		a.opsStore().toggleTrend(st.host)
 	}
 }
 
@@ -136,15 +132,15 @@ func opsTrendRow(c *ui.Context, t *ui.Theme, e opsHistoryEntry) {
 	})
 }
 
-// ── 巡检 page: 上次 vs 本次 ────────────────────────────────────────────────
+// ── 上次 vs 本次 ──────────────────────────────────────────────────────────
 
-// opsCheckCompare is the 巡检 page's 上次 vs 本次 card, right under the counts:
-// which checks fail now that did not fail last time (新失败) and which failed
-// last time and pass now (已修复). The first checkup of a host says 第一次体检;
-// an old snapshot without counts says it cannot compare. An offline rerun is
-// not appended to the history, so it is compared with the last real checkup.
-func (a *App) opsCheckCompare(c *ui.Context, t *ui.Theme, op *opsState) {
-	diff := opsCompareRuns(op.history(op.host), op.findingsAt, op.target, op.targetProfile, op.findings)
+// scriptCheckCompare is the assessment result's 上次 vs 本次 card, right under
+// the counts: which checks fail now that did not fail last time (新失败) and
+// which failed last time and pass now (已修复). The first checkup of a host
+// says 第一次体检; an old snapshot without counts says it cannot compare; an
+// earlier run of another pack or profile is not compared.
+func (a *App) scriptCheckCompare(c *ui.Context, t *ui.Theme, st *scriptState) {
+	diff := opsCompareRuns(a.opsStore().history(st.host), st.findingsAt, st.target, st.targetProfile, st.findings)
 	opsCard(c, t, tr("上次 vs 本次"), func() {
 		switch {
 		case diff.First:
@@ -169,10 +165,10 @@ func (a *App) opsCheckCompare(c *ui.Context, t *ui.Theme, op *opsState) {
 				return
 			}
 			for _, id := range diff.NewFails {
-				opsCompareRow(c, t, t.Danger, tr("新失败"), op.findings, id)
+				opsCompareRow(c, t, t.Danger, tr("新失败"), st.findings, id)
 			}
 			for _, id := range diff.Fixed {
-				opsCompareRow(c, t, t.Success, tr("已修复"), op.findings, id)
+				opsCompareRow(c, t, t.Success, tr("已修复"), st.findings, id)
 			}
 		}
 	})
@@ -190,14 +186,14 @@ func opsCompareRow(c *ui.Context, t *ui.Theme, col ui.Color, kind string, findin
 
 // ── 导出历史报告 ───────────────────────────────────────────────────────────
 
-// opsHistoryMarkdown is the exported history report: the host, when it was
+// scriptHistoryMarkdown is the exported history report: the host, when it was
 // exported, how many checkups are kept, and every one of them newest first —
-// its time, verdict, counts, target pack and failed check ids. The existing
-// 体检报告 (opsReportMarkdown) is left as it was; this is a report of its own,
-// written to the same ~/.hufu-ssh/exports directory.
-func (a *App) opsHistoryMarkdown(op *opsState) string {
-	host := op.host
-	entries := op.history(host)
+// its time, verdict, counts, target pack and failed check ids. The checkup
+// report (scriptReportMarkdown) is a report of its own; both are written to
+// the same ~/.hufu-ssh/exports directory.
+func (a *App) scriptHistoryMarkdown(st *scriptState) string {
+	host := st.host
+	entries := a.opsStore().history(host)
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf(tr("# 体检历史报告 — %s"), host) + "\n\n")
 	if addr := a.opsHostAddr(host); addr != "" {
@@ -233,19 +229,39 @@ func (a *App) opsHistoryMarkdown(op *opsState) string {
 	return b.String()
 }
 
-// opsExportHistory writes the host's checkup history as Markdown under
-// ~/.hufu-ssh/exports and shows where it went (the window prints op.exportMsg
-// under the tab strip).
-func (a *App) opsExportHistory() {
-	op := a.ensureOps()
-	if op.host == "" {
+// scriptExportHistory writes the host's checkup history as Markdown under
+// ~/.hufu-ssh/exports and shows where it went (the pane prints st.exportMsg
+// under the header).
+func (a *App) scriptExportHistory(tb *terminalTab) {
+	st := a.scriptState(tb)
+	if st == nil || st.host == "" {
 		return
 	}
-	path, err := opsWriteExport("ops-history-"+op.host+"-"+time.Now().Format("20060102-150405")+".md", a.opsHistoryMarkdown(op))
+	path, err := opsWriteExport("ops-history-"+st.host+"-"+time.Now().Format("20060102-150405")+".md", a.scriptHistoryMarkdown(st))
 	if err != nil {
-		op.exportMsg = tr("导出失败：") + err.Error()
+		st.exportMsg = tr("导出失败：") + err.Error()
 	} else {
-		op.exportMsg = tr("已导出历史报告：") + path
+		st.exportMsg = tr("已导出历史报告：") + path
 	}
-	a.opsInvalidate()
+	a.invalidate()
+}
+
+// scriptRecheckView is the 体检一次 comparison card: the new counts and the
+// findings that changed since the run before it. It is rendered by both the
+// assessment flow and the safe flow, so a re-check started from either shows
+// the same card.
+func (a *App) scriptRecheckView(c *ui.Context, t *ui.Theme, st *scriptState) {
+	if st.recheck == nil {
+		return
+	}
+	opsCard(c, t, "", func() {
+		ui.Text(c, fmt.Sprintf(tr("复检结果：%s · %s"), opsCountsText(st.recheck.Counts), shortAgo(st.recheck.At))).
+			FontSize(fontSmall).TextColor(t.TextMuted)
+		if len(st.recheck.Changed) == 0 {
+			ui.Text(c, tr("检查项结果没有变化。")).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+		for _, ch := range st.recheck.Changed {
+			ui.Text(c, "✓ "+ch).FontSize(fontMicro).TextColor(t.Success).SingleLine()
+		}
+	})
 }

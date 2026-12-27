@@ -287,6 +287,7 @@ func (a *App) showContainer(tb *terminalTab) {
 	tb.filesPane.open = false
 	tb.containerPane.open = true
 	tb.closeSystem()
+	tb.closeScript()
 	a.refreshContainers(tb)
 	a.invalidate()
 }

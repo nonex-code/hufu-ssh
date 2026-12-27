@@ -8,14 +8,11 @@ package gui
 func init() {
 	catalog := map[string]string{
 		// Pane chrome.
-		"运维":      "Operations",
-		"运维 · ":   "Operations · ",
 		"巡检":      "Checks",
 		"事实":      "Facts",
 		"安全动作":    "Safe actions",
 		"事实采集":    "Fact collection",
 		"Runbook": "Runbook",
-		"运维面板":    "Ops pane",
 		"采集事实":    "Collect facts",
 		"采集并巡检":   "Collect and check",
 		"用缓存事实评估": "Evaluate cached facts",

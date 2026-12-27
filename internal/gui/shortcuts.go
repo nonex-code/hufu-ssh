@@ -143,9 +143,9 @@ func buildGuiShortcuts() []guiShortcut {
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyS, run: func(a *App) { shortcutOpenServers(a) }})
 	add(guiShortcut{id: "strip:audit", what: "活动日志", keys: "Ctrl+Shift+L",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyL, run: func(a *App) { shortcutOpenActivity(a) }})
-	// 运维 is the sixth slot of the Ctrl+Shift digits (issue #37): the window
+	// 脚本库 is the sixth slot of the Ctrl+Shift digits (issue #37): the window
 	// took over the key the ops pane used to hold.
-	add(guiShortcut{id: "strip:ops", what: "运维", keys: "Ctrl+Shift+6",
+	add(guiShortcut{id: "strip:ops", what: "脚本库", keys: "Ctrl+Shift+6",
 		mods: ui.Ctrl | ui.Shift, key: ui.Key6, run: func(a *App) { shortcutOpenOps(a) }})
 	// H for history: K is the terminal's clear-screen, C its copy, V its paste.
 	add(guiShortcut{id: "strip:complete", what: "命令补全", keys: "Ctrl+Shift+H",
@@ -286,7 +286,7 @@ var shortcutGroups = []struct {
 		{"设置", "Ctrl+Shift+E"},
 		{"服务器管理", "Ctrl+Shift+S"},
 		{"活动日志", "Ctrl+Shift+L"},
-		{"运维", "Ctrl+Shift+6"},
+		{"脚本库", "Ctrl+Shift+6"},
 		{"命令补全", "Ctrl+Shift+H"},
 		{"AI Copilot 面板", "Ctrl+Shift+A"},
 	}},

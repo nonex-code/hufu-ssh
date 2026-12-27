@@ -72,6 +72,7 @@ func (a *App) showMonitor(tb *terminalTab) {
 	tb.forwardPane.open = false
 	tb.containerPane.open = false
 	tb.closeSystem()
+	tb.closeScript()
 	tb.closeOps()
 	mp.open = true
 	a.refreshHealth(tb)

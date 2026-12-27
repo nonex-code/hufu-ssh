@@ -96,6 +96,7 @@ func (a *App) showSystem(tb *terminalTab) {
 	tb.forwardPane.open = false
 	tb.filesPane.open = false
 	tb.containerPane.open = false
+	tb.closeScript()
 	if tb.systemPane == nil {
 		tb.systemPane = &systemPane{}
 	}
