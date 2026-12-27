@@ -10,20 +10,33 @@ import (
 )
 
 // The 服务 sub view of the 系统 pane: the systemd service list, the selected
-// unit's `systemctl show` summary and its journal, and the six changing verbs.
-// Every write is plan-first inside the sub view (将执行：<exact command> then
-// 确认) and the write itself carries RequireApproval, so the daemon's approval
-// window and the audit trail stay the only path to the host. Reads (list,
-// show, journalctl) never ask for approval.
+// unit's `systemctl show` summary and its journal, and the six changing verbs,
+// which the page offers once each: 启动 / 停止 / 重启 (and 更多) on the unit's
+// row, 重载 / 启用 / 禁用 in the detail card. Every write is plan-first inside
+// the sub view (将执行：<exact command> then 确认) and the write itself carries
+// RequireApproval, so the daemon's approval window and the audit trail stay
+// the only path to the host. Reads (list, show, journalctl) never ask for
+// approval.
 
 // Widths of the 服务 table columns and of the property-name column of the
 // detail card. The description column takes what is left (Grow).
+//
+// 操作 is the same shape as the container table's: a fixed-width cell so the
+// header above the rows lines up with the buttons in them, and svcActionsW
+// holds 启动 / 停止 / 重启 and 更多 in either language (168px in Chinese, 193px
+// in English at a 4px button gap), so 更多 is never pushed out of the row.
+// The other fixed columns keep what their own content measures: 190px of unit
+// name, 64px of load state (not-found is the longest), 84px for the active
+// pill and 72px of sub state. The five fixed columns add up to 610 and the
+// five gaps to 40, which leaves the description 56px at the 780 minimum,
+// 176px at 900 and 476px at 1200.
 const (
-	svcUnitW   float32 = 210
-	svcLoadW   float32 = 72
-	svcActiveW float32 = 96
-	svcSubW    float32 = 88
-	svcPropW   float32 = 120
+	svcUnitW    float32 = 190
+	svcLoadW    float32 = 64
+	svcActiveW  float32 = 84
+	svcSubW     float32 = 72
+	svcActionsW float32 = 200
+	svcPropW    float32 = 120
 )
 
 // serviceDetailAnswer is what one detail read came back with: the `systemctl
@@ -100,6 +113,23 @@ var serviceVerbLabels = map[systemd.Verb]string{
 	systemd.Reload:  "重载",
 	systemd.Enable:  "启用",
 	systemd.Disable: "禁用",
+}
+
+// serviceRowVerbs is what a unit's row carries as buttons: the everyday
+// lifecycle of a service, the way a container row carries 启动 / 停止 / 重启 /
+// 删除. The remaining verbs (重载 / 启用 / 禁用) sit in the detail card, which
+// 更多 or a click on the unit name opens — so no verb is offered twice on one
+// page and the row stays inside its column at 780.
+func serviceRowVerbs() []systemd.Verb {
+	return []systemd.Verb{systemd.Start, systemd.Stop, systemd.Restart}
+}
+
+// serviceDetailVerbs is what the detail card keeps: 重载, and 启用 / 禁用 with
+// the --now switch that decides whether they carry it (the switch only
+// applies to those two, verb.TakesNow()). serviceRowVerbs and
+// serviceDetailVerbs together cover systemd.Verbs exactly once.
+func serviceDetailVerbs() []systemd.Verb {
+	return []systemd.Verb{systemd.Reload, systemd.Enable, systemd.Disable}
 }
 
 // refreshSystemServices reads the service list for the 服务 sub view. A host
@@ -370,6 +400,9 @@ func (a *App) systemServicesView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	if st.sel == "" {
 		ctCard(c, t, 0).Children(func() {
 			ui.Text(c, tr("点表格里的 unit 查看详情和最近日志")).FontSize(fontSmall).TextColor(t.TextMuted)
+			// A row action armed and confirmed without opening a unit still
+			// says what ran: the detail card is not on the page to say it.
+			serviceDoneLine(c, t, st)
 		})
 		return
 	}
@@ -396,7 +429,8 @@ func (a *App) serviceFilterRow(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// serviceTableCard is the unit table: unit, load, active, sub, description.
+// serviceTableCard is the unit table: unit, load, active, sub, description and
+// the row's own actions.
 // Failed units come first (the list is sorted when it is read) and carry the
 // danger colour, so a failed service is at the top and visible. The card is as
 // tall as its rows: the pane's page scroll moves over a long list.
@@ -424,6 +458,7 @@ func (a *App) serviceTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ctColHeader(c, t, "ACTIVE", svcActiveW, false)
 			ctColHeader(c, t, "SUB", svcSubW, false)
 			ctColHeader(c, t, tr("描述"), 0, true)
+			ctColHeader(c, t, tr("操作"), svcActionsW, false)
 		})
 		ui.Divider(c)
 		for i, s := range shown {
@@ -436,7 +471,11 @@ func (a *App) serviceTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 }
 
 // serviceRow is one unit: its name (a click opens the detail and the journal),
-// the load, active and sub state and the description.
+// the load, active and sub state, the description and the row's own action
+// buttons. The buttons belong to this unit and not to whatever unit happens to
+// be selected: each one only arms the confirmation strip at the bottom of the
+// page for this row (armServiceAction), so nothing reaches the host until 确认;
+// the row itself does not change what is open below the table.
 func (a *App) serviceRow(c *ui.Context, t *ui.Theme, tb *terminalTab, s systemd.Service) {
 	st := tb.systemPane.serviceState()
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -460,7 +499,42 @@ func (a *App) serviceRow(c *ui.Context, t *ui.Theme, tb *terminalTab, s systemd.
 		ui.Text(c, s.Sub).Width(svcSubW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 		ui.Text(c, s.Description).Grow(1).FontSize(fontSmall).TextColor(t.TextMuted).
 			SingleLine().Tooltip(s.Description)
+		// The row actions sit in one cell of svcActionsW, the width of the 操作
+		// header above them, the way the container rows do it. 启动 / 停止 / 重启
+		// are the verbs the row carries; none of them takes --now, so the
+		// click passes false. 停止 is destructive and painted as such. 更多
+		// opens this unit's detail card, where the remaining verbs
+		// (重载 / 启用 / 禁用) and the --now switch live.
+		ui.Row(c).Width(svcActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
+			for _, verb := range serviceRowVerbs() {
+				verb := verb
+				label := tr(serviceVerbLabels[verb])
+				kind := ctButtonRow
+				if serviceVerbDanger(verb) {
+					kind = ctButtonRowDanger
+				}
+				ctButton(c, t, "sys:svc:act:"+s.Unit+":"+string(verb), label, kind,
+					label+" · "+s.Unit, func() {
+						a.armServiceAction(tb, verb, s.Unit, false)
+					})
+			}
+			ctButton(c, t, "sys:svc:more:"+s.Unit, tr("更多"), ctButtonRow,
+				tr("打开详情：重载 / 启用 / 禁用"), func() {
+					a.loadServiceDetail(tb, s.Unit)
+				})
+		})
 	})
+}
+
+// serviceDoneLine says what the last action ran: the detail card shows it
+// when a unit is open, the hint card when none is, so a write that succeeded
+// always reports on the page that is there.
+func serviceDoneLine(c *ui.Context, t *ui.Theme, st *serviceState) {
+	if st.done == "" {
+		return
+	}
+	ui.Text(c, tr("已执行：")+st.done).Font(mono).FontSize(fontMicro).TextColor(t.Success).
+		SingleLine().Tooltip(st.done)
 }
 
 // serviceActiveColor colours the active state pill: failed red, active green,
@@ -479,9 +553,9 @@ func serviceActiveColor(s systemd.Service, t *ui.Theme) ui.Color {
 	return t.Text
 }
 
-// serviceDetailCard is the selected unit: the `systemctl show` summary, the six
-// changing verbs (each only arms the confirmation strip) and the --now switch
-// that decides whether enable / disable carries --now.
+// serviceDetailCard is the selected unit: the `systemctl show` summary, the
+// verbs the row does not carry (each only arms the confirmation strip) and the
+// --now switch that decides whether enable / disable carries --now.
 func (a *App) serviceDetailCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	st := tb.systemPane.serviceState()
 	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
@@ -491,26 +565,21 @@ func (a *App) serviceDetailCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ui.Checkbox(c.Key("sys:svc:now"), &st.now, tr("同时立即生效（--now）"))
 		})
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			for _, verb := range systemd.Verbs {
+			for _, verb := range serviceDetailVerbs() {
 				verb := verb
 				kind := ctButtonRow
 				if serviceVerbDanger(verb) {
 					kind = ctButtonRowDanger
 				}
-				ctButton(c, t, "sys:svc:act:"+string(verb), tr(serviceVerbLabels[verb]), kind,
-					string(verb), func() {
+				ctButton(c, t, "sys:svc:detail:act:"+st.sel+":"+string(verb), tr(serviceVerbLabels[verb]), kind,
+					string(verb)+" · "+st.sel, func() {
 						// --now is only carried by the verbs that have it; the
 						// switch does not turn a restart into an error.
 						a.armServiceAction(tb, verb, st.sel, st.now && verb.TakesNow())
 					})
 			}
 		})
-		if st.done != "" {
-			// The last action succeeded: say what ran, so the operator sees
-			// the result and not only a silently re-read table.
-			ui.Text(c, tr("已执行：")+st.done).Font(mono).FontSize(fontMicro).TextColor(t.Success).
-				SingleLine().Tooltip(st.done)
-		}
+		serviceDoneLine(c, t, st)
 		if st.detail == nil {
 			ui.Text(c, tr("正在读取 unit 详情…")).FontSize(fontSmall).TextColor(t.TextMuted)
 			return

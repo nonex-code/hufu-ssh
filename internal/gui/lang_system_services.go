@@ -36,6 +36,11 @@ func init() {
 		"禁用":            "Disable",
 		"同时立即生效（--now）": "Also start / stop it now (--now)",
 		"还没有日志输出":       "No log output yet",
+
+		// The row's 操作 column: the tooltip of 更多, which opens the detail
+		// card where 重载 / 启用 / 禁用 live. 操作 and 更多 themselves are the
+		// container table's words and keep its English (Actions, More).
+		"打开详情：重载 / 启用 / 禁用": "Open the details: Reload / Enable / Disable",
 	}
 	for zh, en := range catalog {
 		if _, ok := enCatalog[zh]; !ok {

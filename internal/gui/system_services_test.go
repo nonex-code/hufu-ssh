@@ -325,6 +325,8 @@ func TestSystemServicesDetailAndJournal(t *testing.T) {
 		"详情 · nginx.service", "ActiveState", "failed", "UnitFileState", "enabled",
 		"FragmentPath", "/lib/systemd/system/nginx.service",
 		"日志 · nginx.service", "May 02 09:00:01 prod nginx[1234]: bind() to 0.0.0.0:80 failed",
+		// 启动 / 停止 / 重启 are the table rows' buttons, 重载 / 启用 / 禁用 the
+		// detail card's: the page offers each of the six verbs once.
 		"启动", "停止", "重启", "重载", "启用", "禁用", "同时立即生效（--now）",
 	} {
 		if !tt.HasText(want) {
@@ -358,11 +360,10 @@ func TestSystemServicesPlanFirstWrite(t *testing.T) {
 	tt.Frame()
 	reads := len(*cmds)
 
-	// 重启 arms the strip; nothing leaves the machine.
-	if err := tt.Click("重启"); err != nil {
-		t.Fatalf("click 重启: %v", err)
-	}
-	tt.Frame()
+	// 重启 on the unit's own row arms the strip; nothing leaves the machine.
+	// The rows repeat the same three verbs, so the button is the one in
+	// nginx's row (see svcRowAction), not the first 重启 on the page.
+	svcRowAction(t, tt, "nginx.service", "重启")
 	if st.pending == nil || st.pending.cmd != "systemctl restart 'nginx.service'" {
 		t.Fatalf("pending = %+v, want the quoted restart", st.pending)
 	}
@@ -386,10 +387,7 @@ func TestSystemServicesPlanFirstWrite(t *testing.T) {
 	}
 
 	// 确认 sends exactly that command with RequireApproval and re-reads.
-	if err := tt.Click("重启"); err != nil {
-		t.Fatalf("click 重启: %v", err)
-	}
-	tt.Frame()
+	svcRowAction(t, tt, "nginx.service", "重启")
 	if err := tt.Click("确认"); err != nil {
 		t.Fatalf("click 确认: %v", err)
 	}
@@ -440,10 +438,7 @@ func TestSystemServicesPlanFirstWrite(t *testing.T) {
 	}
 
 	// A verb without a --now option never gets one, whatever the switch says.
-	if err := tt.Click("停止"); err != nil {
-		t.Fatalf("click 停止: %v", err)
-	}
-	tt.Frame()
+	svcRowAction(t, tt, "nginx.service", "停止")
 	if st.pending == nil || st.pending.cmd != "systemctl stop 'nginx.service'" {
 		t.Fatalf("pending = %+v, want a plain stop (no --now)", st.pending)
 	}
@@ -487,10 +482,7 @@ func TestSystemServicesWriteErrorKeepsTheOriginalMessage(t *testing.T) {
 		t.Fatalf("click nginx.service: %v", err)
 	}
 	tt.Frame()
-	if err := tt.Click("重启"); err != nil {
-		t.Fatalf("click 重启: %v", err)
-	}
-	tt.Frame()
+	svcRowAction(t, tt, "nginx.service", "重启")
 	if err := tt.Click("确认"); err != nil {
 		t.Fatalf("click 确认: %v", err)
 	}
@@ -727,6 +719,8 @@ func TestSystemServicesLangCoversEveryTrInSource(t *testing.T) {
 		"这台主机没有运行 systemd", "将执行：%s", "详情 · ", "日志 · ",
 		"同时立即生效（--now）", "正在读取 unit 详情…", "还没有日志输出",
 		"没有服务", "没有匹配的服务", "描述", "启动", "停止", "重启", "重载", "启用", "禁用",
+		// The 操作 column and its 更多 button are the container table's words.
+		"操作", "更多",
 	} {
 		if enCatalog[zh] == "" {
 			t.Errorf("missing English text for %q", zh)
@@ -789,10 +783,7 @@ func TestSystemServicesEnglishHasNoChinese(t *testing.T) {
 	}
 	tt.Frame()
 	// Arm a write too, so the confirmation strip is measured as well.
-	if err := tt.Click("Restart"); err != nil {
-		t.Fatalf("click Restart: %v", err)
-	}
-	tt.Frame()
+	svcRowAction(t, tt, "nginx.service", "Restart")
 	for _, txt := range tt.Texts() {
 		for _, r := range txt {
 			if r >= 0x4e00 && r <= 0x9fff {
@@ -807,6 +798,468 @@ func TestSystemServicesEnglishHasNoChinese(t *testing.T) {
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing English %q: %v", want, tt.Texts())
+		}
+	}
+}
+
+// ── row actions ─────────────────────────────────────────────────────────────
+
+// svcBox is the rectangle of one label the pane drew, failing with what is on
+// screen instead when it is missing.
+func svcBox(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+	t.Helper()
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("%q is not on screen: %v", label, tt.Texts())
+	}
+	return r
+}
+
+// svcRowAction clicks one unit's own row action. Every row carries the same
+// three verbs, so tt.Click(tr("重启")) would always hit whichever row the
+// renderer listed first instead of the unit meant. All rows share the column
+// layout, so the button's x comes from the first run's button of that label
+// and its y from the unit's own name on the same line; the row is not a fixed
+// pitch, so the two are read from the frame rather than computed.
+func svcRowAction(t *testing.T, tt *ui.Tester, unit, label string) {
+	t.Helper()
+	cell := svcBox(t, tt, tr("操作"))
+	first := svcBox(t, tt, label)
+	name, ok := tt.Find(unit)
+	if !ok {
+		t.Fatalf("%q is not on screen: %v", unit, tt.Texts())
+	}
+	x := first.X + first.W/2
+	if x < cell.X || x > cell.X+cell.W {
+		t.Fatalf("the %q button at %.0f is outside the 操作 column %.0f..%.0f",
+			label, x, cell.X, cell.X+cell.W)
+	}
+	tt.ClickAt(x, name.Y+name.H/2)
+	tt.Frame()
+}
+
+// svcEdgeIsRed reports whether a button's own left edge is painted in the
+// theme's danger colour: the strip between the border and the label carries a
+// red the neutral buttons do not have. The strip is scanned instead of the
+// whole button because the glyphs of an ordinary label carry subpixel fringes
+// of their own.
+func svcEdgeIsRed(tt *ui.Tester, r ui.Rect) bool {
+	img := tt.Image()
+	for y := int(r.Y) + 6; y < int(r.Y+r.H)-6; y++ {
+		for x := int(r.X); x < int(r.X)+5 && x < int(r.X+r.W); x++ {
+			c := img.RGBAAt(x, y)
+			if int(c.R) > int(c.G)+60 && int(c.R) > int(c.B)+60 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// svcTextCount is how many label nodes the last frame shows with this exact
+// text. A ctButton draws its label twice (the element's label and its text
+// child), so one button is two nodes.
+func svcTextCount(tt *ui.Tester, text string) int {
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == text {
+			n++
+		}
+	}
+	return n
+}
+
+// The page offers each of the six verbs exactly once: 启动 / 停止 / 重启 on the
+// unit's row and 重载 / 启用 / 禁用 in the detail card. No verb is repeated in
+// both places, and the verbs a row carries never take --now — a row button
+// passes now=false, so a --now verb there would silently drop the switch.
+func TestSystemServicesVerbSplitCoversEveryVerbOnce(t *testing.T) {
+	count := map[systemd.Verb]int{}
+	for _, v := range serviceRowVerbs() {
+		count[v]++
+	}
+	for _, v := range serviceDetailVerbs() {
+		count[v]++
+	}
+	for _, v := range systemd.Verbs {
+		if count[v] != 1 {
+			t.Errorf("verb %q is offered %d times on the page, want exactly once (row + detail card)", v, count[v])
+		}
+		if serviceVerbLabels[v] == "" {
+			t.Errorf("verb %q has no button label", v)
+		}
+	}
+	if len(count) != len(systemd.Verbs) {
+		t.Errorf("the page offers %d verbs, want the %d of systemd.Verbs", len(count), len(systemd.Verbs))
+	}
+	for _, v := range serviceRowVerbs() {
+		if v.TakesNow() {
+			t.Errorf("%q takes --now but sits on a row button, which never passes now", v)
+		}
+	}
+}
+
+// The rendered page obeys the same split: one 启动 / 停止 / 重启 / 更多 button per
+// row, and one detail card holding 重载 / 启用 / 禁用 and the --now switch.
+func TestSystemServicesPageOffersEachVerbOnce(t *testing.T) {
+	_, a, _ := svcApp(t, svcFakeRun(t))
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	// One button is two label nodes; the three rows carry each row verb.
+	for _, verb := range serviceRowVerbs() {
+		label := tr(serviceVerbLabels[verb])
+		if got := svcTextCount(tt, label); got != 2*3 {
+			t.Errorf("%q is drawn %d times in the table, want %d (one button per row of 3)", label, got, 2*3)
+		}
+	}
+	if got := svcTextCount(tt, tr("更多")); got != 2*3 {
+		t.Errorf("更多 is drawn %d times, want one button per row (%d)", got, 2*3)
+	}
+	// Before a unit is open, the detail card's verbs are not on the page.
+	for _, verb := range serviceDetailVerbs() {
+		label := tr(serviceVerbLabels[verb])
+		if got := svcTextCount(tt, label); got != 0 {
+			t.Errorf("%q is drawn %d times while no unit is open", label, got)
+		}
+	}
+	if err := tt.Click("nginx.service"); err != nil {
+		t.Fatalf("click nginx.service: %v", err)
+	}
+	tt.Frame()
+	for _, verb := range serviceDetailVerbs() {
+		label := tr(serviceVerbLabels[verb])
+		if got := svcTextCount(tt, label); got != 2 {
+			t.Errorf("%q is drawn %d times with a unit open, want one button (%d)", label, got, 2)
+		}
+	}
+	// The row verbs are not repeated in the detail card: still one button per
+	// row and nothing more.
+	for _, verb := range serviceRowVerbs() {
+		label := tr(serviceVerbLabels[verb])
+		if got := svcTextCount(tt, label); got != 2*3 {
+			t.Errorf("%q is drawn %d times with a unit open, want %d (the rows only)", label, got, 2*3)
+		}
+	}
+	if got := svcTextCount(tt, tr("同时立即生效（--now）")); got == 0 {
+		t.Error("the --now switch is missing from the detail card")
+	}
+}
+
+// 停止 is the destructive verb of a row and is painted as one: its button
+// carries the theme's danger colour while 启动 beside it does not. 禁用 in the
+// detail card is the other destructive verb and is painted the same way.
+func TestSystemServicesRowActionDangerStyleIsRed(t *testing.T) {
+	_, a, _ := svcApp(t, svcFakeRun(t))
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	start := svcBox(t, tt, tr("启动"))
+	stop := svcBox(t, tt, tr("停止"))
+	if !svcEdgeIsRed(tt, stop) {
+		t.Errorf("the 停止 row button carries no danger colour: %+v", stop)
+	}
+	if svcEdgeIsRed(tt, start) {
+		t.Errorf("the 启动 row button is painted in the danger colour too: %+v", start)
+	}
+	if err := tt.Click("nginx.service"); err != nil {
+		t.Fatalf("click nginx.service: %v", err)
+	}
+	tt.Frame()
+	disable := svcBox(t, tt, tr("禁用"))
+	if !svcEdgeIsRed(tt, disable) {
+		t.Errorf("the 禁用 button of the detail card carries no danger colour: %+v", disable)
+	}
+	reload := svcBox(t, tt, tr("重载"))
+	if svcEdgeIsRed(tt, reload) {
+		t.Errorf("the 重载 button is painted in the danger colour too: %+v", reload)
+	}
+}
+
+// A row's buttons belong to that row: the click arms the confirmation strip
+// with this unit's exact command, nothing is written before 确认, the unit that
+// is open below the table is not changed, and a row verb never carries --now
+// whatever the --now switch says.
+func TestSystemServicesRowActionsArmTheirOwnUnit(t *testing.T) {
+	tb, a, cmds := svcApp(t, svcFakeRun(t))
+	var wrote []string
+	var approvals []bool
+	tb.containerPane.hooks.write = func(_ context.Context, host, command string, requireApproval bool) (string, string, error) {
+		wrote = append(wrote, command)
+		approvals = append(approvals, requireApproval)
+		return "approved", "done", nil
+	}
+	sp := tb.systemPane
+	st := sp.serviceState()
+
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	// Every row carries the three verbs and the way into its detail card.
+	for _, label := range []string{tr("启动"), tr("停止"), tr("重启"), tr("更多")} {
+		if r := svcBox(t, tt, label); r.W < 20 || r.H < 10 {
+			t.Fatalf("row action %q has no real box: %+v", label, r)
+		}
+	}
+
+	// Nothing is selected: the row button still arms its own unit, and it
+	// reads nothing more than the list.
+	reads := len(*cmds)
+	svcRowAction(t, tt, "cron.service", tr("重启"))
+	if st.pending == nil || st.pending.cmd != "systemctl restart 'cron.service'" {
+		t.Fatalf("pending = %+v, want the quoted restart of cron.service", st.pending)
+	}
+	if st.pending.verb != systemd.Restart || st.pending.unit != "cron.service" {
+		t.Fatalf("pending = %+v, want restart of cron.service", st.pending)
+	}
+	if st.sel != "" {
+		t.Fatalf("sel = %q after a row action, want nothing opened", st.sel)
+	}
+	if len(*cmds) != reads {
+		t.Fatalf("a row action read the host: %v", (*cmds)[reads:])
+	}
+	if !tt.HasText("将执行：systemctl restart 'cron.service'") {
+		t.Fatalf("the confirmation strip is missing: %v", tt.Texts())
+	}
+	if len(wrote) != 0 {
+		t.Fatalf("nothing may be sent before 确认: %v", wrote)
+	}
+
+	// 确认 sends exactly that command with RequireApproval, re-reads the list
+	// and says what ran — even though no unit's detail card is open.
+	if err := tt.Click(tr("确认")); err != nil {
+		t.Fatalf("click 确认: %v", err)
+	}
+	tt.Frame()
+	if len(wrote) != 1 || wrote[0] != "systemctl restart 'cron.service'" || !approvals[0] {
+		t.Fatalf("wrote = %v approvals = %v", wrote, approvals)
+	}
+	if st.pending != nil {
+		t.Fatalf("the confirm left the action armed: %+v", st.pending)
+	}
+	if after := (*cmds)[reads:]; len(after) == 0 || after[0] != systemd.ListCommand {
+		t.Fatalf("the write did not re-read the list: %v", after)
+	}
+	if want := "已执行：systemctl restart 'cron.service'"; !tt.HasText(want) {
+		t.Fatalf("the page does not say what ran (%q): %v", want, tt.Texts())
+	}
+	if st.sel != "" {
+		t.Fatalf("sel = %q after the write, want nothing opened", st.sel)
+	}
+
+	// 取消 drops what the row armed and still sends nothing.
+	writes := len(wrote)
+	svcRowAction(t, tt, "ssh.service", tr("停止"))
+	if st.pending == nil || st.pending.cmd != "systemctl stop 'ssh.service'" {
+		t.Fatalf("pending = %+v, want the quoted stop of ssh.service", st.pending)
+	}
+	if err := tt.Click(tr("取消")); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if st.pending != nil {
+		t.Fatalf("取消 left the action armed: %+v", st.pending)
+	}
+	if len(wrote) != writes {
+		t.Fatalf("取消 must not write: %v", wrote[writes:])
+	}
+
+	// With a unit open, a row action of another unit arms that other unit's
+	// command and leaves the open one where it is.
+	if err := tt.Click("ssh.service"); err != nil {
+		t.Fatalf("click ssh.service: %v", err)
+	}
+	tt.Frame()
+	if st.sel != "ssh.service" {
+		t.Fatalf("sel = %q, want ssh.service", st.sel)
+	}
+	reads = len(*cmds)
+	svcRowAction(t, tt, "cron.service", tr("停止"))
+	if st.pending == nil || st.pending.cmd != "systemctl stop 'cron.service'" {
+		t.Fatalf("pending = %+v, want the quoted stop of cron.service", st.pending)
+	}
+	if st.sel != "ssh.service" {
+		t.Fatalf("sel = %q: a row action changed the open unit", st.sel)
+	}
+	if len(*cmds) != reads {
+		t.Fatalf("a row action read the host: %v", (*cmds)[reads:])
+	}
+	if err := tt.Click(tr("确认")); err != nil {
+		t.Fatalf("click 确认: %v", err)
+	}
+	tt.Frame()
+	if len(wrote) != writes+1 || wrote[writes] != "systemctl stop 'cron.service'" || !approvals[writes] {
+		t.Fatalf("wrote = %v approvals = %v", wrote, approvals)
+	}
+	// The list and the open unit are read again, and the detail card says
+	// what ran.
+	if !strings.HasPrefix((*cmds)[reads], systemd.ListCommand) {
+		t.Fatalf("the write did not re-read the list: %v", (*cmds)[reads:])
+	}
+	showCmd, _ := systemd.ShowCommand("ssh.service")
+	if !strings.Contains(strings.Join((*cmds)[reads:], "\n"), showCmd) {
+		t.Fatalf("the write did not re-read the open unit: %v", (*cmds)[reads:])
+	}
+	if want := "已执行：systemctl stop 'cron.service'"; !tt.HasText(want) {
+		t.Fatalf("the detail card does not say what ran (%q): %v", want, tt.Texts())
+	}
+
+	// 更多 opens that unit's detail and journal; it arms nothing.
+	svcRowAction(t, tt, "nginx.service", tr("更多"))
+	if st.sel != "nginx.service" {
+		t.Fatalf("sel = %q after 更多, want nginx.service", st.sel)
+	}
+	showNginx, _ := systemd.ShowCommand("nginx.service")
+	if !strings.Contains(strings.Join(*cmds, "\n"), showNginx) {
+		t.Fatalf("更多 did not read the unit's detail: %v", *cmds)
+	}
+	if st.pending != nil {
+		t.Fatalf("更多 armed an action of its own: %+v", st.pending)
+	}
+
+	// --now is carried by 启用 / 禁用 only: a row verb never gets it, even
+	// with the switch on.
+	if err := tt.Click(tr("同时立即生效（--now）")); err != nil {
+		t.Fatalf("click the --now switch: %v", err)
+	}
+	tt.Frame()
+	if !st.now {
+		t.Fatal("the --now switch did not turn on")
+	}
+	for _, verb := range serviceRowVerbs() {
+		svcRowAction(t, tt, "cron.service", tr(serviceVerbLabels[verb]))
+		if st.pending == nil {
+			t.Fatalf("%s on the row did not arm", verb)
+		}
+		if st.pending.now || strings.Contains(st.pending.cmd, "--now") {
+			t.Fatalf("%s carried --now: %+v", verb, st.pending)
+		}
+		if want := "systemctl " + string(verb) + " 'cron.service'"; st.pending.cmd != want {
+			t.Fatalf("%s pending = %q, want %q", verb, st.pending.cmd, want)
+		}
+	}
+	// The strip of a row action is the same one the detail card uses: the
+	// armed command and who it belongs to are on it.
+	if bars := a.serviceConfirms(tb); len(bars) != 1 || bars[0].cmd != st.pending.cmd {
+		t.Fatalf("confirmation bars = %+v, want the armed row command", bars)
+	}
+}
+
+// The 操作 column lines up with the row's buttons at every window size and in
+// both languages, the buttons keep a usable width, and the columns that must
+// survive the narrow window do: the unit name, the description and the detail
+// card's own three verbs. Nothing overlaps and nothing runs out of the window
+// or past the page padding.
+func TestSystemServicesRowActionsLayoutAtEveryWidth(t *testing.T) {
+	for _, lang := range []string{"zh", "en"} {
+		for _, sz := range []struct {
+			name string
+			w, h int
+		}{{"1200x900", 1200, 900}, {"900x600", 900, 600}, {"780x600", 780, 600}} {
+			t.Run(lang+"/"+sz.name, func(t *testing.T) {
+				old := currentLanguage()
+				t.Cleanup(func() { setLanguage(old) })
+				_, a, _ := svcApp(t, svcFakeRun(t))
+				setLanguage(lang)
+				tt := ui.NewTester(a.view, sz.w, sz.h)
+				tt.Frame()
+
+				actions := svcBox(t, tt, tr("操作"))
+				if actions.W != svcActionsW {
+					t.Errorf("the 操作 column is %.0f wide, want svcActionsW (%.0f)", actions.W, svcActionsW)
+				}
+				labels := []string{}
+				for _, verb := range serviceRowVerbs() {
+					labels = append(labels, tr(serviceVerbLabels[verb]))
+				}
+				labels = append(labels, tr("更多"))
+				if first := svcBox(t, tt, labels[0]); first.X != actions.X {
+					t.Errorf("the row's actions start at %.0f, their column at %.0f", first.X, actions.X)
+				}
+				var prev ui.Rect
+				for i, label := range labels {
+					r := svcBox(t, tt, label)
+					if r.W < 20 {
+						t.Errorf("%q is squeezed to %.0fpx wide at %dx%d", label, r.W, sz.w, sz.h)
+					}
+					if r.X < actions.X-1 || r.X+r.W > actions.X+actions.W+1 {
+						t.Errorf("%q at %.0f..%.0f is outside the 操作 column %.0f..%.0f",
+							label, r.X, r.X+r.W, actions.X, actions.X+actions.W)
+					}
+					if i > 0 && r.X < prev.X+prev.W {
+						t.Errorf("%q at %.0f overlaps the button before it, which ends at %.0f",
+							label, r.X, prev.X+prev.W)
+					}
+					prev = r
+				}
+
+				// The unit name keeps its column, the description keeps its
+				// own width, and neither runs into the 操作 column.
+				unit := svcBox(t, tt, "nginx.service")
+				if unit.W < 120 {
+					t.Errorf("the unit column collapsed: nginx.service is %.0f wide at %dx%d", unit.W, sz.w, sz.h)
+				}
+				desc := svcBox(t, tt, "A high performance web server and a reverse proxy server")
+				if desc.W < 40 {
+					t.Errorf("the description column is squeezed to %.0fpx at %dx%d", desc.W, sz.w, sz.h)
+				}
+				if desc.X+desc.W > actions.X+1 {
+					t.Errorf("the description ends at %.0f, past the 操作 column at %.0f",
+						desc.X+desc.W, actions.X)
+				}
+
+				// Every other header lines up with its cells.
+				for _, tc := range []struct{ head, cell string }{
+					{"UNIT", "nginx.service"}, {"LOAD", "loaded"}, {"SUB", "running"},
+					{tr("描述"), "A high performance web server and a reverse proxy server"},
+				} {
+					h, cell := svcBox(t, tt, tc.head), svcBox(t, tt, tc.cell)
+					if h.X != cell.X || h.W != cell.W {
+						t.Errorf("%s column: header at %.0f..%.0f, cell at %.0f..%.0f",
+							tc.head, h.X, h.X+h.W, cell.X, cell.X+cell.W)
+					}
+				}
+				// The active pill stays inside its column.
+				activeHead := svcBox(t, tt, "ACTIVE")
+				pill := svcBox(t, tt, "failed")
+				if pill.X < activeHead.X || pill.X+pill.W > activeHead.X+activeHead.W {
+					t.Errorf("the active pill at %.0f..%.0f is outside the ACTIVE column %.0f..%.0f",
+						pill.X, pill.X+pill.W, activeHead.X, activeHead.X+activeHead.W)
+				}
+
+				// Nothing is drawn over another label, out of the window or
+				// past the page padding.
+				for _, problem := range systemPaneLayoutProblems(tt, "prod", sz.w, sz.h) {
+					t.Errorf("%dx%d: %s", sz.w, sz.h, problem)
+				}
+				checkPageInsideWindow(t, tt, sz.w, sz.h)
+
+				// With a unit open, the detail card holds the other three
+				// verbs in one row, and the page still fits.
+				if err := tt.Click("nginx.service"); err != nil {
+					t.Fatalf("click nginx.service: %v", err)
+				}
+				tt.Frame()
+				var detail []ui.Rect
+				for _, verb := range serviceDetailVerbs() {
+					r := svcBox(t, tt, tr(serviceVerbLabels[verb]))
+					if r.W < 20 {
+						t.Errorf("the detail card's %s is squeezed to %.0fpx wide", verb, r.W)
+					}
+					detail = append(detail, r)
+				}
+				for i := 1; i < len(detail); i++ {
+					if detail[i].Y != detail[0].Y {
+						t.Errorf("the detail card's verbs are not on one line: %+v", detail)
+					}
+					if detail[i].X < detail[i-1].X+detail[i-1].W {
+						t.Errorf("the detail card's verbs overlap: %+v", detail)
+					}
+				}
+				if now := svcBox(t, tt, tr("同时立即生效（--now）")); now.X < 0 || now.X+now.W > float32(sz.w)-gapWide+1 {
+					t.Errorf("the --now switch runs past the page padding: %+v in a %d wide window", now, sz.w)
+				}
+				for _, problem := range systemPaneLayoutProblems(tt, "prod", sz.w, sz.h) {
+					t.Errorf("%dx%d with a unit open: %s", sz.w, sz.h, problem)
+				}
+			})
 		}
 	}
 }
