@@ -28,7 +28,6 @@ func init() {
 		"保存失败：%s":        "Save failed: %s",
 		"删除失败：%s":        "Delete failed: %s",
 		"JSON 解析失败：%s":   "Invalid JSON: %s",
-		"自定义流程保存在 ~/.hufu-ssh/runbooks，内置流程只读。":                        "Custom runbooks live in ~/.hufu-ssh/runbooks; built-in runbooks are read-only.",
 		"写一份 runbook（schema %d）：每一步只能是 safe、check 或 facts 之一；保存前会先校验。": "Write a runbook (schema %d): every step is one of safe, check or facts; it is validated before saving.",
 		"保存到 ~/.hufu-ssh/runbooks/<id>.json；内置流程和仓库里的流程不会被改动。":         "Saved to ~/.hufu-ssh/runbooks/<id>.json; built-in runbooks and files in the repository are never changed.",
 		"确认删除自定义流程 %s？删除后不能恢复。":                                        "Delete the custom runbook %s? This cannot be undone.",

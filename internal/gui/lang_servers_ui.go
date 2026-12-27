@@ -19,12 +19,8 @@ func init() {
 		"收藏":    "Favorite",
 		"已折叠":   "Collapsed",
 		"上次连接 ": "Last connected ",
-		"运维 ":   "Operations ",
-		"运维…":   "Operations…",
 
 		// Selection row.
-		"对已选的服务器批量执行命令": "Run a command on the selected servers",
-		"对已选的服务器批量传输文件": "Transfer files to the selected servers",
 
 		// Empty states.
 		"还没有服务器。": "No servers yet.",
