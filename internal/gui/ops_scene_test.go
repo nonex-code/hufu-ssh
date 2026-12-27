@@ -145,6 +145,7 @@ func TestOpsSceneCatalogueFromData(t *testing.T) {
 	// sentence come from the fallback table, and their title and size from the
 	// file. The *-post packs are the runbooks' closing re-checks, no cards.
 	for id, wantCat := range map[string]string{
+		"cve-baseline":    checks.CategoryVuln,
 		"dengbao-l3":      checks.CategoryCompliance,
 		"ssh-baseline":    checks.CategoryPatrol,
 		"net-firewall":    checks.CategoryPatrol,
@@ -313,9 +314,15 @@ func TestOpsSceneFilterAndSearch(t *testing.T) {
 	if a.ops.sceneQuery != "cve" {
 		t.Fatalf("sceneQuery = %q after typing, want cve", a.ops.sceneQuery)
 	}
+	// "cve" matches two scenes: the cve-baseline pack and the cve-remediate
+	// runbook, packs sorting before runbooks. Everything else is filtered out.
 	vis := a.ops.visibleScenes()
-	if len(vis) != 1 || vis[0].id != "cve-remediate" {
-		t.Fatalf("search cve = %+v, want only cve-remediate", vis)
+	var visIDs []string
+	for _, sc := range vis {
+		visIDs = append(visIDs, sc.id)
+	}
+	if strings.Join(visIDs, ",") != "cve-baseline,cve-remediate" {
+		t.Fatalf("search cve = %v, want cve-baseline and cve-remediate", visIDs)
 	}
 	if tt.HasText("OpenSSH 与基础主机基线") {
 		t.Fatalf("the search did not filter the cards: %v", tt.Texts())
