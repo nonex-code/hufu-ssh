@@ -451,9 +451,9 @@ func collectContainers(ctx context.Context, host string, h containerHooks, needP
 // the cluster has its own read path) from a host with no container tool.
 func containerNoBackendText(probe container.ProbeResult) string {
 	if probe.Available[container.BackendKubectl] {
-		return tr("这台主机上有 kubectl，但容器列表只支持 docker / podman；集群请在 K8s 页查看")
+		return tr("这台主机上有 kubectl，但容器页只支持 docker / podman / nerdctl；集群请在 K8s 页查看")
 	}
-	return tr("这台主机上没有发现 docker / podman / kubectl")
+	return tr("这台主机上没有发现 docker / podman / nerdctl / kubectl")
 }
 
 // probeContainers runs ProbeCommand over one OpExec.

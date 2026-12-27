@@ -24,7 +24,7 @@ func (a *App) refreshCompose(tb *terminalTab) {
 	}
 	if cp.backend == "" {
 		ex.composeOut = ""
-		ex.composeNote = tr("这台主机上没有 docker / podman：无法管理 compose 项目")
+		ex.composeNote = tr("这台主机上没有 docker / podman / nerdctl：无法管理 compose 项目")
 		a.invalidate()
 		return
 	}
