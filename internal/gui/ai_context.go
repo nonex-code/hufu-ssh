@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/terminal"
-
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 )
@@ -105,16 +103,6 @@ func (a *App) aiContextFor(aiCfg *config.AIConfig, secrets []string) string {
 		blocks = append(blocks, terminalStateBlock(tb))
 	}
 
-	if aiCfg.Context.IncludeRecentOutput && tb != nil && tb.term != nil {
-		lines := aiCfg.Context.RecentLines
-		if lines <= 0 {
-			lines = 50
-		}
-		if block := terminalContextBlock(tb.term, lines); block != "" {
-			blocks = append(blocks, block)
-		}
-	}
-
 	if last := a.aiEng.LastExecSummary(); last != "" {
 		blocks = append(blocks, "## 最近一次命令\n"+last)
 	}
@@ -175,19 +163,6 @@ func tailBytes(s string, max int) string {
 	return "…" + s[cut:]
 }
 
-// terminalContextBlock renders what the active terminal shows as one prompt
-// block: its last lines as text, bounded from the tail because the newest
-// output is what a turn reads. Text, not History: History carries the VT
-// escape sequences a program wrote, and is empty while an alternate-screen
-// program runs.
-func terminalContextBlock(term *terminal.Terminal, lines int) string {
-	text := ai.TruncateTail(lastTerminalLines(term.Text(), lines), ai.MaxTerminalBytes)
-	if text == "" {
-		return ""
-	}
-	return "## 最近终端输出（最后 " + fmt.Sprint(lines) + " 行）\n```text\n" + text + "\n```"
-}
-
 // redactSecrets replaces every known literal secret before context leaves the
 // process. It is deliberately case-sensitive: passwords are.
 func redactSecrets(text string, secrets []string) string {
@@ -198,20 +173,4 @@ func redactSecrets(text string, secrets []string) string {
 		text = strings.ReplaceAll(text, secret, "***")
 	}
 	return text
-}
-
-// lastTerminalLines returns at most n lines from the end of a terminal buffer.
-func lastTerminalLines(s string, n int) string {
-	if n <= 0 {
-		n = 50
-	}
-	s = strings.TrimRight(s, "\n")
-	if s == "" {
-		return ""
-	}
-	lines := strings.Split(s, "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
 }

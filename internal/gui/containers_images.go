@@ -78,6 +78,11 @@ type imagesState struct {
 	// explicit switches, and the confirmation strip spells both out
 	pruneAll bool
 	forceRm  bool
+
+	// expanded is the one row whose panel is open ("img:<ref>" in the local
+	// list, "search:<name>" in the search table; "" for none): a row is a
+	// list entry only, and its buttons live in the panel it opens under itself.
+	expanded string
 }
 
 // imagesToolChoice is one segment of the toolbar switch: the tool, its key and
@@ -198,6 +203,8 @@ func (a *App) searchImages(tb *terminalTab) {
 		}
 		st.searchErr = ""
 		st.searchRows = container.ParseImageSearch(out)
+		// A new answer is a new table: no row of the old one stays open.
+		st.expanded = ""
 		a.invalidate()
 	}
 	work := func() (string, error) {
@@ -330,11 +337,10 @@ func imageActionRef(img container.Image) (ref string, usable bool) {
 
 // Column widths of the image table and of the search table.
 const (
-	ctImageActionsW = 236
-	ctImgStarsW     = 52
-	ctImgOfficialW  = 60
-	ctImgPullW      = 56
-	ctSearchNameW   = 220
+	ctImgStarsW    = 52
+	ctImgOfficialW = 60
+	ctImgPullW     = 56
+	ctSearchNameW  = 220
 )
 
 // containerImagesView renders the 镜像 tab: the tool card, then the table card —
@@ -522,6 +528,7 @@ func (a *App) imageSearchTable(c *ui.Context, t *ui.Theme, tb *terminalTab, st *
 			st.searchRows = nil
 			st.searchErr = ""
 			st.searchFor = ""
+			st.expanded = ""
 		})
 	})
 	if st.searchErr != "" {
@@ -542,13 +549,15 @@ func (a *App) imageSearchTable(c *ui.Context, t *ui.Theme, tb *terminalTab, st *
 		ctColHeader(c, t, tr("描述"), 0, true)
 		ctColHeader(c, t, tr("星标"), ctImgStarsW, false)
 		ctColHeader(c, t, tr("官方"), ctImgOfficialW, false)
-		ctColHeader(c, t, tr("操作"), ctImgPullW, false)
+		ctColHeader(c, t, "", panelsChevronW, false)
 	})
 	ui.Divider(c)
 	ui.Scroll(c).Grow(1).Children(func() {
 		for i, row := range st.searchRows {
 			row := row
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			key := "search:" + row.Name
+			open := st.expanded == key
+			clicked := panelsRow(c, t, "ct:img:searchrow:"+row.Name, open, func() {
 				ui.Text(c, row.Name).Width(ctSearchNameW).Font(mono).FontSize(fontSmall).SingleLine()
 				desc := row.Description
 				if desc == "" {
@@ -564,11 +573,25 @@ func (a *App) imageSearchTable(c *ui.Context, t *ui.Theme, tb *terminalTab, st *
 						ui.Text(c, "—").FontSize(fontMicro).TextColor(t.TextMuted)
 					}
 				})
-				ctButton(c, t, "ct:img:search:pull:"+row.Name, tr("拉取镜像"), ctButtonRow,
-					tr("拉取这个镜像"), func() {
-						a.armImagePull(tb, row.Name)
-					})
 			})
+			if clicked {
+				st.expanded = ""
+				if !open {
+					st.expanded = key
+				}
+				open = !open
+				a.invalidate()
+			}
+			if open {
+				panelsExpand(c, t, func() {
+					panelsActions(c, func() {
+						ctButton(c, t, "ct:img:search:pull:"+row.Name, tr("拉取镜像"), ctButtonRow,
+							tr("拉取这个镜像"), func() {
+								a.armImagePull(tb, row.Name)
+							})
+					})
+				})
+			}
 			if i < len(st.searchRows)-1 {
 				ui.Divider(c)
 			}
@@ -599,7 +622,7 @@ func (a *App) imageTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *co
 			ctColHeader(c, t, tr("镜像"), 0, true)
 			ctColHeader(c, t, tr("大小"), 90, false)
 			ctColHeader(c, t, "ID", 140, false)
-			ctColHeader(c, t, tr("操作"), ctImageActionsW, false)
+			ctColHeader(c, t, "", panelsChevronW, false)
 		})
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).Children(func() {
@@ -613,17 +636,33 @@ func (a *App) imageTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *co
 	})
 }
 
-// imageRow is one image: its repo:tag, size, id and the five row actions. 推送,
-// 更新, 导出 and 标签 need a real reference, so a dangling image (a <none>:<none>
-// row) offers only 删除, which acts on its id.
+// imageRow is one image: its repo:tag, size, id and the chevron; clicking the
+// row opens the five image actions in a panel right under it, one row at a
+// time. 推送, 更新, 导出 and 标签 need a real reference, so a dangling image (a
+// <none>:<none> row) offers only 删除, which acts on its id.
 func (a *App) imageRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *imagesState, img container.Image) {
 	ref, usable := imageActionRef(img)
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+	key := "img:" + ref
+	open := st.expanded == key
+	clicked := panelsRow(c, t, "ct:img:row:"+ref, open, func() {
 		ui.Text(c, img.RepoTag).Grow(1).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(img.RepoTag)
 		ui.Text(c, img.Size).Width(90).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
 		ui.Text(c, shortID(img.ID)).Width(140).Font(mono).FontSize(fontMicro).
 			TextColor(t.TextMuted).SingleLine()
-		ui.Row(c).Width(ctImageActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
+	})
+	if clicked {
+		st.expanded = ""
+		if !open {
+			st.expanded = key
+		}
+		open = !open
+		a.invalidate()
+	}
+	if !open {
+		return
+	}
+	panelsExpand(c, t, func() {
+		panelsActions(c, func() {
 			for _, act := range imageRowActions() {
 				act := act
 				if !usable && act.action != "rmi" {
@@ -635,7 +674,7 @@ func (a *App) imageRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *imagesSt
 					kind = ctButtonRowDanger
 				}
 				if act.action == "save" {
-					// 导出 写的是主机上的文件：the row cannot show where, so the
+					// 导出 写的是主机上的文件：the panel cannot show where, so the
 					// hover text says it and the strip shows the exact path.
 					tip = tr("保存在主机上的『导出路径』；文件留在主机，可用文件面板下载")
 				}

@@ -13,16 +13,6 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-func TestLastTerminalLines(t *testing.T) {
-	got := lastTerminalLines("a\nb\nc\n", 2)
-	if got != "b\nc" {
-		t.Fatalf("last lines = %q", got)
-	}
-	if got := lastTerminalLines("", 10); got != "" {
-		t.Fatalf("empty = %q", got)
-	}
-}
-
 func TestSafeExportName(t *testing.T) {
 	if got := safeExportName("prod 巡检/2026"); got == "" || got == "prod 巡检/2026" {
 		t.Fatalf("unsafe name = %q", got)
@@ -54,52 +44,6 @@ func newTestTerminal(t *testing.T) *terminal.Terminal {
 	return term
 }
 
-// An over-budget screen must lose its oldest lines: the newest output is what
-// the model reads, and the whole block must stay a share of the context.
-func TestTerminalContextBlockKeepsNewestOutput(t *testing.T) {
-	term := newTestTerminal(t)
-	var out strings.Builder
-	for i := 0; i < 100; i++ {
-		fmt.Fprintf(&out, "%s-%03d\r\n", strings.Repeat("x", 200), i)
-	}
-	term.Feed([]byte(out.String()))
-	term.Feed([]byte("\x1b[31mnewest-line\x1b[0m"))
-
-	block := terminalContextBlock(term, 50)
-	if !strings.Contains(block, "newest-line") {
-		t.Fatalf("the newest output was cut: %q", block)
-	}
-	if !strings.Contains(block, "较早内容已截断") {
-		t.Fatalf("an over-budget block was not cut: %d bytes", len(block))
-	}
-	if strings.Contains(block, "xxx-000") {
-		t.Fatalf("the oldest output survived the cut")
-	}
-	if strings.ContainsRune(block, 0x1b) {
-		t.Fatalf("the block carries escape sequences: %q", block)
-	}
-	if len(block) > ai.MaxTerminalBytes+256 {
-		t.Fatalf("the block is not bounded: %d bytes", len(block))
-	}
-}
-
-// A full-screen program has no scrollback to show: its screen must still reach
-// the model.
-func TestTerminalContextBlockShowsAlternateScreen(t *testing.T) {
-	term := newTestTerminal(t)
-	term.Feed([]byte("$ vim notes\r\n\x1b[?1049hALT-SCREEN-TEXT"))
-	if block := terminalContextBlock(term, 50); !strings.Contains(block, "ALT-SCREEN-TEXT") {
-		t.Fatalf("a full-screen program is invisible: %q", block)
-	}
-}
-
-func TestTerminalContextBlockEmpty(t *testing.T) {
-	term := newTestTerminal(t)
-	if block := terminalContextBlock(term, 50); block != "" {
-		t.Fatalf("empty terminal = %q", block)
-	}
-}
-
 // aiContextApp is a window whose active tab has a terminal with the given
 // output, and AI settings handed in directly: a headless window has no agent
 // to read them from.
@@ -115,10 +59,8 @@ func aiContextApp(t *testing.T, feed string) *App {
 	a.tabs = []*terminalTab{tb}
 	a.activeTab = 0
 	cfg := &config.AIConfig{Context: config.AIContext{
-		IncludeServerInfo:   true,
-		IncludeRecentOutput: true,
-		IncludeHealth:       true,
-		RecentLines:         20,
+		IncludeServerInfo: true,
+		IncludeHealth:     true,
 	}}
 	a.aiConfigFn = func() (*config.AIConfig, []string, bool) { return cfg, nil, true }
 	return a
@@ -161,44 +103,56 @@ func TestAIContextCwdUnknownWhenNoOSC7(t *testing.T) {
 	}
 }
 
-// TestAIContextBudgetDropsLowPriority: with every block near its share, the
-// lowest-priority block (the health summary) is dropped whole and the loss is
-// marked, the result stays inside the budget, and the secrets are still
-// scrubbed.
-func TestAIContextBudgetDropsLowPriority(t *testing.T) {
+// TestAIContextHasNoRecentOutputBlock: the screen's recent lines are not a
+// context block any more — a turn asks terminal_exec and gets the command's
+// output back instead. The terminal state block (busy / size / screen_tail /
+// alt_screen), which include_server_info turns on, is still there.
+func TestAIContextHasNoRecentOutputBlock(t *testing.T) {
+	var feed strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&feed, "line-%03d\r\n", i)
+	}
+	feed.WriteString("user@h:~$ ")
+	a := aiContextApp(t, feed.String())
+	got := a.aiContextText()
+	for _, gone := range []string{"最近终端输出", "```text"} {
+		if strings.Contains(got, gone) {
+			t.Fatalf("the context still carries the screen's lines (%q):\n%s", gone, got)
+		}
+	}
+	for _, want := range []string{"## 当前终端状态", "busy: no", "size: 80x24", "screen_tail: user@h:~$"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the terminal state block lost %q:\n%s", want, got)
+		}
+	}
+}
+
+// TestAIContextStaysInBudgetAndScrubs: every block the window still sends is
+// bounded by its own share (the host notes are cut, the health summary is cut),
+// so a huge answer cannot push the context past its budget, the blocks the user
+// asked for are all kept, and the secrets are scrubbed.
+func TestAIContextStaysInBudgetAndScrubs(t *testing.T) {
 	a := aiContextApp(t, "")
 	tb := a.tabs[0]
-	// Blow up the host block with notes, the output block with 20 KB of text.
-	var out strings.Builder
-	for i := 0; i < 200; i++ {
-		out.WriteString(strings.Repeat("x", 100) + "\r\n")
-	}
-	tb.term.Feed([]byte(out.String()))
 	tb.health = &proto.HealthSnapshot{Host: "prod", Reason: strings.Repeat("r", 3000), Status: "warn"}
 	demo := demoHosts[0]
 	demo.Notes = "hunter2 " + strings.Repeat("n", 4096)
 	a.hosts = []proto.HostInfo{demo}
 	a.aiConfigFn = func() (*config.AIConfig, []string, bool) {
 		return &config.AIConfig{Context: config.AIContext{
-			IncludeServerInfo:   true,
-			IncludeRecentOutput: true,
-			IncludeHealth:       true,
-			RecentLines:         500,
+			IncludeServerInfo: true,
+			IncludeHealth:     true,
 		}}, []string{"hunter2"}, true
 	}
 
 	got := a.aiContextText()
-	if !strings.Contains(got, "## 活跃主机") {
-		t.Fatalf("the highest-priority block was dropped:\n%s", got)
-	}
-	if strings.Contains(got, "## 健康摘要") {
-		t.Fatalf("the lowest-priority block survived a blown budget: %d bytes", len(got))
+	for _, want := range []string{"## 活跃主机", "## 当前终端状态", "## 健康摘要"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("context is missing %q:\n%s", want, got)
+		}
 	}
 	if len(got) > ai.MaxContextBytes-2048 {
 		t.Fatalf("context = %d bytes, over MaxContextBytes-2048", len(got))
-	}
-	if !strings.HasSuffix(got, "低优先级上下文已省略）") {
-		t.Fatalf("the drop was not marked: %q", got[len(got)-60:])
 	}
 	if strings.Contains(got, "hunter2") {
 		t.Fatal("a secret survived the redaction")
