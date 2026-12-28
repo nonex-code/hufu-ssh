@@ -1447,9 +1447,9 @@
         <tr><td>原工具名</td><td>执行这个操作，行为和结果与原来那个独立工具完全一样（下表就是全部名字）。不认识的名字，错误里会指向 <code>hufu_op</code> 的 <code>list</code>。</td></tr>
       </tbody>
     </table>
-    <p><code>hufu_op</code> 的 <code>op</code> 名字（就是原来的工具名），按组：</p>
+    <p><code>hufu_op</code> 的 <code>op</code> 名字（就是原来的工具名），按用途分组（<code>args.group</code> 的取值是另一套：<code>health</code> / <code>monitor</code> / <code>safe</code> / <code>ops</code> / <code>container</code> / <code>k8s</code> / <code>compose</code>）：</p>
     <table>
-      <thead><tr><th>组</th><th><code>op</code> 名字</th></tr></thead>
+      <thead><tr><th>用途</th><th><code>op</code> 名字</th></tr></thead>
       <tbody>
         <tr><td>状态</td><td><code>ssh_health</code>、<code>ssh_sample</code>、<code>monitor_history</code></td></tr>
         <tr><td>容器 / Compose</td><td><code>ssh_container_list</code>、<code>ssh_container_images</code>、<code>ssh_container_logs</code>、<code>ssh_container_start</code>、<code>ssh_container_stop</code>、<code>ssh_container_restart</code>、<code>ssh_container_rm</code>、<code>ssh_compose_ls</code>、<code>ssh_compose_ps</code>、<code>ssh_compose_logs</code>、<code>ssh_compose_up</code>、<code>ssh_compose_down</code>、<code>ssh_compose_restart</code></td></tr>
