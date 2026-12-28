@@ -233,6 +233,9 @@ func TestContainersPagePaintsItsButtons(t *testing.T) {
 	t.Run("compose row actions", func(t *testing.T) {
 		a, _ := containersPage(t, containerTabCompose, "")
 		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
+		// The buttons live in the panel under the project's row now.
+		openRowInTable(t, tt, "web")
 		check(t, tt, []string{"ps", "日志", "up -d", "down", "重启"})
 	})
 
@@ -241,6 +244,8 @@ func TestContainersPagePaintsItsButtons(t *testing.T) {
 		tb.containerPane.extraState().k8sResource = "deployments"
 		a.refreshK8s(tb)
 		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
+		openRowInTable(t, tt, "web")
 		check(t, tt, []string{"pods", "deployments", "日志", "describe", "扩缩容", "滚动重启", "删除"})
 	})
 }
@@ -523,21 +528,31 @@ func TestK8sRowActionsPerResource(t *testing.T) {
 
 // #29: pressing a row's button acts on that row — the second pod's 删除 asks to
 // delete the second pod, not the first one and not a name from a global form.
+// The button lives in the panel the row opens under itself.
 func TestK8sRowButtonsActOnTheirOwnRow(t *testing.T) {
 	a, tb := containersPage(t, containerTabK8s, "")
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
-	second, ok := tt.Find("web-2")
+	if _, ok := tt.Find("删除"); ok {
+		t.Fatalf("a collapsed row must not show 删除: %v", tt.Texts())
+	}
+	// Open the second pod's row: its panel is the only open one, so its 删除
+	// is the only 删除 in the tree.
+	openRowInTable(t, tt, "web-2")
+	row, ok := tt.Find("web-2")
 	if !ok {
 		t.Fatalf("the second pod row is missing: %v", tt.Texts())
 	}
 	del, ok := tt.Find("删除")
 	if !ok {
-		t.Fatal("the row's 删除 button is missing")
+		t.Fatal("the open row's 删除 button is missing")
 	}
-	// The buttons line up in one column, so the second row's sits at the same
-	// x as the first row's and at the second row's height.
-	tt.ClickAt(del.X+del.W/2, second.Y+second.H/2)
+	if del.Y <= row.Y {
+		t.Fatalf("the panel is not under its row: row y=%.0f 删除 y=%.0f", row.Y, del.Y)
+	}
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("click 删除: %v", err)
+	}
 	tt.Frame()
 	p := tb.containerPane.pendingWrite()
 	if p == nil {
@@ -671,8 +686,8 @@ func TestContainersPageFitsTheWindow(t *testing.T) {
 		}{
 			{containerTabList, "containers", []string{"刷新", "重新探测", "筛选", "redis", "▸"}},
 			{containerTabImages, "images", []string{"刷新", "nginx:1.25"}},
-			{containerTabCompose, "compose", []string{"ps", "up -d", "项目目录", "按目录操作"}},
-			{containerTabK8s, "k8s", []string{"pods", "命名空间", "kubeconfig 路径", "describe", "删除"}},
+			{containerTabCompose, "compose", []string{"web", "项目目录", "按目录操作"}},
+			{containerTabK8s, "k8s", []string{"pods", "命名空间", "kubeconfig 路径", "web"}},
 		} {
 			t.Run(sz.name+"/"+tc.tabName, func(t *testing.T) {
 				a, tb := containersPage(t, tc.tab, "")
@@ -682,25 +697,38 @@ func TestContainersPageFitsTheWindow(t *testing.T) {
 				}
 				tt := ui.NewTester(a.view, sz.w, sz.h)
 				tt.Frame()
-				for _, label := range tc.labels {
-					r, ok := tt.Find(label)
-					if !ok {
-						t.Errorf("%q is not in the tree: %v", label, tt.Texts())
-						continue
+				inside := func(labels ...string) {
+					for _, label := range labels {
+						r, ok := tt.Find(label)
+						if !ok {
+							t.Errorf("%q is not in the tree: %v", label, tt.Texts())
+							continue
+						}
+						if r.W < 4 || r.H < 4 {
+							t.Errorf("%q has no visible box at %s: %.0fx%.0f", label, sz.name, r.W, r.H)
+							continue
+						}
+						if r.X < 0 || r.Y < 0 || r.X+r.W > float32(sz.w) || r.Y+r.H > float32(sz.h) {
+							t.Errorf("%q runs out of the %s window: at (%.0f,%.0f) %.0fx%.0f",
+								label, sz.name, r.X, r.Y, r.W, r.H)
+						}
+						// The page keeps gapWide of padding on both sides.
+						if r.X+r.W > float32(sz.w)-gapWide+1 {
+							t.Errorf("%q overflows the page padding: right edge %.0f in a %d wide window",
+								label, r.X+r.W, sz.w)
+						}
 					}
-					if r.W < 4 || r.H < 4 {
-						t.Errorf("%q has no visible box at %s: %.0fx%.0f", label, sz.name, r.W, r.H)
-						continue
-					}
-					if r.X < 0 || r.Y < 0 || r.X+r.W > float32(sz.w) || r.Y+r.H > float32(sz.h) {
-						t.Errorf("%q runs out of the %s window: at (%.0f,%.0f) %.0fx%.0f",
-							label, sz.name, r.X, r.Y, r.W, r.H)
-					}
-					// The page keeps gapWide of padding on both sides.
-					if r.X+r.W > float32(sz.w)-gapWide+1 {
-						t.Errorf("%q overflows the page padding: right edge %.0f in a %d wide window",
-							label, r.X+r.W, sz.w)
-					}
+				}
+				inside(tc.labels...)
+				// The row actions live in the panel under the row: open it and
+				// check them in the window too.
+				switch tc.tab {
+				case containerTabCompose:
+					openRowInTable(t, tt, "web")
+					inside("ps", "日志", "up -d", "down", "重启")
+				case containerTabK8s:
+					openRowInTable(t, tt, "web")
+					inside("日志", "describe", "扩缩容", "滚动重启", "删除")
 				}
 			})
 		}
