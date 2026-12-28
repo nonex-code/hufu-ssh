@@ -42,9 +42,9 @@ func wireLocalCompleterTab(a *App, id int, label string, shell *fakeShell, scr *
 }
 
 // TestLocalTabCompletesFromItsOwnHistory: a local shell tab shows candidates
-// from its history after ONE typed character, Tab accepts one and the local
-// shell receives the completed line; the history read is this machine's
-// (local=true), not a remote SFTP read.
+// from its history after ONE typed character, Ctrl+1 accepts one and the local
+// shell receives the completed line (Tab is the shell's own); the history read
+// is this machine's (local=true), not a remote SFTP read.
 func TestLocalTabCompletesFromItsOwnHistory(t *testing.T) {
 	var calls []bool
 	stubCompleterHistory(t, map[string][]byte{".bash_history": []byte("kubectl get pods\ndocker ps\n")}, &calls)
@@ -71,8 +71,14 @@ func TestLocalTabCompletesFromItsOwnHistory(t *testing.T) {
 	if len(cands) != 1 || cands[0].Text != "kubectl get pods" || cands[0].Source != "shell" {
 		t.Fatalf("local tab candidates after one character = %+v", cands)
 	}
-	if !opts.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab did not reach the completer in a local tab")
+	// Tab is the shell's: the completer does not take it (the panel closes and
+	// the key goes through).
+	if opts.OnKey(0, ui.KeyTab) {
+		t.Fatal("Tab reached the completer in a local tab: it belongs to the shell")
+	}
+	tb.completer.Refresh()
+	if !opts.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 did not reach the completer in a local tab")
 	}
 	if got := shell.writtenString(); got != "kubectl get pods" {
 		t.Fatalf("the local shell got %q, want the completed line", got)

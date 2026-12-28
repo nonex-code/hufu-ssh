@@ -107,11 +107,11 @@ func TestTypingKeepsTheTerminalFocusedThroughTheCompleter(t *testing.T) {
 	if len(tb.completer.Suggest()) == 0 {
 		t.Fatal("no candidates to show")
 	}
-	if !tt.HasText("Tab 接受 · ↑↓ 选择 · Esc 关闭") {
-		t.Fatalf("the candidate strip is missing: %v", tt.Texts())
+	if !tt.HasText("Ctrl+1…8 或点击接受 · Tab 归 shell") {
+		t.Fatalf("the candidate panel is missing: %v", tt.Texts())
 	}
 	if !tt.Focused("Terminal") {
-		t.Fatal("showing the candidate strip took the keyboard away from the terminal")
+		t.Fatal("showing the candidate panel took the keyboard away from the terminal")
 	}
 	tt.Type("e")
 	tt.Frame()

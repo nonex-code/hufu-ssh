@@ -256,8 +256,9 @@ func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.
 		if mods&ui.Super != 0 {
 			return false // the app's own shortcuts stay the app's
 		}
-		// The completer answers first: it takes only Tab, Up, Down and Escape,
-		// and only while it has a bar to act on. Enter is never its key.
+		// The completer answers first: it takes only Ctrl+1..8, and only while
+		// it has candidates to accept. Tab, the arrows, Escape and Enter are
+		// the shell's (and Enter is never the completer's key).
 		if comp != nil && comp.OnKey(mods, key) {
 			return true
 		}

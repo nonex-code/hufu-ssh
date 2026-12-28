@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -52,10 +53,18 @@ func overlayTab(t *testing.T, a *App, text string, cols, rows int) *terminalTab 
 // overlayTabDraft is overlayTab with the typed draft spelled out.
 func overlayTabDraft(t *testing.T, a *App, text string, cols, rows int, draft string) *terminalTab {
 	t.Helper()
+	return overlayTabSend(t, a, text, cols, rows, draft, nil)
+}
+
+// overlayTabSend is overlayTabDraft with what an accepted candidate is sent
+// to, so a test can see the insert a click or a Ctrl+digit made.
+func overlayTabSend(t *testing.T, a *App, text string, cols, rows int, draft string, send func([]byte)) *terminalTab {
+	t.Helper()
 	comp := completer.New(completer.Config{
 		Host:     "prod",
 		Store:    a.complete,
 		Screen:   &overlayScreen{text: text, cols: cols, rows: rows},
+		Send:     send,
 		Debounce: -1,
 	})
 	t.Cleanup(func() { _ = comp.Close() })
@@ -228,28 +237,6 @@ func TestPlaceCompleterPanelStaysInsideTheTerminal(t *testing.T) {
 	}
 }
 
-// TestCompleterVisibleRange: a list longer than the panel scrolls around the
-// chosen candidate, and a short one is shown whole.
-func TestCompleterVisibleRange(t *testing.T) {
-	for _, c := range []struct {
-		n, sel, max int
-		lo, hi      int
-	}{
-		{3, 0, 8, 0, 3},
-		{8, 7, 8, 0, 8},
-		{12, 0, 8, 0, 8},
-		{12, 6, 8, 2, 10},
-		{12, 11, 8, 4, 12},
-		{12, -3, 8, 0, 8},
-		{12, 99, 8, 4, 12},
-	} {
-		lo, hi := completerVisibleRange(c.n, c.sel, c.max)
-		if lo != c.lo || hi != c.hi {
-			t.Errorf("completerVisibleRange(%d, %d, %d) = (%d,%d), want (%d,%d)", c.n, c.sel, c.max, lo, hi, c.lo, c.hi)
-		}
-	}
-}
-
 // TestCompleterOverlaySitsByTheCursor: the panel is drawn over the terminal,
 // in its box and next to the input row, with the hint — not as a strip at the
 // bottom of the window.
@@ -278,7 +265,7 @@ func TestCompleterOverlaySitsByTheCursor(t *testing.T) {
 	if !ok {
 		t.Fatalf("the candidate is missing: %v", tt.Texts())
 	}
-	hint, ok := tt.Find(tr("Tab 接受 · ↑↓ 选择 · Esc 关闭"))
+	hint, ok := tt.Find(tr("Ctrl+1…8 或点击接受 · Tab 归 shell"))
 	if !ok {
 		t.Fatalf("the hint is missing: %v", tt.Texts())
 	}
@@ -373,59 +360,74 @@ func TestCompleterOverlayDrawsNothingWithoutCandidates(t *testing.T) {
 	if _, ok := tt.Find("completer:panel"); ok {
 		t.Fatalf("an empty completer still drew a panel: %v", tt.Texts())
 	}
-	if tt.HasText("Tab 接受 · ↑↓ 选择 · Esc 关闭") {
+	if tt.HasText("Ctrl+1…8 或点击接受") || tt.HasText("Tab 归 shell") {
 		t.Fatalf("an empty completer still drew the hint: %v", tt.Texts())
+	}
+	if tt.HasText("Tab 接受") || tt.HasText("↑↓") {
+		t.Fatalf("the retired Tab/arrow keys are still on the screen: %v", tt.Texts())
 	}
 }
 
-// TestCompleterOverlayFollowsTheSelection: the chosen candidate is marked, and
-// the mark moves with Selected().
-func TestCompleterOverlayFollowsTheSelection(t *testing.T) {
+// TestCompleterOverlayNumbersAndClickAccept: the rows are numbered 1…8 as
+// Ctrl+1…8 accepts them; clicking a row accepts that candidate, sends it to
+// the shell and asks for the keyboard back for the terminal. Nothing marks a
+// chosen row: there is no selection any more.
+func TestCompleterOverlayNumbersAndClickAccept(t *testing.T) {
 	a := completerTestApp(t)
 	a.complete.SetShellHistory("prod", []string{"kubectl get pods", "kubectl logs", "kubectl describe"})
-	tb := overlayTab(t, a, "user@host:~$ kub", 80, 24)
+	var sent []byte
+	tb := overlayTabSend(t, a, "user@host:~$ kub", 80, 24, "kub", func(b []byte) { sent = append(sent, b...) })
 	cands := tb.completer.Suggest()
 	if len(cands) != 3 {
 		t.Fatalf("candidates = %+v, want 3", cands)
 	}
 	tt := overlayTester(a, tb)
-	first, ok := tt.Find(truncateRunes(cands[0].Text, completerLabelMaxRunes))
-	if !ok {
-		t.Fatalf("the first candidate is missing: %v", tt.Texts())
+	for i, cd := range cands {
+		label := truncateRunes(cd.Text, completerLabelMaxRunes)
+		cand, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("candidate %q is missing: %v", label, tt.Texts())
+		}
+		num, ok := tt.Find(strconv.Itoa(i + 1))
+		if !ok {
+			t.Fatalf("candidate %d has no number on its row: %v", i+1, tt.Texts())
+		}
+		if num.X+num.W > cand.X+0.5 {
+			t.Fatalf("the number %d is not left of its label: number %+v, label %+v", i+1, num, cand)
+		}
+		if num.Y < cand.Y-0.5 || num.Y > cand.Y+cand.H+0.5 {
+			t.Fatalf("the number %d is not on its label's row: number %+v, label %+v", i+1, num, cand)
+		}
 	}
-	selected, ok := tt.Find("completer:selected")
-	if !ok {
-		t.Fatalf("no chosen candidate is marked: %v", tt.Texts())
+	if _, ok := tt.Find("completer:selected"); ok {
+		t.Fatal("a panel row is marked as chosen: there is no selection any more")
 	}
-	if !(selected.Y <= first.Y+0.5 && selected.Y+selected.H >= first.Y+first.H-0.5) {
-		t.Fatalf("the mark %+v is not on the chosen candidate %+v", selected, first)
+	if !tt.HasText(tr("Ctrl+1…8 或点击接受 · Tab 归 shell")) {
+		t.Fatalf("the hint is missing: %v", tt.Texts())
 	}
 
-	// ↓ moves the choice: the mark follows it.
-	if !tb.completer.OnKey(0, ui.KeyDown) {
-		t.Fatal("Down did not move the choice")
-	}
-	tt.Frame()
+	// Clicking the second row accepts the second candidate and hands the
+	// keyboard back to the terminal.
 	second, ok := tt.Find(truncateRunes(cands[1].Text, completerLabelMaxRunes))
 	if !ok {
 		t.Fatalf("the second candidate is missing: %v", tt.Texts())
 	}
-	selected, ok = tt.Find("completer:selected")
-	if !ok {
-		t.Fatalf("no chosen candidate is marked after Down: %v", tt.Texts())
+	a.refocusTerm = false
+	tt.ClickAt(second.X+second.W/2, second.Y+second.H/2)
+	tt.Frame()
+	if string(sent) != cands[1].Insert {
+		t.Fatalf("the click sent %q, want %q", sent, cands[1].Insert)
 	}
-	if !(selected.Y <= second.Y+0.5 && selected.Y+selected.H >= second.Y+second.H-0.5) {
-		t.Fatalf("the mark %+v did not follow the choice to %+v", selected, second)
-	}
-	if !tt.HasText(tr("Tab 接受 · ↑↓ 选择 · Esc 关闭")) {
-		t.Fatalf("the hint went missing: %v", tt.Texts())
+	if !a.refocusTerm {
+		t.Fatal("a click on a candidate row did not ask for the keyboard back for the terminal")
 	}
 }
 
-// TestCompleterOverlayTakesNoFocusOrClick: the panel is built over a
-// focusable, clickable control; the focus stays where it was, and a click on
-// the panel reaches the control under it instead of being swallowed.
-func TestCompleterOverlayTakesNoFocusOrClick(t *testing.T) {
+// TestCompleterOverlayTakesNoFocusAndOnlyRowsTakeClicks: the panel is built
+// over a focusable, clickable control. Showing it takes no focus from it, and
+// a click on the hint line (or the padding) reaches the control under the
+// panel instead of being swallowed.
+func TestCompleterOverlayTakesNoFocusAndOnlyRowsTakeClicks(t *testing.T) {
 	a := completerTestApp(t)
 	seedRecord(t, a, "prod", "kubectl get pods")
 	tb := overlayTab(t, a, "user@host:~$ kub", 80, 24)
@@ -447,21 +449,24 @@ func TestCompleterOverlayTakesNoFocusOrClick(t *testing.T) {
 	if !tt.Focused("under") {
 		t.Fatalf("the control under the panel did not start focused: %v", tt.Texts())
 	}
-	panel, ok := tt.Find("completer:panel")
-	if !ok {
+	if _, ok := tt.Find("completer:panel"); !ok {
 		t.Fatalf("no candidate panel: %v", tt.Texts())
 	}
 	if !tt.Focused("under") {
 		t.Fatal("showing the candidate panel took the focus")
 	}
+	hint, ok := tt.Find(tr("Ctrl+1…8 或点击接受 · Tab 归 shell"))
+	if !ok {
+		t.Fatalf("the hint is missing: %v", tt.Texts())
+	}
 	before := hits
-	tt.ClickAt(panel.X+panel.W/2, panel.Y+panel.H/2)
+	tt.ClickAt(hint.X+hint.W/2, hint.Y+hint.H/2)
 	tt.Frame()
 	if hits == before {
-		t.Fatal("a click on the candidate panel did not reach what is under it")
+		t.Fatal("a click on the panel's hint did not reach what is under it")
 	}
 	if !tt.Focused("under") {
-		t.Fatalf("a click on the candidate panel took the focus: %v", tt.Texts())
+		t.Fatalf("a click on the panel's hint took the focus: %v", tt.Texts())
 	}
 }
 
@@ -589,10 +594,72 @@ func TestCompleterOverlayOverTheRealTerminal(t *testing.T) {
 		panel.Y < termRect.Y-0.5 || panel.Y+panel.H > termRect.Y+termRect.H+0.5 {
 		t.Fatalf("the panel %+v is not inside the terminal %+v", panel, termRect)
 	}
-	if !tt.HasText("kubectl get pods") || !tt.HasText("Tab 接受 · ↑↓ 选择 · Esc 关闭") {
+	if !tt.HasText("kubectl get pods") || !tt.HasText("Ctrl+1…8 或点击接受 · Tab 归 shell") {
 		t.Fatalf("the panel is missing its lines: %v", tt.Texts())
 	}
 	if !tt.Focused("Terminal") {
 		t.Fatal("showing the candidate panel took the keyboard from the terminal")
+	}
+}
+
+// TestCompleterOverlayClickAcceptsOnTheRealTerminal: clicking a candidate row
+// over the real terminal widget inserts that candidate into the shell, and
+// the keyboard is the terminal's again on the frame after the click.
+func TestCompleterOverlayClickAcceptsOnTheRealTerminal(t *testing.T) {
+	if _, err := terminal.LibraryPath(); err != nil {
+		t.Skipf("terminal library unavailable: %v", err)
+	}
+	a := completerTestApp(t)
+	a.cmdHandlers = []termcmd.Handler{&fakeCmdHandler{name: "xdn"}}
+	seedRecord(t, a, "prod", "kubectl get pods")
+	sh := &overlaySmokeShell{block: make(chan struct{})}
+	sh.pushChunk("user@host:~$ ")
+	tb := &terminalTab{id: 1, host: "prod", label: "prod", status: tabConnecting, forwardPane: newForwardPane()}
+	var opts terminal.Options
+	a.wireCommands(tb, sh, &opts)
+	term, err := terminal.New(terminal.Options{Conn: opts.Conn})
+	if err != nil {
+		t.Fatalf("terminal: %v", err)
+	}
+	t.Cleanup(func() {
+		close(sh.block)
+		term.Close()
+	})
+	tb.term = term
+	tb.status = tabLive
+	if tb.cmdHost != nil {
+		tb.cmdHost.w = term
+	}
+	a.tabs = []*terminalTab{tb}
+	a.activeTab = 0
+
+	tt := ui.NewTester(a.view, 1200, 700)
+	tt.Frame()
+	tt.Type("kub")
+	tt.Frame()
+	waitWritten(t, sh, "kub")
+	tb.completer.Refresh()
+	cands := tb.completer.Suggest()
+	if len(cands) == 0 {
+		t.Fatal("no candidates to click")
+	}
+	tt.Frame()
+	tt.Frame()
+	label := truncateRunes(cands[0].Text, completerLabelMaxRunes)
+	cand, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("the candidate %q is not on the panel: %v", label, tt.Texts())
+	}
+	tt.ClickAt(cand.X+cand.W/2, cand.Y+cand.H/2)
+	tt.Frame()
+	waitWritten(t, sh, "kub"+cands[0].Insert)
+	// The click was the panel's: the next frame hands the keyboard back to
+	// the terminal (a.askTerminalFocus -> terminalBody's el.Focus()).
+	tt.Frame()
+	if !tt.Focused("Terminal") {
+		t.Fatalf("a click on a candidate row left the keyboard off the terminal: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("completer:panel"); ok {
+		t.Fatalf("the panel stayed up after its candidate was accepted: %v", tt.Texts())
 	}
 }
