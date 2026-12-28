@@ -177,6 +177,12 @@ func decodeArgs(raw json.RawMessage, into any) *rpcError {
 	return nil
 }
 
+// callTool serves tools/call. Only the five tools in toolDefs() (and the flat
+// 48 with --flat-tools) are advertised, but an old flat name — ssh_upload,
+// ssh_download or any of the 43 catalog ops — still reaches the handler that
+// always served it. That is intentional compatibility for a client or prompt
+// built against the old list, not a bug: do not remove the dispatch without
+// deciding to drop the old names on purpose (they stay out of tools/list).
 func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcError) {
 	var p struct {
 		Name      string          `json:"name"`
