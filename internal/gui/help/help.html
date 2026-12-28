@@ -1562,7 +1562,7 @@
     <h3>常用命令</h3>
     <pre><code>hufu-ssh                                   # 打开桌面窗口（同 gui）
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
-hufu-ssh mcp [--endpoint ADDR]             # 在 stdin/stdout 上说 MCP，无凭据
+hufu-ssh mcp [--endpoint ADDR] [--expose-addr] [--flat-tools]  # 在 stdin/stdout 上说 MCP，无凭据
 hufu-ssh mcp --flat-tools                  # 平铺工具面：旧的 48 个独立工具
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
@@ -1586,6 +1586,7 @@ hufu-ssh exec --tag env=prod [--group NAME] [--keyword TEXT] -- &lt;command...&g
 hufu-ssh upload &lt;host&gt; &lt;local&gt; &lt;remote&gt; [--mkdir] [--mode 0644] [--verify]
 hufu-ssh download &lt;host&gt; &lt;remote&gt; &lt;local&gt; [--mode 0644] [--verify]
 hufu-ssh daemon [--vault PATH] [--idle-lock 30m]
+hufu-ssh agent --auto                      # 内部：CLI/MCP 按需拉起
 hufu-ssh doctor [--json]                   # 别名：diag；不解锁 vault
 hufu-ssh replay &lt;recording.cast&gt;           # 需要本机装了 asciinema
 hufu-ssh rollback                          # 恢复上次更新留下的 .old 可执行文件
