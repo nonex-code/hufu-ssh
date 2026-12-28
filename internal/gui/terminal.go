@@ -1217,8 +1217,9 @@ func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				el.Focus()
 			}
 			// The candidates float over the terminal next to the input row
-			// (plan §2.4): the panel takes no focus and no click, and the
-			// terminal keeps its full height.
+			// (plan §2.4): the panel takes no focus; only a candidate row takes
+			// a click (it accepts the candidate and asks for the terminal's
+			// keyboard back), and the terminal keeps its full height.
 			a.completerOverlay(c, t, tb, el)
 		})
 
