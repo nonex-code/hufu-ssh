@@ -6,7 +6,7 @@ import (
 )
 
 // ContextProvider returns the dynamic part of the system prompt: the active
-// host, recent terminal output, the last command and a health summary. The
+// host, the terminal's state, the last command and a health summary. The
 // window supplies it so the ai package stays independent of the GUI.
 type ContextProvider func() string
 
@@ -31,29 +31,6 @@ func TruncateContext(s string, max int) string {
 }
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
-
-// MaxTerminalBytes bounds the terminal block on its own, as a share of the
-// whole: the block must not crowd out the host details before it or the last
-// command and health summary after it, while still carrying a screenful or
-// two of output.
-const MaxTerminalBytes = MaxContextBytes / 2
-
-// TruncateTail keeps the last max bytes of s, cutting at a rune boundary and
-// marking the loss at the head. Recent terminal output is what a turn reads,
-// so a cut must drop the oldest lines, not the newest.
-func TruncateTail(s string, max int) string {
-	if max <= 0 {
-		max = MaxContextBytes
-	}
-	if len(s) <= max {
-		return s
-	}
-	cut := len(s) - max
-	for cut < len(s) && !utf8Start(s[cut]) {
-		cut++
-	}
-	return "…（较早内容已截断）\n" + strings.TrimLeft(s[cut:], "\n")
-}
 
 // Section renders one named block, skipping it when the body is empty.
 func contextSection(name, body string) string {
@@ -82,13 +59,10 @@ func JoinContext(blocks ...string) string {
 // long block can only spend its own share — cutting the tail off the joined
 // text used to throw away the health summary and the last command instead.
 const (
-	contextHostShare  = 4096
-	contextStateShare = 1024
-	// The terminal block carries MaxTerminalBytes of output (terminalContextBlock
-	// cuts it there); its share adds the heading and the code fence around it.
-	contextTerminalShare = MaxTerminalBytes + 256
-	contextLastCmdShare  = 2048
-	contextHealthShare   = 2048
+	contextHostShare    = 4096
+	contextStateShare   = 1024
+	contextLastCmdShare = 2048
+	contextHealthShare  = 2048
 	// contextOtherShare is the share of a block the table does not name: it
 	// gets a small share and the lowest priority, so an unknown block can
 	// never push a known one out.
@@ -104,17 +78,18 @@ const (
 )
 
 // contextShares names the blocks the window supplies, highest priority first.
-// The heading is matched by prefix: the terminal block carries a suffix
-// naming how many lines it holds. Compared with the order plan-10 §2.3 e
-// lists, the 1 KB state block sits ahead of the 8 KB output block: it is the
-// cheapest block to keep and the one a write decision needs.
+// The heading is matched by prefix. The 1 KB state block sits ahead of the
+// larger blocks: it is the cheapest block to keep and the one a write decision
+// needs. The old "## 最近终端输出" entry is gone with
+// ai.context.include_recent_output — a turn reads a command's output from
+// terminal_exec's answer now, not from a screen scrape — and a block headed
+// that way would be treated as unknown (smallest share, lowest priority).
 var contextShares = []struct {
 	heading string
 	share   int
 }{
 	{"## 活跃主机", contextHostShare},
 	{"## 当前终端状态", contextStateShare},
-	{"## 最近终端输出", contextTerminalShare},
 	{"## 最近一次命令", contextLastCmdShare},
 	{"## 健康摘要", contextHealthShare},
 }
