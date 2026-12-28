@@ -1450,26 +1450,6 @@ func (a *App) runPendingWrite(tb *terminalTab) {
 // still fitting a 600 tall one (245 of the 259px the cards have there).
 const ctFormMaxPct float32 = 55
 
-// ctOutputH is the height of a read-only output card (compose ps/logs,
-// kubectl logs/describe).
-const ctOutputH float32 = 150
-
-// ctOutputCard is the read-only output panel of the compose and k8s tabs: a
-// titled card with the tail of the output in the mono face. It shares the
-// height with the list above it (Grow) and stops at ctOutputH, so a short
-// window still shows both the table and the output.
-func ctOutputCard(c *ui.Context, t *ui.Theme, title, out string) {
-	ui.Column(c).FillWidth().Grow(1).MaxHeight(ctOutputH).Padding(12, paddingCard).
-		Radius(radiusCard).Background(t.Surface).Border(1, t.Border).Gap(4).Children(func() {
-		ui.Text(c, title).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
-		ui.Scroll(c).Grow(1).Children(func() {
-			for _, line := range containerTextLines(out, containerLogLines) {
-				ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
-			}
-		})
-	})
-}
-
 // shortID shows the 12 character id a docker user is used to. Images now ask
 // for --no-trunc (full sha256:...), so the algorithm prefix is dropped first;
 // a value without it is shortened as it is.
