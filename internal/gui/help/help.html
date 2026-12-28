@@ -849,11 +849,11 @@
     <h3>只读（不给审批）</h3>
     <ul>
       <li>容器列表：ID、名字、镜像、状态、端口、创建时间——<strong>「创建」列只显示日期</strong>，完整时间在单元格的 tooltip 里；镜像列表。</li>
-      <li>单个容器的日志：最近 N 行；命中字节上限时保留最新行。打开日志时日志卡最高 150 像素，并与上面的容器列表按 1 : 2 分高度，窄窗（900×600）下容器列表仍保留能看行的高度，列表和日志各有自己的滚动区。</li>
+      <li>单个容器的日志：最近 N 行；命中字节上限时保留最新行。日志在展开区里点「日志」才显示，限高在展开区自己滚动，页面底部不再有日志卡。</li>
       <li>概览：docker / podman 的 <code>info</code> 与 <code>system df</code>，以及 kubectl 的集群信息（见下）。</li>
       <li>Compose：项目列表与 <code>ps</code> / <code>logs</code>。</li>
       <li>K8s：列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
-      <li>网络 / 存储卷 / 配置：各自的列表；存储卷还可以点一行看 inspect 摘要。</li>
+      <li>网络 / 存储卷 / 配置：各自的列表；存储卷点开一行后可以在展开区点「查看详情」看 inspect 摘要。</li>
     </ul>
 
     <h3>概览（只读）</h3>
@@ -872,7 +872,7 @@
     </ul>
 
     <h3>容器子页：逐容器操作</h3>
-    <p>列表上方操作栏有两个入口：「创建容器」（<code>run -d</code>）和「导入容器」（<code>import</code>）；列表卡头写「容器列表」与「共 N 个 · 运行中 M 个」（空列表只说标题）。打开表单时卡片最高占页面的 55%、内容在卡片内部滚动；窗口高度不足 780 时表单临时占整页、列表让位（收起表单就回来），表单不会再被挤出窗口。每一行的五个按钮（启动 / 停止 / 重启 / 删除 / 更多）都在「操作」列这块固定宽度的格子里：表头「操作」与行内按钮对齐，窄窗下「更多」也不会被挤出行；「更多」打开这个容器的操作卡片（编辑 / 升级 / 制作镜像 / 备份）。确认条里的命令最多换行三行，完整命令同时在 tooltip 里，长路径不会在右边缘被裁掉。</p>
+    <p>列表上方操作栏有两个入口：「创建容器」（<code>run -d</code>）和「导入容器」（<code>import</code>）；列表卡头写「容器列表」与「共 N 个 · 运行中 M 个」（空列表只说标题）。打开表单时卡片最高占页面的 55%、内容在卡片内部滚动；窗口高度不足 780 时表单临时占整页、列表让位（收起表单就回来），表单不会再被挤出窗口。列表只列条目：名称 / 镜像 / 状态 / 端口 / 创建 加行尾的折叠标记（折叠 <code>▸</code>、展开 <code>▾</code>），表头没有「操作」列。整行可点：点一下在这行<strong>正下方</strong>展开该容器的操作面板（左侧一条强调色竖条），再点收起，一次只展开一条。展开区里是 启动 / 停止 / 重启 / 删除 / 更多 与「日志」这几个按钮 —— 「更多」打开这个容器的操作卡片（编辑 / 升级 / 制作镜像 / 备份），「日志」点一下才在展开区里显示「日志 · &lt;名字&gt;」（限高、内部滚动）再点收起；页面底部不再有日志卡片，容器 exec 不可用那句说明也从页面顶部移进了展开区。确认条里的命令最多换行三行，完整命令同时在 tooltip 里，长路径不会在右边缘被裁掉。</p>
     <table>
       <thead><tr><th>动作</th><th>做什么</th><th>要点</th></tr></thead>
       <tbody>
@@ -892,18 +892,18 @@
     <h3>镜像子页</h3>
     <ul>
       <li>工具栏的五个表单按钮：<strong>拉取</strong>（<code>pull &lt;镜像引用&gt;</code>）、<strong>搜索</strong>（<code>search</code>，只读，不走审批）、<strong>导入</strong>、<strong>构建</strong>、<strong>清理</strong>。每个表单填好后先在确认条显示完整命令。</li>
-      <li><strong>搜索</strong>：结果表列出 名称 / 描述 / 星标 / 官方，每行有「拉取镜像」；「清空结果」回到本地镜像列表。搜不到时给出常见原因（主机连不上镜像仓库、运行时太旧不支持 <code>--format</code>、公司代理未配置）。</li>
+      <li><strong>搜索</strong>：结果表列出 名称 / 描述 / 星标 / 官方，点开一行后在展开区里有「拉取镜像」；「清空结果」回到本地镜像列表。搜不到时给出常见原因（主机连不上镜像仓库、运行时太旧不支持 <code>--format</code>、公司代理未配置）。</li>
       <li><strong>导入</strong>：两种来源——「主机文件」（<code>load -i &lt;主机文件&gt;</code>）和「本地文件」（先把本机 tar 上传到主机，再执行 <code>load -i</code>；「主机目标」留空 = <code>/tmp/&lt;文件名&gt;</code>；按钮「上传并导入」）。</li>
       <li><strong>构建</strong>：标签（如 <code>app:dev</code>）、可选的 Dockerfile（留空 = 上下文里的 Dockerfile）、主机上的上下文目录（如 <code>/srv/app</code>）；命令 <code>build -t &lt;标签&gt; &lt;上下文&gt;</code>。</li>
       <li><strong>清理</strong>：「清理构建缓存」= <code>builder prune -f</code>；「清理镜像」= <code>image prune -f</code>，勾「含全部未使用镜像（-a）」再加 <code>-a</code>。</li>
-      <li>本地镜像每行五个操作：<strong>推送</strong>（<code>push</code>）、<strong>更新</strong>（对同一个引用再 <code>pull</code> 一次）、<strong>导出</strong>（<code>save</code> 到表单里的「导出路径」，文件留在主机，可用文件面板下载）、<strong>标签</strong>（<code>tag</code> 到「新标签」）、<strong>删除</strong>（<code>rmi</code>；勾「删除时加 -f（强制）」才带 <code>-f</code>，确认条显示实际的 rmi 命令）。</li>
-      <li><code>&lt;none&gt;:&lt;none&gt;</code> 这种没有引用的镜像行只提供「删除」（按 ID 删）。</li>
+      <li>本地镜像点开一行后，展开区里五个操作：<strong>推送</strong>（<code>push</code>）、<strong>更新</strong>（对同一个引用再 <code>pull</code> 一次）、<strong>导出</strong>（<code>save</code> 到表单里的「导出路径」，文件留在主机，可用文件面板下载）、<strong>标签</strong>（<code>tag</code> 到「新标签」）、<strong>删除</strong>（<code>rmi</code>；勾「删除时加 -f（强制）」才带 <code>-f</code>，确认条显示实际的 rmi 命令）。</li>
+      <li><code>&lt;none&gt;:&lt;none&gt;</code> 这种没有引用的镜像行展开后只提供「删除」（按 ID 删）。</li>
     </ul>
 
     <h3>Compose 子页</h3>
     <ul>
-      <li>只读：项目列表、<code>ps -a</code>、<code>logs --tail N</code>。</li>
-      <li>写操作：<code>up -d</code> / <code>down</code> / <code>restart</code>。<code>up</code> 需要目录；<code>down</code> 绝不带 <code>-v</code>。</li>
+      <li>项目表只列条目：项目 / 状态 / 配置目录 加行尾的折叠标记（折叠 <code>▸</code>、展开 <code>▾</code>）；整行可点，点一下在该项<strong>正下方</strong>展开操作面板，再点收起，一次只展开一条。</li>
+      <li>只读：项目列表、<code>ps -a</code>、<code>logs --tail N</code>——在展开区的按钮里就是 <code>ps</code> 与 日志；写操作：<code>up -d</code> / <code>down</code> / <code>restart</code>（<code>up</code> 需要目录；<code>down</code> 绝不带 <code>-v</code>）。展开区里是 <code>ps</code> / 日志 / <code>up -d</code> / <code>down</code>（危险样式）/ 重启 这几个按钮；点 <code>ps</code> 或 日志 才在展开区里显示「输出 · &lt;项目&gt; · &lt;ps|logs&gt;」（限高、内部滚动），再点一下收起（行仍展开），页面底部不再有输出卡片。</li>
       <li><strong>新建项目</strong>（操作栏「新建项目」）：表单填 项目名（小写字母、数字、<code>-</code> 和 <code>_</code>）、主机目录（必须是主机上已存在的目录，例如 <code>/srv/app</code>）、compose 文件内容（最大 16 KiB），按钮「保存并启动」或「只保存不启动」。</li>
       <li>「保存并启动」做的是同一件事：把内容以 base64 写进 <code>&lt;目录&gt;/docker-compose.yml</code>（<code>printf %s '&lt;base64&gt;' | base64 -d &gt; &lt;路径&gt;</code>，YAML 不经过 shell 解析），写成功后再 <code>up -d</code>（<code>-p &lt;项目&gt; -f &lt;路径&gt;</code>，先试 compose v2 插件，失败回退 v1；写失败时不会跑 up）。「只保存不启动」只写文件。</li>
       <li>确认条显示目标路径与 up 命令；内容以 base64 出现在命令里，不展开原文。</li>
@@ -914,7 +914,7 @@
     <ul>
       <li>只读：资源列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
       <li>写操作：<code>scale</code> / <code>rollout restart</code> / <code>delete</code>；资源与名字走允许列表 + DNS-1123 校验。</li>
-      <li>每种资源有自己的「操作」列宽（pods 只放得下一个按钮位，services 一个，daemonsets 三个，deployments / statefulsets 五个），表头「操作」与行内按钮对齐；单元格被截断时 hover 显示完整值。</li>
+      <li>表格只列条目（每种资源只给该有的列，最后是行尾的折叠标记 <code>▸</code>/<code>▾</code>，表头没有「操作」列）；整行可点，点一下在这行<strong>正下方</strong>展开该对象的操作面板，再点收起，一次只展开一条。展开区里的按钮按资源类型：pods 是 日志 / describe / 删除；services 是 describe / 删除；daemonsets 是 日志 / describe / 滚动重启 / 删除；deployments 与 statefulsets 是 日志 / describe / 扩缩容 / 滚动重启 / 删除（删除为危险样式）。点 日志 或 describe 才在展开区里显示「输出 · …」（限高、内部滚动），再点一下收起（行仍展开）；单元格被截断时 hover 显示完整值。</li>
       <li>K8s 边界：<code>secrets</code> / <code>configmaps</code> 不在可操作或可 describe 的范围内。</li>
       <li>kubeconfig 只是一个<strong>远端路径字符串</strong>，从不被读取或保存内容。</li>
     </ul>
@@ -924,11 +924,12 @@
       <thead><tr><th>子页</th><th>读</th><th>写</th></tr></thead>
       <tbody>
         <tr><td>网络</td><td><code>docker network ls</code> / <code>podman network ls</code>：名称、驱动。</td><td>新建网络（名称、驱动留空按运行时默认——docker 是 bridge、子网留空由运行时挑网段）；删除一个网络。</td></tr>
-        <tr><td>存储卷</td><td><code>docker volume ls</code> / <code>podman volume ls</code>：名称、驱动；点一行看 inspect 摘要（名称 / 驱动 / 作用域 / 挂载点 / 创建于）。</td><td>新建存储卷（名称、驱动）；「清理未使用」（删除所有没有被容器使用的存储卷，数据卷不会自动备份）；删除一个存储卷（正在被使用的会被运行时拒绝）。</td></tr>
+        <tr><td>存储卷</td><td><code>docker volume ls</code> / <code>podman volume ls</code>：名称、驱动；点开一行后在展开区点「查看详情」看 inspect 摘要（名称 / 驱动 / 作用域 / 挂载点 / 创建于），再点收起。</td><td>新建存储卷（名称、驱动）；「清理未使用」（删除所有没有被容器使用的存储卷，数据卷不会自动备份）；删除一个存储卷（正在被使用的会被运行时拒绝）。</td></tr>
         <tr><td>配置</td><td><code>docker config ls</code>（需要 swarm manager）：名称、创建时间。</td><td>新建配置（名称、主机上的文件路径——本程序只传路径，不读内容；只在 swarm manager 上可用）；删除一个配置。</td></tr>
       </tbody>
     </table>
     <ul>
+      <li>三个列表也只列条目：点一行在它正下方展开操作面板（网络、配置只有「删除」；存储卷是「查看详情」+「删除」），再点收起，一次只展开一条。</li>
       <li>三个列表各自成表，右上「刷新」重读当前子页；自己写完也会重读；探测刚选出运行时时，当前资源子页会自动补读一次。</li>
       <li>读取中时「读取中…」只在卡片标题行说一次，表体不再重复说第二遍（容器列表与 Compose 项目也一样只在页头说）；每次读取都会刷新页头的「更新于」。</li>
       <li>这台主机没有 docker / podman 时，各子页给一句说明而不是红色报错；<code>config</code> 是 docker swarm 的资源——podman 没有这条命令，没启用 swarm manager 的 docker 主机也会显示说明。</li>
@@ -1055,15 +1056,15 @@
       <li><strong>危险动作红色分级</strong>：写整份 crontab、停止 / 禁用 timer、改防火墙规则、服务的停止 / 禁用，用红色边框和红色确认按钮；其它动作用普通主按钮。</li>
       <li><strong>确认中按钮禁用</strong>：命令已经在路上时确认按钮变成「执行中…」且点不动，同一条命令不会发两次。</li>
       <li><strong>成功后有结果反馈</strong>：写 crontab 有「写入结果」卡，timer 与服务操作有「执行结果」，服务详情里写「已执行：命令」。</li>
-      <li><strong>页头提示与省略</strong>：任一读取或在飞的写入期间页头写「读取中…」；长主机名与长 unit 名按列宽省略，完整文字在 tooltip（以及下方详情卡）里。</li>
-      <li><strong>关键系统服务只读</strong>：名单里的 unit 不提供任何写操作 —— 行内操作列不画启动 / 停止 / 重启，也不画「更多」，改写「关键系统服务」；详情面板只读并写明「关键系统服务不在此处操作，请在终端自行处理」，连 --now 开关都不画；即使有人绕过界面去拼命令，构造 <code>systemctl</code> 命令的函数同样拒绝。判定忽略大小写、<code>.service</code> 后缀与 <code>@</code> 实例名：ssh / sshd；network / networking / NetworkManager / systemd-networkd / systemd-resolved；systemd-logind / systemd-journald / systemd-udevd / systemd-timesyncd；dbus / dbus-broker；firewalld / ufw / nftables / iptables；auditd。名单外的 unit 不受影响。</li>
+      <li><strong>页头提示与省略</strong>：任一读取或在飞的写入期间页头写「读取中…」；长主机名与长 unit 名按列宽省略，完整文字在 tooltip（以及展开区里的详情）里。</li>
+      <li><strong>关键系统服务只读</strong>：名单里的 unit 不提供任何写操作 —— 行展开后的操作面板不画 启动 / 停止 / 重启 / 重载 / 启用 / 禁用，也不画「同时立即生效（--now）」勾选框，只写「关键系统服务不在此处操作，请在终端自行处理」（「查看详情」「日志」两个只读按钮还在）；即使有人绕过界面去拼命令，构造 <code>systemctl</code> 命令的函数同样拒绝。判定忽略大小写、<code>.service</code> 后缀与 <code>@</code> 实例名：ssh / sshd；network / networking / NetworkManager / systemd-networkd / systemd-resolved；systemd-logind / systemd-journald / systemd-udevd / systemd-timesyncd；dbus / dbus-broker；firewalld / ufw / nftables / iptables；auditd。名单外的 unit 不受影响。</li>
     </ul>
     <table>
       <thead><tr><th>子页</th><th>能做什么</th></tr></thead>
       <tbody>
         <tr><td>定时任务</td><td><strong>用户 crontab</strong>：读 <code>crontab -l</code>（<code>no crontab</code> 视为空，不是错误），表格列出 分 / 时 / 日 / 月 / 周 / 命令。新增条目表单（分 0-59、时 0-23、日 1-31、月 1-12、周 0-7，命令不能含换行）先校验，再「生成写入计划」：展示将写入的整份 crontab 与精确命令，确认后整份 base64 写回（<code>printf %s '&lt;base64&gt;' | base64 -d | crontab -</code>），注释与 SHELL/PATH 等设置原样保留。修改一条 = 先删除再新增（删一条也是整份写回计划）；先读到当前 crontab 才能改。<strong>systemd timers</strong>：读 <code>systemctl list-timers --all --no-pager</code>，选中一个 timer 后可 启动 / 停止 / 启用 / 禁用，也可「立即触发」它对应的 service（同样先出确认条）；没有 systemd 或 list-timers 不可用时只影响这一半，crontab 照常可用。</td></tr>
         <tr><td>防火墙</td><td>右上「刷新」跑一次只读探测：看本机装了哪些防火墙工具（firewalld / ufw / nftables / iptables）、哪个在生效（「当前生效的：…」/「未发现」），可点已安装的后端看它的规则（firewalld 按区域、ufw 状态与规则表、nftables、iptables 表；解析不了的展示命令原始输出）。<strong>只有 firewalld 与 ufw 有「修改端口规则」表单</strong>：打开端口 / 关闭端口、端口或范围（如 <code>8080</code> 或 <code>8000-8010</code>）、协议（tcp / udp / sctp / dccp）、生效方式（永久（<code>--permanent + --reload</code>）或临时（立即生效，重启丢失））；「生成计划」→「准备执行」→ 确认条「确认」→ 审批。改过表单后旧计划作废，需重新生成。nftables / iptables 只读，页面写明本版本不提供直接写入；启停防火墙服务去「服务」子页。</td></tr>
-        <tr><td>服务</td><td>列表来自 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>，带筛选框（unit 名或描述）与「清空」，失败的 unit 排在最前。每行的操作列直接有 启动 / 停止 / 重启 与「更多」：「更多」（或点 unit 名）展开这个 unit 的详情面板，再点一下收起。面板里是 重载 / 启用 / 禁用 与「同时立即生效（--now）」勾选框（<code>--now</code> 只对启用 / 禁用生效，别的动作忽略它），下面依次是 <code>systemctl show</code> 的十一项属性（Id / Description / LoadState / ActiveState / SubState / UnitFileState / MainPID / ExecMainStatus / FragmentPath / Triggers / TriggeredBy，空值写 —）与 <code>journalctl -u &lt;unit&gt; -n 200 --no-pager</code> 的日志（限高、自带滚动条）。点一个动作只在卡片里显示「将执行：<code>systemctl …</code>」，点确认后走审批。只支持 <code>.service</code> unit，unit 名必须过白名单校验。主机没有运行 systemd（容器、sysvinit、WSL 等）时显示说明而不是报错。</td></tr>
+        <tr><td>服务</td><td>列表来自 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>，带筛选框（unit 名或描述）与「清空」，失败的 unit 排在最前。列表只列条目：UNIT / LOAD / ACTIVE / SUB / 描述 加行尾的折叠标记（折叠 <code>▸</code>、展开 <code>▾</code>），表头没有「操作」列；整行可点，点一下在这行<strong>正下方</strong>展开该 unit 的操作面板，再点收起，一次只展开一条。展开区里是 启动 / 停止 / 重启 / 重载 / 启用 / 禁用 与「查看详情」「日志」这些按钮，以及「同时立即生效（--now）」勾选框（<code>--now</code> 只对启用 / 禁用生效，别的动作忽略它）；「查看详情」点一下才显示 <code>systemctl show</code> 的十一项属性（Id / Description / LoadState / ActiveState / SubState / UnitFileState / MainPID / ExecMainStatus / FragmentPath / Triggers / TriggeredBy，空值写 —），「日志」点一下才显示 <code>journalctl -u &lt;unit&gt; -n 200 --no-pager</code> 的日志（两块都限高、内部滚动），两个都再点收起。点一个动作只在卡片里显示「将执行：<code>systemctl …</code>」，点确认后走审批。只支持 <code>.service</code> unit，unit 名必须过白名单校验。主机没有运行 systemd（容器、sysvinit、WSL 等）时显示说明而不是报错。</td></tr>
       </tbody>
     </table>
 
@@ -1199,7 +1200,7 @@
         <tr><td>上下文</td><td>预览当前将要注入的内容。</td></tr>
       </tbody>
     </table>
-    <p><strong>上下文注入</strong>：当前会话的近期终端输出（行数可配）、主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要。</p>
+    <p><strong>上下文注入</strong>：主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要。每轮不再把屏幕逐行塞进上下文，也没有任何「读屏幕最近 N 行」的工具：AI 要看命令输出，就用 <code>terminal_exec</code> 拿那一条命令自己的输出。旧的 <code>include_recent_output</code> / <code>recent_lines</code> 两个配置键会被忽略、不报错，下次保存后自动消失。</p>
 
     <h3>约束</h3>
     <ul>
@@ -1210,14 +1211,16 @@
     </ul>
 
     <h3>AI 写终端：<code>ai.policy.terminal</code></h3>
+    <p>AI 用两个工具碰终端：<code>terminal_fill</code> 只把一条命令填进当前终端标签的输入行（<strong>不按回车</strong>，你自己按回车才会跑，卡片上标明「已填入」）；<code>terminal_exec</code> 填进去、回车、并等这条命令跑完，把它自己的输出回传（卡片显示执行结果，等不到结束时标「未结束」）。没有「读屏幕最近 N 行」的工具，也没有回滚工具。</p>
     <table>
       <thead><tr><th>值</th><th>行为</th></tr></thead>
       <tbody>
-        <tr><td><code>fill</code>（默认）</td><td>只把一条命令放到当前终端标签的输入行，<strong>不按回车</strong>，由你决定是否执行；卡片上标明「已填入」。</td></tr>
-        <tr><td><code>execute</code></td><td>允许连同回车一起发送，但<strong>每次发送前都会弹窗确认</strong>（需显式开启）。</td></tr>
+        <tr><td><code>fill</code>（默认）</td><td>只允许 <code>terminal_fill</code>：命令进输入行但不回车，由你决定是否执行。</td></tr>
+        <tr><td><code>execute</code></td><td>再允许 <code>terminal_exec</code>：填 + 回车并等结果，但<strong>每次发送前都会弹窗确认</strong>（需显式开启）；你拒绝时返回「user denied」，一个字节都不发。</td></tr>
         <tr><td><code>off</code></td><td>AI 完全不能碰终端。</td></tr>
       </tbody>
     </table>
+    <p><strong><code>terminal_exec</code> 等什么、返回什么</strong>：发送前记下屏幕基线，之后每 ~50ms 看一次屏幕——屏幕相对基线变过、且尾部回到新的提示符行就算结束；屏幕连续 400ms 没变且最后一行像提示符也算结束；<code>timeout_s</code>（默认 15 秒，允许 1–60）到了还没结束就返回 <code>finished:false</code>、<code>timed_out:true</code>、<code>still_running:true</code>，<strong>不杀那条命令</strong>。返回的 JSON 是 <code>{executed, finished, timed_out, still_running, exit_code, output, truncated, note}</code>：<code>output</code> 是基线之后新增的文本（去掉命令回显行与提示符行，已脱敏，最多 200 行 / 8KB，超了留尾并置 <code>truncated</code>）；<code>exit_code</code> 拿不到就永远是 <code>null</code>；<code>note</code> 是一句中文事实说明。同一终端同时只允许一个 <code>terminal_exec</code>，第二个直接报错；它等的时候你敲了键盘、切了标签页或关掉了终端，等待会中断并返回 <code>finished:false</code> 加一句 <code>note</code>。</p>
     <ul>
       <li>写入前会拒绝含换行、回车、控制字符、<kbd>Esc</kbd> 或 <kbd>Tab</kbd> 的文本（防止「填行」变成「提交」或让 shell 在背后补全），并限制长度；规则很硬，不修补原文。</li>
       <li>写进活动 shell 的字节不经过 daemon 的策略 / 审批门，所以这个开关是唯一的闸门。</li>
@@ -1460,6 +1463,7 @@
     </table>
     <ul>
       <li><strong>兼容口</strong>：<code>hufu-ssh mcp --flat-tools</code> 回到旧的平铺工具面（每个操作一个独立工具，<code>ssh_upload</code> / <code>ssh_download</code> 也分开），给不支持按需展开的宿主；其它行为不变。</li>
+      <li><strong>主机地址</strong>：<code>hufu-ssh mcp --expose-addr</code> 会把主机地址也放进 <code>ssh_hosts</code> 的返回里；默认关闭 —— 这些内容会进 AI 的上下文，可能发给第三方模型提供方。</li>
       <li><strong>写操作计划先行</strong>：容器 / Compose / K8s / 安全封装 / runbook 的写操作在 <code>confirm=true</code> 且 <code>dry_run=false</code> 时才真正执行；真执行都带 <code>RequireApproval</code>，由审批窗口里的人确认，并进审计。</li>
       <li><strong>AI 参与程度</strong>：<code>hufu-ssh mcp</code> 不读加密配置、默认 <code>ask</code>；复制出来的配置已带上 <code>env.HUFU_AI_PARTICIPATION</code>，值取窗口当前配置的「AI 参与程度」（vault 锁着时是 <code>ask</code>）。自己手写配置时用 <code>HUFU_AI_PARTICIPATION=allow|ask|deny</code> 显式指定；非法值被忽略并打日志、仍按 <code>ask</code>。默认 <code>ask</code> 下外部 MCP 调 <code>hufu_op</code> 的 <code>runbook_run</code> 只能 dry-run（见第 10 节）。</li>
       <li>所有动作仍受主机的 <code>policy</code>（<code>block</code> / <code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
@@ -1562,7 +1566,7 @@
     <h3>常用命令</h3>
     <pre><code>hufu-ssh                                   # 打开桌面窗口（同 gui）
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
-hufu-ssh mcp [--endpoint ADDR]             # 在 stdin/stdout 上说 MCP，无凭据
+hufu-ssh mcp [--endpoint ADDR] [--expose-addr] [--flat-tools]  # 在 stdin/stdout 上说 MCP，无凭据
 hufu-ssh mcp --flat-tools                  # 平铺工具面：旧的 48 个独立工具
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
@@ -1586,6 +1590,7 @@ hufu-ssh exec --tag env=prod [--group NAME] [--keyword TEXT] -- &lt;command...&g
 hufu-ssh upload &lt;host&gt; &lt;local&gt; &lt;remote&gt; [--mkdir] [--mode 0644] [--verify]
 hufu-ssh download &lt;host&gt; &lt;remote&gt; &lt;local&gt; [--mode 0644] [--verify]
 hufu-ssh daemon [--vault PATH] [--idle-lock 30m]
+hufu-ssh agent --auto                      # 内部：CLI/MCP 按需拉起
 hufu-ssh doctor [--json]                   # 别名：diag；不解锁 vault
 hufu-ssh replay &lt;recording.cast&gt;           # 需要本机装了 asciinema
 hufu-ssh rollback                          # 恢复上次更新留下的 .old 可执行文件
