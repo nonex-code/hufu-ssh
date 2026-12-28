@@ -10,6 +10,7 @@ func init() {
 		"候选还会参考远端 shell 自己的历史（~/.bash_history、~/.zsh_history、$HISTFILE）：只用于提示，不写入本机记录。": "Candidates also come from the remote shell's own history (~/.bash_history, ~/.zsh_history, $HISTFILE): used as hints only, never written to this machine's records.",
 		// The candidate panel over the terminal (completer_overlay.go).
 		"补全": "Completion",
+		"Ctrl+1…8 或点击接受 · Tab 归 shell": "Ctrl+1…8 or click to accept · Tab stays with the shell",
 	}
 	for zh, en := range catalog {
 		if _, ok := enCatalog[zh]; !ok {

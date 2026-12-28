@@ -70,7 +70,7 @@ func (a *App) completerPanelView(c *ui.Context) {
 	ui.Column(c).Fill().Background(t.Background).Children(func() {
 		ui.Row(c).Padding(24, 18).Gap(gapMid).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("命令补全")).FontSize(fontPage).Bold()
-			ui.Text(c, tr("来自本机历史，零预置；Tab 只插入，回车永远交给 shell")).FontSize(fontSmall).TextColor(t.TextMuted)
+			ui.Text(c, tr("来自本机历史，零预置；Ctrl+1…8 或点击接受，回车永远交给 shell")).FontSize(fontSmall).TextColor(t.TextMuted)
 			ui.Spacer(c)
 			if a.completerUI.msg != "" {
 				ui.Text(c, a.completerUI.msg).FontSize(fontSmall).TextColor(t.TextMuted)

@@ -453,12 +453,11 @@ var enCatalog = map[string]string{
 
 	// Command completion (issue #1).
 	"命令补全": "Command completion",
-	"来自本机历史，零预置；Tab 只插入，回车永远交给 shell": "From this machine's history, nothing preset; Tab only inserts, Enter is always the shell's",
-	"命令补全未启用：存储目录不可用。":                "Completion is off: the history directory is not available.",
+	"来自本机历史，零预置；Ctrl+1…8 或点击接受，回车永远交给 shell": "From this machine's history, nothing preset; Ctrl+1…8 or click to accept, Enter is always the shell's",
+	"命令补全未启用：存储目录不可用。":                       "Completion is off: the history directory is not available.",
 	"最常用命令": "Most used commands",
 	"先打开一个会话，这里显示该主机最常用的命令。":          "Open a session first: this lists that host's most used commands.",
 	"这台主机还没有记录到命令。在终端里执行命令后回到这里即可看到。": "This host has no recorded commands yet. Run something in the terminal and come back.",
-	"Tab 接受 · ↑↓ 选择 · Esc 关闭":         "Tab accept · ↑↓ choose · Esc close",
 	"缩写": "Abbreviations",
 	"在行首或空白后输入左边的键并敲空格，自动展开成右边的内容。": "Type the key on the left at the start of a line or after a space and press space: it expands to what is on the right.",
 	"添加":    "Add",

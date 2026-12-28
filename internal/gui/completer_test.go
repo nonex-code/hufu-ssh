@@ -57,10 +57,12 @@ func seedRecord(t *testing.T, a *App, host, text string) {
 	}
 }
 
-// TestCompleterOnKeyTabInserts is acceptance §6 #10: with a candidate in the
-// bar, a remote tab's Tab goes through the completer, the insert reaches the
-// shell, and the session was idle while it happened.
-func TestCompleterOnKeyTabInserts(t *testing.T) {
+// TestCompleterOnKeyCtrlDigitInserts is acceptance §6 #10 rewritten for the
+// keys the completion layer owns: with a candidate in the panel, a remote
+// tab's Ctrl+1 accepts it, the insert reaches the shell, and the session was
+// idle while it happened. Tab, the arrows, Escape and Enter are the shell's
+// and the completer takes none of them.
+func TestCompleterOnKeyCtrlDigitInserts(t *testing.T) {
 	a, tb, sh, _, opts := wiredCompleterTab(t, &fakeCmdHandler{name: "xup"})
 	if tb.completer == nil {
 		t.Fatal("no completer was wired to the tab")
@@ -78,8 +80,36 @@ func TestCompleterOnKeyTabInserts(t *testing.T) {
 	if tb.cmds.Busy() {
 		t.Fatal("the session should be idle before accepting")
 	}
-	if !opts.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab did not reach the completer")
+	// The shell's own keys pass straight through, candidates or not: none is
+	// taken, and nothing is written to the shell. A key that goes by closes the
+	// panel (the shell echoes it, so the candidates are stale), so the next
+	// key is tried over a fresh Refresh.
+	for _, k := range []ui.Key{ui.KeyTab, ui.KeyUp, ui.KeyDown, ui.KeyEscape, ui.KeyLeft, ui.KeyRight} {
+		tb.completer.Refresh()
+		if len(tb.completer.Suggest()) == 0 {
+			t.Fatalf("no candidates to try key %v on", k)
+		}
+		if opts.OnKey(0, k) {
+			t.Fatalf("the completer took key %v from the shell", k)
+		}
+		if got := sh.writtenString(); got != "kub" {
+			t.Fatalf("the shell got %q after key %v, want just the typed bytes", got, k)
+		}
+	}
+	// Alt and Shift with the digit are not the completion chord (AltGr is
+	// Ctrl+Alt on Windows: typing it must not accept a candidate).
+	for _, mods := range []ui.Modifiers{ui.Ctrl | ui.Alt, ui.Ctrl | ui.Shift} {
+		tb.completer.Refresh()
+		if tb.completer.OnKey(mods, ui.Key1) {
+			t.Fatalf("mods %v + 1 was taken as an acceptance", mods)
+		}
+		if got := sh.writtenString(); got != "kub" {
+			t.Fatalf("mods %v + 1 wrote %q to the shell", mods, got)
+		}
+	}
+	tb.completer.Refresh()
+	if !opts.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 did not reach the completer")
 	}
 	if got := sh.writtenString(); got != "kubectl get pods" {
 		t.Fatalf("the shell got %q, want the inserted line", got)
@@ -88,9 +118,63 @@ func TestCompleterOnKeyTabInserts(t *testing.T) {
 	if tb.cmds.Busy() {
 		t.Fatal("the session went busy on a completed line")
 	}
-	// With no bar left, Tab is the shell's again.
+	// With no candidate left, Ctrl+1 is nothing at all, and so is Tab.
+	if opts.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 was taken with an empty panel")
+	}
 	if opts.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab was taken with an empty bar")
+		t.Fatal("Tab was taken with an empty panel")
+	}
+}
+
+// TestCompleterAcceptsTheNthCandidate: Ctrl+2 takes the second candidate the
+// panel lists, and Accept(i) does the same by index (the click path).
+func TestCompleterAcceptsTheNthCandidate(t *testing.T) {
+	a, tb, sh, _, opts := wiredCompleterTab(t, &fakeCmdHandler{name: "xup"})
+	a.complete.SetShellHistory("prod", []string{"kubectl get pods", "kubectl logs", "kubectl describe"})
+	if _, err := opts.Conn.Write([]byte("kub")); err != nil {
+		t.Fatal(err)
+	}
+	tb.completer.Refresh()
+	cands := tb.completer.Suggest()
+	if len(cands) != 3 {
+		t.Fatalf("candidates = %+v, want 3", cands)
+	}
+	// Accept(i) out of range takes nothing.
+	if tb.completer.Accept(-1) || tb.completer.Accept(3) {
+		t.Fatal("Accept took an index out of range")
+	}
+	if !opts.OnKey(ui.Ctrl, ui.Key2) {
+		t.Fatal("Ctrl+2 did not accept the second candidate")
+	}
+	if got := sh.writtenString(); got != "kub"+cands[1].Insert {
+		t.Fatalf("the shell got %q, want %q", got, "kub"+cands[1].Insert)
+	}
+
+	// The click path calls Accept(i) with the index in Suggest(): a second tab
+	// on the same host, so the line the first one completed is not in the way.
+	sh2 := &fakeShell{}
+	tb2 := &terminalTab{id: 2, host: "prod", forwardPane: newForwardPane()}
+	var opts2 terminal.Options
+	a.wireCommands(tb2, sh2, &opts2)
+	tb2.cmdHost.w = &fakeScreen{}
+	if _, err := opts2.Conn.Write([]byte("kub")); err != nil {
+		t.Fatal(err)
+	}
+	tb2.completer.Refresh()
+	cands2 := tb2.completer.Suggest()
+	if len(cands2) == 0 {
+		t.Fatal("no candidates to accept by index")
+	}
+	if !tb2.completer.Accept(0) {
+		t.Fatal("Accept(0) took nothing with a candidate on offer")
+	}
+	if got, want := sh2.writtenString(), "kub"+cands2[0].Insert; got != want {
+		t.Fatalf("Accept(0) sent %q, want %q", got, want)
+	}
+	// And with the panel empty nothing is accepted or sent.
+	if tb2.completer.Accept(0) {
+		t.Fatal("Accept(0) succeeded with an empty panel")
 	}
 }
 
@@ -140,6 +224,9 @@ func TestCompleterDoesNotEatEnterWhenBusy(t *testing.T) {
 	}
 	if tb.completer.OnKey(0, ui.KeyTab) {
 		t.Fatal("the completer took Tab while a handler runs")
+	}
+	if tb.completer.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("the completer took Ctrl+1 while a handler runs")
 	}
 	if got := sh.writtenString(); got != "xup a.txt\x15" {
 		t.Fatalf("bytes leaked to the shell while busy: %q", got)
@@ -309,8 +396,8 @@ func TestCompleterSuggestsAfterAnArrowKeyThroughTheWiring(t *testing.T) {
 	if len(cands) != 1 || cands[0].Text != "kubectl get pods" {
 		t.Fatalf("candidates after typing on a recalled line = %+v", cands)
 	}
-	if !opts.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab did not accept the candidate")
+	if !opts.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 did not accept the candidate")
 	}
 	if got := sh.writtenString(); !strings.HasSuffix(got, "\x01\x0bkubectl get pods") {
 		t.Fatalf("the shell got %q, want the line replaced whole", got)

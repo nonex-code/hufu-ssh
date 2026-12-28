@@ -48,8 +48,8 @@ func wiredCompleterTabWithHistory(t *testing.T, h *fakeCmdHandler, files map[str
 // TestCompleterSuggestsFromShellHistoryAtOneCharacter is the user's report
 // turned into a check: a fresh install (no record in this window's store, no
 // candidate before) still shows candidates after ONE typed character, because
-// the remote shell's own history is read once per host; Tab accepts one and
-// the shell gets the command.
+// the remote shell's own history is read once per host; Ctrl+1 accepts one
+// and the shell gets the command — Tab stays the shell's own.
 func TestCompleterSuggestsFromShellHistoryAtOneCharacter(t *testing.T) {
 	_, tb, sh, _, opts := wiredCompleterTabWithHistory(t, &fakeCmdHandler{name: "xup"},
 		map[string][]byte{".bash_history": []byte("kubectl get pods --namespace prod\ndocker ps\n")}, nil)
@@ -64,8 +64,14 @@ func TestCompleterSuggestsFromShellHistoryAtOneCharacter(t *testing.T) {
 	if len(cands) != 1 || cands[0].Text != "kubectl get pods --namespace prod" || cands[0].Source != "shell" {
 		t.Fatalf("candidates after one character = %+v", cands)
 	}
-	if !opts.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab did not accept the shell-history candidate")
+	// Tab is the shell's: the completer does not take it (the panel closes and
+	// the key goes through).
+	if opts.OnKey(0, ui.KeyTab) {
+		t.Fatal("Tab reached the completer: it belongs to the shell")
+	}
+	tb.completer.Refresh()
+	if !opts.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 did not accept the shell-history candidate")
 	}
 	if got := sh.writtenString(); got != "kubectl get pods --namespace prod" {
 		t.Fatalf("the shell got %q, want the completed line", got)
@@ -145,7 +151,7 @@ func TestCompleterPanelBoundsLabelsAndStaysInTheWindow(t *testing.T) {
 	if panel.W > completerPanelMaxW+0.5 {
 		t.Fatalf("the panel is wider than its widest allowed size: w=%.1f", panel.W)
 	}
-	hint, ok := tt.Find(tr("Tab 接受 · ↑↓ 选择 · Esc 关闭"))
+	hint, ok := tt.Find(tr("Ctrl+1…8 或点击接受 · Tab 归 shell"))
 	if !ok {
 		t.Fatalf("the hint is missing: %v", tt.Texts())
 	}

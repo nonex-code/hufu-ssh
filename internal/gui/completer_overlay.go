@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/completer"
@@ -18,11 +20,14 @@ import (
 // the panel follows the cursor as the user types, moves about the line and
 // scrolls the screen.
 //
-// Nothing in the panel takes the pointer or the keyboard: it is built with
-// IgnoreInput, so a click on it reaches the terminal under it and neither Tab
-// nor a click can give it the focus. Tab (accept), ↑↓ (choose) and Esc (close)
-// still go through the terminal widget's Options.OnKey into completer.OnKey
-// (see wireCompleter in completer.go) — the keyboard stays the terminal's.
+// The completion layer takes none of the shell's own keys: Tab, ↑↓, Esc,
+// Enter and printable keys go to the shell untouched (bash/zsh's own
+// completion and history are the shell's). A candidate is accepted by
+// Ctrl+1…8 — the panel numbers its rows for it — or by clicking the row.
+// The rows are not focusable and the panel itself takes no pointer, so
+// nothing in it can hold the keyboard: a click on a row accepts and asks for
+// the terminal's keyboard back (a.askTerminalFocus), and the keyboard never
+// moves into the panel.
 const (
 	// terminalPadX/terminalPadY mirror the padding attachTerminal gives the
 	// terminal widget (terminal.Padding{X: 10, Y: 8}): the screen's character
@@ -32,7 +37,7 @@ const (
 
 	// completerLabelMaxRunes bounds one candidate's label in the panel: a long
 	// command line must not stretch the panel past the window. Only the label
-	// is cut — Tab still inserts the whole candidate.
+	// is cut — accepting still inserts the whole candidate.
 	completerLabelMaxRunes = 48
 
 	// The panel's own measures, all in window DIPs. They are fixed numbers so
@@ -40,7 +45,8 @@ const (
 	// built at (Width/Height are set from them).
 	completerPanelPadX   float32 = 10
 	completerPanelPadY   float32 = 8
-	completerPanelRowPad float32 = 6 // inner left/right padding of one row
+	completerPanelRowPad float32 = 6  // inner left/right padding of one row
+	completerPanelNumW   float32 = 18 // the 1…8 column, as wide as Ctrl+1…8
 	completerPanelHeadH  float32 = 20
 	completerPanelSepH   float32 = 1 // the rule under the hint line
 	completerPanelRowH   float32 = 20
@@ -50,9 +56,9 @@ const (
 	completerPanelGap    float32 = 4 // between the input row and the panel
 	completerPanelMargin float32 = 4 // keep the panel off the terminal / window edge
 
-	// completerPanelMaxRows is how many candidates the panel shows at once: a
-	// long list scrolls around the chosen one rather than covering the whole
-	// terminal.
+	// completerPanelMaxRows is the most candidates the panel shows: Ctrl+1…8
+	// reaches eight, and Suggest offers no more than eight anyway
+	// (maxCandidates in internal/completer/suggest.go); a guard, not a scroll.
 	completerPanelMaxRows = 8
 )
 
@@ -182,9 +188,9 @@ func approxTextW(s string, size float32) float32 {
 // completerPanelWidth is the panel's width: the widest line it holds, clamped
 // to a readable range and to the window.
 func completerPanelWidth(labels []string, winW float32) float32 {
-	w := approxTextW(tr("补全"), fontMicro) + gapSmall + approxTextW(tr("Tab 接受 · ↑↓ 选择 · Esc 关闭"), fontMicro)
+	w := approxTextW(tr("补全"), fontMicro) + gapSmall + approxTextW(tr("Ctrl+1…8 或点击接受 · Tab 归 shell"), fontMicro)
 	for _, l := range labels {
-		if v := approxTextW(l, fontSmall); v > w {
+		if v := approxTextW(l, fontSmall) + completerPanelNumW; v > w {
 			w = v
 		}
 	}
@@ -201,33 +207,6 @@ func completerPanelWidth(labels []string, winW float32) float32 {
 	return w
 }
 
-// completerVisibleRange is the slice of n candidates to show in a panel of at
-// most max rows, moved so the chosen one is in view.
-func completerVisibleRange(n, sel, max int) (lo, hi int) {
-	if n <= 0 {
-		return 0, 0
-	}
-	if max <= 0 || n <= max {
-		return 0, n
-	}
-	if sel < 0 {
-		sel = 0
-	}
-	if sel >= n {
-		sel = n - 1
-	}
-	lo = sel - max/2
-	if lo < 0 {
-		lo = 0
-	}
-	hi = lo + max
-	if hi > n {
-		hi = n
-		lo = hi - max
-	}
-	return lo, hi
-}
-
 // completerOverlay draws the candidate panel over the terminal of the tab in
 // front, next to the input row. el is the terminal element just built: its
 // Bounds() is the previous frame's box in window DIPs. Nothing is drawn while
@@ -242,11 +221,12 @@ func (a *App) completerOverlay(c *ui.Context, t *ui.Theme, tb *terminalTab, el u
 	if len(cands) == 0 {
 		return
 	}
-	sel := tb.completer.Selected()
-	lo, hi := completerVisibleRange(len(cands), sel, completerPanelMaxRows)
-	labels := make([]string, 0, hi-lo)
-	for _, cd := range cands[lo:hi] {
-		labels = append(labels, truncateRunes(cd.Text, completerLabelMaxRunes))
+	if len(cands) > completerPanelMaxRows {
+		cands = cands[:completerPanelMaxRows]
+	}
+	labels := make([]string, len(cands))
+	for i, cd := range cands {
+		labels[i] = truncateRunes(cd.Text, completerLabelMaxRunes)
 	}
 
 	anchor := tb.completer.Anchor()
@@ -258,38 +238,47 @@ func (a *App) completerOverlay(c *ui.Context, t *ui.Theme, tb *terminalTab, el u
 	}
 	winW, winH := c.Size()
 	panelW := completerPanelWidth(labels, winW)
-	panelH := completerPanelHeight(hi - lo)
+	panelH := completerPanelHeight(len(labels))
 	at := placeCompleterPanel(el.Bounds(), winW, winH, anchor, panelW, panelH)
 
 	ui.Overlay(c, func() {
+		// The panel box takes no pointer: only its candidate rows do, so a
+		// click in the padding or on the hint reaches the terminal under it.
 		panel := ui.Column(c.Key("completer:panel")).Absolute().Left(at.X).Top(at.Y).
 			Width(panelW).Height(panelH).
 			Background(t.Surface).Border(completerPanelBorder, t.Accent).
 			Radius(radiusTab).Padding(completerPanelPadY, completerPanelPadX).
-			Clip().IgnoreInput(true).Label("completer:panel")
+			Clip().PassThrough().Label("completer:panel")
 		panel.Children(func() {
-			// The hint line: what this is, and the keys. It is the one line
-			// that says the panel is not a stray box.
-			ui.Row(c).Height(completerPanelHeadH).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			// The hint line: what this is, and how a candidate is accepted. It
+			// ignores input whole (the flag is inherited by the texts inside it),
+			// so a click on it reaches the terminal under the panel.
+			ui.Row(c).Height(completerPanelHeadH).FillWidth().Gap(gapSmall).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
 				ui.Text(c, tr("补全")).FontSize(fontMicro).TextColor(t.Accent).SingleLine()
 				ui.Spacer(c)
-				ui.Text(c, tr("Tab 接受 · ↑↓ 选择 · Esc 关闭")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, tr("Ctrl+1…8 或点击接受 · Tab 归 shell")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 			})
-			ui.Box(c).Height(completerPanelSepH).FillWidth().Background(t.Border)
-			for i := lo; i < hi; i++ {
-				selected := i == sel
-				color := t.Text
+			ui.Box(c).Height(completerPanelSepH).FillWidth().Background(t.Border).IgnoreInput(true)
+			for i, label := range labels {
+				// One row per candidate, numbered as Ctrl+1…8 accepts them. A
+				// row is a click target and nothing else: it is not focusable,
+				// so a click on it cannot move the keyboard into the panel.
 				row := ui.Row(c).Height(completerPanelRowH).FillWidth().AlignItems(ui.Center).
-					Padding(0, completerPanelRowPad)
-				if selected {
-					// The chosen candidate is a solid accent band, as a menu's
-					// selection is: readable at a glance, whatever is under it.
-					color = t.AccentText
-					row = row.Background(t.Accent).Label("completer:selected")
-				}
+					Padding(0, completerPanelRowPad).Cursor(ui.CursorPointer)
 				row.Children(func() {
-					ui.Text(c, labels[i-lo]).FontSize(fontSmall).TextColor(color).SingleLine()
+					ui.Text(c, strconv.Itoa(i+1)).Width(completerPanelNumW).
+						FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, label).FontSize(fontSmall).TextColor(t.Text).SingleLine()
 				})
+				if row.Clicked() {
+					// i is the candidate's index in Suggest(), which is what the
+					// labels were cut from.
+					if tb.completer.Accept(i) {
+						// The click was the panel's, not the terminal's: hand the
+						// keyboard back to the terminal (issue #20).
+						a.askTerminalFocus()
+					}
+				}
 			}
 		})
 	})
