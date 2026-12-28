@@ -117,10 +117,10 @@ func TestCompleterReadsShellHistoryOncePerHost(t *testing.T) {
 	}
 }
 
-// TestCompleterBarBoundsLabelsAndStaysInTheWindow: eight long candidates keep
-// the strip to one row inside the window: each label is cut to
-// completerBarMaxRunes, nothing wraps, and the hint stays visible.
-func TestCompleterBarBoundsLabelsAndStaysInTheWindow(t *testing.T) {
+// TestCompleterPanelBoundsLabelsAndStaysInTheWindow: eight long candidates
+// keep the panel inside the window and in eight rows: each label is cut to
+// completerLabelMaxRunes, nothing wraps, and the hint stays visible.
+func TestCompleterPanelBoundsLabelsAndStaysInTheWindow(t *testing.T) {
 	a := completerTestApp(t)
 	long := "kubectl get pods --namespace production --output wide --selector app=demo"
 	lines := make([]string, 0, 8)
@@ -128,39 +128,53 @@ func TestCompleterBarBoundsLabelsAndStaysInTheWindow(t *testing.T) {
 		lines = append(lines, long+string(rune('a'+i)))
 	}
 	a.complete.SetShellHistory("prod", lines)
-	comp := completer.New(completer.Config{Host: "prod", Store: a.complete, Debounce: -1})
-	defer comp.Close()
-	comp.Typed([]byte("kubectl"))
+	tb := overlayTabDraft(t, a, "user@host:~$ kubectl", 80, 24, "kubectl")
+	comp := tb.completer
 	if got := len(comp.Suggest()); got != 8 {
 		t.Fatalf("candidates = %d, want 8", got)
 	}
-	tb := &terminalTab{id: 1, host: "prod", completer: comp}
-	const w = 900
-	tt := ui.NewTester(func(c *ui.Context) { a.completerBar(c, a.applyTheme(c), tb) }, w, 60)
+	tt := overlayTester(a, tb)
 
+	panel, ok := tt.Find("completer:panel")
+	if !ok {
+		t.Fatalf("no candidate panel: %v", tt.Texts())
+	}
+	if panel.X < 0 || panel.X+panel.W > overlayWinW+0.5 {
+		t.Fatalf("the panel runs out of the window: x=%.1f w=%.1f", panel.X, panel.W)
+	}
+	if panel.W > completerPanelMaxW+0.5 {
+		t.Fatalf("the panel is wider than its widest allowed size: w=%.1f", panel.W)
+	}
 	hint, ok := tt.Find(tr("Tab 接受 · ↑↓ 选择 · Esc 关闭"))
 	if !ok {
 		t.Fatalf("the hint is missing: %v", tt.Texts())
 	}
-	if hint.X < 0 || hint.X+hint.W > w+0.5 {
-		t.Fatalf("the hint runs out of the window: x=%.1f w=%.1f", hint.X, hint.W)
+	if hint.X < panel.X || hint.X+hint.W > panel.X+panel.W+0.5 || hint.Y < panel.Y || hint.Y+hint.H > panel.Y+panel.H+0.5 {
+		t.Fatalf("the hint %+v is not inside the panel %+v", hint, panel)
 	}
+	lastY := float32(-1)
 	for _, cd := range comp.Suggest() {
-		label := truncateRunes(cd.Text, completerBarMaxRunes)
+		label := truncateRunes(cd.Text, completerLabelMaxRunes)
 		r, ok := tt.Find(label)
 		if !ok {
-			t.Fatalf("candidate %q is not on the bar: %v", label, tt.Texts())
+			t.Fatalf("candidate %q is not on the panel: %v", label, tt.Texts())
 		}
-		if r.X < 0 || r.X+r.W > w+0.5 {
-			t.Fatalf("candidate %q runs out of the window: x=%.1f w=%.1f", label, r.X, r.W)
+		if r.X < panel.X || r.X+r.W > panel.X+panel.W+0.5 {
+			t.Fatalf("candidate %q runs out of the panel: x=%.1f w=%.1f", label, r.X, r.W)
 		}
-		if r.Y >= hint.Y+hint.H || hint.Y >= r.Y+r.H {
-			t.Fatalf("candidate %q is not on the hint's row (y=%.1f h=%.1f, hint y=%.1f h=%.1f): the strip wrapped",
-				label, r.Y, r.H, hint.Y, hint.H)
+		if r.Y < panel.Y || r.Y+r.H > panel.Y+panel.H+0.5 {
+			t.Fatalf("candidate %q is outside the panel (y=%.1f h=%.1f, panel y=%.1f h=%.1f)", label, r.Y, r.H, panel.Y, panel.H)
 		}
+		if r.Y < lastY {
+			t.Fatalf("candidate %q goes back up: y=%.1f after %.1f — the rows wrapped", label, r.Y, lastY)
+		}
+		if r.H > completerPanelRowH+0.5 {
+			t.Fatalf("candidate %q is taller than one row: h=%.1f", label, r.H)
+		}
+		lastY = r.Y
 	}
 	if tt.HasText(long + "a") {
-		t.Fatal("the bar drew a whole command line instead of the bounded label")
+		t.Fatal("the panel drew a whole command line instead of the bounded label")
 	}
 }
 
