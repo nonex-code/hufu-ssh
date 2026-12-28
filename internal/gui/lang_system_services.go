@@ -23,7 +23,6 @@ func init() {
 		"没有服务":      "No services",
 		"点右上『刷新』重新读取；列表来自 systemctl list-units --type=service": "Press Refresh at the top right to read again; the list comes from systemctl list-units --type=service",
 		"没有匹配的服务":              "No matching services",
-		" · 点击查看详情和日志":         " · click to see its details and journal",
 		"点表格里的 unit 查看详情和最近日志": "Click a unit in the table to see its details and recent journal",
 
 		// Detail, actions and confirmation.
@@ -36,12 +35,6 @@ func init() {
 		"禁用":            "Disable",
 		"同时立即生效（--now）": "Also start / stop it now (--now)",
 		"还没有日志输出":       "No log output yet",
-
-		// The row's 操作 column: 更多 opens and closes the unit's panel. 操作
-		// and 更多 themselves are the container table's words and keep its
-		// English (Actions, More).
-		"展开：详情、日志和更多动作": "Open: details, journal and more actions",
-		"收起：详情、日志和更多动作": "Close: details, journal and more actions",
 
 		// A critical system service is read-only here: no row buttons, no verbs
 		// in the panel, and the reason on screen.
