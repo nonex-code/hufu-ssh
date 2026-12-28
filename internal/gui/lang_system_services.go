@@ -38,7 +38,6 @@ func init() {
 
 		// A critical system service is read-only here: no row buttons, no verbs
 		// in the panel, and the reason on screen.
-		"关键系统服务": "Critical system service",
 		"关键系统服务不在此处操作，请在终端自行处理": "Critical system services are not changed here: handle them in a terminal",
 	}
 	for zh, en := range catalog {
