@@ -108,11 +108,15 @@ const (
 )
 
 // AIContext controls what information the AI can see.
+//
+// There is no block of the screen's recent lines any more: a turn asks for
+// what it needs through terminal_exec, which answers with the command's
+// output, instead of reading a block of screen lines every time. An old config
+// file that still writes the retired recent-output keys loads fine
+// (encoding/json ignores unknown keys) and they are dropped on the next save.
 type AIContext struct {
-	IncludeRecentOutput bool `json:"include_recent_output"`
-	RecentLines         int  `json:"recent_lines"`
-	IncludeServerInfo   bool `json:"include_server_info"`
-	IncludeHealth       bool `json:"include_health"`
+	IncludeServerInfo bool `json:"include_server_info"`
+	IncludeHealth     bool `json:"include_health"`
 }
 
 // AIMemory controls the long-term memory file.
@@ -180,9 +184,6 @@ func (c *Config) prepareAI() error {
 	}
 	if ai.Policy.MaxConcurrent <= 0 {
 		ai.Policy.MaxConcurrent = 5
-	}
-	if ai.Context.RecentLines <= 0 {
-		ai.Context.RecentLines = 50
 	}
 	if ai.Memory.Path == "" || legacyMemoryPath(ai.Memory.Path) {
 		ai.Memory.Path = defaultMemoryPath()

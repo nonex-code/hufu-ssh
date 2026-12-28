@@ -321,12 +321,6 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 	// ══════════════════════════════════════════════════════════════════
 	section(c, t, "上下文设置")
 
-	ctxRec := aiCfg.Context.IncludeRecentOutput
-	if ui.Checkbox(c.Key("ai:ctx:output"), &ctxRec, "最近终端输出").Changed() {
-		a.updateAIConfig(func(cfg *AIConfigUpdate) {
-			cfg.IncludeRecentOutput = &ctxRec
-		})
-	}
 	ctxSrv := aiCfg.Context.IncludeServerInfo
 	if ui.Checkbox(c.Key("ai:ctx:server"), &ctxSrv, "当前主机信息").Changed() {
 		a.updateAIConfig(func(cfg *AIConfigUpdate) {
@@ -339,24 +333,6 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 			cfg.IncludeHealth = &ctxHlt
 		})
 	}
-
-	ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "最近输出行数").FontSize(fontSmall).TextColor(t.TextMuted)
-		lines := strconv.Itoa(aiCfg.Context.RecentLines)
-		in := ui.TextInput(c.Key("ai:ctx:lines"), &lines).Width(80).Height(controlH).Placeholder("50")
-		if in.Changed() {
-			v, err := strconv.Atoi(lines)
-			if err != nil || v <= 0 {
-				v = 50
-			}
-			if v > 500 {
-				v = 500
-			}
-			a.updateAIConfig(func(cfg *AIConfigUpdate) {
-				cfg.RecentLines = &v
-			})
-		}
-	})
 
 	ui.Spacer(c).Height(gapMid)
 	ui.Divider(c)
@@ -522,16 +498,15 @@ func hasModel(models []config.AIModel, id string) bool {
 // AIConfigUpdate carries the fields the settings page may change.
 // Bool fields are pointers so we can tell "not set" from "set to false".
 type AIConfigUpdate struct {
-	Enabled                                               *bool
-	Endpoint, APIKey, Model                               string
-	Approval                                              string
-	Terminal                                              string
-	Participation                                         string
-	IncludeRecentOutput, IncludeServerInfo, IncludeHealth *bool
-	RecentLines                                           *int
-	MemoryEnabled                                         *bool
-	MemoryPath                                            string
-	MaxConcurrent                                         *int
+	Enabled                          *bool
+	Endpoint, APIKey, Model          string
+	Approval                         string
+	Terminal                         string
+	Participation                    string
+	IncludeServerInfo, IncludeHealth *bool
+	MemoryEnabled                    *bool
+	MemoryPath                       string
+	MaxConcurrent                    *int
 	// Model management.
 	Models      []config.AIModel // full replacement of the model list
 	ActiveModel string           // separate from Model for clarity
@@ -575,17 +550,11 @@ func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
 		if upd.Models != nil {
 			aiCfg.Models = upd.Models
 		}
-		if upd.IncludeRecentOutput != nil {
-			aiCfg.Context.IncludeRecentOutput = *upd.IncludeRecentOutput
-		}
 		if upd.IncludeServerInfo != nil {
 			aiCfg.Context.IncludeServerInfo = *upd.IncludeServerInfo
 		}
 		if upd.IncludeHealth != nil {
 			aiCfg.Context.IncludeHealth = *upd.IncludeHealth
-		}
-		if upd.RecentLines != nil {
-			aiCfg.Context.RecentLines = *upd.RecentLines
 		}
 		if upd.MemoryEnabled != nil {
 			aiCfg.Memory.Enabled = *upd.MemoryEnabled
