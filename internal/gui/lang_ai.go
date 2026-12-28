@@ -15,7 +15,6 @@ func init() {
 		"写入长期记忆，例如常用主机、约定和排障偏好。": "Long-term memory, e.g. common hosts, conventions and troubleshooting preferences.",
 		"AI 操作始终写入审计日志。":         "AI actions are always written to the audit log.",
 		"工具并发上限":                 "Tool concurrency limit",
-		"最近输出行数":                 "Recent output lines",
 		"读取失败：":                  "Read failed: ",
 		"文件尚不存在，保存后创建。":          "The file does not exist yet; save to create it.",
 		"已加载 %d 字节":              "Loaded %d bytes",

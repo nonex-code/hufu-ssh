@@ -530,8 +530,6 @@ const EmptyPayloadJSON = `{
       "max_concurrent": 5
     },
     "context": {
-      "include_recent_output": true,
-      "recent_lines": 50,
       "include_server_info": true,
       "include_health": true
     },
