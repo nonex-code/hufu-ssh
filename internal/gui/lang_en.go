@@ -373,7 +373,6 @@ var enCatalog = map[string]string{
 	"无法获取模型列表: ": "Cannot fetch model list: ",
 	"执行策略":       "Execution policy",
 	"上下文设置":      "Context settings",
-	"最近终端输出":     "Recent terminal output",
 	"当前主机信息":     "Current host info",
 	"主机健康详情":     "Host health details",
 	"记忆 & 审计":    "Memory & audit",
