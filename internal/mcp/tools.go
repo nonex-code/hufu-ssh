@@ -36,63 +36,135 @@ func str(desc string) map[string]any {
 	return map[string]any{"type": "string", "description": desc}
 }
 
-func toolDefs() []tool {
-	defs := []tool{
-		{
-			Name:        "ssh_hosts",
-			Description: "List the servers the user has made available to you. Returns aliases, login user and whether sudo is available. Addresses are hidden unless the user enabled them. A host flagged temporary was opened from the window without being saved: it works now and disappears once its session closes.",
-			InputSchema: object(nil),
-		},
-		{
-			Name: "ssh_exec",
-			Description: "Run a shell command on a configured server. Returns JSON with ok, exit_code, stdout, stderr, " +
-				"stdout_bytes, truncated and duration_ms. A non-zero exit_code means the command ran and failed; " +
-				"an error object means it did not run (unknown host, policy denial, timeout, daemon locked).",
-			InputSchema: object(map[string]any{
-				"host":      str("Server alias from ssh_hosts (temporary ones included)."),
-				"command":   str("Shell command line, run by the remote user's shell. Pipes and redirections work."),
-				"timeout_s": map[string]any{"type": "integer", "description": "Abort after this many seconds (server default when omitted)."},
-				"workdir":   str("Directory to cd into before running, on the remote host."),
-				"elevate":   map[string]any{"type": "boolean", "description": "Run through the server's configured sudo/su policy. Only works if the user enabled it."},
-				"tail":      map[string]any{"type": "boolean", "description": "Keep the tail instead of the head when output is truncated (useful for logs)."},
-				"max_bytes": map[string]any{"type": "integer", "description": "Cap on bytes returned per stream. Defaults to the server setting."},
-			}, "host", "command"),
-		},
-		{
-			Name: "ssh_upload",
-			Description: "Upload one local file to a server over SFTP. If the user configured defaults.upload_roots, the local path must be inside one of them; the vault and ~/.ssh are always refused. " +
-				"The daemon retries a failed transfer and continues a partial destination file only when its bytes are a verified sha256 prefix of the source; otherwise it restarts the copy, so a resumed file is never spliced from two contents.",
-			InputSchema: object(map[string]any{
-				"host":   str("Server alias."),
-				"local":  str("Local file path on the machine running the agent."),
-				"remote": str("Absolute destination path on the server."),
-				"mkdir":  map[string]any{"type": "boolean", "description": "Create missing remote parent directories."},
-				"mode":   str("Octal file mode, e.g. 0644."),
-				"verify": map[string]any{"type": "boolean", "description": "Re-read the remote file and compare sha256."},
-			}, "host", "local", "remote"),
-		},
-		{
-			Name: "ssh_download",
-			Description: "Download one remote file over SFTP. Prefer this over dumping large output through ssh_exec. " +
-				"A failed transfer is retried and a partial local file is only continued when it is a verified sha256 prefix of the remote file.",
-			InputSchema: object(map[string]any{
-				"host":   str("Server alias."),
-				"remote": str("Absolute source path on the server."),
-				"local":  str("Destination path on the machine running the agent."),
-				"mode":   str("Octal file mode, e.g. 0644."),
-				"verify": map[string]any{"type": "boolean", "description": "Compare sha256 after the transfer."},
-			}, "host", "remote", "local"),
-		},
-		{
-			Name:        "ssh_ping",
-			Description: "Check that a server is reachable and that authentication and host key verification succeed.",
-			InputSchema: object(map[string]any{
-				"host":      str("Server alias."),
-				"timeout_s": map[string]any{"type": "integer", "description": "Abort after this many seconds."},
-			}, "host"),
-		},
+func hostsDef() tool {
+	return tool{
+		Name:        "ssh_hosts",
+		Description: "List the servers the user has made available to you. Returns aliases, login user and whether sudo is available. Addresses are hidden unless the user enabled them. A host flagged temporary was opened from the window without being saved: it works now and disappears once its session closes.",
+		InputSchema: object(nil),
 	}
-	return append(append(append(append(append(defs, healthToolDefs()...), monitorToolDefs()...), safeToolDefs()...), opsToolDefs()...), containerToolDefs()...)
+}
+
+func execDef() tool {
+	return tool{
+		Name: "ssh_exec",
+		Description: "Run a shell command on a configured server. Returns JSON with ok, exit_code, stdout, stderr, " +
+			"stdout_bytes, truncated and duration_ms. A non-zero exit_code means the command ran and failed; " +
+			"an error object means it did not run (unknown host, policy denial, timeout, daemon locked).",
+		InputSchema: object(map[string]any{
+			"host":      str("Server alias from ssh_hosts (temporary ones included)."),
+			"command":   str("Shell command line, run by the remote user's shell. Pipes and redirections work."),
+			"timeout_s": map[string]any{"type": "integer", "description": "Abort after this many seconds (server default when omitted)."},
+			"workdir":   str("Directory to cd into before running, on the remote host."),
+			"elevate":   map[string]any{"type": "boolean", "description": "Run through the server's configured sudo/su policy. Only works if the user enabled it."},
+			"tail":      map[string]any{"type": "boolean", "description": "Keep the tail instead of the head when output is truncated (useful for logs)."},
+			"max_bytes": map[string]any{"type": "integer", "description": "Cap on bytes returned per stream. Defaults to the server setting."},
+		}, "host", "command"),
+	}
+}
+
+// transferDef is ssh_upload + ssh_download merged into one tool: direction
+// picks the original handler, so every argument and every result is the one
+// that handler always produced.
+func transferDef() tool {
+	return tool{
+		Name: "ssh_transfer",
+		Description: "Move one file between this machine and a server over SFTP. direction \"upload\" copies the local file to the remote path; " +
+			"\"download\" copies the remote file to the local path. On upload the local path must be inside one of the user's configured " +
+			"defaults.upload_roots (the vault and ~/.ssh are always refused). " +
+			"A failed transfer is retried and a partial destination file is continued only when its bytes are a verified sha256 prefix " +
+			"of the source; otherwise the copy restarts, so a resumed file is never spliced from two contents.",
+		InputSchema: object(map[string]any{
+			"host":      str("Server alias."),
+			"direction": map[string]any{"type": "string", "enum": []string{"upload", "download"}, "description": "upload: local → remote; download: remote → local."},
+			"local":     str("Path on the machine running the agent: the source for upload, the destination for download."),
+			"remote":    str("Absolute path on the server: the destination for upload, the source for download."),
+			"mkdir":     map[string]any{"type": "boolean", "description": "upload only: create missing remote parent directories."},
+			"mode":      str("Octal file mode, e.g. 0644."),
+			"verify":    map[string]any{"type": "boolean", "description": "Re-read the file and compare sha256."},
+		}, "host", "direction", "local", "remote"),
+	}
+}
+
+func uploadDef() tool {
+	return tool{
+		Name: "ssh_upload",
+		Description: "Upload one local file to a server over SFTP. If the user configured defaults.upload_roots, the local path must be inside one of them; the vault and ~/.ssh are always refused. " +
+			"The daemon retries a failed transfer and continues a partial destination file only when its bytes are a verified sha256 prefix of the source; otherwise it restarts the copy, so a resumed file is never spliced from two contents.",
+		InputSchema: object(map[string]any{
+			"host":   str("Server alias."),
+			"local":  str("Local file path on the machine running the agent."),
+			"remote": str("Absolute destination path on the server."),
+			"mkdir":  map[string]any{"type": "boolean", "description": "Create missing remote parent directories."},
+			"mode":   str("Octal file mode, e.g. 0644."),
+			"verify": map[string]any{"type": "boolean", "description": "Re-read the remote file and compare sha256."},
+		}, "host", "local", "remote"),
+	}
+}
+
+func downloadDef() tool {
+	return tool{
+		Name: "ssh_download",
+		Description: "Download one remote file over SFTP. Prefer this over dumping large output through ssh_exec. " +
+			"A failed transfer is retried and a partial local file is only continued when it is a verified sha256 prefix of the remote file.",
+		InputSchema: object(map[string]any{
+			"host":   str("Server alias."),
+			"remote": str("Absolute source path on the server."),
+			"local":  str("Destination path on the machine running the agent."),
+			"mode":   str("Octal file mode, e.g. 0644."),
+			"verify": map[string]any{"type": "boolean", "description": "Compare sha256 after the transfer."},
+		}, "host", "remote", "local"),
+	}
+}
+
+func pingDef() tool {
+	return tool{
+		Name:        "ssh_ping",
+		Description: "Check that a server is reachable and that authentication and host key verification succeed.",
+		InputSchema: object(map[string]any{
+			"host":      str("Server alias."),
+			"timeout_s": map[string]any{"type": "integer", "description": "Abort after this many seconds."},
+		}, "host"),
+	}
+}
+
+// coreToolDefs is the four everyday tools: host list, command, file
+// transfer and reachability.
+func coreToolDefs() []tool {
+	return []tool{hostsDef(), execDef(), transferDef(), pingDef()}
+}
+
+// legacyToolDefs is the flat file surface the old tool list had: ssh_upload
+// and ssh_download as two separate tools, no ssh_transfer.
+func legacyToolDefs() []tool {
+	return []tool{hostsDef(), execDef(), uploadDef(), downloadDef(), pingDef()}
+}
+
+// toolDefs returns the default MCP tool surface: exactly five tools —
+// ssh_hosts, ssh_exec, ssh_transfer, ssh_ping and hufu_op.
+//
+// Guardrail: new capability goes into the hufu_op catalog
+// (opGroups / opCatalogDefs in tools_op.go), never as a sixth top-level tool.
+// TestToolDefsDefaultFive fails if this list or its names change, and
+// TestOpDirectoryMatchesToolDefs fails if one of the *ToolDefs() builders
+// gains or loses a tool that the catalog does not list.
+func toolDefs() []tool {
+	return append(coreToolDefs(), hufuOpDef())
+}
+
+// flatToolDefs is the compatibility surface behind `hufu-ssh mcp --flat-tools`:
+// the old 48 tools, ssh_upload / ssh_download still separate and the other 43
+// top-level instead of behind hufu_op.
+func flatToolDefs() []tool {
+	return append(legacyToolDefs(), opCatalogDefs()...)
+}
+
+// listTools is what tools/list answers: the default 5, or the old 48 when the
+// user started the server with --flat-tools.
+func (s *Server) listTools() []tool {
+	if s.cfg.FlatTools {
+		return flatToolDefs()
+	}
+	return toolDefs()
 }
 
 func decodeArgs(raw json.RawMessage, into any) *rpcError {
@@ -115,7 +187,7 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 	}
 
 	switch p.Name {
-	case "ssh_hosts", "ssh_exec", "ssh_upload", "ssh_download", "ssh_ping":
+	case "ssh_hosts", "ssh_exec", "ssh_transfer", "ssh_upload", "ssh_download", "ssh_ping":
 		if s.cfg.Ensure != nil {
 			if err := s.cfg.Ensure(ctx); err != nil {
 				return textResult(marshal(map[string]any{
@@ -129,19 +201,14 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 		}
 	}
 
-	if content, rerr, handled := s.callHealthTool(ctx, p.Name, p.Arguments); handled {
-		return content, rerr
+	// hufu_op is the default entry point for the other 43 operations. It is
+	// deliberately outside the Ensure block above: list and help answer
+	// without an agent, and each catalog handler runs its own Ensure.
+	if p.Name == "hufu_op" {
+		return s.callOpTool(ctx, p.Arguments)
 	}
-	if content, rerr, handled := s.callMonitorTool(ctx, p.Name, p.Arguments); handled {
-		return content, rerr
-	}
-	if content, rerr, handled := callSafeTool(s, ctx, p.Name, p.Arguments); handled {
-		return content, rerr
-	}
-	if content, rerr, handled := s.callOpsTool(ctx, p.Name, p.Arguments); handled {
-		return content, rerr
-	}
-	if content, rerr, handled := s.callContainerTool(ctx, p.Name, p.Arguments); handled {
+
+	if content, rerr, handled := s.callCatalogTool(ctx, p.Name, p.Arguments); handled {
 		return content, rerr
 	}
 
@@ -150,6 +217,8 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 		return s.listHosts(ctx), nil
 	case "ssh_exec":
 		return s.exec(ctx, p.Arguments)
+	case "ssh_transfer":
+		return s.transfer(ctx, p.Arguments)
 	case "ssh_upload":
 		return s.upload(ctx, p.Arguments)
 	case "ssh_download":
@@ -159,6 +228,30 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (any, *rpcEr
 	default:
 		return nil, &rpcError{Code: codeInvalidParams, Message: fmt.Sprintf("unknown tool %q", p.Name)}
 	}
+}
+
+// callCatalogTool dispatches one of the 43 catalog operations to the handler
+// that always served it (health, monitor, safe, ops, container/k8s/compose).
+// handled is false for every other name, so the server's dispatch can
+// delegate. tools/list no longer advertises these names by default, but a
+// direct call with an old name keeps reaching the same handler.
+func (s *Server) callCatalogTool(ctx context.Context, name string, raw json.RawMessage) (any, *rpcError, bool) {
+	if content, rerr, handled := s.callHealthTool(ctx, name, raw); handled {
+		return content, rerr, true
+	}
+	if content, rerr, handled := s.callMonitorTool(ctx, name, raw); handled {
+		return content, rerr, true
+	}
+	if content, rerr, handled := callSafeTool(s, ctx, name, raw); handled {
+		return content, rerr, true
+	}
+	if content, rerr, handled := s.callOpsTool(ctx, name, raw); handled {
+		return content, rerr, true
+	}
+	if content, rerr, handled := s.callContainerTool(ctx, name, raw); handled {
+		return content, rerr, true
+	}
+	return nil, nil, false
 }
 
 // --- tools -------------------------------------------------------------------
@@ -237,6 +330,31 @@ func (s *Server) exec(ctx context.Context, raw json.RawMessage) (any, *rpcError)
 		MaxBytes:  a.MaxBytes,
 	})
 	return s.render(resp), nil
+}
+
+// transfer is ssh_transfer: the same two handlers as before, picked by
+// direction. upload reads host/local/remote/mkdir/mode/verify from the same
+// arguments; download reads host/remote/local/mode/verify. Both ignore the
+// fields they do not use (direction included), so the raw arguments are handed
+// over untouched and the result is byte-for-byte the one the old tool returned.
+func (s *Server) transfer(ctx context.Context, raw json.RawMessage) (any, *rpcError) {
+	var a struct {
+		Host      string `json:"host"`
+		Direction string `json:"direction"`
+	}
+	if rerr := decodeArgs(raw, &a); rerr != nil {
+		return nil, rerr
+	}
+	switch strings.ToLower(strings.TrimSpace(a.Direction)) {
+	case "upload":
+		return s.upload(ctx, raw)
+	case "download":
+		return s.download(ctx, raw)
+	case "":
+		return usageResult("direction is required: \"upload\" or \"download\""), nil
+	default:
+		return usageResult(fmt.Sprintf("unknown direction %q: use \"upload\" or \"download\"", a.Direction)), nil
+	}
 }
 
 func (s *Server) upload(ctx context.Context, raw json.RawMessage) (any, *rpcError) {

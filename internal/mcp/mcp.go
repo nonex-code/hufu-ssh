@@ -46,6 +46,11 @@ type Config struct {
 	// ExposeAddr includes server addresses in ssh_hosts. Off by default:
 	// the AI's context may be sent to a third party model provider.
 	ExposeAddr bool
+	// FlatTools advertises the legacy flat tool list (the old 48 tools, with
+	// ssh_upload and ssh_download separate) instead of the default five tools
+	// plus the hufu_op catalog. It changes nothing else: every handler, gate
+	// and audit label is the same either way.
+	FlatTools bool
 	// Ensure is called before each tool call to make sure the agent is
 	// listening. It may start the on-demand agent, which asks the human to
 	// unlock. It runs in this process but never sees the password.
@@ -151,7 +156,7 @@ func (s *Server) handleLine(ctx context.Context, enc *json.Encoder, line []byte)
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		resp.Result = map[string]any{"tools": toolDefs()}
+		resp.Result = map[string]any{"tools": s.listTools()}
 	case "tools/call":
 		resp.Result, resp.Error = s.callTool(ctx, req.Params)
 	case "resources/list":
@@ -198,7 +203,10 @@ func (s *Server) initialize(params json.RawMessage) any {
 			"If no agent is running, the first call starts one and may open a window asking the user " +
 			"for the master password: wait for that call instead of retrying. Call ssh_hosts first. " +
 			"Results are JSON with ok/exit_code/stdout/stderr/truncated/approval. " +
-			"If truncated is true, narrow the command or use ssh_download instead of dumping big output. " +
+			"If truncated is true, narrow the command or use ssh_transfer (direction \"download\") instead of dumping big output. " +
+			"The top-level tools are ssh_hosts, ssh_exec, ssh_transfer, ssh_ping and hufu_op: hufu_op op \"list\" " +
+			"returns the other operations (health, monitoring, safe wrappers, facts/check/runbooks, containers, " +
+			"kubernetes, compose) and hufu_op op \"help\" with args {name} one operation's full description and schema. " +
 			"Some hosts require the user to approve each action: a call then waits for the human and may " +
 			"return approval_denied, approval_timeout or approval_unavailable. Do not retry those in a loop; " +
 			"tell the user what you wanted to do and why.",

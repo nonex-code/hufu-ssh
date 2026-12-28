@@ -17,10 +17,11 @@ func TestMCPToolsTagRequestsAsMCP(t *testing.T) {
 
 	calls := []string{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_exec","arguments":{"host":"h","command":"echo hi"}}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ssh_upload","arguments":{"host":"h","local":"/tmp/a","remote":"/tmp/b"}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ssh_download","arguments":{"host":"h","remote":"/tmp/a","local":"/tmp/b"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ssh_transfer","arguments":{"host":"h","direction":"upload","local":"/tmp/a","remote":"/tmp/b"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ssh_transfer","arguments":{"host":"h","direction":"download","remote":"/tmp/a","local":"/tmp/b"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ssh_ping","arguments":{"host":"h"}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"ssh_hosts","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"hufu_op","arguments":{"op":"ssh_sample","args":{"host":"h"}}}}`,
 	}
 	var input string
 	for _, c := range calls {

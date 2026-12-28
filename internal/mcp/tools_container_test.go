@@ -73,6 +73,26 @@ func TestContainerToolDefs(t *testing.T) {
 	if len(defs) != 19 {
 		t.Fatalf("containerToolDefs has %d tools", len(defs))
 	}
+
+	// Those same 19 definitions are the container / k8s / compose part of
+	// the hufu_op catalog: the catalog adds the group label and nothing else.
+	groups := map[string]string{}
+	for _, e := range opDirectory() {
+		groups[e.Name] = e.Group
+	}
+	for name, want := range map[string]string{
+		"ssh_container_list": "container", "ssh_container_logs": "container", "ssh_container_images": "container",
+		"ssh_container_start": "container", "ssh_container_stop": "container",
+		"ssh_container_restart": "container", "ssh_container_rm": "container",
+		"ssh_k8s_get": "k8s", "ssh_k8s_logs": "k8s", "ssh_k8s_describe": "k8s",
+		"ssh_k8s_scale": "k8s", "ssh_k8s_rollout_restart": "k8s", "ssh_k8s_delete": "k8s",
+		"ssh_compose_ls": "compose", "ssh_compose_ps": "compose", "ssh_compose_logs": "compose",
+		"ssh_compose_up": "compose", "ssh_compose_down": "compose", "ssh_compose_restart": "compose",
+	} {
+		if groups[name] != want {
+			t.Fatalf("hufu_op catalog group for %s = %q, want %q", name, groups[name], want)
+		}
+	}
 }
 
 func TestCallContainerToolDeclinesOtherTools(t *testing.T) {
