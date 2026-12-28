@@ -97,6 +97,9 @@ func TestPaneLabelsAreDrawn(t *testing.T) {
 		if err := tt.Click("Compose"); err != nil {
 			t.Fatalf("click Compose: %v", err)
 		}
+		tt.Frame()
+		// The project row opens its panel: ps / logs / up / down live there.
+		openRowInTable(t, tt, "web")
 		check(t, tt, "compose", []string{"web", "日志", "up -d", "down"})
 	})
 
