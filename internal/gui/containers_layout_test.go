@@ -266,8 +266,9 @@ func TestContainerTableFitsInEnglish(t *testing.T) {
 }
 
 // The k8s table on a 780 wide window: the object name is the column that must
-// survive (it was 0px wide, so no object could be found), and every verb of a
-// row stays inside its column for pods, deployments and services.
+// survive (it was 0px wide, so no object could be found), the header lines up
+// with the cells, and the panel an open row draws under itself keeps every verb
+// of the row inside the window for pods, deployments and services.
 func TestK8sTableKeepsTheObjectNameAtMinWidth(t *testing.T) {
 	for _, tc := range []struct {
 		resource string
@@ -296,19 +297,29 @@ func TestK8sTableKeepsTheObjectNameAtMinWidth(t *testing.T) {
 				if header.X != name.X {
 					t.Errorf("名称 header at %.0f, cell at %.0f", header.X, name.X)
 				}
-				actions := mustBox(t, tt, "操作")
-				first := mustBox(t, tt, tc.actions[0])
-				if first.X != actions.X {
-					t.Errorf("the row's actions start at %.0f, their column at %.0f", first.X, actions.X)
+				// No 操作 column any more: the row is an entry with a chevron,
+				// and the verbs appear in the panel under it once it is opened.
+				if _, ok := tt.Find("操作"); ok {
+					t.Fatalf("the table still carries a 操作 column: %v", tt.Texts())
 				}
+				for _, label := range tc.actions {
+					if _, ok := tt.Find(label); ok {
+						t.Errorf("%q is drawn in the collapsed row: %v", label, tt.Texts())
+					}
+				}
+				openRowInTable(t, tt, tc.name)
+				row := mustBox(t, tt, tc.name)
 				for _, label := range tc.actions {
 					r := mustBox(t, tt, label)
 					if r.W < 20 {
 						t.Errorf("%q is squeezed to %.0fpx wide", label, r.W)
 					}
-					if r.X < actions.X-1 || r.X+r.W > actions.X+actions.W+1 {
-						t.Errorf("%q at %.0f..%.0f is outside the 操作 column %.0f..%.0f",
-							label, r.X, r.X+r.W, actions.X, actions.X+actions.W)
+					if r.Y <= row.Y {
+						t.Errorf("%q at y=%.0f is not under its row (row y=%.0f)", label, r.Y, row.Y)
+					}
+					if r.X < 0 || r.X+r.W > float32(sz.w) || r.Y+r.H > float32(sz.h) {
+						t.Errorf("%q runs out of the %s window: at (%.0f,%.0f) %.0fx%.0f",
+							label, sz.name, r.X, r.Y, r.W, r.H)
 					}
 				}
 				checkPageInsideWindow(t, tt, sz.w, sz.h)
