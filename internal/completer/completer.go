@@ -136,6 +136,11 @@ type Completer struct {
 	// read off the screen: where the cursor stands in that line is unknown,
 	// so accepting one writes the whole line (see acceptLocked).
 	replace bool
+	// clearMark is the text as it stood before the last chunk that wiped the
+	// visible screen (Ctrl-L, `clear`), nil when the visible screen still
+	// shows the bottom of the text. Anchor reads it to know where the screen
+	// drew its content again from the top (see anchor.go).
+	clearMark *clearMark
 }
 
 // replaceLineSeq makes the shell drop its line from its start (^A, ^K) so a
@@ -332,6 +337,19 @@ func (c *Completer) ObserveBytes(p []byte) {
 		return
 	}
 	alt, _ := c.obs.feed(p)
+	// A wiped screen decides where Anchor puts the cursor: a clear leaves the
+	// scrollback standing in the text above the content the screen redraws
+	// from its top row (see anchor.go). A full-screen program has the grid,
+	// and what it clears says nothing about the screen the user returns to.
+	if alt {
+		c.clearMark = nil
+	} else if effect := clearEffectOf(p); effect != clearNone {
+		if effect == clearAll {
+			c.clearMark = nil
+		} else {
+			c.markClearedLocked()
+		}
+	}
 	if c.pending != nil {
 		c.armQuietLocked()
 	}
