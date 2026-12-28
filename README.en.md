@@ -441,6 +441,10 @@ For a host that cannot expand on demand, start with `hufu-ssh mcp --flat-tools`:
 the tool surface goes back to the old flat list (one separate tool per
 operation, `ssh_upload` and `ssh_download` apart again); nothing else changes.
 
+`hufu-ssh mcp --expose-addr` also puts the host address into `ssh_hosts`'s reply;
+off by default, because that ends up in the AI's context, which may be sent to a
+third-party model provider.
+
 ## Configuration
 
 The only configuration file is the encrypted **vault** (default

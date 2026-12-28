@@ -213,6 +213,9 @@ true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被�
 宿主不支持按需展开时，用 `hufu-ssh mcp --flat-tools`：工具面回到旧的平铺模式（每个操作
 一个独立工具，`ssh_upload` / `ssh_download` 也分开），其它行为不变。
 
+`hufu-ssh mcp --expose-addr` 会把主机地址也放进 `ssh_hosts` 的返回里；默认关闭 —— 这些内容会进
+AI 的上下文，可能发给第三方模型提供方。
+
 ## 配置
 
 唯一的配置文件是加密的 **vault**（默认 `~/.hufu-ssh/vault`，Windows 为
