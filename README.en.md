@@ -139,18 +139,22 @@ diagnostics go to stderr.
 - **Command completion**: works in remote sessions and local shell tabs alike.
   The candidate panel floats inside the terminal, pinned to the input line (the
   cursor) and following it as you type; near the bottom of the window it flips
-  above the input line. It has a background, a border and a hint line spelling
-  out the keys — `Tab` accepts, `↑` / `↓` picks, `Esc` closes — and it never
-  takes the keyboard focus: the terminal keeps it. Candidates appear from the
-  first character typed (prefix matches first; after a space it completes the
-  next argument token; word-start, substring and one-typo matches need 3+
-  characters): they come from this machine's records (`~/.hufu-ssh/complete/`,
-  per host) and the shell's own history files (`~/.bash_history`,
-  `~/.zsh_history`, `$HISTFILE` — hints only, lower weight, scrubbed the same
-  way, never written to local records). After moving with arrow keys or
-  pressing `Tab`, typing again reads the draft back off the screen and
-  completion resumes (accepting replaces the whole line). See the 「命令补全」
-  section of `internal/gui/help/help.html`.
+  above the input line. It has a background, a border and a hint line at the
+  top — `Ctrl+1…8 or click to accept · Tab stays with the shell` — and the
+  candidates are numbered 1–8: `Ctrl+1`…`Ctrl+8` accepts candidate n, or click
+  a candidate row to accept it (the keyboard returns to the terminal). The
+  panel never takes the keyboard focus — the terminal keeps it, and every key
+  the shell needs, `Tab`, `↑` / `↓`, `←` / `→`, `Esc`, Enter and printable
+  characters, is passed straight through; `Tab` stays the shell's own
+  completion. Candidates appear from the first character typed (prefix matches
+  first; after a space it completes the next argument token; word-start,
+  substring and one-typo matches need 3+ characters): they come from this
+  machine's records (`~/.hufu-ssh/complete/`, per host) and the shell's own
+  history files (`~/.bash_history`, `~/.zsh_history`, `$HISTFILE` — hints only,
+  lower weight, scrubbed the same way, never written to local records). After
+  moving with arrow keys or pressing `Tab`, typing again reads the draft back
+  off the screen and completion resumes (accepting replaces the whole line).
+  See the 「命令补全」 section of `internal/gui/help/help.html`.
 - **Containers**: the 「容器」 (Containers) pane of the session toolbar has
   eight sub views — 容器 (containers) / 概览 (overview) / 镜像 (images) / Compose /
   K8s / 网络 (networks) / 存储卷 (volumes) / 配置 (configs). When two or more

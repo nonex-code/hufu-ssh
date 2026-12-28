@@ -657,20 +657,20 @@
 
     <h3>怎么用</h3>
     <ul>
-      <li>候选面板浮在终端里，贴着输入行（光标）显示，并跟着光标走；输入行靠近窗口底部时，面板翻到输入行<strong>上方</strong>。面板有底色和边框，顶部一行提示写着：<code>Tab 接受 · ↑↓ 选择 · Esc 关闭</code>。</li>
+      <li>候选面板浮在终端里，贴着输入行（光标）显示，并跟着光标走；输入行靠近窗口底部时，面板翻到输入行<strong>上方</strong>。面板有底色和边框，顶部一行提示写着：<code>Ctrl+1…8 或点击接受 · Tab 归 shell</code>；候选行前面有序号 1–8。</li>
+      <li>接受候选有两种方式：按 <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd> 接受第 n 个，或用鼠标点击候选行（点击后键盘回到终端）。</li>
       <li>敲下第一个字符就出候选：前缀匹配从第 1 个字符起就成立；行里打了空格之后改为补下一个参数 token；词首、子串和拼错一个字母的命中要求 3 个字符以上；候选面板最多 8 条。</li>
       <li>零预置：本机记录和 shell 自己的历史都没命中时什么都不弹，按键原样透传给 shell。</li>
       <li>候选面板内容：整条命令、下一个参数 token、以及你自定义的缩写。</li>
     </ul>
     <table>
-      <thead><tr><th>候选面板按键</th><th>作用</th></tr></thead>
+      <thead><tr><th>接受候选</th><th>作用</th></tr></thead>
       <tbody>
-        <tr><td><kbd>Tab</kbd></td><td>接受当前候选（插入到输入行）</td></tr>
-        <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>在候选间移动</td></tr>
-        <tr><td><kbd>Esc</kbd></td><td>关闭候选面板</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd></td><td>接受第 n 个候选（插入到输入行）</td></tr>
+        <tr><td>鼠标点击候选行</td><td>接受该候选，键盘回到终端</td></tr>
       </tbody>
     </table>
-    <p>候选面板本身不抢键盘焦点，终端始终持有焦点：<kbd>Tab</kbd> 接受、<kbd>↑</kbd><kbd>↓</kbd> 选择、<kbd>Esc</kbd> 关闭。</p>
+    <p>候选面板本身不抢键盘焦点，终端始终持有焦点。补全不接管 shell 自己要用的键：<kbd>Tab</kbd>、<kbd>↑</kbd> / <kbd>↓</kbd>、<kbd>←</kbd> / <kbd>→</kbd>、<kbd>Esc</kbd>、回车和普通字符都原样交给 shell（按这些键时候选面板收起），<kbd>Tab</kbd> 仍然是 shell 自己的补全。</p>
     <p>按过 <kbd>↑</kbd>/<kbd>↓</kbd>、<kbd>Tab</kbd>、<kbd>Home</kbd>/<kbd>End</kbd> 或 <kbd>Ctrl</kbd>+<kbd>A</kbd>/<kbd>E</kbd>/<kbd>K</kbd>/<kbd>R</kbd> 之后，行跟踪器不再知道这一行；再敲一个字时会从屏幕上把草稿读回来，候选面板继续工作。此时接受候选是<strong>整行替换</strong>（先发 <code>^A ^K</code> 清掉原行，再写候选），因为光标位置未知。只移动光标或粘贴不会弹候选面板。</p>
 
     <h3>候选来源</h3>
@@ -1472,7 +1472,7 @@
   <!-- ─────────────────────────── 17. 快捷键 ─────────────────────────── -->
   <section>
     <h2 id="keys"><span class="sec-num">17.</span> 快捷键</h2>
-    <p class="lead">窗口级快捷键全部落在 <kbd>Ctrl</kbd>+<kbd>Shift</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd> 家族里，不占 shell 的控制字符；终端聚焦时它们照样生效。按钮的 tooltip 会带上对应的键，设置里的「快捷键」页也列出全部绑定。</p>
+    <p class="lead">窗口级快捷键全部落在 <kbd>Ctrl</kbd>+<kbd>Shift</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd> 家族里，不占 shell 的控制字符；终端聚焦时它们照样生效。另外，候选面板显示时的 <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>8</kbd> 是补全接受候选的键，不算窗口级快捷键。按钮的 tooltip 会带上对应的键，设置里的「快捷键」页也列出全部绑定。</p>
     <table class="keys">
       <thead><tr><th>分组</th><th>动作</th><th>键</th></tr></thead>
       <tbody>
@@ -1495,7 +1495,7 @@
         <tr><td>AI Copilot 面板</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>（仅 AI 已配置时）</td></tr>
         <tr><td rowspan="5">其它</td><td>关闭对话框 / 子窗口；非终端模式回终端</td><td><kbd>Esc</kbd>（终端正处于终端模式时交给 shell）</td></tr>
         <tr><td>刷新当前面板（非终端模式）</td><td><kbd>F5</kbd></td></tr>
-        <tr><td>补全候选面板：接受 / 选择 / 关闭</td><td><kbd>Tab</kbd> / <kbd>↑</kbd><kbd>↓</kbd> / <kbd>Esc</kbd></td></tr>
+        <tr><td>补全候选面板：接受第 n 个候选</td><td><kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd>（只在候选面板显示时；也可以点击候选行接受。Tab / ↑↓ / Esc / 回车仍归 shell）</td></tr>
         <tr><td>中断正在运行的客户端命令（xup / xdn / mdview / ai），否则交给远端进程</td><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td></tr>
         <tr><td>鼠标</td><td>拖菜单行空白处移动窗口；拖标签排序；双击 AI 分隔条回到默认比例；<kbd>Ctrl</kbd> 点击多选文件；点击切换活动分屏</td></tr>
       </tbody>
