@@ -114,6 +114,11 @@ type containerExtra struct {
 	res      *netVolState
 	ov       *overviewState
 	compatSt *compatState
+
+	// expandFor is the ID of the container row whose panel is open under the
+	// table: one row at a time, "" when every row is folded (context: the
+	// table lists entries only, a click opens what belongs to one).
+	expandFor string
 }
 
 // guiPendingWrite is one changing action waiting for the human to confirm it
@@ -302,10 +307,9 @@ func (a *App) reprobeContainers(tb *terminalTab) {
 	cp.note = ""
 	cp.containers = nil
 	cp.images = nil
-	cp.logs = ""
-	cp.logsName = ""
 	cp.err = ""
 	cp.busy = false
+	cp.closeContainerRow()
 	a.refreshContainers(tb)
 }
 
@@ -365,6 +369,9 @@ func (a *App) refreshContainers(tb *terminalTab) {
 		}
 		cp.err = res.err
 		cp.lastRefresh = time.Now()
+		// A row a refresh no longer lists folds with its log: the panel belongs
+		// to a row that is still there.
+		cp.pruneContainerRow()
 		// A probe that just answered unblocks the compose / k8s tabs (both
 		// depend on what it found). If the user already switched to one, read
 		// it now instead of waiting for the header 刷新.
@@ -756,7 +763,6 @@ func (a *App) containerView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			return
 		}
 		a.containerListCard(c, t, tb)
-		a.containerLogCard(c, t, tb)
 	})
 }
 
@@ -889,8 +895,10 @@ func (a *App) containerTabBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			el := ctSegment(c, t, "ct:tab:"+tab.key, tab.label, active)
 			if el.Clicked() && !active {
 				// An armed confirmation belongs to the view that armed it; the
-				// strip is shared by all three, so drop it on the way out.
+				// strip is shared by all three, so drop it on the way out. The open
+				// row and its log belong to the list this leaves.
 				cp.setPendingWrite(nil)
+				cp.closeContainerRow()
 				cp.tab = tab.kind
 				switch tab.kind {
 				case containerTabCompose:
@@ -971,19 +979,12 @@ func containerMatches(ct container.Container, filter string) bool {
 }
 
 // containerListCard is the container table card: the filter bar, the column
-// titles and one row per container.
+// titles and one row per container. A row is clickable and opens what belongs
+// to it under itself (containerExpandPanel); the table itself carries no
+// button, so what is on it is a list of entries.
 func (a *App) containerListCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
-	// With a log open the table keeps twice the room of the log card: the log
-	// card never grows past ctLogCardH, so a tall window leaves the table as
-	// it was, while a 600 tall one still shows rows above the log instead of
-	// losing them (the log card used to take a fixed 150 and left the table
-	// zero).
-	grow := float32(1)
-	if cp.logsName != "" {
-		grow = 2
-	}
-	ctCard(c, t, grow).Gap(gapSmall).Children(func() {
+	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
 		a.containerListHead(c, t, cp)
 		a.containerFilterRow(c, t, tb)
 		if len(cp.containers) == 0 {
@@ -1007,12 +1008,17 @@ func (a *App) containerListCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ctColHeader(c, t, tr("状态"), ctStateW, false)
 			ctColHeader(c, t, tr("端口"), ctPortsW, false)
 			ctColHeader(c, t, tr("创建"), ctCreatedW, false)
-			ctColHeader(c, t, tr("操作"), ctActionsW, false)
+			// The fold column: empty here, the width a row's chevron takes, so
+			// the columns above still line up with their cells.
+			ui.Box(c).Width(ctRowChevW).Shrink(0)
 		})
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).Children(func() {
 			for i, ct := range shown {
 				a.containerRow(c, t, tb, ct)
+				if cp.containerExpanded(ct.ID) {
+					a.containerExpandPanel(c, t, tb, ct)
+				}
 				if i < len(shown)-1 {
 					ui.Divider(c)
 				}
@@ -1021,25 +1027,91 @@ func (a *App) containerListCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// containerRow is one container: its name (a click reads the log), the image,
-// the state pill, the ports, when it was created and the four changing
-// actions.
+// The open row's panel: how far it is set in from the table's edge, the accent
+// bar that marks it as belonging to the row above, and how tall the log inside
+// it may get before it scrolls in its own box (a long log must not push the
+// rows below it out of the window).
+const (
+	ctExpandIndent float32 = 14
+	ctExpandBarW   float32 = 2
+	ctExpandLogH   float32 = 180
+)
+
+// expandFor is the ID of the container row whose panel is open under the
+// table, "" when every row is folded.
+func (cp *containerPane) expandFor() string {
+	if cp.extra == nil {
+		return ""
+	}
+	return cp.extra.expandFor
+}
+
+// containerExpanded reports whether this container's row is the open one.
+func (cp *containerPane) containerExpanded(id string) bool {
+	return cp.expandFor() != "" && cp.expandFor() == id
+}
+
+// toggleContainerRow opens that row's panel and folds whatever was open: one
+// row at a time, and the sub views (the log) belong to the row that opened
+// them, so they close with it.
+func (a *App) toggleContainerRow(tb *terminalTab, id string) {
+	cp := &tb.containerPane
+	ex := cp.extraState()
+	if ex.expandFor == id {
+		ex.expandFor = ""
+	} else {
+		ex.expandFor = id
+	}
+	cp.closeContainerLog()
+	a.invalidate()
+}
+
+// closeContainerLog drops the row's log and its read: logsGen makes an answer
+// still on its way land nowhere.
+func (cp *containerPane) closeContainerLog() {
+	cp.logsGen++
+	cp.logsName = ""
+	cp.logs = ""
+	cp.logsBusy = false
+}
+
+// closeContainerRow folds the open row with its sub views: leaving the tab or
+// reprobing takes the panel with it.
+func (cp *containerPane) closeContainerRow() {
+	if cp.extra != nil {
+		cp.extra.expandFor = ""
+	}
+	cp.closeContainerLog()
+}
+
+// pruneContainerRow folds a row that is no longer in the list: a refresh can
+// drop the container the panel was opened for.
+func (cp *containerPane) pruneContainerRow() {
+	if cp.expandFor() == "" {
+		return
+	}
+	for _, ct := range cp.containers {
+		if ct.ID == cp.extra.expandFor {
+			return
+		}
+	}
+	cp.closeContainerRow()
+}
+
+// containerRow is one container in the table: its name, the image, the state
+// pill, the ports, when it was created and the chevron of the fold column. The
+// whole row is the click target — no button, no clickable name, nothing that
+// takes a key the terminal lives on — and what it opens is drawn under it
+// (containerExpandPanel).
 func (a *App) containerRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ct container.Container) {
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		// The name is the log's click target: a flat button, so the row does
-		// not turn into a wall of boxes, with the whole name in its tooltip
-		// for a name the column had to cut.
-		name := ui.ButtonBase(c.Key("ct:open:"+ct.ID)).Label(ct.Name).Tooltip(ct.Name+tr(" · 点击查看最近日志")).
-			Width(ctNameW).Height(controlH-4).Padding(0, 4).Radius(radiusTab).Justify(ui.Start)
-		name.Children(func() {
-			ui.Text(c, ct.Name).Font(mono).FontSize(fontSmall).TextColor(t.Text).SingleLine()
-		})
-		if name.Hovered() {
-			name.Background(t.SurfaceHover)
-		}
-		if name.Clicked() {
-			a.loadContainerLogs(tb, ct.Name)
-		}
+	cp := &tb.containerPane
+	open := cp.containerExpanded(ct.ID)
+	row := ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(4, 0)
+	row.Children(func() {
+		// The name is plain text now: the row is the target, and the whole name
+		// is in its tooltip for a name the column had to cut.
+		ui.Text(c, ct.Name).Width(ctNameW).Font(mono).FontSize(fontSmall).TextColor(t.Text).
+			SingleLine().Tooltip(ct.Name)
 		ui.Text(c, ct.Image).Grow(1).Font(mono).FontSize(fontSmall).
 			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Image)
 		ctBadge(c, t, containerStateLabel(ct), containerStatusColor(ct, t), ctStateW).
@@ -1052,32 +1124,106 @@ func (a *App) containerRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ct conta
 			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Ports)
 		ui.Text(c, containerCreatedShort(ct.Created)).Width(ctCreatedW).Font(mono).FontSize(fontMicro).
 			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Created)
-		// The four changing actions and the way into this container's card.
-		// They sit in one cell of ctActionsW: the header's 操作 column is the
-		// same width, so the columns line up, and 更多 is not squeezed out of
-		// the row on a 780 wide window (it used to be a sibling of the cell and
-		// pushed the whole row 47px off its header). A click only asks for the
-		// in-pane confirmation; the write itself carries RequireApproval, so the
-		// daemon's approval window asks too (plan-12 §4.7).
-		ui.Row(c).Width(ctActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
-			for _, act := range containerRowActions() {
-				act := act
-				kind := ctButtonRow
-				if act.action == "rm" {
-					kind = ctButtonRowDanger
+		chev, chevColor := "▸", t.TextMuted
+		if open {
+			chev, chevColor = "▾", t.Accent
+		}
+		ui.Text(c, chev).Width(ctRowChevW).FontSize(fontSmall).TextColor(chevColor).
+			TextAlign(ui.Center).SingleLine().Tooltip(tr("点击展开操作"))
+	})
+	if open || row.Hovered() {
+		row.Background(t.SurfaceHover)
+	}
+	if row.Clicked() {
+		a.toggleContainerRow(tb, ct.ID)
+	}
+}
+
+// containerExpandPanel is what a clicked row opens under itself: an accent bar
+// on the left, the container's actions, and its log once 日志 is pressed. The
+// actions are the ones the row used to carry (启动 / 停止 / 重启 / 删除 and 更多,
+// which opens the container's card above the list) with their labels, kinds,
+// key ids and confirmation unchanged: a click only arms the in-pane
+// confirmation, and the write itself carries RequireApproval (plan-12 §4.7).
+func (a *App) containerExpandPanel(c *ui.Context, t *ui.Theme, tb *terminalTab, ct container.Container) {
+	cp := &tb.containerPane
+	openLog := cp.logsName == ct.Name
+	ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(gapSmall).
+		Padding(0, 4, gapSmall, ctExpandIndent).Children(func() {
+		ui.Box(c).Width(ctExpandBarW).Shrink(0).FillHeight().Background(t.Accent)
+		ui.Column(c).Grow(1).Gap(gapSmall).Children(func() {
+			ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+				for _, act := range containerRowActions() {
+					act := act
+					kind := ctButtonRow
+					if act.action == "rm" {
+						kind = ctButtonRowDanger
+					}
+					ctButton(c, t, "ct:act:"+ct.ID+":"+act.action, tr(act.label), kind, tr(act.label), func() {
+						a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
+					})
 				}
-				ctButton(c, t, "ct:act:"+ct.ID+":"+act.action, tr(act.label), kind, tr(act.label), func() {
-					a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
+				a.containerRowExtra(c, t, tb, ct)
+				logKind := ctButtonRow
+				if openLog {
+					logKind = ctButtonPrimary
+				}
+				ctButton(c, t, "ct:log:"+ct.ID, tr("日志"), logKind, tr("查看最近日志"), func() {
+					if cp.logsName == ct.Name {
+						cp.closeContainerLog()
+						return
+					}
+					a.loadContainerLogs(tb, ct.Name)
 				})
+			})
+			if openLog {
+				a.containerLogPanel(c, t, cp)
 			}
-			a.containerRowExtra(c, t, tb, ct)
+			// The exec note belongs where the actions are: it says why there is
+			// no exec button here (issue #29 — an interactive `docker exec -it`
+			// needs a bidirectional stdin that OpExec does not have), instead of
+			// reading as a line of noise at the top of the page.
+			ui.Text(c, tr("容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）")).
+				FontSize(fontMicro).TextColor(t.TextMuted)
 		})
 	})
 }
 
+// containerLogPanel is the log of the open row, inside its panel: capped at
+// ctExpandLogH so it scrolls in its own box and the rows below it stay where
+// they are. It is only drawn once 日志 was pressed (containerExpandPanel).
+func (a *App) containerLogPanel(c *ui.Context, t *ui.Theme, cp *containerPane) {
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("日志 · ")+cp.logsName).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
+			ui.Spacer(c)
+			if cp.logsBusy {
+				ui.Text(c, tr("读取中…")).FontSize(fontMicro).TextColor(t.TextMuted)
+			}
+		})
+		switch {
+		case cp.logsBusy:
+			// The title row already says 读取中….
+		case strings.TrimSpace(cp.logs) == "":
+			ui.Text(c, tr("没有日志")).FontSize(fontSmall).TextColor(t.TextMuted)
+		default:
+			lines := strings.Split(strings.TrimRight(cp.logs, "\n"), "\n")
+			if len(lines) > containerLogLines {
+				lines = lines[len(lines)-containerLogLines:]
+			}
+			ui.Scroll(c).MaxHeight(ctExpandLogH).FillWidth().Children(func() {
+				for _, line := range lines {
+					ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
+				}
+			})
+		}
+	})
+}
+
 // containerCreatedShort cuts docker's creation stamp ("2024-05-02 09:00:00
-// +0800 CST") down to its date: the column stays narrow enough for the five row
-// actions at a 780 wide window, and the whole stamp goes in the cell's tooltip.
+// +0800 CST") down to its date: the column stays narrow enough for the image
+// column to keep a width of its own at 780, and the whole stamp goes in the
+// cell's tooltip.
 func containerCreatedShort(created string) string {
 	if f := strings.Fields(created); len(f) > 0 {
 		return f[0]
@@ -1089,18 +1235,20 @@ func containerCreatedShort(created string) string {
 }
 
 // Column widths of the container table. The image column takes what is left
-// and the action cell is one fixed width, so the header above lines up with
-// the rows at 1200, at 900 and at the 780 minimum: the fixed columns add up to
-// 616, the five gaps to 40, which leaves the image column 52px at 780 and 170px
-// at 900. ctActionsW fits the five buttons of a row in either language (211px
-// in Chinese, 247px in English), so 更多 is never pushed out of the row.
+// and the fold column is the chevron's own width, so the header above lines up
+// with the rows at 1200, at 900 and at the 780 minimum: the fixed columns add
+// up to 390, the five gaps to 40, which leaves the image column 278px at 780
+// and 398px at 900. The actions a row opens sit in a row of their own under it
+// now, so the table no longer has to hold five buttons.
 const (
 	ctNameW    = 108
 	ctImageW   = 130
 	ctStateW   = 76
 	ctPortsW   = 100
 	ctCreatedW = 84
-	ctActionsW = 248
+	// ctRowChevW is the fold column every row ends with: the chevron that says
+	// whether the row is open. The header leaves the same width empty.
+	ctRowChevW = 22
 )
 
 type containerRowAction struct {
@@ -1295,11 +1443,6 @@ func (a *App) runPendingWrite(tb *terminalTab) {
 	}()
 }
 
-// ctLogCardH is the height of the log card once a container's log is open: it
-// is the cap the card grows to, so the table above keeps at least twice its
-// height however short the window is.
-const ctLogCardH float32 = 150
-
 // ctFormMaxPct is how much of the page an open form card may take before it
 // scrolls inside itself. Without it a form taller than a 600 tall window pushed
 // the table below it out of the window, where no scroll could reach it. 55%
@@ -1310,57 +1453,6 @@ const ctFormMaxPct float32 = 55
 // ctOutputH is the height of a read-only output card (compose ps/logs,
 // kubectl logs/describe).
 const ctOutputH float32 = 150
-
-// containerLogCard is the log of the clicked container, below the list. With
-// no container picked yet the card says how logs are opened and states the
-// exec limitation here instead of as a line of noise at the top of the page
-// (issue #29: an interactive `docker exec -it` needs a bidirectional stdin,
-// which OpExec does not have, so there is no exec button to press).
-func (a *App) containerLogCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
-	cp := &tb.containerPane
-	card := ui.Column(c).FillWidth().Padding(12, paddingCard).Radius(radiusCard).
-		Background(t.Surface).Border(1, t.Border).Gap(4)
-	// Open, the log card shares the height with the table above it (the table
-	// asks for twice the share) and never grows past ctLogCardH: a tall window
-	// keeps the 150 it always had, a 600 tall one leaves the table its rows and
-	// still shows the end of the log, each with its own scroll area.
-	if cp.logsName != "" {
-		card = card.Grow(1).MaxHeight(ctLogCardH)
-	}
-	card.Children(func() {
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			title := tr("日志")
-			if cp.logsName != "" {
-				title = tr("日志 · ") + cp.logsName
-			}
-			ui.Text(c, title).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
-			ui.Spacer(c)
-			if cp.logsBusy {
-				ui.Text(c, tr("读取中…")).FontSize(fontMicro).TextColor(t.TextMuted)
-			}
-		})
-		switch {
-		case cp.logsName == "":
-			ui.Text(c, tr("点容器名查看最近日志")).FontSize(fontSmall).TextColor(t.TextMuted)
-			ui.Text(c, tr("容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）")).
-				FontSize(fontMicro).TextColor(t.TextMuted)
-		case cp.logsBusy:
-			// The title row already says 读取中….
-		case strings.TrimSpace(cp.logs) == "":
-			ui.Text(c, tr("没有日志")).FontSize(fontSmall).TextColor(t.TextMuted)
-		default:
-			lines := strings.Split(strings.TrimRight(cp.logs, "\n"), "\n")
-			if len(lines) > containerLogLines {
-				lines = lines[len(lines)-containerLogLines:]
-			}
-			ui.Scroll(c).Grow(1).Children(func() {
-				for _, line := range lines {
-					ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
-				}
-			})
-		}
-	})
-}
 
 // ctOutputCard is the read-only output panel of the compose and k8s tabs: a
 // titled card with the tail of the output in the mono face. It shares the

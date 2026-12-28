@@ -74,9 +74,13 @@ func TestPaneLabelsAreDrawn(t *testing.T) {
 		check(t, tt, "container", []string{
 			// the 容器 / 镜像 / Compose / K8s tab bar: the row under the 容器 · prod title
 			"容器", "镜像", "Compose", "K8s",
-			// the header actions, the container name column and the row actions
-			"刷新", "重新探测", "redis", "启动", "删除",
+			// the header actions and the container name column
+			"刷新", "重新探测", "redis",
 		})
+		// The row's actions are drawn by the panel a click opens under the row
+		// (the table itself lists entries only, containers.go).
+		ctExpandRow(t, tt, "redis")
+		check(t, tt, "container row panel", []string{"启动", "删除"})
 	})
 
 	// The Compose tab (issue #12) draws its row actions the same way, so they
