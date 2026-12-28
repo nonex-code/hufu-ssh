@@ -607,7 +607,9 @@ func serviceActiveColor(s systemd.Service, t *ui.Theme) ui.Color {
 //
 // A critical system service gets no verb and no --now switch here either: the
 // panel says why, and armServiceAction refuses it as well, so the panel cannot
-// become a way round the missing buttons. Its summary and journal stay readable.
+// become a way round the missing buttons. Its 查看详情 and 日志 buttons stay: both
+// only read the host, so reading the unit is still allowed where changing it is
+// not.
 func (a *App) servicePanel(c *ui.Context, t *ui.Theme, tb *terminalTab, s systemd.Service) {
 	st := tb.systemPane.serviceState()
 	critical := systemd.IsCritical(s.Unit)
