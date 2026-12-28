@@ -252,7 +252,7 @@ func TestImportContainerIsPlanFirst(t *testing.T) {
 func TestUpgradeRebuildsFromInspect(t *testing.T) {
 	a, tb, rec := opsPage(t, container.BackendDocker, opsInspectRedis)
 	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
+	ctExpandRow(t, tt, "redis")
 	if err := tt.Click("更多"); err != nil {
 		t.Fatalf("click 更多: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestUpgradeRebuildsFromInspect(t *testing.T) {
 func TestUpgradeRefusesWhatItCannotRestore(t *testing.T) {
 	a, tb, rec := opsPage(t, container.BackendDocker, opsInspectCompose)
 	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
+	ctExpandRow(t, tt, "redis")
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestUpgradeRefusesWhatItCannotRestore(t *testing.T) {
 func TestEditUpdatesAndRenames(t *testing.T) {
 	a, tb, rec := opsPage(t, container.BackendDocker, opsInspectRedis)
 	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
+	ctExpandRow(t, tt, "redis")
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func TestEditUpdatesAndRenames(t *testing.T) {
 func TestCommitAndBackup(t *testing.T) {
 	a, tb, rec := opsPage(t, container.BackendDocker, opsInspectRedis)
 	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
+	ctExpandRow(t, tt, "redis")
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
@@ -483,10 +483,12 @@ func TestCommitAndBackup(t *testing.T) {
 
 // Switching to another container's card drops what the previous one typed and
 // any armed confirmation: 确认 can never act on the row that was left behind.
+// The 更多 that opens a card is part of the row's own open panel, so getting to
+// the second container's card is: open its row, then 更多.
 func TestOpsCardBelongsToItsRow(t *testing.T) {
 	a, tb, _ := opsPage(t, container.BackendDocker, opsInspectRedis)
 	tt := ui.NewTester(a.view, 1200, 900)
-	tt.Frame()
+	ctExpandRow(t, tt, "redis")
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
@@ -501,22 +503,12 @@ func TestOpsCardBelongsToItsRow(t *testing.T) {
 	if tb.containerPane.pendingWrite() == nil {
 		t.Fatal("expected an armed update")
 	}
-	// The second row's button: same column, the row's own height. (A row that
-	// had no button of its own would leave the first row's card in place, which
-	// the two assertions below catch.)
-	more, ok := tt.Find("更多")
-	if !ok {
-		t.Fatalf("the first 更多 is missing: %v", tt.Texts())
+	// The second row's own panel: opening it folds the first and brings the
+	// second row's 更多 with it.
+	ctExpandRow(t, tt, "db")
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("click the second row's 更多: %v", err)
 	}
-	redis, ok := tt.Find("redis")
-	if !ok {
-		t.Fatalf("the first row is missing: %v", tt.Texts())
-	}
-	dbr, ok := tt.Find("db")
-	if !ok {
-		t.Fatalf("the second row is missing: %v", tt.Texts())
-	}
-	tt.ClickAt(more.X+more.W/2, dbr.Y+(more.Y-redis.Y))
 	tt.Frame()
 	if ops.forName != "db" {
 		t.Fatalf("the second row's card did not open: forName = %q", ops.forName)
@@ -535,10 +527,15 @@ func TestContainerOpsViewIsDrawn(t *testing.T) {
 	a, tb, _ := opsPage(t, container.BackendDocker, opsInspectRedis)
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
-	for _, label := range []string{"创建容器", "导入容器", "更多"} {
+	for _, label := range []string{"创建容器", "导入容器"} {
 		if !tt.HasText(label) {
 			t.Fatalf("%q is missing: %v", label, tt.Texts())
 		}
+	}
+	// 更多 belongs to a row: it is drawn once the row's panel is open.
+	ctExpandRow(t, tt, "redis")
+	if !tt.HasText("更多") {
+		t.Fatalf("更多 is missing from the open row: %v", tt.Texts())
 	}
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
