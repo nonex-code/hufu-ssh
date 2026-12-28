@@ -1199,7 +1199,7 @@
         <tr><td>上下文</td><td>预览当前将要注入的内容。</td></tr>
       </tbody>
     </table>
-    <p><strong>上下文注入</strong>：当前会话的近期终端输出（行数可配）、主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要。</p>
+    <p><strong>上下文注入</strong>：主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要。每轮不再把屏幕逐行塞进上下文，也没有任何「读屏幕最近 N 行」的工具：AI 要看命令输出，就用 <code>terminal_exec</code> 拿那一条命令自己的输出。旧的 <code>include_recent_output</code> / <code>recent_lines</code> 两个配置键会被忽略、不报错，下次保存后自动消失。</p>
 
     <h3>约束</h3>
     <ul>
@@ -1210,14 +1210,16 @@
     </ul>
 
     <h3>AI 写终端：<code>ai.policy.terminal</code></h3>
+    <p>AI 用两个工具碰终端：<code>terminal_fill</code> 只把一条命令填进当前终端标签的输入行（<strong>不按回车</strong>，你自己按回车才会跑，卡片上标明「已填入」）；<code>terminal_exec</code> 填进去、回车、并等这条命令跑完，把它自己的输出回传（卡片显示执行结果，等不到结束时标「未结束」）。没有「读屏幕最近 N 行」的工具，也没有回滚工具。</p>
     <table>
       <thead><tr><th>值</th><th>行为</th></tr></thead>
       <tbody>
-        <tr><td><code>fill</code>（默认）</td><td>只把一条命令放到当前终端标签的输入行，<strong>不按回车</strong>，由你决定是否执行；卡片上标明「已填入」。</td></tr>
-        <tr><td><code>execute</code></td><td>允许连同回车一起发送，但<strong>每次发送前都会弹窗确认</strong>（需显式开启）。</td></tr>
+        <tr><td><code>fill</code>（默认）</td><td>只允许 <code>terminal_fill</code>：命令进输入行但不回车，由你决定是否执行。</td></tr>
+        <tr><td><code>execute</code></td><td>再允许 <code>terminal_exec</code>：填 + 回车并等结果，但<strong>每次发送前都会弹窗确认</strong>（需显式开启）；你拒绝时返回「user denied」，一个字节都不发。</td></tr>
         <tr><td><code>off</code></td><td>AI 完全不能碰终端。</td></tr>
       </tbody>
     </table>
+    <p><strong><code>terminal_exec</code> 等什么、返回什么</strong>：发送前记下屏幕基线，之后每 ~50ms 看一次屏幕——屏幕相对基线变过、且尾部回到新的提示符行就算结束；屏幕连续 400ms 没变且最后一行像提示符也算结束；<code>timeout_s</code>（默认 15 秒，允许 1–60）到了还没结束就返回 <code>finished:false</code>、<code>timed_out:true</code>、<code>still_running:true</code>，<strong>不杀那条命令</strong>。返回的 JSON 是 <code>{executed, finished, timed_out, still_running, exit_code, output, truncated, note}</code>：<code>output</code> 是基线之后新增的文本（去掉命令回显行与提示符行，已脱敏，最多 200 行 / 8KB，超了留尾并置 <code>truncated</code>）；<code>exit_code</code> 拿不到就永远是 <code>null</code>；<code>note</code> 是一句中文事实说明。同一终端同时只允许一个 <code>terminal_exec</code>，第二个直接报错；它等的时候你敲了键盘、切了标签页或关掉了终端，等待会中断并返回 <code>finished:false</code> 加一句 <code>note</code>。</p>
     <ul>
       <li>写入前会拒绝含换行、回车、控制字符、<kbd>Esc</kbd> 或 <kbd>Tab</kbd> 的文本（防止「填行」变成「提交」或让 shell 在背后补全），并限制长度；规则很硬，不修补原文。</li>
       <li>写进活动 shell 的字节不经过 daemon 的策略 / 审批门，所以这个开关是唯一的闸门。</li>

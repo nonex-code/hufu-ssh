@@ -303,13 +303,22 @@ resize, double-click it to return to the default split.
   the input row.
 - **Commands**: a separate tab listing the commands the model actually ran (or
   asked local tools to run), kept apart from the conversation.
-- **Context**: sends the current session's recent terminal output, host info,
-  the terminal's current state (busy or not, size, last line on screen) and the
-  health summary so the model understands what you are working on.
-- **Filling the terminal**: the AI can put one command on the input line of the
-  active tab (fill only, no Enter by default). `ai.policy.terminal` defaults to
-  `fill`; `execute` is an explicit opt-in that asks for confirmation before the
-  Enter is sent; `off` turns it off.
+- **Context**: sends host info, the terminal's current state (busy or not,
+  size, last line on screen) and the health summary so the model understands
+  what you are working on. The recent-N-lines screen dump is gone
+  (`include_recent_output` / `recent_lines` are no longer read), and there is no
+  read-the-screen tool either: to see a command's output the AI uses
+  `terminal_exec`.
+- **Writing to the terminal**: two tools. `terminal_fill` puts one command on
+  the input line of the active tab without pressing Enter (the default; the card
+  says 已填入). `terminal_exec` types it, presses Enter, waits for the command to
+  end and brings its own output back (`{executed, finished, timed_out,
+  still_running, exit_code, output, truncated, note}`; `exit_code` stays `null`,
+  `timeout_s` defaults to 15 s and takes 1–60, a timeout never kills the command
+  and reports `still_running`, and one terminal runs one `terminal_exec` at a
+  time). There is no `terminal_read`. `ai.policy.terminal` defaults to `fill`
+  (only `terminal_fill`); `execute` adds `terminal_exec` and asks for
+  confirmation before the Enter is sent; `off` turns both off.
 - **Asking the AI in the terminal**: type `ai <plain-language request>` in a
   remote terminal and the answer is drawn above the prompt; it shares the same
   conversation as the panel (ask again for another round; Ctrl+C interrupts).
@@ -506,8 +515,6 @@ The JSON inside the vault looks like this:
     "active_model": "gpt-4o",
     "policy": {"approval": "auto", "max_concurrent": 5},
     "context": {
-      "include_recent_output": true,
-      "recent_lines": 50,
       "include_server_info": true,
       "include_health": true
     },
@@ -541,12 +548,15 @@ The JSON inside the vault looks like this:
   picks the current one; `ai.policy.approval` is the approval stance for AI
   actions (`auto` / `elevate` / `always`) and `max_concurrent` caps concurrency;
   `ai.policy.terminal` decides whether the AI may write into the active
-  terminal (`fill` types only / `execute` asks first / `off`);
+  terminal (`fill` allows only `terminal_fill` / `execute` also allows
+  `terminal_exec`, and asks first / `off`);
   `ai.policy.participation` is the global “AI participation” (`ask` lets the AI
   plan and dry-run only, `allow` lets it execute with an approval on every
   change, `deny` keeps it out of every change; it applies where a script or step
-  declares no `ai`); `context` decides what terminal and host information the
-  model may see;
+  declares no `ai`); `context` picks what host information and health summary
+  the model sees (`include_server_info` / `include_health`; the old
+  `include_recent_output` / `recent_lines` keys are ignored, load fine and
+  disappear on the next save);
   `memory` toggles the long-term memory file and sets its path.
 
 Commands:

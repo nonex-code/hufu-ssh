@@ -145,9 +145,10 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **对话**：流式输出，思考内容折叠为一行，展开可看；对话跨轮保留。
 - **模型**：输入框上方可切换已在配置里启用的模型。
 - **命令**：单独一页列出模型实际执行过（或请求本地工具执行）的命令，与对话分开。
-- **上下文**：带上当前会话的近期终端输出、主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要，让模型看得懂你在做什么。
-- **填终端**：AI 可以把一条命令填进当前终端标签的输入行（默认只填、不按回车）。
-  `ai.policy.terminal` 默认 `fill`；`execute` 需显式开启，且每次发送回车前弹窗确认；`off` 关闭。
+- **上下文**：带上主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要，让模型看得懂你在做什么。
+  不再把屏幕最近 N 行整段塞进上下文（`include_recent_output` / `recent_lines` 已删），也没有「读屏幕 N 行」的工具：AI 要看命令输出，用 `terminal_exec` 拿那一条命令自己的输出。
+- **写终端**：AI 用两个工具碰终端——`terminal_fill` 只把一条命令填进当前终端标签的输入行，不按回车（默认行为，卡片上标「已填入」）；`terminal_exec` 填 + 回车并等这条命令跑完，把它自己的输出回传（返回 `{executed, finished, timed_out, still_running, exit_code, output, truncated, note}`；`exit_code` 拿不到就恒为 `null`，`timeout_s` 默认 15 秒、允许 1–60，超时不杀命令、报 `still_running`；同一终端同时只允许一个 `terminal_exec`）。没有 `terminal_read` 之类的读屏工具。
+  `ai.policy.terminal` 默认 `fill`（只允许 `terminal_fill`）；`execute` 才允许 `terminal_exec`，且每次发送前弹窗确认；`off` 关闭。
 - **终端里问 AI**：在远程终端敲 `ai <自然语言>` 回车，回答画在提示符上方；
   对话与面板共用同一段上下文（多轮 = 再敲一次 `ai`；Ctrl+C 中断）。
 - **运维与只读系统工具**：面板与 `ai` 还能调用 `facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`（`dry_run` 默认 true，真跑要 `confirm=true` 且 `dry_run=false`，仍逐步人工审批），以及只读工具 `ssh_crontab`、`ssh_timers`、`ssh_firewall`、`ssh_services`、`ssh_service_show`、`ssh_service_journal`、`ssh_container_image_search`、`ssh_container_networks` / `ssh_container_volumes` / `ssh_container_configs`、`ssh_container_info`、`ssh_k8s_cluster`；都走同一套策略、审批与审计。
@@ -276,8 +277,6 @@ vault 内的 JSON 结构：
     "active_model": "gpt-4o",
     "policy": {"approval": "auto", "max_concurrent": 5},
     "context": {
-      "include_recent_output": true,
-      "recent_lines": 50,
       "include_server_info": true,
       "include_health": true
     },
@@ -303,8 +302,7 @@ vault 内的 JSON 结构：
 - `ai`：内置 Copilot 的配置。`enabled` 打开面板；`endpoint` / `api_key` 指向模型服务
   （密钥同样支持 `env:` / `file:` 引用）；`models` 列出可选模型，`active_model` 指定当前使用的；
   `ai.policy.approval` 是 AI 动作的审批口径（`auto` / `elevate` / `always`），`max_concurrent`
-  限并发；`ai.policy.terminal` 决定 AI 能否写当前终端（`fill` 默认只填 / `execute` 确认后执行 /
-  `off` 关闭）；`ai.policy.participation` 是全局「AI 参与程度」（`ask` 默认只让 AI 规划 / dry-run、`allow` 允许 AI 执行（每次改动仍弹审批）、`deny` AI 不碰改动；只在脚本 / 步骤未声明 `ai` 时生效）；`context` 决定模型能看到哪些终端与主机信息；`memory` 是长期记忆文件的开关与路径。
+  限并发；`ai.policy.terminal` 决定 AI 能否写当前终端（`fill` 默认只允许 `terminal_fill` 只填 / `execute` 再允许 `terminal_exec` 确认后执行 / `off` 关闭）；`ai.policy.participation` 是全局「AI 参与程度」（`ask` 默认只让 AI 规划 / dry-run、`allow` 允许 AI 执行（每次改动仍弹审批）、`deny` AI 不碰改动；只在脚本 / 步骤未声明 `ai` 时生效）；`context` 决定模型能看到哪些主机信息与健康摘要（`include_server_info` / `include_health`；旧的 `include_recent_output` / `recent_lines` 已不再生效，旧配置里留着它们会被忽略、不报错，下次保存后自动消失）；`memory` 是长期记忆文件的开关与路径。
 
 配置命令：
 
