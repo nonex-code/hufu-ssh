@@ -90,10 +90,17 @@ func TestScreenTextShapeFromTheWidget(t *testing.T) {
 		t.Fatalf("after Enter = %q, want %q (no trailing blank row)", got, want)
 	}
 
-	// A blank row in the middle is a real empty logical line.
+	// A blank row in the middle is a real empty logical line, and so is a
+	// blank row at the top: a screen whose first row is empty has its content
+	// on the second row.
 	term.Feed([]byte("a\r\n\r\nb"))
 	if got, want := term.Text(), "user@host:~$ ls\na\n\nb"; got != want {
 		t.Fatalf("blank row = %q, want %q", got, want)
+	}
+	blank := realTerminal(t, 20, 5)
+	blank.Feed([]byte("\r\n\r\n$ "))
+	if got, want := blank.Text(), "\n\n$"; got != want {
+		t.Fatalf("leading blank rows = %q, want %q", got, want)
 	}
 
 	// A long line wraps on screen but is joined in the text: it is ONE
@@ -214,6 +221,29 @@ func TestAnchorFollowsTheRealScreen(t *testing.T) {
 
 func TestAnchorOnAScreen(t *testing.T) {
 	prompt := "user@host:~$"
+
+	// A widget whose text starts with a newline has content on its second row
+	// (reviewer probe on a live widget, 20x5: feed "\r\n$ " reads as
+	// "\n$"): the leading blank row counts like any other.
+	t.Run("a leading blank row puts the prompt on row 1", func(t *testing.T) {
+		scr := &anchorScreen{text: "\n$", cols: 20, rows: 5}
+		comp := newAnchorComp(t, scr)
+		comp.Typed([]byte("ls"))
+		scr.set("\n$ ls")
+		a := comp.Anchor()
+		if !a.OK || a.Row != 1 || a.Col != 4 {
+			t.Fatalf("anchor = %+v, want row 1 col 4 under a leading blank row", a)
+		}
+	})
+
+	t.Run("an empty screen anchors at the origin", func(t *testing.T) {
+		scr := &anchorScreen{text: "", cols: 80, rows: 24}
+		comp := newAnchorComp(t, scr)
+		a := comp.Anchor()
+		if !a.OK || a.Row != 0 || a.Col != 0 {
+			t.Fatalf("anchor = %+v, want row 0 col 0 on an empty screen", a)
+		}
+	})
 
 	t.Run("content taller than the screen", func(t *testing.T) {
 		scr := &anchorScreen{text: strings.Repeat("filler\n", 30) + prompt, cols: 80, rows: 24}
@@ -450,6 +480,12 @@ func TestScreenRowsOf(t *testing.T) {
 		{"an empty screen is one row", "", 80, 24, 1},
 		{"one row", "user@host:~$", 80, 24, 1},
 		{"three rows, one of them blank", "a\n\nb", 80, 24, 3},
+		// Leading blank rows count: a widget whose text starts with a newline
+		// has content on the second row, not on the first (reviewer probe on
+		// a live widget, 20x5: feed "\r\n$ " reads as "\n$").
+		{"a leading blank row", "\n$", 20, 5, 2},
+		{"two leading blank rows", "\n\n$", 20, 5, 3},
+		{"a leading blank row and a wrapped line", "\n" + strings.Repeat("x", 40), 20, 5, 3},
 		{"trailing carriage returns", "a\r\nb\r", 80, 24, 2},
 		{"a wrapped line takes two rows", "$ " + strings.Repeat("x", 100), 80, 24, 2},
 		{"a line of exactly one row", strings.Repeat("x", 80), 80, 24, 1},
