@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // These tests cover the line the tracker loses: an arrow key, Home/End, Tab or
@@ -45,11 +43,11 @@ func TestCompleterReadsTheLineOffTheScreenAfterAnArrow(t *testing.T) {
 	if want := replaceLineSeq + "kubectl get pods"; cands[0].Insert != want {
 		t.Fatalf("Insert = %q, want the whole-line replace %q", cands[0].Insert, want)
 	}
-	// Tab takes it: ^A ^K clears the shell's line wherever the cursor is and
-	// the candidate is written whole — never appended to a line only partly
-	// seen.
-	if !f.comp.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab was not taken")
+	// Accepted (a click on the row, the window's path): ^A ^K clears the
+	// shell's line wherever the cursor is and the candidate is written whole —
+	// never appended to a line only partly seen.
+	if !f.comp.Accept(0) {
+		t.Fatal("the candidate was not accepted")
 	}
 	if got := f.sent.String(); got != replaceLineSeq+"kubectl get pods" {
 		t.Fatalf("sent %q, want %q", got, replaceLineSeq+"kubectl get pods")

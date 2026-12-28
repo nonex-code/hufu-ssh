@@ -104,7 +104,8 @@ type pendingCapture struct {
 
 // Completer is one tab's observer: it mirrors the typed line, suggests
 // candidates from the store, expands abbreviations and records what ran. It
-// is a side channel — it never takes Enter and never runs anything.
+// is a side channel — it never takes a key the shell uses (only Ctrl+1..8,
+// see OnKey) and never runs anything.
 type Completer struct {
 	cfg Config
 
@@ -112,8 +113,6 @@ type Completer struct {
 	closed    bool
 	line      termcmd.Tracker // the draft line, mirrored from the typed bytes
 	cands     []Candidate
-	sel       int
-	dismissed bool // Escape closed the bar: stay closed until typing resumes
 	obs       observer
 	pending   *pendingCapture
 	quietT    *time.Timer
@@ -194,8 +193,6 @@ func (c *Completer) Typed(p []byte) {
 			c.onEnterLocked()
 			c.line.Typed(p[i : i+1])
 			c.cands = nil
-			c.sel = 0
-			c.dismissed = false
 			c.replace = false
 			continue
 		}
@@ -204,7 +201,6 @@ func (c *Completer) Typed(p []byte) {
 			c.maybeExpandAbbrLocked()
 		}
 	}
-	c.dismissed = false
 	if _, ok := c.line.Line(); ok {
 		c.screenQuery = false
 	} else if typedText(p) && c.line.Lost() {
@@ -356,7 +352,6 @@ func (c *Completer) ObserveBytes(p []byte) {
 	if alt && len(c.cands) > 0 {
 		// A full-screen program took the screen: the bar is wrong there.
 		c.cands = nil
-		c.sel = 0
 	}
 }
 
@@ -442,9 +437,8 @@ func (c *Completer) Refresh() {
 // blanks the bar for the rest of it.
 func (c *Completer) refreshLocked() {
 	c.cands = nil
-	c.sel = 0
 	c.replace = false
-	if c.cfg.Store == nil || c.obs.alt || c.dismissed {
+	if c.cfg.Store == nil || c.obs.alt {
 		return
 	}
 	if c.cfg.Busy != nil && c.cfg.Busy() {
@@ -494,9 +488,6 @@ func (c *Completer) refreshLocked() {
 	}
 	c.cands = cands
 	c.replace = fromScreen && len(cands) > 0
-	if c.sel >= len(c.cands) {
-		c.sel = 0
-	}
 }
 
 // learnPromptLocked remembers the prompt in front of a line the tracker
@@ -598,7 +589,6 @@ func (c *Completer) ResetLine() {
 	defer c.mu.Unlock()
 	c.line.Reset()
 	c.cands = nil
-	c.sel = 0
 	c.replace = false
 	c.screenQuery = false
 	if c.debounceT != nil {
@@ -707,21 +697,40 @@ func (c *Completer) Suggest() []Candidate {
 	return out
 }
 
-// Selected is the index of the highlighted candidate.
-func (c *Completer) Selected() int {
+// Accept inserts the candidate at index i of Suggest() — 0-based, in the order
+// the window shows them. It is how a click on a candidate row is taken (the
+// window's path); Ctrl+1..8 goes through OnKey instead, and both end in
+// acceptLocked so the shadow line and the bytes sent to the shell agree.
+//
+// It answers false, changing nothing, when there is no such candidate, when
+// the completer is closed, and while a client-side command runs (Busy): then
+// there is no bar and nothing to accept.
+func (c *Completer) Accept(i int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.sel
+	if c.closed || i < 0 || i >= len(c.cands) {
+		return false
+	}
+	if c.cfg.Busy != nil && c.cfg.Busy() {
+		return false
+	}
+	if c.cfg.Send == nil {
+		return false
+	}
+	c.acceptLocked(c.cands[i])
+	return true
 }
 
 // OnKey is the completer's half of the terminal's OnKey: it is asked before
 // termcmd's session and reports whether the key was taken.
 //
-// Enter is never taken, in any state (rule: Enter is always the shell's).
-// Tab accepts the selected candidate, Up/Down move in the bar, Escape closes
-// it — each of those only when there is a bar to act on; with no candidates
-// every key passes through, so the shell keeps its own Tab completion and
-// history. While a client-side command is running (Busy) nothing is taken.
+// Only Ctrl+1..8 is ever taken: it accepts the n-th candidate. Every other key
+// is the shell's — Tab is the shell's own completion (bash/zsh's complete,
+// PSReadLine's Tab), the arrows and Escape are its history, cursor and line,
+// Enter runs the line — so the candidate bar neither takes those nor keeps
+// them from the shell; a key that is not an accepted Ctrl+digit closes the bar
+// and goes through. While a client-side command is running (Busy) nothing is
+// taken.
 func (c *Completer) OnKey(mods ui.Modifiers, key ui.Key) bool {
 	if mods&ui.Super != 0 {
 		return false // the app's own shortcuts stay the app's
@@ -734,62 +743,48 @@ func (c *Completer) OnKey(mods ui.Modifiers, key ui.Key) bool {
 	if c.cfg.Busy != nil && c.cfg.Busy() {
 		return false
 	}
-	if key == ui.KeyEnter {
-		// The popup closes, the key goes on to the shell (and to termcmd's
-		// own interception).
-		if len(c.cands) > 0 {
-			c.cands = nil
-			c.sel = 0
-			c.replace = false
-			c.notifyLocked()
-		}
-		return false
-	}
-	cands := c.cands
-	switch key {
-	case ui.KeyTab:
-		if len(cands) == 0 || c.cfg.Send == nil {
-			return false
-		}
-		sel := c.sel
-		if sel < 0 || sel >= len(cands) {
-			sel = 0
-		}
-		c.acceptLocked(cands[sel])
-		return true
-	case ui.KeyUp:
-		if len(cands) == 0 {
-			return false
-		}
-		c.sel = (c.sel - 1 + len(cands)) % len(cands)
-		c.notifyLocked()
-		return true
-	case ui.KeyDown:
-		if len(cands) == 0 {
-			return false
-		}
-		c.sel = (c.sel + 1) % len(cands)
-		c.notifyLocked()
-		return true
-	case ui.KeyEscape:
-		if len(cands) == 0 {
-			return false
-		}
-		c.cands = nil
-		c.sel = 0
-		c.replace = false
-		c.dismissed = true
-		c.notifyLocked()
+	if n := ctrlDigit(mods, key); n > 0 && n <= len(c.cands) && c.cfg.Send != nil {
+		c.acceptLocked(c.cands[n-1])
 		return true
 	}
-	if len(cands) > 0 {
-		// Any other key: the bar goes away and the key is the shell's.
+	if len(c.cands) > 0 {
+		// Not an accepted Ctrl+digit: the candidates go away and the key is
+		// the shell's. Enter closes the bar here too and still runs the line
+		// (and termcmd's own interception).
 		c.cands = nil
-		c.sel = 0
 		c.replace = false
 		c.notifyLocked()
 	}
 	return false
+}
+
+// ctrlDigit is the candidate number a Ctrl+digit key names, 0 for any other
+// key. Plain Ctrl only: with Alt it would take AltGr (Ctrl+Alt on Windows) and
+// readline's Alt+digit (digit-argument), with Shift the app's own
+// Ctrl+Shift+digit shortcuts.
+func ctrlDigit(mods ui.Modifiers, key ui.Key) int {
+	if mods&ui.Ctrl == 0 || mods&ui.Alt != 0 || mods&ui.Shift != 0 {
+		return 0
+	}
+	switch key {
+	case ui.Key1:
+		return 1
+	case ui.Key2:
+		return 2
+	case ui.Key3:
+		return 3
+	case ui.Key4:
+		return 4
+	case ui.Key5:
+		return 5
+	case ui.Key6:
+		return 6
+	case ui.Key7:
+		return 7
+	case ui.Key8:
+		return 8
+	}
+	return 0
 }
 
 // acceptLocked inserts one candidate into the shell's line: Send writes it
@@ -806,7 +801,6 @@ func (c *Completer) acceptLocked(cand Candidate) {
 	b := []byte(cand.Insert)
 	replace := c.replace
 	c.cands = nil
-	c.sel = 0
 	c.replace = false
 	if replace {
 		c.line.Reset()

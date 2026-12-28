@@ -254,9 +254,9 @@ func TestCompleterEnterIsNeverTaken(t *testing.T) {
 	}
 }
 
-// TestCompleterTabInserts is acceptance §6 #10's first half: Tab sends the
-// rest of the candidate to the shell and takes the key.
-func TestCompleterTabInserts(t *testing.T) {
+// TestCompleterCtrlDigitInserts: Ctrl+1 accepts the first candidate and sends
+// the rest of the line to the shell; the bar then closes.
+func TestCompleterCtrlDigitInserts(t *testing.T) {
 	f := newCompFixture(t, "prod", 10*time.Millisecond)
 	addRec(t, f.store, "prod", "kubectl get pods", f.now)
 	f.typeText("kub")
@@ -264,15 +264,15 @@ func TestCompleterTabInserts(t *testing.T) {
 	if len(cands) != 1 || cands[0].Insert != "ectl get pods" {
 		t.Fatalf("candidates = %+v", cands)
 	}
-	if !f.comp.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab was not taken with a candidate")
+	if !f.comp.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 was not taken with a candidate")
 	}
 	if got := f.sent.String(); got != "ectl get pods" {
 		t.Fatalf("sent %q, want the insert", got)
 	}
-	// After accepting, the bar is closed: the next Tab is the shell's.
-	if f.comp.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab was taken again with an empty bar")
+	// After accepting, the bar is closed: the next Ctrl+1 is the shell's.
+	if f.comp.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 was taken again with an empty bar")
 	}
 	// And the completer's line now reads the accepted command.
 	if got := f.comp.Suggest(); len(got) != 0 {
@@ -280,13 +280,10 @@ func TestCompleterTabInserts(t *testing.T) {
 	}
 }
 
-// TestCompleterArrowsAndEscape: Up/Down move in the bar and Escape closes it;
-// with no bar all three pass through to the shell.
-func TestCompleterArrowsAndEscape(t *testing.T) {
+// TestCompleterCtrlDigitPicksTheNth: Ctrl+2 accepts the second candidate of
+// the list Suggest() hands out, and Ctrl+digit past the end takes nothing.
+func TestCompleterCtrlDigitPicksTheNth(t *testing.T) {
 	f := newCompFixture(t, "prod", 10*time.Millisecond)
-	if f.comp.OnKey(0, ui.KeyUp) || f.comp.OnKey(0, ui.KeyDown) || f.comp.OnKey(0, ui.KeyEscape) {
-		t.Fatal("keys taken with no bar")
-	}
 	addRec(t, f.store, "prod", "kubectl get pods", f.now)
 	addRec(t, f.store, "prod", "kubectl get deploy", f.now)
 	f.typeText("kubectl get ")
@@ -294,32 +291,192 @@ func TestCompleterArrowsAndEscape(t *testing.T) {
 	if len(cands) != 2 {
 		t.Fatalf("candidates = %+v", cands)
 	}
-	if !f.comp.OnKey(0, ui.KeyDown) || f.comp.Selected() != 1 {
-		t.Fatalf("Down did not move the selection: %d", f.comp.Selected())
+	// A number past the list takes nothing; the bar closes and the line goes
+	// on to the shell. Typing again brings the bar back.
+	if f.comp.OnKey(ui.Ctrl, ui.Key3) {
+		t.Fatal("Ctrl+3 was taken with two candidates")
 	}
-	if !f.comp.OnKey(0, ui.KeyDown) || f.comp.Selected() != 0 {
-		t.Fatalf("Down did not wrap: %d", f.comp.Selected())
+	f.comp.ResetLine()
+	f.typeText("kubectl get ")
+	cands = f.comp.Suggest()
+	if len(cands) != 2 {
+		t.Fatalf("candidates after typing again = %+v", cands)
 	}
-	if !f.comp.OnKey(0, ui.KeyUp) || f.comp.Selected() != 1 {
-		t.Fatalf("Up did not wrap backwards: %d", f.comp.Selected())
+	if !f.comp.OnKey(ui.Ctrl, ui.Key2) {
+		t.Fatal("Ctrl+2 was not taken")
 	}
-	if !f.comp.OnKey(0, ui.KeyEscape) {
-		t.Fatal("Escape did not close the bar")
+	if got := f.sent.String(); got != cands[1].Insert {
+		t.Fatalf("sent %q, want the second candidate's %q", got, cands[1].Insert)
 	}
-	if len(f.comp.Suggest()) != 0 || f.comp.OnKey(0, ui.KeyEscape) {
-		t.Fatal("the bar reopened after Escape")
+
+	// The same list, taken by its first row.
+	g := newCompFixture(t, "prod", 10*time.Millisecond)
+	addRec(t, g.store, "prod", "kubectl get pods", g.now)
+	addRec(t, g.store, "prod", "kubectl get deploy", g.now)
+	g.typeText("kubectl get ")
+	first := g.comp.Suggest()
+	if len(first) != 2 {
+		t.Fatalf("candidates = %+v", first)
 	}
-	// Typing resumes the bar.
-	f.typeText("p")
+	if !g.comp.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 was not taken")
+	}
+	if got := g.sent.String(); got != first[0].Insert {
+		t.Fatalf("sent %q, want the first candidate's %q", got, first[0].Insert)
+	}
+}
+
+// TestCompleterTakesNoShellKey: Tab, the arrows, Escape and Enter belong to
+// the shell (its completion, history, cursor and line). With a bar open the
+// candidate bar takes none of them — the key goes through to the shell and
+// the bar closes.
+func TestCompleterTakesNoShellKey(t *testing.T) {
+	f := newCompFixture(t, "prod", 10*time.Millisecond)
+	addRec(t, f.store, "prod", "kubectl get pods", f.now)
+	keys := []struct {
+		name string
+		mods ui.Modifiers
+		key  ui.Key
+	}{
+		{"Tab", 0, ui.KeyTab},
+		{"Up", 0, ui.KeyUp},
+		{"Down", 0, ui.KeyDown},
+		{"Left", 0, ui.KeyLeft},
+		{"Right", 0, ui.KeyRight},
+		{"Escape", 0, ui.KeyEscape},
+		{"Enter", 0, ui.KeyEnter},
+		{"a printable key", 0, ui.KeyA},
+	}
+	for _, tc := range keys {
+		t.Run(tc.name, func(t *testing.T) {
+			// A fresh line for each key: the one before it closed the bar.
+			f.comp.ResetLine()
+			f.typeText("kub")
+			if len(f.comp.Suggest()) == 0 {
+				t.Fatal("no candidates to test with")
+			}
+			if f.comp.OnKey(tc.mods, tc.key) {
+				t.Fatalf("%s was taken with a bar open", tc.name)
+			}
+			if got := f.sent.String(); got != "" {
+				t.Fatalf("%s sent %q to the shell", tc.name, got)
+			}
+			if got := f.comp.Suggest(); len(got) != 0 {
+				t.Fatalf("%s left the bar open: %+v", tc.name, got)
+			}
+			// The key is not taken with no bar either.
+			if f.comp.OnKey(tc.mods, tc.key) {
+				t.Fatalf("%s was taken with no bar", tc.name)
+			}
+		})
+	}
+}
+
+// TestCompleterTakesOnlyPlainCtrlDigit: Ctrl plus a digit 1..8 is the accept
+// key and nothing else is — Alt (AltGr is Ctrl+Alt on Windows, and Alt+digit
+// is readline's digit-argument), Shift (the app's Ctrl+Shift+digit) and Super
+// keep the key away from the completer.
+func TestCompleterTakesOnlyPlainCtrlDigit(t *testing.T) {
+	f := newCompFixture(t, "prod", 10*time.Millisecond)
+	addRec(t, f.store, "prod", "kubectl get pods", f.now)
+	addRec(t, f.store, "prod", "kubectl get deploy", f.now)
+	cases := []struct {
+		name string
+		mods ui.Modifiers
+		key  ui.Key
+	}{
+		{"Ctrl+Alt+1 (AltGr)", ui.Ctrl | ui.Alt, ui.Key1},
+		{"Ctrl+Shift+1 (the app's)", ui.Ctrl | ui.Shift, ui.Key1},
+		{"Ctrl+Super+1", ui.Ctrl | ui.Super, ui.Key1},
+		{"Ctrl+0", ui.Ctrl, ui.Key0},
+		{"Ctrl+9", ui.Ctrl, ui.Key9},
+		{"Alt+1", ui.Alt, ui.Key1},
+		{"Shift+1", ui.Shift, ui.Key1},
+		{"1 alone", 0, ui.Key1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// A fresh line for each key: the one before it closed the bar.
+			f.comp.ResetLine()
+			f.typeText("kubectl get ")
+			if len(f.comp.Suggest()) == 0 {
+				t.Fatal("no candidates to test with")
+			}
+			if f.comp.OnKey(tc.mods, tc.key) {
+				t.Fatalf("%s was taken", tc.name)
+			}
+			if got := f.sent.String(); got != "" {
+				t.Fatalf("%s sent %q", tc.name, got)
+			}
+		})
+	}
+}
+
+// TestCompleterAcceptByIndex is the window's click path: Accept(i) takes the
+// candidate at index i of Suggest(), and answers false for anything that is
+// not there.
+func TestCompleterAcceptByIndex(t *testing.T) {
+	f := newCompFixture(t, "prod", 10*time.Millisecond)
+	addRec(t, f.store, "prod", "kubectl get pods", f.now)
+	addRec(t, f.store, "prod", "kubectl get deploy", f.now)
+	f.typeText("kubectl get ")
+	cands := f.comp.Suggest()
+	if len(cands) != 2 {
+		t.Fatalf("candidates = %+v", cands)
+	}
+	for _, i := range []int{-1, 2, 7} {
+		if f.comp.Accept(i) {
+			t.Fatalf("Accept(%d) was taken with two candidates", i)
+		}
+	}
+	if got := f.sent.String(); got != "" {
+		t.Fatalf("a refused Accept sent %q", got)
+	}
+	if !f.comp.Accept(1) {
+		t.Fatal("Accept(1) was refused")
+	}
+	if got := f.sent.String(); got != cands[1].Insert {
+		t.Fatalf("sent %q, want the second candidate's %q", got, cands[1].Insert)
+	}
+	// The bar is gone, so there is nothing left to accept.
+	if f.comp.Accept(0) {
+		t.Fatal("Accept(0) was taken with an empty bar")
+	}
+
+	// A client-side command running: there is no bar, so nothing is accepted.
+	f.comp.ResetLine()
+	f.typeText("kubectl get ")
 	if len(f.comp.Suggest()) == 0 {
-		t.Fatal("typing did not bring the bar back")
+		t.Fatal("no candidates to test with")
 	}
-	// Any other key closes the bar and passes through to the shell.
-	if f.comp.OnKey(0, ui.KeyA) {
-		t.Fatal("a plain key was taken")
+	f.setBusy(true)
+	if f.comp.Accept(0) {
+		t.Fatal("a candidate was accepted while a handler runs")
 	}
-	if len(f.comp.Suggest()) != 0 {
-		t.Fatalf("a plain key left the bar open: %+v", f.comp.Suggest())
+	f.setBusy(false)
+
+	// Nothing to send the candidate with: it is not accepted.
+	quiet := New(Config{Host: "prod", Store: f.store, Screen: f.screen, Debounce: -1})
+	t.Cleanup(func() { _ = quiet.Close() })
+	quiet.Typed([]byte("kubectl get "))
+	if len(quiet.Suggest()) == 0 {
+		t.Fatal("no candidates to test with")
+	}
+	if quiet.Accept(0) {
+		t.Fatal("a candidate was accepted with no Send")
+	}
+
+	// A closed completer accepts nothing.
+	f.comp.ResetLine()
+	f.typeText("kubectl get ")
+	if len(f.comp.Suggest()) == 0 {
+		t.Fatal("no candidates to test with")
+	}
+	if err := f.comp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if f.comp.Accept(0) {
+		t.Fatal("a candidate was accepted on a closed completer")
 	}
 }
 
@@ -333,8 +490,8 @@ func TestCompleterDoesNotTakeKeysWhileBusy(t *testing.T) {
 		t.Fatal("no candidates to test with")
 	}
 	f.setBusy(true)
-	if f.comp.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab taken while a handler runs")
+	if f.comp.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 taken while a handler runs")
 	}
 	if got := f.comp.Suggest(); len(got) != 0 {
 		t.Fatalf("bar stayed open while busy: %+v", got)
