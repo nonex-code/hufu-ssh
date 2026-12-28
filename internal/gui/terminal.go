@@ -1203,12 +1203,12 @@ func (a *App) modeButton(c *ui.Context, t *ui.Theme, name, label, key string, ac
 func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	switch {
 	case tb.term != nil:
-		// One shape, with or without the candidate strip (issue #20). Moving
-		// the terminal into and out of a column as candidates came and went
-		// gave it a new element identity on every change, and with the old
-		// one went the keyboard focus: the strip is the column's second child
-		// and is simply not there while there is nothing to offer, while the
-		// terminal keeps its place (and its key) whatever the strip does.
+		// One shape, with or without candidates (issue #20): the candidates are
+		// an overlay drawn above the terminal, not a second child of this
+		// column. Moving the terminal into and out of a column as candidates
+		// came and went gave it a new element identity on every change, and
+		// with the old one went the keyboard focus; now the column holds the
+		// terminal alone, whatever the completer does.
 		ui.Column(c.Key("term-body")).Grow(1).FillWidth().Children(func() {
 			el := terminal.View(c.Key("term"), tb.term).Grow(1).FillWidth().AutoFocus()
 			// Only the active pane takes the requested keyboard: in a split
@@ -1216,9 +1216,10 @@ func (a *App) terminalBody(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			if a.refocusTerm && a.activeTerminal() == tb {
 				el.Focus()
 			}
-			// The candidate strip sits under the terminal (plan §2.4): it does
-			// not cover the screen and takes no focus.
-			a.completerBar(c, t, tb)
+			// The candidates float over the terminal next to the input row
+			// (plan §2.4): the panel takes no focus and no click, and the
+			// terminal keeps its full height.
+			a.completerOverlay(c, t, tb, el)
 		})
 
 	case tb.err != "":

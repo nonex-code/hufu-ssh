@@ -172,23 +172,6 @@ func TestCompleterSilentOnEmptyHistory(t *testing.T) {
 	}
 }
 
-// TestCompleterBarShowsCandidates renders the strip drawn under the terminal.
-func TestCompleterBarShowsCandidates(t *testing.T) {
-	a := completerTestApp(t)
-	seedRecord(t, a, "prod", "kubectl get pods")
-	comp := completer.New(completer.Config{Host: "prod", Store: a.complete, Debounce: -1})
-	defer comp.Close()
-	comp.Typed([]byte("kub"))
-	tb := &terminalTab{id: 1, host: "prod", completer: comp}
-	tt := ui.NewTester(func(c *ui.Context) { a.completerBar(c, a.applyTheme(c), tb) }, 900, 60)
-	if !tt.HasText("kubectl get pods") {
-		t.Fatalf("the bar is missing the candidate: %v", tt.Texts())
-	}
-	if !tt.HasText("Tab 接受 · ↑↓ 选择 · Esc 关闭") {
-		t.Fatalf("the bar is missing its hint: %v", tt.Texts())
-	}
-}
-
 // TestCompleterPanelShowsTopKeysAndAbbreviations renders the management window
 // headless: the host's top keys, the abbreviation table and the data switches
 // all have to be there.
