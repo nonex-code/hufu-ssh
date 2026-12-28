@@ -231,8 +231,17 @@ func TestSystemPaneScrolledPageReachesBelowTheFold(t *testing.T) {
 			t.Fatalf("click nginx.service: %v", err)
 		}
 		tt.Frame()
-		if !systemScrollPage(t, tt, "日志 · nginx.service") {
-			t.Fatalf("the journal card never came into view by scrolling: %v", tt.Texts())
+		// The journal is behind the panel's 日志 button now; both sit below
+		// the fold at 900x600 and come into view by scrolling the page.
+		if !systemScrollPage(t, tt, tr("日志")) {
+			t.Fatalf("the panel's 日志 button never came into view by scrolling: %v", tt.Texts())
+		}
+		if err := tt.Click(tr("日志")); err != nil {
+			t.Fatalf("click 日志: %v", err)
+		}
+		tt.Frame()
+		if !systemScrollPage(t, tt, tr("日志 · ")+"nginx.service") {
+			t.Fatalf("the journal block never came into view by scrolling: %v", tt.Texts())
 		}
 		if !systemScrollPage(t, tt, "May 02 09:00:01 prod nginx[1234]: bind() to 0.0.0.0:80 failed") {
 			t.Fatalf("the journal lines never came into view: %v", tt.Texts())
