@@ -168,13 +168,13 @@ func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// containerRowExtra is the per row cell for the operations that act on one
-// container: one compact button that opens that container's card above the
-// list. The card is too tall for a table row, and its fields must be reachable
-// without scrolling a row sideways, so the row only carries the way in. It is
-// drawn inside the row's 操作 cell, so the columns of the table line up with
-// their header. (A row only exists once a backend answered, so there is nothing
-// to guard here.)
+// containerRowExtra is the way into the operations that act on one container:
+// one compact button that opens that container's card above the list. The card
+// is too tall for a table row, and its fields must be reachable without
+// scrolling a row sideways, so the row only carries the way in — and it carries
+// it in the panel a click opens under the row (containerExpandPanel in
+// containers.go: the table itself lists entries only). (A row only exists once
+// a backend answered, so there is nothing to guard here.)
 func (a *App) containerRowExtra(c *ui.Context, t *ui.Theme, tb *terminalTab, ct container.Container) {
 	cp := &tb.containerPane
 	ops := cp.opsState()

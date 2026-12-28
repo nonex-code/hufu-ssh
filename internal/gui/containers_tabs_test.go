@@ -557,7 +557,7 @@ func TestTabSwitchClearsPending(t *testing.T) {
 	a := containerTabApp(tb)
 	a.showContainer(tb)
 	tt := ui.NewTester(a.view, 1000, 700)
-	tt.Frame()
+	ctExpandRow(t, tt, "web-app")
 	if err := tt.Click("重启"); err != nil {
 		t.Fatalf("click 重启: %v", err)
 	}
