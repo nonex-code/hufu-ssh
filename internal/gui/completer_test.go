@@ -131,7 +131,14 @@ func TestCompleterOnKeyCtrlDigitInserts(t *testing.T) {
 // panel lists, and Accept(i) does the same by index (the click path).
 func TestCompleterAcceptsTheNthCandidate(t *testing.T) {
 	a, tb, sh, _, opts := wiredCompleterTab(t, &fakeCmdHandler{name: "xup"})
-	a.complete.SetShellHistory("prod", []string{"kubectl get pods", "kubectl logs", "kubectl describe"})
+	// Records in the store, not SetShellHistory: wiring a tab starts a
+	// goroutine that reads the shell's history file and then sets the shell
+	// history of the host (wireCompleter in completer.go), which would wipe
+	// whatever a test pinned there whenever it lands. A record is written
+	// synchronously, so the candidates are the same on every run.
+	seedRecord(t, a, "prod", "kubectl get pods")
+	seedRecord(t, a, "prod", "kubectl logs")
+	seedRecord(t, a, "prod", "kubectl describe")
 	if _, err := opts.Conn.Write([]byte("kub")); err != nil {
 		t.Fatal(err)
 	}
