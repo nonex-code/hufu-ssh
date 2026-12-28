@@ -902,8 +902,8 @@
 
     <h3>Compose 子页</h3>
     <ul>
-      <li>只读：项目列表、<code>ps -a</code>、<code>logs --tail N</code>。</li>
-      <li>写操作：<code>up -d</code> / <code>down</code> / <code>restart</code>。<code>up</code> 需要目录；<code>down</code> 绝不带 <code>-v</code>。</li>
+      <li>项目表只列条目：项目 / 状态 / 配置目录 加行尾的折叠标记（折叠 <code>▸</code>、展开 <code>▾</code>）；整行可点，点一下在该项<strong>正下方</strong>展开操作面板，再点收起，一次只展开一条。</li>
+      <li>只读：项目列表、<code>ps -a</code>、<code>logs --tail N</code>——在展开区的按钮里就是 <code>ps</code> 与 日志；写操作：<code>up -d</code> / <code>down</code> / <code>restart</code>（<code>up</code> 需要目录；<code>down</code> 绝不带 <code>-v</code>）。展开区里是 <code>ps</code> / 日志 / <code>up -d</code> / <code>down</code>（危险样式）/ 重启 这几个按钮；点 <code>ps</code> 或 日志 才在展开区里显示「输出 · &lt;项目&gt; · &lt;ps|logs&gt;」（限高、内部滚动），再点一下收起（行仍展开），页面底部不再有输出卡片。</li>
       <li><strong>新建项目</strong>（操作栏「新建项目」）：表单填 项目名（小写字母、数字、<code>-</code> 和 <code>_</code>）、主机目录（必须是主机上已存在的目录，例如 <code>/srv/app</code>）、compose 文件内容（最大 16 KiB），按钮「保存并启动」或「只保存不启动」。</li>
       <li>「保存并启动」做的是同一件事：把内容以 base64 写进 <code>&lt;目录&gt;/docker-compose.yml</code>（<code>printf %s '&lt;base64&gt;' | base64 -d &gt; &lt;路径&gt;</code>，YAML 不经过 shell 解析），写成功后再 <code>up -d</code>（<code>-p &lt;项目&gt; -f &lt;路径&gt;</code>，先试 compose v2 插件，失败回退 v1；写失败时不会跑 up）。「只保存不启动」只写文件。</li>
       <li>确认条显示目标路径与 up 命令；内容以 base64 出现在命令里，不展开原文。</li>
@@ -914,7 +914,7 @@
     <ul>
       <li>只读：资源列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
       <li>写操作：<code>scale</code> / <code>rollout restart</code> / <code>delete</code>；资源与名字走允许列表 + DNS-1123 校验。</li>
-      <li>每种资源有自己的「操作」列宽（pods 只放得下一个按钮位，services 一个，daemonsets 三个，deployments / statefulsets 五个），表头「操作」与行内按钮对齐；单元格被截断时 hover 显示完整值。</li>
+      <li>表格只列条目（每种资源只给该有的列，最后是行尾的折叠标记 <code>▸</code>/<code>▾</code>，表头没有「操作」列）；整行可点，点一下在这行<strong>正下方</strong>展开该对象的操作面板，再点收起，一次只展开一条。展开区里的按钮按资源类型：pods 是 日志 / describe / 删除；services 是 describe / 删除；daemonsets 是 日志 / describe / 滚动重启 / 删除；deployments 与 statefulsets 是 日志 / describe / 扩缩容 / 滚动重启 / 删除（删除为危险样式）。点 日志 或 describe 才在展开区里显示「输出 · …」（限高、内部滚动），再点一下收起（行仍展开）；单元格被截断时 hover 显示完整值。</li>
       <li>K8s 边界：<code>secrets</code> / <code>configmaps</code> 不在可操作或可 describe 的范围内。</li>
       <li>kubeconfig 只是一个<strong>远端路径字符串</strong>，从不被读取或保存内容。</li>
     </ul>
