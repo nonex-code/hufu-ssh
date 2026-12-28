@@ -176,7 +176,7 @@ diagnostics go to stderr.
   `inspect` and then does pull + stop + rm + run, and settings that cannot be
   restored exactly (healthcheck, compose-managed containers, containers created
   by image ID, privileged / custom network / resource limits / log driver, ...)
-  are refused with the reasons listed. The header's 「更新于」 (updated) stamp follows each sub view's own read clock; it says 读取中… while reading and 执行中… while a confirmed write is on its way; the containers table's 创建 (created) column shows the date only (the full stamp is in the tooltip); a row's five buttons (start / stop / restart / delete / more) all sit inside the 操作 (actions) column and line up with its header; K8s uses a per-resource actions column width; Compose's 新建编排 (new stack) and 按目录操作 (operate by directory) are one card; an open form is capped at 55% of the page and scrolls inside itself (below 780px tall it takes the page and the list steps aside); a long confirm-strip command wraps up to three lines; an open log card is capped at 150px and shares the height 1 : 2 with the container list, so the list stays visible in a short window; a resource card says 读取中… once, in its head. See the 「容器与集群」 section of
+  are refused with the reasons listed. The header's 「更新于」 (updated) stamp follows each sub view's own read clock; it says 读取中… while reading and 执行中… while a confirmed write is on its way; the containers table's 创建 (created) column shows the date only (the full stamp is in the tooltip); a row is a list entry only and ends in a fold marker (折叠 ▸ / 展开 ▾); a click opens its action panel right under the row (启动 / 停止 / 重启 / 删除 / 更多 plus 日志), a second click folding it again, one row open at a time; the K8s table is list entries only too — a click opens the panel under the row, with buttons per kind (pods: 日志 / describe / 删除; services: describe / 删除; daemonsets adds 滚动重启; deployments / statefulsets also 扩缩容; 日志 and describe draw their output in the panel on demand); the Compose project table is entries only as well — a click opens the panel under the row (ps / 日志 / up -d / down / 重启, with ps and 日志 drawing their output there on demand); 新建编排 (new stack) and 按目录操作 (operate by directory) are one card; an open form is capped at 55% of the page and scrolls inside itself (below 780px tall it takes the page and the list steps aside); a long confirm-strip command wraps up to three lines; the log appears inside that panel only after 日志 is pressed (capped height, scrolls inside itself) and there is no log card at the bottom of the page any more; a resource card says 读取中… once, in its head. See the 「容器与集群」 section of
   `internal/gui/help/help.html`.
 - **System**: the 「系统」 (System) button on the session toolbar (not on local
   shell tabs) reads this session's host and has three sub views: 定时任务
@@ -186,18 +186,20 @@ diagnostics go to stderr.
   timer or trigger its service now), 防火墙 (firewall — read-only probe of
   firewalld / ufw / nftables / iptables and their rules; only firewalld and ufw
   get an open / close port form, nftables and iptables are read-only), 服务
-  (services — `systemctl list-units` list with a filter; each row's action cell
-  carries 启动 / 停止 / 重启 and 更多, and 更多 (or a click on the unit
-  name) opens that unit's detail panel, a second click folding it again; the
-  panel holds 重载 / 启用 / 禁用 with the 同时立即生效（--now） switch (only enable /
-  disable carry `--now`), then the eleven `systemctl show` properties and the
-  last 200 `journalctl` lines. A critical system service gets no write action
+  (services — `systemctl list-units` list with a filter; a row is a list entry only and ends in a fold marker
+  (折叠 ▸ / 展开 ▾); a click opens that unit's panel right under the row, a
+  second click folding it again, one row open at a time; the panel holds
+  启动 / 停止 / 重启 / 重载 / 启用 / 禁用 with the 同时立即生效（--now） switch (only enable /
+  disable carry `--now`) plus the 查看详情 and 日志 buttons, which draw the eleven
+  `systemctl show` properties and the last 200 `journalctl` lines on demand
+  (capped height, scrolls inside itself; press again to close). A critical
+  system service gets no write action
   at all — ssh / sshd, network / networking / NetworkManager /
   systemd-networkd / systemd-resolved, systemd-logind / systemd-journald /
   systemd-udevd / systemd-timesyncd, dbus / dbus-broker, firewalld / ufw /
-  nftables / iptables, auditd: the row draws no buttons (the cell says
-  关键系统服务), the panel is read-only with no --now switch, and the function
-  that builds the command refuses too). Writes again
+  nftables / iptables, auditd: the open panel draws no write buttons and no
+  --now switch and only says 关键系统服务不在此处操作，请在终端自行处理 (查看详情 and 日志
+  stay — they only read), and the function that builds the command refuses too). Writes again
   go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab, stopping / disabling a timer, changing firewall rules, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维脚本」 section
   of `internal/gui/help/help.html`.
 - **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and then closes the window; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
@@ -303,13 +305,22 @@ resize, double-click it to return to the default split.
   the input row.
 - **Commands**: a separate tab listing the commands the model actually ran (or
   asked local tools to run), kept apart from the conversation.
-- **Context**: sends the current session's recent terminal output, host info,
-  the terminal's current state (busy or not, size, last line on screen) and the
-  health summary so the model understands what you are working on.
-- **Filling the terminal**: the AI can put one command on the input line of the
-  active tab (fill only, no Enter by default). `ai.policy.terminal` defaults to
-  `fill`; `execute` is an explicit opt-in that asks for confirmation before the
-  Enter is sent; `off` turns it off.
+- **Context**: sends host info, the terminal's current state (busy or not,
+  size, last line on screen) and the health summary so the model understands
+  what you are working on. The recent-N-lines screen dump is gone
+  (`include_recent_output` / `recent_lines` are no longer read), and there is no
+  read-the-screen tool either: to see a command's output the AI uses
+  `terminal_exec`.
+- **Writing to the terminal**: two tools. `terminal_fill` puts one command on
+  the input line of the active tab without pressing Enter (the default; the card
+  says 已填入). `terminal_exec` types it, presses Enter, waits for the command to
+  end and brings its own output back (`{executed, finished, timed_out,
+  still_running, exit_code, output, truncated, note}`; `exit_code` stays `null`,
+  `timeout_s` defaults to 15 s and takes 1–60, a timeout never kills the command
+  and reports `still_running`, and one terminal runs one `terminal_exec` at a
+  time). There is no `terminal_read`. `ai.policy.terminal` defaults to `fill`
+  (only `terminal_fill`); `execute` adds `terminal_exec` and asks for
+  confirmation before the Enter is sent; `off` turns both off.
 - **Asking the AI in the terminal**: type `ai <plain-language request>` in a
   remote terminal and the answer is drawn above the prompt; it shares the same
   conversation as the panel (ask again for another round; Ctrl+C interrupts).
@@ -441,6 +452,10 @@ For a host that cannot expand on demand, start with `hufu-ssh mcp --flat-tools`:
 the tool surface goes back to the old flat list (one separate tool per
 operation, `ssh_upload` and `ssh_download` apart again); nothing else changes.
 
+`hufu-ssh mcp --expose-addr` also puts the host address into `ssh_hosts`'s reply;
+off by default, because that ends up in the AI's context, which may be sent to a
+third-party model provider.
+
 ## Configuration
 
 The only configuration file is the encrypted **vault** (default
@@ -502,8 +517,6 @@ The JSON inside the vault looks like this:
     "active_model": "gpt-4o",
     "policy": {"approval": "auto", "max_concurrent": 5},
     "context": {
-      "include_recent_output": true,
-      "recent_lines": 50,
       "include_server_info": true,
       "include_health": true
     },
@@ -537,12 +550,15 @@ The JSON inside the vault looks like this:
   picks the current one; `ai.policy.approval` is the approval stance for AI
   actions (`auto` / `elevate` / `always`) and `max_concurrent` caps concurrency;
   `ai.policy.terminal` decides whether the AI may write into the active
-  terminal (`fill` types only / `execute` asks first / `off`);
+  terminal (`fill` allows only `terminal_fill` / `execute` also allows
+  `terminal_exec`, and asks first / `off`);
   `ai.policy.participation` is the global “AI participation” (`ask` lets the AI
   plan and dry-run only, `allow` lets it execute with an approval on every
   change, `deny` keeps it out of every change; it applies where a script or step
-  declares no `ai`); `context` decides what terminal and host information the
-  model may see;
+  declares no `ai`); `context` picks what host information and health summary
+  the model sees (`include_server_info` / `include_health`; the old
+  `include_recent_output` / `recent_lines` keys are ignored, load fine and
+  disappear on the next save);
   `memory` toggles the long-term memory file and sets its path.
 
 Commands:
