@@ -9,34 +9,33 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/systemd"
 )
 
-// The 服务 sub view of the 系统 pane: the systemd service list, the selected
-// unit's `systemctl show` summary and its journal, and the six changing verbs,
-// which the page offers once each: 启动 / 停止 / 重启 (and 更多) on the unit's
-// row, 重载 / 启用 / 禁用 in the detail card. Every write is plan-first inside
-// the sub view (将执行：<exact command> then 确认) and the write itself carries
-// RequireApproval, so the daemon's approval window and the audit trail stay
-// the only path to the host. Reads (list, show, journalctl) never ask for
-// approval.
+// The 服务 sub view of the 系统 pane: the systemd service list, and the panel a
+// row opens under itself with the six changing verbs (启动 / 停止 / 重启 / 重载 /
+// 启用 / 禁用), the --now switch, the unit's `systemctl show` summary and its
+// journal. A row is a list entry only: a click on it opens that panel and a
+// second click folds it again, one row at a time (the same shape as the 镜像 and
+// 网络 / 存储卷 / 配置 tables). Every write is plan-first inside the sub view
+// (将执行：<exact command> then 确认) and the write itself carries
+// RequireApproval, so the daemon's approval window and the audit trail stay the
+// only path to the host. Reads (list, show, journalctl) never ask for approval.
 
-// Widths of the 服务 table columns and of the property-name column of the
-// detail card. The description column takes what is left (Grow).
+// Widths of the 服务 table columns and of the property-name column of the 详情
+// block. The description column takes what is left (Grow).
 //
-// 操作 is the same shape as the container table's: a fixed-width cell so the
-// header above the rows lines up with the buttons in them, and svcActionsW
-// holds 启动 / 停止 / 重启 and 更多 in either language (168px in Chinese, 193px
-// in English at a 4px button gap), so 更多 is never pushed out of the row.
+// The last column of the table is the fold marker: panelsChevronW (22 DIP), the
+// same column the 镜像 and 资源 tables close with, with an empty cell of that
+// width in the header so the columns above the rows line up. There is no 操作
+// column any more: the actions of a unit live in the panel under its row, not in
+// the line.
 // The other fixed columns keep what their own content measures: 190px of unit
 // name, 64px of load state (not-found is the longest), 84px for the active
-// pill and 72px of sub state. The five fixed columns add up to 610 and the
-// five gaps to 40, which leaves the description 56px at the 780 minimum,
-// 176px at 900 and 476px at 1200.
+// pill and 72px of sub state.
 const (
-	svcUnitW    float32 = 190
-	svcLoadW    float32 = 64
-	svcActiveW  float32 = 84
-	svcSubW     float32 = 72
-	svcActionsW float32 = 200
-	svcPropW    float32 = 120
+	svcUnitW   float32 = 190
+	svcLoadW   float32 = 64
+	svcActiveW float32 = 84
+	svcSubW    float32 = 72
+	svcPropW   float32 = 120
 )
 
 // serviceDetailAnswer is what one detail read came back with: the `systemctl
@@ -71,11 +70,20 @@ type serviceState struct {
 	notSystemd bool
 	filter     string
 
-	sel    string            // the unit whose detail and journal are below
+	sel    string            // the unit whose summary and journal were read, "" while neither is shown
 	detail map[string]string // systemctl show of sel, nil until it answers
 	// journal is the journal tail of sel; a failed read keeps journalctl's own
 	// message and exit code there, where the log is expected.
 	journal string
+
+	// expanded is the unit whose panel is open right under the table ("" when
+	// every row is folded): one row at a time, none by default. detailOpen and
+	// journalOpen are the two on-demand blocks of that panel — the 查看详情 and
+	// 日志 buttons turn each on and off again, and sel is set only while one of
+	// them is on (or being read for).
+	expanded    string
+	detailOpen  bool
+	journalOpen bool
 
 	// now is the --now switch of enable / disable. Its value is copied into
 	// the armed confirmation, so the strip always shows the command it will
@@ -115,19 +123,18 @@ var serviceVerbLabels = map[systemd.Verb]string{
 	systemd.Disable: "禁用",
 }
 
-// serviceRowVerbs is what a unit's row carries as buttons: the everyday
-// lifecycle of a service, the way a container row carries 启动 / 停止 / 重启 /
-// 删除. The remaining verbs (重载 / 启用 / 禁用) sit in the detail card, which
-// 更多 or a click on the unit name opens — so no verb is offered twice on one
-// page and the row stays inside its column at 780.
+// serviceRowVerbs is what the panel under a row carries first: the everyday
+// lifecycle of a service, the way a container panel carries 启动 / 停止 / 重启 /
+// 删除. None of them takes --now, so their clicks pass false.
 func serviceRowVerbs() []systemd.Verb {
 	return []systemd.Verb{systemd.Start, systemd.Stop, systemd.Restart}
 }
 
-// serviceDetailVerbs is what the detail card keeps: 重载, and 启用 / 禁用 with
-// the --now switch that decides whether they carry it (the switch only
-// applies to those two, verb.TakesNow()). serviceRowVerbs and
-// serviceDetailVerbs together cover systemd.Verbs exactly once.
+// serviceDetailVerbs is the rest of the six: 重载, and 启用 / 禁用 with the --now
+// switch that decides whether they carry it (the switch only applies to those
+// two, verb.TakesNow()). serviceRowVerbs and serviceDetailVerbs together cover
+// systemd.Verbs exactly once; the open row's panel draws both lists in that
+// order, so every verb is offered once and only while its row is open.
 func serviceDetailVerbs() []systemd.Verb {
 	return []systemd.Verb{systemd.Reload, systemd.Enable, systemd.Disable}
 }
@@ -177,16 +184,16 @@ func (a *App) refreshSystemServices(tb *terminalTab) {
 			list := systemd.ParseList(out)
 			systemd.SortFailedFirst(list)
 			st.list = list
-			// The selected unit left the list (removed from the box): its
-			// detail goes with it instead of showing a unit that is gone.
-			if st.sel != "" && !serviceListed(list, st.sel) {
-				st.sel = ""
-				st.detail = nil
-				st.journal = ""
+			// The open row's unit left the list (removed from the box): its panel
+			// and the blocks in it go with it instead of showing a unit that is
+			// gone.
+			if st.expanded != "" && !serviceListed(list, st.expanded) {
+				st.expanded = ""
+				st.detailOpen, st.journalOpen = false, false
+				st.closeServiceReads()
 			}
-			// A refresh also re-reads what is open below the table, so a
-			// restart from here (or elsewhere) updates the state the pane
-			// shows.
+			// A refresh also re-reads what is open in the panel, so a restart
+			// from here (or elsewhere) updates the state the pane shows.
 			if st.sel != "" {
 				a.loadServiceDetail(tb, st.sel)
 			}
@@ -242,11 +249,6 @@ func (a *App) loadServiceDetail(tb *terminalTab, unit string) {
 	}
 	st.detailGen++
 	gen := st.detailGen
-	// The last result belongs to the unit on screen: picking another one
-	// drops it, while the refresh after an action keeps it.
-	if st.sel != unit {
-		st.done = ""
-	}
 	st.sel = unit
 	st.detail = nil
 	st.journal = ""
@@ -317,29 +319,67 @@ func (a *App) armServiceAction(tb *terminalTab, verb systemd.Verb, unit string, 
 	a.invalidate()
 }
 
-// toggleServiceDetail opens or closes the unit panel. The unit's name and the
-// row's 更多 button both call it: a closed unit opens (reading `systemctl show`
-// and the journal), the unit that is already open closes again — the operator
-// asked for "再点一下关闭" — and any other unit replaces what is open, so one
-// panel is on the page at a time. Opening reads through loadServiceDetail,
-// which is read-only; closing reads nothing, writes nothing and arms nothing.
-func (a *App) toggleServiceDetail(tb *terminalTab, unit string) {
-	sp := tb.systemPane
-	st := sp.serviceState()
-	if st.sel != unit {
-		a.loadServiceDetail(tb, unit)
-		return
-	}
-	// Closing: bump the generation so an answer still in flight for this unit
-	// is dropped instead of reopening the card, and drop what was read.
+// closeServiceReads drops the summary and the journal that were read for a
+// unit and bumps the generation, so an answer still in flight is dropped
+// instead of landing in a block that is closed.
+func (st *serviceState) closeServiceReads() {
 	st.detailGen++
 	st.sel = ""
 	st.detail = nil
 	st.journal = ""
-	sp.err = ""
-	// st.done is kept: the last action's result is the page's report, not the
-	// closed panel's.
+}
+
+// toggleServiceRow opens the panel under one row, or folds it when unit is
+// already the open one. One row at a time: opening another closes the one
+// before it, together with the 详情 and 日志 blocks it had open, and drops the
+// last action's result line (it belonged to the unit before). A click on a row
+// reads nothing, writes nothing and arms nothing — the reads happen only when
+// 查看详情 or 日志 is pressed in the panel.
+func (a *App) toggleServiceRow(tb *terminalTab, unit string) {
+	st := tb.systemPane.serviceState()
+	if st.expanded != unit {
+		st.done = ""
+	}
+	if st.expanded == unit {
+		st.expanded = ""
+	} else {
+		st.expanded = unit
+	}
+	st.detailOpen, st.journalOpen = false, false
+	st.closeServiceReads()
 	a.invalidate()
+}
+
+// toggleServiceSubView turns the open row's 详情 block (journal false) or its
+// 日志 block (journal true) on or off again. The first press reads
+// `systemctl show` and the journal, both read-only; both blocks share that one
+// read, so the second one has its answer at once. Switching the last block off
+// drops what was read and bumps the generation; a press for a row that is no
+// longer open is ignored.
+func (a *App) toggleServiceSubView(tb *terminalTab, unit string, journal bool) {
+	st := tb.systemPane.serviceState()
+	if st.expanded != unit {
+		return
+	}
+	on, other := &st.detailOpen, &st.journalOpen
+	if journal {
+		on, other = &st.journalOpen, &st.detailOpen
+	}
+	if *on {
+		*on = false
+		if !*other {
+			st.closeServiceReads()
+		}
+		a.invalidate()
+		return
+	}
+	*on = true
+	switch {
+	case st.sel != unit:
+		a.loadServiceDetail(tb, unit)
+	default:
+		a.invalidate()
+	}
 }
 
 // confirmServiceAction sends the armed command with RequireApproval and then
@@ -418,7 +458,7 @@ func serviceVerbDanger(v systemd.Verb) bool {
 
 // systemServicesView renders the 服务 sub view of the 系统 pane. Its cards sit
 // at their natural height in the pane's page scroll, so a short window scrolls
-// to the detail and the journal instead of squeezing the table to nothing.
+// to the open row's panel instead of squeezing the table to nothing.
 func (a *App) systemServicesView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	sp := tb.systemPane
 	st := sp.serviceState()
@@ -431,21 +471,17 @@ func (a *App) systemServicesView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	}
 	a.serviceFilterRow(c, t, tb)
 	a.serviceTableCard(c, t, tb)
-	if st.sel == "" {
-		ctCard(c, t, 0).Children(func() {
-			ui.Text(c, tr("点表格里的 unit 查看详情和最近日志")).FontSize(fontSmall).TextColor(t.TextMuted)
-			// A row action armed and confirmed without opening a unit still
-			// says what ran: the detail card is not on the page to say it.
-			serviceDoneLine(c, t, st)
-		})
+	if st.expanded != "" {
+		// The open row's panel is inside the table, above its 详情 and 日志
+		// blocks; nothing else of the unit is drawn at the bottom of the page.
 		return
 	}
-	a.serviceDetailCard(c, t, tb)
-	out := st.journal
-	if out == "" {
-		out = tr("还没有日志输出")
-	}
-	serviceJournalCard(c, t, tr("日志 · ")+st.sel, out)
+	ctCard(c, t, 0).Children(func() {
+		ui.Text(c, tr("点表格里的 unit 查看详情和最近日志")).FontSize(fontSmall).TextColor(t.TextMuted)
+		// A row action armed and confirmed without opening a unit still says
+		// what ran: the open row's panel is not on the page to say it.
+		serviceDoneLine(c, t, st)
+	})
 }
 
 // serviceFilterRow is the in-page filter on unit name and description.
@@ -464,7 +500,8 @@ func (a *App) serviceFilterRow(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 }
 
 // serviceTableCard is the unit table: unit, load, active, sub, description and
-// the row's own actions.
+// the fold marker. A row is a list entry only; its actions and the on-demand
+// 详情 / 日志 blocks live in the panel a click on the row opens.
 // Failed units come first (the list is sorted when it is read) and carry the
 // danger colour, so a failed service is at the top and visible. The card is as
 // tall as its rows: the pane's page scroll moves over a long list.
@@ -492,7 +529,7 @@ func (a *App) serviceTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ctColHeader(c, t, "ACTIVE", svcActiveW, false)
 			ctColHeader(c, t, "SUB", svcSubW, false)
 			ctColHeader(c, t, tr("描述"), 0, true)
-			ctColHeader(c, t, tr("操作"), svcActionsW, false)
+			ctColHeader(c, t, "", panelsChevronW, false)
 		})
 		ui.Divider(c)
 		for i, s := range shown {
@@ -504,84 +541,38 @@ func (a *App) serviceTableCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// serviceRow is one unit: its name (a click opens the detail and the journal),
-// the load, active and sub state, the description and the row's own action
-// buttons. The buttons belong to this unit and not to whatever unit happens to
-// be selected: each one only arms the confirmation strip at the bottom of the
-// page for this row (armServiceAction), so nothing reaches the host until 确认;
-// the row itself does not change what is open below the table.
+// serviceRow is one unit: a list entry only — its name, the load, active and sub
+// state and the description — with the fold marker at its end. A click on the
+// row opens the unit's panel right under it and a second click folds it again;
+// one row is open at a time, and none by default.
 func (a *App) serviceRow(c *ui.Context, t *ui.Theme, tb *terminalTab, s systemd.Service) {
 	st := tb.systemPane.serviceState()
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		name := ui.ButtonBase(c.Key("sys:svc:open:"+s.Unit)).Label(s.Unit).Tooltip(s.Unit+tr(" · 点击查看详情和日志")).
-			Width(svcUnitW).Height(controlH-4).Padding(0, 4).Radius(radiusTab).Justify(ui.Start)
+	open := st.expanded == s.Unit
+	clicked := panelsRow(c, t, "sys:svc:row:"+s.Unit, open, func() {
 		color := t.Text
 		if s.Failed() {
 			color = t.Danger
 		}
-		name.Children(func() {
-			ui.Text(c, s.Unit).Font(mono).FontSize(fontSmall).TextColor(color).SingleLine()
-		})
-		if st.sel == s.Unit || name.Hovered() {
-			name.Background(t.SurfaceHover)
-		}
-		if name.Clicked() {
-			// A click opens the unit's panel and a second click closes it: the
-			// name is the same toggle as the row's 更多 button.
-			a.toggleServiceDetail(tb, s.Unit)
-		}
+		ui.Text(c, s.Unit).Width(svcUnitW).Font(mono).FontSize(fontSmall).TextColor(color).
+			SingleLine().Tooltip(s.Unit + tr(" · 点击展开操作和详情"))
 		ui.Text(c, s.Load).Width(svcLoadW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 		ctBadge(c, t, s.Active, serviceActiveColor(s, t), svcActiveW)
 		ui.Text(c, s.Sub).Width(svcSubW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 		ui.Text(c, s.Description).Grow(1).FontSize(fontSmall).TextColor(t.TextMuted).
 			SingleLine().Tooltip(s.Description)
-		// The row actions sit in one cell of svcActionsW, the width of the 操作
-		// header above them, the way the container rows do it. 启动 / 停止 / 重启
-		// are the verbs the row carries; none of them takes --now, so the
-		// click passes false. 停止 is destructive and painted as such. 更多
-		// toggles this unit's panel, where the remaining verbs (重载 / 启用 /
-		// 禁用), the --now switch, the properties and the journal are; it is
-		// highlighted while the panel is open so a second click reads as
-		// "close".
-		//
-		// A critical system service gets no button at all: the cell says so
-		// instead, with the reason in its tooltip, and armServiceAction
-		// refuses it as well.
-		ui.Row(c).Width(svcActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
-			if systemd.IsCritical(s.Unit) {
-				ui.Text(c, tr("关键系统服务")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine().
-					Tooltip(tr("关键系统服务不在此处操作，请在终端自行处理"))
-				return
-			}
-			for _, verb := range serviceRowVerbs() {
-				verb := verb
-				label := tr(serviceVerbLabels[verb])
-				kind := ctButtonRow
-				if serviceVerbDanger(verb) {
-					kind = ctButtonRowDanger
-				}
-				ctButton(c, t, "sys:svc:act:"+s.Unit+":"+string(verb), label, kind,
-					label+" · "+s.Unit, func() {
-						a.armServiceAction(tb, verb, s.Unit, false)
-					})
-			}
-			moreTip := tr("展开：详情、日志和更多动作")
-			if st.sel == s.Unit {
-				moreTip = tr("收起：详情、日志和更多动作")
-			}
-			more := ctButton(c, t, "sys:svc:more:"+s.Unit, tr("更多"), ctButtonRow,
-				moreTip, func() {
-					a.toggleServiceDetail(tb, s.Unit)
-				})
-			if st.sel == s.Unit {
-				more.Background(t.SurfaceHover)
-			}
-		})
 	})
+	if clicked {
+		a.toggleServiceRow(tb, s.Unit)
+		open = st.expanded == s.Unit
+	}
+	if !open {
+		return
+	}
+	a.servicePanel(c, t, tb, s)
 }
 
-// serviceDoneLine says what the last action ran: the detail card shows it
-// when a unit is open, the hint card when none is, so a write that succeeded
+// serviceDoneLine says what the last action ran: the open row's panel shows it
+// when a row is open, the hint card when none is, so a write that succeeded
 // always reports on the page that is there.
 func serviceDoneLine(c *ui.Context, t *ui.Theme, st *serviceState) {
 	if st.done == "" {
@@ -607,59 +598,109 @@ func serviceActiveColor(s systemd.Service, t *ui.Theme) ui.Color {
 	return t.Text
 }
 
-// serviceDetailCard is the open unit's panel: the `systemctl show` summary,
-// the verbs the row does not carry (each only arms the confirmation strip) and
-// the --now switch that decides whether enable / disable carries --now. It is
-// opened and closed by toggleServiceDetail (the unit's name or the row's 更多),
-// and it is the only place those things are drawn: the same unit is never
-// rendered twice on the page.
+// servicePanel is the panel under an open row: the unit's verbs (启动 / 停止 /
+// 重启 from the row, 重载 / 启用 / 禁用 from the old detail card — the same
+// labels, kinds, key ids and arm logic as before), the --now switch that decides
+// whether 启用 / 禁用 carry --now, and on demand the 详情 (the `systemctl show`
+// summary) and the 日志 (the journal) blocks. 查看详情 and 日志 start closed: a
+// press reads the unit and opens its block, a second press closes it again.
 //
-// A critical system service has no write action here either: its card says why
-// and offers no verb and no --now switch, so the panel cannot become a way
-// round the missing row buttons.
-func (a *App) serviceDetailCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+// A critical system service gets no verb and no --now switch here either: the
+// panel says why, and armServiceAction refuses it as well, so the panel cannot
+// become a way round the missing buttons. Its summary and journal stay readable.
+func (a *App) servicePanel(c *ui.Context, t *ui.Theme, tb *terminalTab, s systemd.Service) {
 	st := tb.systemPane.serviceState()
-	critical := systemd.IsCritical(st.sel)
-	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("详情 · ")+st.sel).Font(mono).FontSize(fontSmall).Bold().SingleLine().
-				Grow(1).Shrink(1).Tooltip(st.sel)
-			if !critical {
-				ui.Checkbox(c.Key("sys:svc:now"), &st.now, tr("同时立即生效（--now）"))
-			}
-		})
+	critical := systemd.IsCritical(s.Unit)
+	panelsExpand(c, t, func() {
 		if critical {
 			ui.Text(c, tr("关键系统服务不在此处操作，请在终端自行处理")).FontSize(fontSmall).TextColor(t.TextMuted)
-		} else {
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		}
+		panelsActions(c, func() {
+			if !critical {
+				for _, verb := range serviceRowVerbs() {
+					verb := verb
+					label := tr(serviceVerbLabels[verb])
+					kind := ctButtonRow
+					if serviceVerbDanger(verb) {
+						kind = ctButtonRowDanger
+					}
+					ctButton(c, t, "sys:svc:act:"+s.Unit+":"+string(verb), label, kind,
+						label+" · "+s.Unit, func() {
+							a.armServiceAction(tb, verb, s.Unit, false)
+						})
+				}
 				for _, verb := range serviceDetailVerbs() {
 					verb := verb
 					kind := ctButtonRow
 					if serviceVerbDanger(verb) {
 						kind = ctButtonRowDanger
 					}
-					ctButton(c, t, "sys:svc:detail:act:"+st.sel+":"+string(verb), tr(serviceVerbLabels[verb]), kind,
-						string(verb)+" · "+st.sel, func() {
+					ctButton(c, t, "sys:svc:detail:act:"+s.Unit+":"+string(verb), tr(serviceVerbLabels[verb]), kind,
+						string(verb)+" · "+s.Unit, func() {
 							// --now is only carried by the verbs that have it; the
 							// switch does not turn a restart into an error.
-							a.armServiceAction(tb, verb, st.sel, st.now && verb.TakesNow())
+							a.armServiceAction(tb, verb, s.Unit, st.now && verb.TakesNow())
 						})
 				}
-			})
+			}
+			a.serviceSubViewButton(c, t, tb, s.Unit, false)
+			a.serviceSubViewButton(c, t, tb, s.Unit, true)
+		})
+		if !critical {
+			ui.Checkbox(c.Key("sys:svc:now"), &st.now, tr("同时立即生效（--now）"))
 		}
 		serviceDoneLine(c, t, st)
-		if st.detail == nil {
+		if st.detailOpen {
+			serviceDetailBlock(c, t, s.Unit, st.detail)
+		}
+		if st.journalOpen {
+			out := st.journal
+			if out == "" {
+				out = tr("还没有日志输出")
+			}
+			panelsDetail(c, t, tr("日志 · ")+s.Unit,
+				strings.Join(containerTextLines(out, containerLogLines), "\n"))
+		}
+	})
+}
+
+// serviceSubViewButton draws the 查看详情 or 日志 button of an open row's panel.
+// Each toggles its own block inside that panel and is highlighted while the
+// block is open. 查看详情 and not 详情: the window's toolbar has a 详情 button of
+// its own (the monitor mode), and two of the same name in one window is
+// ambiguous to screen readers and to tests.
+func (a *App) serviceSubViewButton(c *ui.Context, t *ui.Theme, tb *terminalTab, unit string, journal bool) {
+	st := tb.systemPane.serviceState()
+	key, label, tip, on := "sys:svc:detail:"+unit, tr("查看详情"), tr("查看这个 unit 的详情"), st.detailOpen
+	if journal {
+		key, label, tip, on = "sys:svc:journal:"+unit, tr("日志"), tr("查看这个 unit 的最近日志"), st.journalOpen
+	}
+	el := ctButton(c, t, key, label, ctButtonRow, tip, func() {
+		a.toggleServiceSubView(tb, unit, journal)
+	})
+	if on {
+		el.Background(t.SurfaceHover)
+	}
+}
+
+// serviceDetailBlock is the 详情 block of an open row's panel: the `systemctl
+// show` summary of that unit in a bounded scroll, so a long answer scrolls
+// inside its own box instead of pushing the table out of the window.
+func serviceDetailBlock(c *ui.Context, t *ui.Theme, unit string, detail map[string]string) {
+	ui.Column(c).FillWidth().Gap(6).Padding(8, 10).Radius(radiusTab).
+		Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Text(c, tr("详情 · ")+unit).Font(mono).FontSize(fontSmall).Bold().SingleLine().Tooltip(unit)
+		if detail == nil {
 			ui.Text(c, tr("正在读取 unit 详情…")).FontSize(fontSmall).TextColor(t.TextMuted)
 			return
 		}
 		// The property names are systemctl's own identifiers (Id, ActiveState,
 		// ...), shown as they are: they are what `systemctl show -p` takes.
 		// The rows sit in a tight column of their own: eleven properties at the
-		// card's own gap would push the journal out of a 900-high window.
-		ui.Divider(c)
-		ui.Column(c).FillWidth().Gap(2).Children(func() {
+		// panel's own gap would make the block taller than a 900-high window.
+		ui.Scroll(c).MaxHeight(panelsDetailMaxH).Children(func() {
 			for _, k := range systemd.ShowKeys {
-				v := strings.TrimSpace(st.detail[k])
+				v := strings.TrimSpace(detail[k])
 				if v == "" {
 					v = "—"
 				}
@@ -667,26 +708,6 @@ func (a *App) serviceDetailCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					ui.Text(c, k).Width(svcPropW).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 					ui.Text(c, v).Grow(1).Shrink(1).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(v)
 				})
-			}
-		})
-	})
-}
-
-// serviceJournalH is the height of the journal box: enough for a handful of
-// lines in a short window, with its own scrollbar when the unit logged more.
-const serviceJournalH float32 = 132
-
-// serviceJournalCard is the journal of the selected unit: a titled card with a
-// bounded, scrolling body. The page itself scrolls, so the box may not grow
-// with the journal (ctOutputCard grows to fill its parent, which is nothing
-// inside a page scroll: its body would collapse to a sliver).
-func serviceJournalCard(c *ui.Context, t *ui.Theme, title, out string) {
-	ui.Column(c).FillWidth().Padding(12, paddingCard).Radius(radiusCard).
-		Background(t.Surface).Border(1, t.Border).Gap(gapSmall).Children(func() {
-		ui.Text(c, title).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine().Tooltip(title)
-		ui.Scroll(c).MaxHeight(serviceJournalH).Children(func() {
-			for _, line := range containerTextLines(out, containerLogLines) {
-				ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(line)
 			}
 		})
 	})
