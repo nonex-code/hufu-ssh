@@ -653,24 +653,25 @@
   <!-- ─────────────────────────── 6. 命令补全 ─────────────────────────── -->
   <section>
     <h2 id="completer"><span class="sec-num">6.</span> 命令补全</h2>
-    <p class="lead">远程会话与本地 shell 标签的命令补全：只读地跟随你键入的行和 shell 输出，记进本机历史，并在终端下方给出候选条。<strong>它从不执行任何东西</strong>——接受候选只是插入文本，回车永远是 shell 的。</p>
+    <p class="lead">远程会话与本地 shell 标签的命令补全：只读地跟随你键入的行和 shell 输出，记进本机历史，并把候选面板浮在终端里、贴着你的输入行。<strong>它从不执行任何东西</strong>——接受候选只是插入文本，回车永远是 shell 的。</p>
 
     <h3>怎么用</h3>
     <ul>
-      <li>敲下第一个字符就出候选：前缀匹配从第 1 个字符起就成立；行里打了空格之后改为补下一个参数 token；词首、子串和拼错一个字母的命中要求 3 个字符以上；候选条最多 8 条。</li>
+      <li>候选面板浮在终端里，贴着输入行（光标）显示，并跟着光标走；输入行靠近窗口底部时，面板翻到输入行<strong>上方</strong>。面板有底色和边框，顶部一行提示写着：<code>Ctrl+1…8 或点击接受 · Tab 归 shell</code>；候选行前面有序号 1–8。</li>
+      <li>接受候选有两种方式：按 <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd> 接受第 n 个，或用鼠标点击候选行（点击后键盘回到终端）。</li>
+      <li>敲下第一个字符就出候选：前缀匹配从第 1 个字符起就成立；行里打了空格之后改为补下一个参数 token；词首、子串和拼错一个字母的命中要求 3 个字符以上；候选面板最多 8 条。</li>
       <li>零预置：本机记录和 shell 自己的历史都没命中时什么都不弹，按键原样透传给 shell。</li>
-      <li>候选条内容：整条命令、下一个参数 token、以及你自定义的缩写。</li>
+      <li>候选面板内容：整条命令、下一个参数 token、以及你自定义的缩写。</li>
     </ul>
     <table>
-      <thead><tr><th>候选条按键</th><th>作用</th></tr></thead>
+      <thead><tr><th>接受候选</th><th>作用</th></tr></thead>
       <tbody>
-        <tr><td><kbd>Tab</kbd></td><td>接受当前候选（插入到输入行）</td></tr>
-        <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>在候选间移动</td></tr>
-        <tr><td><kbd>Esc</kbd></td><td>关闭候选条</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd></td><td>接受第 n 个候选（插入到输入行）</td></tr>
+        <tr><td>鼠标点击候选行</td><td>接受该候选，键盘回到终端</td></tr>
       </tbody>
     </table>
-    <p>候选条本身不抢键盘焦点，终端始终持有焦点。</p>
-    <p>按过 <kbd>↑</kbd>/<kbd>↓</kbd>、<kbd>Tab</kbd>、<kbd>Home</kbd>/<kbd>End</kbd> 或 <kbd>Ctrl</kbd>+<kbd>A</kbd>/<kbd>E</kbd>/<kbd>K</kbd>/<kbd>R</kbd> 之后，行跟踪器不再知道这一行；再敲一个字时会从屏幕上把草稿读回来，候选条继续工作。此时接受候选是<strong>整行替换</strong>（先发 <code>^A ^K</code> 清掉原行，再写候选），因为光标位置未知。只移动光标或粘贴不会弹候选条。</p>
+    <p>候选面板本身不抢键盘焦点，终端始终持有焦点。补全不接管 shell 自己要用的键：<kbd>Tab</kbd>、<kbd>↑</kbd> / <kbd>↓</kbd>、<kbd>←</kbd> / <kbd>→</kbd>、<kbd>Esc</kbd>、回车和普通字符都原样交给 shell（按这些键时候选面板收起），<kbd>Tab</kbd> 仍然是 shell 自己的补全。</p>
+    <p>按过 <kbd>↑</kbd>/<kbd>↓</kbd>、<kbd>Tab</kbd>、<kbd>Home</kbd>/<kbd>End</kbd> 或 <kbd>Ctrl</kbd>+<kbd>A</kbd>/<kbd>E</kbd>/<kbd>K</kbd>/<kbd>R</kbd> 之后，行跟踪器不再知道这一行；再敲一个字时会从屏幕上把草稿读回来，候选面板继续工作。此时接受候选是<strong>整行替换</strong>（先发 <code>^A ^K</code> 清掉原行，再写候选），因为光标位置未知。只移动光标或粘贴不会弹候选面板。</p>
 
     <h3>候选来源</h3>
     <ul>
@@ -791,7 +792,7 @@
       <tbody>
         <tr><td><code>hufu-ssh monitor &lt;host&gt;</code></td><td>当前的健康快照 JSON（与 <code>ssh_health</code> 同一份负载）。</td></tr>
         <tr><td><code>hufu-ssh monitor history &lt;host&gt;</code></td><td><code>[--since 6h] [--until 1h] [--step 1m] [--range 1h|24h|7d|all] [--purge]</code>；没有保存过时返回 ok 与 <code>coverage.state="not_running"</code>、没有 series。</td></tr>
-        <tr><td>MCP 工具</td><td><code>ssh_health</code>、<code>ssh_sample</code>、<code>monitor_history</code>。</td></tr>
+        <tr><td>MCP 工具</td><td><code>hufu_op</code> 的 op：<code>ssh_health</code>、<code>ssh_sample</code>、<code>monitor_history</code>（平铺模式 <code>--flat-tools</code> 下是独立工具）。</td></tr>
       </tbody>
     </table>
 
@@ -966,7 +967,7 @@
       <li><strong>脚本库窗口</strong>：标题栏菜单行的<strong>「脚本库」按钮</strong>（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>）打开的独立窗口。它是普通按钮——没有状态点、没有右键菜单；服务器管理行内与会话标签右键也不再有运维入口。窗口里<strong>没有主机下拉、不连任何主机、不采集事实，也没有任何执行按钮</strong>，顶栏写着「只维护脚本：执行在会话的「脚本」页」。</li>
       <li><strong>会话「脚本」面板</strong>：会话工具栏的「脚本」按钮（与 文件 / 转发 / 详情 / 容器 / 系统 并列；本地 shell 不显示这些模式按钮）。面板固定顶部是这台主机名 +「脚本：&lt;名字&gt;」选择器 +「直接做」，下面就是执行区与结果区，同屏显示。</li>
       <li><strong>脚本的名字就是它自己的标题</strong>：等保 2.0 三级 · 主机与 OpenSSH 基线、OpenSSH 与基础主机基线、端口与防火墙放行巡检、漏洞基线：已装包版本对照漏洞清单、OpenSSH 升级与复检（单机）、OpenSSH 加固（单机）、账户轮换：停用默认 / 临时账户的口令（单机）、CVE 修复：升级 OpenSSL / OpenSSH 并 reload sshd（单机）；机器 id 只作小字副标题。</li>
-      <li>命令行：<code>hufu-ssh facts</code> / <code>check</code> / <code>safe</code> / <code>run</code>；MCP：<code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code> / <code>show</code> / <code>run</code>、<code>ssh_safe_*</code>。</li>
+      <li>命令行：<code>hufu-ssh facts</code> / <code>check</code> / <code>safe</code> / <code>run</code>；MCP：<code>hufu_op</code> 的 op <code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code> / <code>show</code> / <code>run</code>、<code>ssh_safe_*</code>。</li>
     </ul>
 
     <h3>脚本库窗口：只维护脚本</h3>
@@ -1072,7 +1073,7 @@
       <li>采集是普通 exec：策略、审批、审计照常生效；结果缓存到 <code>~/.hufu-ssh/facts/&lt;host&gt;.json</code>。</li>
       <li>采集脚本从不使用 <code>sudo</code>：读不了的文件（例如 <code>/etc/shadow</code>）记作 UNSUPPORTED 并跳过，不猜。</li>
       <li>快照带 schema 版本（当前是 4）：旧版缓存快照没有 <code>installed</code>（已安装包）与 <code>cve</code>（漏洞命中）字段，相关检查因此是 <code>SKIP</code>，不会当成通过。</li>
-      <li><code>hufu-ssh facts &lt;host&gt; [--refresh|--last]</code>：<code>--last</code> 只读缓存不碰主机；<code>--refresh</code> 强制重采（两者互斥）。MCP：<code>facts_get</code>。</li>
+      <li><code>hufu-ssh facts &lt;host&gt; [--refresh|--last]</code>：<code>--last</code> 只读缓存不碰主机；<code>--refresh</code> 强制重采（两者互斥）。MCP：<code>hufu_op</code> 的 op <code>facts_get</code>。</li>
     </ul>
 
     <h3>巡检 check</h3>
@@ -1081,7 +1082,7 @@
       <li>查找顺序：<code>./.hufu/policies</code> → <code>~/.hufu-ssh/policies</code> → 内置。新增一条检查是一个文件，不是重新编译。</li>
       <li>内置：<code>ssh-baseline</code>、<code>dengbao-l3</code>（带 profile <code>dengbao-l3</code>）、<code>ssh-hardening-post</code>、<code>ssh-upgrade-post</code>、<code>net-firewall</code>、<code>cve-baseline</code>（后两个见下面的巡检包说明）。</li>
       <li><code>hufu-ssh check &lt;host&gt; --pack NAME | --profile NAME [--facts FILE]</code>：不带 <code>--facts</code> 会先采集事实并写缓存；带 <code>--facts FILE</code> 则完全离线评估、不拨号。</li>
-      <li>结论在负载里，不在退出码里：跑完退出码 0；只有采集失败或策略阻止才用别的退出码。MCP：<code>check_run</code>。</li>
+      <li>结论在负载里，不在退出码里：跑完退出码 0；只有采集失败或策略阻止才用别的退出码。MCP：<code>hufu_op</code> 的 op <code>check_run</code>。</li>
     </ul>
     <div class="callout note">
       <div class="callout-title">注意</div>
@@ -1147,7 +1148,7 @@
       <li><code>hufu-ssh safe list</code> 列出全部名称。</li>
       <li><code>hufu-ssh safe &lt;name&gt; --host H --args '{...}' [--dry-run] [--confirm]</code>：不带 <code>--confirm</code> 只打印计划并最多在主机上跑只读 guard。</li>
       <li><code>--confirm</code>（等价于 <code>confirm=true</code> 且 <code>dry_run=false</code>）才发送真实脚本，且带 <code>RequireApproval</code>：人还要在审批窗口确认一次。策略阻止或拒绝审批退出码 <code>5</code>。</li>
-      <li>AI 引擎、MCP（同名 <code>ssh_safe_*</code> 工具）和 runbook 的 <code>safe</code> 步骤都用同一个构建器。</li>
+      <li>AI 引擎、MCP（同名 <code>ssh_safe_*</code>：默认是 <code>hufu_op</code> 的 op，<code>--flat-tools</code> 下是独立工具）和 runbook 的 <code>safe</code> 步骤都用同一个构建器。</li>
     </ul>
 
     <h3>Runbook</h3>
@@ -1166,7 +1167,7 @@
       <li><code>hufu-ssh run list</code> / <code>hufu-ssh run &lt;host&gt; &lt;file|id&gt; [--dry-run] [--report DIR]</code>：每一步是普通 exec，整次运行在审计里是一条轨迹（会话 id 就是运行 id）。<code>--dry-run</code> 只跑只读 guard，不改主机。</li>
       <li>失败即停。<code>on_failure: rollback</code> 时按后进先出回滚已执行步骤——只有步骤的运行时备份路径被回显时才会自动回滚，其余标记为「人工处理」，绝不自动执行。</li>
       <li>查找：给出路径，或 <code>./.hufu/runbooks</code>、<code>~/.hufu-ssh/runbooks</code>、内置。内置 4 个：<code>account-rotate</code>、<code>cve-remediate</code>、<code>openssh-upgrade</code>、<code>ssh-hardening</code>。</li>
-      <li>MCP：<code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code>（<code>dry_run</code> 默认 true）。</li>
+      <li>MCP：<code>hufu_op</code> 的 op <code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code>（<code>dry_run</code> 默认 true）。</li>
       <li>在「脚本」面板选中一个流程后，预览只读显示步骤卡片（失败自动展开）；<strong>没有「整本一次批准」按钮</strong>：真实运行要先在底部确认条点「确认执行」，每个会改主机的步骤仍是一次独立审批。</li>
       <li><strong>查看完整定义</strong>：预览里可点「查看完整定义 / 收起完整定义」，展开与脚本库窗口详情同一个视图 —— 每一步的类型、目标与参数（<code>args</code> 格式化 JSON）；<code>safe</code> 步骤的计划行、试运行会执行的脚本、真实运行会执行的脚本、备份与回滚；<code>check</code> 步骤的检查项；<code>facts</code> 步骤的采集段；失败处理（<code>on_failure</code>）；以及原始 JSON。两处的定义与运行时计划走同一批函数，不会漂移。</li>
       <li><strong>自定义流程</strong>：在脚本库窗口里「新建自定义流程」「复制为自定义」「编辑」「删除」，写回的只有 <code>~/.hufu-ssh/runbooks/&lt;id&gt;.json</code>；内置流程与仓库里的 <code>./.hufu/runbooks</code> 只读（编辑 / 删除只对用户目录里的自定义流程出现，删除前要再点「确认删除」）。编辑器是一个多行 JSON 输入框加「校验并保存」/「关闭编辑器」，校验不过给中文原因，不写任何文件。</li>
@@ -1296,7 +1297,7 @@
       <li><strong>MCP 为什么默认 ask</strong>：<code>hufu-ssh mcp</code> 是不含凭据的薄代理，不打开 vault，读不到加密配置里的 <code>ai.policy.participation</code>，所以默认按 <code>ask</code> 走。</li>
       <li><strong>怎么给 MCP 放开</strong>：在 MCP 服务器配置里给这个进程设环境变量 <code>HUFU_AI_PARTICIPATION=allow|ask|deny</code>（大小写与首尾空白容忍）。空值保持默认 <code>ask</code>；<strong>非法值被忽略并在 stderr 打一行日志</strong>，仍按 <code>ask</code> —— 拼错一个字母不会悄悄放大 AI 的权限。</li>
       <li><strong>「复制 MCP 配置」</strong>：窗口生成并复制的片段已经带上 <code>env.HUFU_AI_PARTICIPATION</code>，值就是当前配置的「AI 参与程度」（vault 还锁着时写 <code>ask</code>）。</li>
-      <li><strong>效果</strong>：外部 MCP 在 <code>ask</code> 下发 <code>runbook_run</code> 且 <code>dry_run=false</code> 会被拒绝；<code>allow</code> 下可执行（仍有 <code>RequireApproval</code>）；<code>deny</code> 下连 dry-run 也拒绝。</li>
+      <li><strong>效果</strong>：外部 MCP 在 <code>ask</code> 下发 <code>hufu_op</code> 的 <code>runbook_run</code> 且 <code>dry_run=false</code> 会被拒绝；<code>allow</code> 下可执行（仍有 <code>RequireApproval</code>）；<code>deny</code> 下连 dry-run 也拒绝。</li>
     </ul>
 
     <h3>记忆</h3>
@@ -1428,10 +1429,28 @@
 }</code></pre>
 
     <h3>工具一览</h3>
+    <p>默认的 <code>tools/list</code> 只有 5 个工具：宿主会把每个工具的名字、描述和参数 schema 都塞进模型上下文，所以其余操作收进 <code>hufu_op</code> 一个入口，先看目录、要用时再取那一份描述。</p>
     <table>
-      <thead><tr><th>组</th><th>工具</th></tr></thead>
+      <thead><tr><th>工具</th><th>做什么</th></tr></thead>
       <tbody>
-        <tr><td>核心</td><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code>、<code>ssh_upload</code>、<code>ssh_download</code></td></tr>
+        <tr><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code></td><td>主机列表、连通性、执行命令（<code>ssh_exec</code> 支持 <code>sudo</code>、PTY、超时和输出截断）。</td></tr>
+        <tr><td><code>ssh_transfer</code></td><td>收发文件：<code>{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}</code>；<code>upload</code> 时 <code>local</code> 是本机、<code>remote</code> 是远端，<code>download</code> 反之。原来的 <code>ssh_upload</code> / <code>ssh_download</code> 两个工具合成了它。</td></tr>
+        <tr><td><code>hufu_op</code></td><td>一个入口包下原来的 43 个操作，参数 <code>{op, args}</code>，用法见下表。</td></tr>
+      </tbody>
+    </table>
+    <p><strong><code>hufu_op</code> 的三种用法</strong></p>
+    <table>
+      <thead><tr><th><code>op</code></th><th>结果</th></tr></thead>
+      <tbody>
+        <tr><td>不写，或 <code>"list"</code></td><td>目录 <code>{count, ops: [{name, group, summary}, …]}</code>，按 <code>name</code> 排序；<code>summary</code> 是原来描述的第一句，不是整段。<code>args.group</code> 可按 <code>health</code> / <code>monitor</code> / <code>safe</code> / <code>ops</code> / <code>container</code> / <code>k8s</code> / <code>compose</code> 过滤。</td></tr>
+        <tr><td><code>"help"</code></td><td><code>args: {"name": "&lt;op&gt;"}</code>；返回该操作的完整描述与参数 schema（<code>{name, description, input_schema}</code>）。名字不认识时明确报错。</td></tr>
+        <tr><td>原工具名</td><td>执行这个操作，行为和结果与原来那个独立工具完全一样（下表就是全部名字）。不认识的名字，错误里会指向 <code>hufu_op</code> 的 <code>list</code>。</td></tr>
+      </tbody>
+    </table>
+    <p><code>hufu_op</code> 的 <code>op</code> 名字（就是原来的工具名），按用途分组（<code>args.group</code> 的取值是另一套：<code>health</code> / <code>monitor</code> / <code>safe</code> / <code>ops</code> / <code>container</code> / <code>k8s</code> / <code>compose</code>）：</p>
+    <table>
+      <thead><tr><th>用途</th><th><code>op</code> 名字</th></tr></thead>
+      <tbody>
         <tr><td>状态</td><td><code>ssh_health</code>、<code>ssh_sample</code>、<code>monitor_history</code></td></tr>
         <tr><td>容器 / Compose</td><td><code>ssh_container_list</code>、<code>ssh_container_images</code>、<code>ssh_container_logs</code>、<code>ssh_container_start</code>、<code>ssh_container_stop</code>、<code>ssh_container_restart</code>、<code>ssh_container_rm</code>、<code>ssh_compose_ls</code>、<code>ssh_compose_ps</code>、<code>ssh_compose_logs</code>、<code>ssh_compose_up</code>、<code>ssh_compose_down</code>、<code>ssh_compose_restart</code></td></tr>
         <tr><td>K8s</td><td><code>ssh_k8s_get</code>、<code>ssh_k8s_logs</code>、<code>ssh_k8s_describe</code>、<code>ssh_k8s_scale</code>、<code>ssh_k8s_rollout_restart</code>、<code>ssh_k8s_delete</code></td></tr>
@@ -1440,8 +1459,9 @@
       </tbody>
     </table>
     <ul>
+      <li><strong>兼容口</strong>：<code>hufu-ssh mcp --flat-tools</code> 回到旧的平铺工具面（每个操作一个独立工具，<code>ssh_upload</code> / <code>ssh_download</code> 也分开），给不支持按需展开的宿主；其它行为不变。</li>
       <li><strong>写操作计划先行</strong>：容器 / Compose / K8s / 安全封装 / runbook 的写操作在 <code>confirm=true</code> 且 <code>dry_run=false</code> 时才真正执行；真执行都带 <code>RequireApproval</code>，由审批窗口里的人确认，并进审计。</li>
-      <li><strong>AI 参与程度</strong>：<code>hufu-ssh mcp</code> 不读加密配置、默认 <code>ask</code>；复制出来的配置已带上 <code>env.HUFU_AI_PARTICIPATION</code>，值取窗口当前配置的「AI 参与程度」（vault 锁着时是 <code>ask</code>）。自己手写配置时用 <code>HUFU_AI_PARTICIPATION=allow|ask|deny</code> 显式指定；非法值被忽略并打日志、仍按 <code>ask</code>。默认 <code>ask</code> 下外部 MCP 的 <code>runbook_run</code> 只能 dry-run（见第 10 节）。</li>
+      <li><strong>AI 参与程度</strong>：<code>hufu-ssh mcp</code> 不读加密配置、默认 <code>ask</code>；复制出来的配置已带上 <code>env.HUFU_AI_PARTICIPATION</code>，值取窗口当前配置的「AI 参与程度」（vault 锁着时是 <code>ask</code>）。自己手写配置时用 <code>HUFU_AI_PARTICIPATION=allow|ask|deny</code> 显式指定；非法值被忽略并打日志、仍按 <code>ask</code>。默认 <code>ask</code> 下外部 MCP 调 <code>hufu_op</code> 的 <code>runbook_run</code> 只能 dry-run（见第 10 节）。</li>
       <li>所有动作仍受主机的 <code>policy</code>（<code>block</code> / <code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
       <li><strong>外部工具服务器</strong>：设置 → MCP 管理 AI 可用的外部 MCP 服务器，可逐个测试启动、导入 / 导出常见的 <code>{"mcpServers":{...}}</code> JSON。</li>
       <li>权限 <code>mcp.permissions</code>：键可以是 <code>server</code>、<code>server.tool</code> 或 <code>*</code>，值是 <code>allow</code> / <code>approval</code> / <code>deny</code>。</li>
@@ -1471,7 +1491,7 @@
   <!-- ─────────────────────────── 17. 快捷键 ─────────────────────────── -->
   <section>
     <h2 id="keys"><span class="sec-num">17.</span> 快捷键</h2>
-    <p class="lead">窗口级快捷键全部落在 <kbd>Ctrl</kbd>+<kbd>Shift</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd> 家族里，不占 shell 的控制字符；终端聚焦时它们照样生效。按钮的 tooltip 会带上对应的键，设置里的「快捷键」页也列出全部绑定。</p>
+    <p class="lead">窗口级快捷键全部落在 <kbd>Ctrl</kbd>+<kbd>Shift</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd> 家族里，不占 shell 的控制字符；终端聚焦时它们照样生效。另外，候选面板显示时的 <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>8</kbd> 是补全接受候选的键，不算窗口级快捷键。按钮的 tooltip 会带上对应的键，设置里的「快捷键」页也列出全部绑定。</p>
     <table class="keys">
       <thead><tr><th>分组</th><th>动作</th><th>键</th></tr></thead>
       <tbody>
@@ -1494,7 +1514,7 @@
         <tr><td>AI Copilot 面板</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>（仅 AI 已配置时）</td></tr>
         <tr><td rowspan="5">其它</td><td>关闭对话框 / 子窗口；非终端模式回终端</td><td><kbd>Esc</kbd>（终端正处于终端模式时交给 shell）</td></tr>
         <tr><td>刷新当前面板（非终端模式）</td><td><kbd>F5</kbd></td></tr>
-        <tr><td>补全候选条：接受 / 选择 / 关闭</td><td><kbd>Tab</kbd> / <kbd>↑</kbd><kbd>↓</kbd> / <kbd>Esc</kbd></td></tr>
+        <tr><td>补全候选面板：接受第 n 个候选</td><td><kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd>（只在候选面板显示时；也可以点击候选行接受。Tab / ↑↓ / Esc / 回车仍归 shell）</td></tr>
         <tr><td>中断正在运行的客户端命令（xup / xdn / mdview / ai），否则交给远端进程</td><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td></tr>
         <tr><td>鼠标</td><td>拖菜单行空白处移动窗口；拖标签排序；双击 AI 分隔条回到默认比例；<kbd>Ctrl</kbd> 点击多选文件；点击切换活动分屏</td></tr>
       </tbody>
@@ -1543,6 +1563,7 @@
     <pre><code>hufu-ssh                                   # 打开桌面窗口（同 gui）
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp [--endpoint ADDR]             # 在 stdin/stdout 上说 MCP，无凭据
+hufu-ssh mcp --flat-tools                  # 平铺工具面：旧的 48 个独立工具
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import

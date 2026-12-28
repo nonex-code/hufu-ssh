@@ -63,6 +63,7 @@ make vet
 hufu-ssh                      # 打开桌面窗口（同 hufu-ssh gui）
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # 在 stdin/stdout 上说 MCP，无凭据
+hufu-ssh mcp --flat-tools     # 平铺工具面：旧的 48 个独立工具
 hufu-ssh daemon               # 前台常驻 agent
 hufu-ssh agent --auto         # 内部：CLI/MCP 按需拉起
 hufu-ssh init [--vault PATH] [--force]
@@ -116,7 +117,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
   Windows PowerShell、cmd、Git Bash/MSYS 和已安装的 WSL 发行版；macOS/Linux 探测 `$SHELL`、
   zsh、bash、fish、nushell、elvish、xonsh 等。可用 `HUFU_LOCAL_SHELLS` 增加自定义项。
   本地会话不经过 agent，也不会暴露给 AI。本地 shell 标签同样拦截并在终端里画 `mdview` / `xup` / `xdn`（路径按该 shell 的视角解释；cmd / PowerShell 读不到当前目录，相对路径会被拒绝），也有命令补全。
-- **命令补全**：远程会话和本地 shell 标签都可用。敲下第一个字符就出候选（前缀匹配；打了空格后补下一个参数 token；词首、子串、拼错一个字母的命中要 3 个字符以上）：候选来自本机记录（`~/.hufu-ssh/complete/`，按主机分开）和 shell 自己的历史文件（`~/.bash_history` / `~/.zsh_history` / `$HISTFILE`，只作提示、权重更低、落盘前同样脱敏，从不写入本机记录）。`Tab` 接受、`↑` / `↓` 选择、`Esc` 关闭；按过方向键或 `Tab` 之后再敲字会从屏幕读回草稿并继续出候选（接受时整行替换）。细节见 `internal/gui/help/help.html` 的「命令补全」一节。
+- **命令补全**：远程会话和本地 shell 标签都可用。候选面板浮在终端里、贴着输入行（光标）显示并跟着光标走；输入行靠近窗口底部时，面板翻到输入行上方。面板有底色、边框，顶部一行提示（`Ctrl+1…8 或点击接受 · Tab 归 shell`），候选行前面有序号 1–8：按 `Ctrl+1`…`Ctrl+8` 接受第 n 个候选，或者直接点击候选行接受（点击后键盘回到终端）。面板不抢键盘焦点，终端始终持有焦点：`Tab`、`↑` / `↓`、`←` / `→`、`Esc`、回车和普通字符都原样交给 shell，`Tab` 仍是 shell 自己的补全。敲下第一个字符就出候选（前缀匹配；打了空格后补下一个参数 token；词首、子串、拼错一个字母的命中要 3 个字符以上）：候选来自本机记录（`~/.hufu-ssh/complete/`，按主机分开）和 shell 自己的历史文件（`~/.bash_history` / `~/.zsh_history` / `$HISTFILE`，只作提示、权重更低、落盘前同样脱敏，从不写入本机记录）。按过方向键或 `Tab` 之后再敲字会从屏幕读回草稿并继续出候选（接受时整行替换）。细节见 `internal/gui/help/help.html` 的「命令补全」一节。
 - **容器**：会话工具栏的「容器」页：容器 / 概览 / 镜像 / Compose / K8s / 网络 / 存储卷 / 配置 八个子页；页头在发现两个以上可运行运行时时提供「运行时」切换（docker / podman / nerdctl；`kubectl` 不是容器运行时，不进这个切换）。概览只读：`docker info` / `podman info` + `system df`，以及 `kubectl cluster-info` / `get nodes` / `get pods -A`。镜像子页支持拉取、搜索、导入（主机文件，或本地文件先上传再 `load -i`）、构建、清理构建缓存 / 镜像，以及单个镜像的推送、更新（对同一引用重新 pull）、导出、打标签、删除。Compose 子页可新建项目：写 `<目录>/docker-compose.yml`（内容以 base64 写入，不经过 shell 解析）再 `up -d`，先显示目标路径与命令，也可以只保存不启动。容器子页可按容器创建（`run -d` 表单）、导入、升级、编辑（`update` 改重启策略 / CPU / 内存，`rename` 改名）、制作镜像（`commit`）、备份（`export`）。所有写操作都是「先显示精确命令 → 确认 → 审批 → 执行」；升级用只读 `inspect` 读回配置后 pull + stop + rm + run，无法精确还原的配置（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 自定义网络 / 资源限额 / 日志驱动等）会明确拒绝并列出原因。页头右侧「更新于」按当前子页自己的读取时刻更新，读取时说「读取中…」、确认的写入在飞时说「执行中…」；容器列表的「创建」列只显示日期（完整时间在 tooltip），每行五个按钮（启动 / 停止 / 重启 / 删除 / 更多）都在「操作」列里并与表头对齐；K8s 按资源类型用各自的「操作」列宽；Compose 的「新建编排」与「按目录操作」合并为一张卡；打开的表单限高页面的 55% 并在卡片内滚动（窗口低于 780 高时表单占整页、列表让位）；确认条里的长命令最多换行三行；打开日志时日志卡最高 150px 并与容器列表按 1 : 2 分高度，窄窗下容器列表仍可见；资源卡片读取中只在卡片头说一次。细节见 `internal/gui/help/help.html` 的「容器与集群」一节。
 - **系统**：会话工具栏的「系统」按钮（本地 shell 标签没有）在当前标签里读这台主机，三张子页：定时任务（`crontab -l` 读取，新增 / 删除一条都以整份 crontab 的 base64 写回，先显示将写入的内容与精确命令；另列 `systemctl list-timers` 并可启动 / 停止 / 启用 / 禁用 / 立即触发）、防火墙（只读探测 firewalld / ufw / nftables / iptables 并查看规则；只有 firewalld 与 ufw 有打开 / 关闭端口表单，nftables / iptables 只读）、服务（`systemctl list-units` 列表与筛选、`systemctl show` 详情、`journalctl` 最近 200 行；每行操作列直接是 启动 / 停止 / 重启 + 「更多」，「更多」或点 unit 名展开该 unit 的详情面板（再点收起），面板里是 重载 / 启用 / 禁用、「同时立即生效（--now）」开关（只对启用 / 禁用生效）、十一项属性与日志；关键系统服务没有任何写操作 —— 名单 ssh/sshd、network/networking/NetworkManager/systemd-networkd/systemd-resolved、systemd-logind/journald/udevd/timesyncd、dbus/dbus-broker、firewalld/ufw/nftables/iptables、auditd，行内不画按钮也不画「更多」（操作列改写「关键系统服务」）、详情面板只读，连拼命令的函数也拒绝）。写操作同样是「先显示精确命令 → 确认 → 审批 → 执行」。页头有一行统一摘要（定时任务 `crontab N 条 · timers M 个`、防火墙 `当前生效的：…`、服务 `共 N 个服务 · 失败 M 个`），内容整页单层滚动，三个子页的确认条统一固定在页下方（切换子页不串页），危险动作（写整份 crontab、停止 / 禁用 timer、改防火墙规则、停止 / 禁用服务）用红色分级，确认中按钮禁用并显示「执行中…」，成功后给「写入结果」/「执行结果」/「已执行：命令」反馈；读取时页头写「读取中…」；长主机名与长 unit 名省略并在 tooltip 显示全文。细节见 `internal/gui/help/help.html` 的「运维脚本」一节。
 - **服务器管理**：分组显示；每台主机两行（别名 + ★ + 认证方式 +「已连接」／`user@addr` + 标签 + 备注 +「上次连接 X」），行内动作分级（「连接」是实心主按钮，再是编辑、移到分组、删除）；筛选与选择各占一行（搜索框占余宽，回车在只剩一台时直接连接；`Esc` 先清筛选再关窗；0 选中时批量执行 / 批量传输不可点）；
@@ -194,18 +195,23 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 
 窗口右上角的 MCP 图标会复制本机实际路径的配置。
 
-主要工具按用途分组：
+默认只暴露 5 个工具，其余操作收进一个入口按需展开（宿主会把每个工具的名字、描述和 JSON schema 都塞进模型上下文，几十个工具是纯开销）：
 
-- **核心传输**：`ssh_hosts`、`ssh_ping`、`ssh_exec`、`ssh_upload`、`ssh_download`
-- **状态读取**：`ssh_health`、`ssh_sample`、`monitor_history`
-- **安全封装**：`ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
-  等写操作走确认过的封装，参数先校验再执行
-- **运维**：`facts_get`、`check_run`、`runbook_list`、`runbook_show`、`runbook_run`
-  （与面板 / `ai` 同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认 true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被拒，用环境变量 `HUFU_AI_PARTICIPATION=allow|ask|deny` 显式放开）
+- **`ssh_hosts`**、**`ssh_ping`**、**`ssh_exec`**：主机列表、连通性、执行命令（`ssh_exec` 支持 `sudo`、PTY、超时和输出截断）
+- **`ssh_transfer`**：收发文件，`{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}`（`upload` 时 `local` 是本机、`remote` 是远端，`download` 反之；原来 `ssh_upload` / `ssh_download` 两个工具合成了它）
+- **`hufu_op`**：`{op, args}`，一个入口包下原来的 43 个操作：
+  - 不写 `op` 或 `op: "list"`：返回目录 `{count, ops: [{name, group, summary}, …]}`（按 `name` 排序，`summary` 只是原描述的第一句）；`args.group` 可按 `health` / `monitor` / `safe` / `ops` / `container` / `k8s` / `compose` 过滤
+  - `op: "help"` + `args: {"name": "<op>"}`：返回该操作的完整描述与参数 schema（`{name, description, input_schema}`）；名字不认识时明确报错
+  - `op: "<名字>"` + `args`：执行，效果和结果与原来的独立工具完全一样。名字也就是原来的工具名：`ssh_health`、`ssh_sample`、`monitor_history`、`facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`、16 个 `ssh_safe_*` 写操作封装（参数先校验再执行）、`ssh_container_*`、`ssh_k8s_*`、`ssh_compose_*`
 
-`ssh_exec` 支持 `sudo`、PTY、超时和输出截断；所有动作受主机 `policy` 的
-`block`/`review`、`approval` 和可选的路径根限制。MCP 调用方还可通过
+运维类操作与面板 / `ai` 是同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认
+true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被拒，用环境变量
+`HUFU_AI_PARTICIPATION=allow|ask|deny` 显式放开。所有动作受主机 `policy` 的
+`block`/`review`、`approval` 和可选的路径根限制；MCP 调用方还可通过
 `mcp.permissions` 按 `server` / `server.tool` / `*` 设 `allow` / `approval` / `deny`。
+
+宿主不支持按需展开时，用 `hufu-ssh mcp --flat-tools`：工具面回到旧的平铺模式（每个操作
+一个独立工具，`ssh_upload` / `ssh_download` 也分开），其它行为不变。
 
 ## 配置
 

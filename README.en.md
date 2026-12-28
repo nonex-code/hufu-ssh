@@ -77,6 +77,7 @@ first run (`MYGO_MIRROR=https://ghproxy.net` if GitHub is blocked).
 hufu-ssh                      # open the desktop window (same as hufu-ssh gui)
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # MCP on stdin/stdout, no credentials
+hufu-ssh mcp --flat-tools     # flat tool surface: the old 48 separate tools
 hufu-ssh daemon               # foreground agent
 hufu-ssh agent --auto         # internal: on-demand agent
 hufu-ssh init [--vault PATH] [--force]
@@ -137,16 +138,24 @@ diagnostics go to stderr.
   them; cmd / PowerShell cannot report their working directory, so relative
   paths are refused), and they have command completion too.
 - **Command completion**: works in remote sessions and local shell tabs alike.
-  Candidates appear from the first character typed (prefix matches first; after
-  a space it completes the next argument token; word-start, substring and
-  one-typo matches need 3+ characters): they come from this machine's records
-  (`~/.hufu-ssh/complete/`, per host) and the shell's own history files
-  (`~/.bash_history`, `~/.zsh_history`, `$HISTFILE` — hints only, lower weight,
-  scrubbed the same way, never written to local records). `Tab` accepts, `↑` /
-  `↓` picks, `Esc` closes; after moving with arrow keys or pressing `Tab`,
-  typing again reads the draft back off the screen and completion resumes
-  (accepting replaces the whole line). See the 「命令补全」 section of
-  `internal/gui/help/help.html`.
+  The candidate panel floats inside the terminal, pinned to the input line (the
+  cursor) and following it as you type; near the bottom of the window it flips
+  above the input line. It has a background, a border and a hint line at the
+  top — `Ctrl+1…8 or click to accept · Tab stays with the shell` — and the
+  candidates are numbered 1–8: `Ctrl+1`…`Ctrl+8` accepts candidate n, or click
+  a candidate row to accept it (the keyboard returns to the terminal). The
+  panel never takes the keyboard focus — the terminal keeps it, and every key
+  the shell needs, `Tab`, `↑` / `↓`, `←` / `→`, `Esc`, Enter and printable
+  characters, is passed straight through; `Tab` stays the shell's own
+  completion. Candidates appear from the first character typed (prefix matches
+  first; after a space it completes the next argument token; word-start,
+  substring and one-typo matches need 3+ characters): they come from this
+  machine's records (`~/.hufu-ssh/complete/`, per host) and the shell's own
+  history files (`~/.bash_history`, `~/.zsh_history`, `$HISTFILE` — hints only,
+  lower weight, scrubbed the same way, never written to local records). After
+  moving with arrow keys or pressing `Tab`, typing again reads the draft back
+  off the screen and completion resumes (accepting replaces the whole line).
+  See the 「命令补全」 section of `internal/gui/help/help.html`.
 - **Containers**: the 「容器」 (Containers) pane of the session toolbar has
   eight sub views — 容器 (containers) / 概览 (overview) / 镜像 (images) / Compose /
   K8s / 网络 (networks) / 存储卷 (volumes) / 配置 (configs). When two or more
@@ -393,24 +402,44 @@ restart. Automatic download/install is opt-in.
 }
 ```
 
-Tools, grouped by purpose:
+By default the server exposes only five tools and folds the rest into one entry
+you expand on demand (hosts push every tool's name, description and JSON schema
+into the model's context, so dozens of tools are pure overhead):
 
-- **Core transport**: `ssh_hosts`, `ssh_ping`, `ssh_exec`, `ssh_upload`,
-  `ssh_download`
-- **State reading**: `ssh_health`, `ssh_sample`, `monitor_history`
-- **Safe wrappers**: `ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
-  — write operations go through validated wrappers that check arguments before
-  running
-- **Operations**: `facts_get`, `check_run`, `runbook_list`, `runbook_show`,
-  `runbook_run` (the same `internal/opstools` implementation the panel and `ai`
-  use; `runbook_run`'s `dry_run` defaults to true; the MCP process never opens
-  the vault and therefore defaults to `ask`, so `dry_run=false` is refused —
-  pass `HUFU_AI_PARTICIPATION=allow|ask|deny` to lift it)
+- **`ssh_hosts`**, **`ssh_ping`**, **`ssh_exec`**: list hosts, ping, run a
+  command (`ssh_exec` supports `sudo`, PTY, timeouts and output limits)
+- **`ssh_transfer`**: send or receive a file —
+  `{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}`;
+  with `upload` `local` is this machine and `remote` is the host, and the other
+  way round for `download` (it replaces the old `ssh_upload` / `ssh_download`
+  pair)
+- **`hufu_op`**: `{op, args}`, one entry for the other 43 operations:
+  - omit `op`, or `op: "list"`: returns the catalogue
+    `{count, ops: [{name, group, summary}, ...]}` (sorted by `name`; `summary`
+    is only the first sentence of the original description); `args.group`
+    filters by `health` / `monitor` / `safe` / `ops` / `container` / `k8s` /
+    `compose`
+  - `op: "help"` with `args: {"name": "<op>"}`: returns that operation's full
+    description and argument schema (`{name, description, input_schema}`); an
+    unknown name is a plain error
+  - `op: "<name>"` with `args`: runs it, with the same behaviour and the same
+    result as the separate tool had. The names are unchanged: `ssh_health`,
+    `ssh_sample`, `monitor_history`, `facts_get`, `check_run`, `runbook_list` /
+    `runbook_show` / `runbook_run`, the 16 `ssh_safe_*` write wrappers
+    (arguments are validated before anything runs), `ssh_container_*`,
+    `ssh_k8s_*`, `ssh_compose_*`
 
-`ssh_exec` supports `sudo`, PTY, timeouts and output limits; every action is
-checked against the host's `policy` `block`/`review`, `approval` and optional
-path roots. MCP callers can additionally set `allow` / `approval` / `deny` per
+The operations are the same `internal/opstools` implementation the panel and `ai`
+use; `runbook_run`'s `dry_run` defaults to true; the MCP process never opens the
+vault and therefore defaults to `ask`, so `dry_run=false` is refused — pass
+`HUFU_AI_PARTICIPATION=allow|ask|deny` to lift it. Every action is checked
+against the host's `policy` `block`/`review`, `approval` and optional path
+roots; MCP callers can additionally set `allow` / `approval` / `deny` per
 `server`, `server.tool` or `*` through `mcp.permissions`.
+
+For a host that cannot expand on demand, start with `hufu-ssh mcp --flat-tools`:
+the tool surface goes back to the old flat list (one separate tool per
+operation, `ssh_upload` and `ssh_download` apart again); nothing else changes.
 
 ## Configuration
 

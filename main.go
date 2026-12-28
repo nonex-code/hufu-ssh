@@ -122,7 +122,7 @@ func usage(w *os.File) {
   hufu-ssh gui [--vault PATH] [--endpoint ADDR]
         Open the desktop window explicitly.
 
-  hufu-ssh mcp [--endpoint ADDR] [--expose-addr]
+  hufu-ssh mcp [--endpoint ADDR] [--expose-addr] [--flat-tools]
         Speak the Model Context Protocol on stdin/stdout and forward tool calls
         to the agent. Contains no credentials: safe for an AI host to spawn.
         If no agent is running, one is started and the user is asked for the

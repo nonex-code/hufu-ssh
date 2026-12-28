@@ -416,8 +416,12 @@ func TestCompleterInsertKeepsTheTrackerInStep(t *testing.T) {
 	if cands := tb.completer.Suggest(); len(cands) != 1 || cands[0].Insert != "ectl get pods" {
 		t.Fatalf("candidates = %+v", cands)
 	}
-	if !opts.OnKey(0, ui.KeyTab) {
-		t.Fatal("Tab did not reach the completer")
+	if opts.OnKey(0, ui.KeyTab) {
+		t.Fatal("Tab reached the completer: it belongs to the shell")
+	}
+	tb.completer.Refresh()
+	if !opts.OnKey(ui.Ctrl, ui.Key1) {
+		t.Fatal("Ctrl+1 did not reach the completer")
 	}
 	if got := sh.writtenString(); got != "kubectl get pods" {
 		t.Fatalf("the shell got %q, want the completed line", got)

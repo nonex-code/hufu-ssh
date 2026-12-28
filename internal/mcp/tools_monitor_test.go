@@ -30,15 +30,26 @@ func TestMonitorToolDefs(t *testing.T) {
 	if len(required) != 1 || required[0] != "host" {
 		t.Fatalf("required = %v", required)
 	}
-	// The server's tool list includes it next to the health tools.
+	// The definitions still reach the client: in the flat list by name and in
+	// the default surface through hufu_op's catalog (tools_op.go).
 	names := map[string]bool{}
-	for _, tool := range toolDefs() {
+	for _, tool := range flatToolDefs() {
 		names[tool.Name] = true
 	}
 	for _, want := range []string{"ssh_health", "ssh_sample", "monitor_history"} {
 		if !names[want] {
-			t.Fatalf("toolDefs is missing %q", want)
+			t.Fatalf("flatToolDefs is missing %q", want)
 		}
+	}
+	catalog := map[string]string{}
+	for _, e := range opDirectory() {
+		catalog[e.Name] = e.Group
+	}
+	if catalog["ssh_health"] != "health" || catalog["ssh_sample"] != "health" {
+		t.Fatalf("hufu_op catalog health group = %v", catalog)
+	}
+	if catalog["monitor_history"] != "monitor" {
+		t.Fatalf("hufu_op catalog monitor group = %q, want monitor", catalog["monitor_history"])
 	}
 }
 

@@ -59,7 +59,7 @@ func applyParticipationEnv(raw string, logf func(string, ...any)) string {
 // cmdMCP is the AI-facing entry point. It is spawned by the AI host and must
 // stay credential free: it only forwards tool calls to the running agent.
 func cmdMCP(args []string) int {
-	spec := map[string]bool{"endpoint": true, "expose-addr": false}
+	spec := map[string]bool{"endpoint": true, "expose-addr": false, "flat-tools": false}
 	f, err := parseFlags(args, spec)
 	if err != nil {
 		fatalf("%v", err)
@@ -89,8 +89,11 @@ func cmdMCP(args []string) int {
 	srv := mcp.New(mcp.Config{
 		Endpoint:   ep,
 		ExposeAddr: f.bool("expose-addr"),
-		Version:    version.Value,
-		Log:        lg,
+		// --flat-tools restores the old flat tool list (48 tools, ssh_upload
+		// and ssh_download separate) for a host or prompt built against it.
+		FlatTools: f.bool("flat-tools"),
+		Version:   version.Value,
+		Log:       lg,
 		Ensure: func(ctx context.Context) error {
 			if err := ensureAgent(ctx, ep); err != nil {
 				return fmt.Errorf("%s", unlockMessage(err))

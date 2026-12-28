@@ -168,35 +168,18 @@ func TestParseError(t *testing.T) {
 	}
 }
 
+// The default tools/list is the five top-level tools of the 方案 B contract;
+// the other 43 operations are in the hufu_op catalog (tools_op_test.go).
 func TestToolsList(t *testing.T) {
 	lines := run(t, mcp.Config{}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
 	result := lines[0]["result"].(map[string]any)
 	tools := result["tools"].([]any)
 	want := map[string]bool{
-		"ssh_hosts": false, "ssh_exec": false, "ssh_upload": false,
-		"ssh_download": false, "ssh_ping": false,
-		"ssh_health": false, "ssh_sample": false,
-		"monitor_history": false,
-		// Safe wrappers share the AI engine's registry (15 tools).
-		"ssh_safe_rm": false, "ssh_safe_write": false, "ssh_safe_rsync": false,
-		"ssh_safe_dd": false, "ssh_safe_mkfs": false, "ssh_safe_mount": false,
-		"ssh_safe_chmod": false, "ssh_safe_chown": false, "ssh_safe_kill": false,
-		"ssh_safe_service": false, "ssh_safe_firewall": false, "ssh_safe_system": false,
-		"ssh_safe_account": false, "ssh_safe_package": false, "ssh_safe_cron": false,
-		"ssh_safe_config_set": false,
-		// Operations platform (issue #3).
-		"facts_get": false, "check_run": false,
-		"runbook_list": false, "runbook_show": false, "runbook_run": false,
-		// Containers (issue #12): M1 read-only trio, M2 write tools and the
-		// read-only cluster get.
-		"ssh_container_list": false, "ssh_container_logs": false, "ssh_container_images": false,
-		"ssh_container_start": false, "ssh_container_stop": false,
-		"ssh_container_restart": false, "ssh_container_rm": false,
-		"ssh_k8s_get": false, "ssh_k8s_logs": false, "ssh_k8s_describe": false,
-		"ssh_k8s_scale": false, "ssh_k8s_rollout_restart": false, "ssh_k8s_delete": false,
-		// docker-compose (#264 item 2).
-		"ssh_compose_ls": false, "ssh_compose_ps": false, "ssh_compose_logs": false,
-		"ssh_compose_up": false, "ssh_compose_down": false, "ssh_compose_restart": false,
+		"ssh_hosts": false, "ssh_exec": false, "ssh_transfer": false,
+		"ssh_ping": false, "hufu_op": false,
+	}
+	if len(tools) != len(want) {
+		t.Fatalf("tools/list returned %d tools, want %d", len(tools), len(want))
 	}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)
@@ -216,6 +199,56 @@ func TestToolsList(t *testing.T) {
 	for name, found := range want {
 		if !found {
 			t.Fatalf("missing tool %q", name)
+		}
+	}
+}
+
+// --flat-tools advertises the legacy flat list: 48 tools, ssh_upload and
+// ssh_download separate and the other 43 top-level instead of hufu_op.
+func TestToolsListFlat(t *testing.T) {
+	lines := run(t, mcp.Config{FlatTools: true}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
+	tools := lines[0]["result"].(map[string]any)["tools"].([]any)
+	if len(tools) != 48 {
+		t.Fatalf("flat tools/list returned %d tools, want 48", len(tools))
+	}
+	names := map[string]bool{}
+	for _, raw := range tools {
+		name := raw.(map[string]any)["name"].(string)
+		if names[name] {
+			t.Fatalf("duplicate tool %q", name)
+		}
+		names[name] = true
+	}
+	for _, name := range []string{
+		"ssh_hosts", "ssh_exec", "ssh_upload", "ssh_download", "ssh_ping",
+		"ssh_health", "ssh_sample", "monitor_history",
+		// Safe wrappers share the AI engine's registry (16 tools).
+		"ssh_safe_rm", "ssh_safe_write", "ssh_safe_rsync",
+		"ssh_safe_dd", "ssh_safe_mkfs", "ssh_safe_mount",
+		"ssh_safe_chmod", "ssh_safe_chown", "ssh_safe_kill",
+		"ssh_safe_service", "ssh_safe_firewall", "ssh_safe_system",
+		"ssh_safe_account", "ssh_safe_package", "ssh_safe_cron",
+		"ssh_safe_config_set",
+		// Operations platform.
+		"facts_get", "check_run",
+		"runbook_list", "runbook_show", "runbook_run",
+		// Containers: M1 read-only trio, M2 write tools and ssh_k8s_get.
+		"ssh_container_list", "ssh_container_logs", "ssh_container_images",
+		"ssh_container_start", "ssh_container_stop",
+		"ssh_container_restart", "ssh_container_rm",
+		"ssh_k8s_get", "ssh_k8s_logs", "ssh_k8s_describe",
+		"ssh_k8s_scale", "ssh_k8s_rollout_restart", "ssh_k8s_delete",
+		// docker-compose.
+		"ssh_compose_ls", "ssh_compose_ps", "ssh_compose_logs",
+		"ssh_compose_up", "ssh_compose_down", "ssh_compose_restart",
+	} {
+		if !names[name] {
+			t.Fatalf("flat list is missing %q", name)
+		}
+	}
+	for _, name := range []string{"ssh_transfer", "hufu_op"} {
+		if names[name] {
+			t.Fatalf("the flat list must not carry %q", name)
 		}
 	}
 }
@@ -316,12 +349,57 @@ func TestListHostsHidesAddressByDefault(t *testing.T) {
 	}
 }
 
-func TestUploadAndDownloadForwardPaths(t *testing.T) {
+// ssh_transfer merges ssh_upload and ssh_download: direction picks the
+// handler, and the arguments are forwarded untouched. This is the default
+// surface; the flat surface is checked next to it.
+func TestTransferForwardsBothDirections(t *testing.T) {
 	fa := startFakeAgent(t, func(req proto.Request) proto.Response {
 		return proto.Response{OK: true, Action: req.Op, Host: req.Host, Bytes: 42, Sha256: "abc"}
 	})
 
-	lines := run(t, mcp.Config{Endpoint: fa.ep}, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_upload","arguments":{"host":"h","local":"/tmp/a","remote":"/srv/a","mkdir":true,"verify":true}}}
+	lines := run(t, mcp.Config{Endpoint: fa.ep}, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_transfer","arguments":{"host":"h","direction":"upload","local":"/tmp/a","remote":"/srv/a","mkdir":true,"verify":true}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ssh_transfer","arguments":{"host":"h","direction":"download","remote":"/var/log/x","local":"/tmp/x"}}}
+`)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 replies, got %d", len(lines))
+	}
+	if isError(t, lines[0]) || isError(t, lines[1]) {
+		t.Fatalf("unexpected error: %v", lines)
+	}
+	if fa.requests[0].Op != proto.OpUpload || !fa.requests[0].Mkdir || !fa.requests[0].Verify {
+		t.Fatalf("upload request = %+v", fa.requests[0])
+	}
+	if fa.requests[0].Local != "/tmp/a" || fa.requests[0].Remote != "/srv/a" {
+		t.Fatalf("upload paths = %q -> %q", fa.requests[0].Local, fa.requests[0].Remote)
+	}
+	if fa.requests[1].Op != proto.OpDownload || fa.requests[1].Remote != "/var/log/x" || fa.requests[1].Local != "/tmp/x" {
+		t.Fatalf("download request = %+v", fa.requests[1])
+	}
+
+	// A missing or unknown direction is a usage error and reaches no agent.
+	lines = run(t, mcp.Config{Endpoint: fa.ep}, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ssh_transfer","arguments":{"host":"h","local":"/tmp/a","remote":"/srv/a"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ssh_transfer","arguments":{"host":"h","direction":"sideways","local":"/tmp/a","remote":"/srv/a"}}}
+`)
+	for i, line := range lines {
+		if !isError(t, line) {
+			t.Fatalf("reply %d must be a usage error: %v", i, line)
+		}
+		if !strings.Contains(textOf(t, line), "direction") {
+			t.Fatalf("reply %d does not mention direction: %s", i, textOf(t, line))
+		}
+	}
+	if len(fa.requests) != 2 {
+		t.Fatalf("a bad direction reached the agent: %+v", fa.requests)
+	}
+}
+
+// The flat surface keeps ssh_upload and ssh_download as separate tools.
+func TestFlatUploadAndDownloadForwardPaths(t *testing.T) {
+	fa := startFakeAgent(t, func(req proto.Request) proto.Response {
+		return proto.Response{OK: true, Action: req.Op, Host: req.Host, Bytes: 42, Sha256: "abc"}
+	})
+
+	lines := run(t, mcp.Config{Endpoint: fa.ep, FlatTools: true}, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ssh_upload","arguments":{"host":"h","local":"/tmp/a","remote":"/srv/a","mkdir":true,"verify":true}}}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ssh_download","arguments":{"host":"h","remote":"/var/log/x","local":"/tmp/x"}}}
 `)
 	if len(lines) != 2 {
@@ -395,8 +473,7 @@ func TestTransferToolSchemasMatchTheWire(t *testing.T) {
 	lines := run(t, mcp.Config{}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
 	tools := lines[0]["result"].(map[string]any)["tools"].([]any)
 	want := map[string][]string{
-		"ssh_upload":   {"host", "local", "remote", "mkdir", "mode", "verify"},
-		"ssh_download": {"host", "remote", "local", "mode", "verify"},
+		"ssh_transfer": {"host", "direction", "local", "remote", "mkdir", "mode", "verify"},
 	}
 	seen := 0
 	for _, raw := range tools {
@@ -421,6 +498,12 @@ func TestTransferToolSchemasMatchTheWire(t *testing.T) {
 				t.Fatalf("%s declares %q, which proto.Request cannot carry", name, key)
 			}
 		}
+		if dir, _ := props["direction"].(map[string]any); dir["type"] != "string" {
+			t.Fatalf("%s direction schema = %v", name, props["direction"])
+		}
+		if enum, _ := props["direction"].(map[string]any)["enum"].([]any); len(enum) != 2 || enum[0] != "upload" || enum[1] != "download" {
+			t.Fatalf("%s direction enum = %v, want upload/download", name, props["direction"])
+		}
 		desc := strings.ToLower(tool["description"].(string))
 		for _, phrase := range []string{"retr", "prefix"} {
 			if !strings.Contains(desc, phrase) {
@@ -430,5 +513,38 @@ func TestTransferToolSchemasMatchTheWire(t *testing.T) {
 	}
 	if seen != len(want) {
 		t.Fatalf("found %d transfer tools, want %d", seen, len(want))
+	}
+
+	// The flat surface still declares the two separate tools.
+	lines = run(t, mcp.Config{FlatTools: true}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
+	tools = lines[0]["result"].(map[string]any)["tools"].([]any)
+	flatWant := map[string][]string{
+		"ssh_upload":   {"host", "local", "remote", "mkdir", "mode", "verify"},
+		"ssh_download": {"host", "remote", "local", "mode", "verify"},
+	}
+	flatSeen := 0
+	for _, raw := range tools {
+		tool := raw.(map[string]any)
+		name := tool["name"].(string)
+		expected, ok := flatWant[name]
+		if !ok {
+			if name == "ssh_transfer" {
+				t.Fatal("the flat surface must not carry ssh_transfer")
+			}
+			continue
+		}
+		flatSeen++
+		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		if len(props) != len(expected) {
+			t.Fatalf("%s declares %d properties, want %d: %v", name, len(props), len(expected), props)
+		}
+		for _, key := range expected {
+			if _, ok := props[key]; !ok {
+				t.Fatalf("%s is missing the %q argument: %v", name, key, props)
+			}
+		}
+	}
+	if flatSeen != len(flatWant) {
+		t.Fatalf("found %d flat transfer tools, want %d", flatSeen, len(flatWant))
 	}
 }

@@ -378,23 +378,31 @@ func TestRunbookRunRefusedUnderAsk(t *testing.T) {
 
 // The MCP runbook_run description must not promise execution from dry_run=false
 // alone: the default participation (ask) refuses it until the host allows it.
+// The full description lives behind hufu_op op "help" now, not in tools/list.
 func TestMCPRunbookRunDescriptionMentionsParticipation(t *testing.T) {
-	lines := run(t, mcp.Config{}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
-	tools := lines[0]["result"].(map[string]any)["tools"].([]any)
-	for _, raw := range tools {
-		tool := raw.(map[string]any)
-		if tool["name"] != "runbook_run" {
-			continue
-		}
-		desc := strings.ToLower(tool["description"].(string))
-		for _, want := range []string{"participation", "ask", "refused"} {
-			if !strings.Contains(desc, want) {
-				t.Errorf("runbook_run description is missing %q: %s", want, tool["description"])
-			}
-		}
-		return
+	text, isErr := callTool(t, mcp.Config{}, "hufu_op", map[string]any{
+		"op":   "help",
+		"args": map[string]any{"name": "runbook_run"},
+	})
+	if isErr {
+		t.Fatalf("hufu_op help runbook_run failed: %s", text)
 	}
-	t.Fatal("runbook_run is not listed")
+	var help struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal([]byte(text), &help); err != nil {
+		t.Fatalf("help is not JSON: %v (%s)", err, text)
+	}
+	if help.Name != "runbook_run" {
+		t.Fatalf("help name = %q", help.Name)
+	}
+	desc := strings.ToLower(help.Description)
+	for _, want := range []string{"participation", "ask", "refused"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("runbook_run description is missing %q: %s", want, help.Description)
+		}
+	}
 }
 
 // The MCP face follows the same three states through opstools.SetAIParticipation
