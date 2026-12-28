@@ -849,11 +849,11 @@
     <h3>只读（不给审批）</h3>
     <ul>
       <li>容器列表：ID、名字、镜像、状态、端口、创建时间——<strong>「创建」列只显示日期</strong>，完整时间在单元格的 tooltip 里；镜像列表。</li>
-      <li>单个容器的日志：最近 N 行；命中字节上限时保留最新行。打开日志时日志卡最高 150 像素，并与上面的容器列表按 1 : 2 分高度，窄窗（900×600）下容器列表仍保留能看行的高度，列表和日志各有自己的滚动区。</li>
+      <li>单个容器的日志：最近 N 行；命中字节上限时保留最新行。日志在展开区里点「日志」才显示，限高在展开区自己滚动，页面底部不再有日志卡。</li>
       <li>概览：docker / podman 的 <code>info</code> 与 <code>system df</code>，以及 kubectl 的集群信息（见下）。</li>
       <li>Compose：项目列表与 <code>ps</code> / <code>logs</code>。</li>
       <li>K8s：列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
-      <li>网络 / 存储卷 / 配置：各自的列表；存储卷还可以点一行看 inspect 摘要。</li>
+      <li>网络 / 存储卷 / 配置：各自的列表；存储卷点开一行后可以在展开区点「查看详情」看 inspect 摘要。</li>
     </ul>
 
     <h3>概览（只读）</h3>
@@ -872,7 +872,7 @@
     </ul>
 
     <h3>容器子页：逐容器操作</h3>
-    <p>列表上方操作栏有两个入口：「创建容器」（<code>run -d</code>）和「导入容器」（<code>import</code>）；列表卡头写「容器列表」与「共 N 个 · 运行中 M 个」（空列表只说标题）。打开表单时卡片最高占页面的 55%、内容在卡片内部滚动；窗口高度不足 780 时表单临时占整页、列表让位（收起表单就回来），表单不会再被挤出窗口。每一行的五个按钮（启动 / 停止 / 重启 / 删除 / 更多）都在「操作」列这块固定宽度的格子里：表头「操作」与行内按钮对齐，窄窗下「更多」也不会被挤出行；「更多」打开这个容器的操作卡片（编辑 / 升级 / 制作镜像 / 备份）。确认条里的命令最多换行三行，完整命令同时在 tooltip 里，长路径不会在右边缘被裁掉。</p>
+    <p>列表上方操作栏有两个入口：「创建容器」（<code>run -d</code>）和「导入容器」（<code>import</code>）；列表卡头写「容器列表」与「共 N 个 · 运行中 M 个」（空列表只说标题）。打开表单时卡片最高占页面的 55%、内容在卡片内部滚动；窗口高度不足 780 时表单临时占整页、列表让位（收起表单就回来），表单不会再被挤出窗口。列表只列条目：名称 / 镜像 / 状态 / 端口 / 创建 加行尾的折叠标记（折叠 <code>▸</code>、展开 <code>▾</code>），表头没有「操作」列。整行可点：点一下在这行<strong>正下方</strong>展开该容器的操作面板（左侧一条强调色竖条），再点收起，一次只展开一条。展开区里是 启动 / 停止 / 重启 / 删除 / 更多 与「日志」这几个按钮 —— 「更多」打开这个容器的操作卡片（编辑 / 升级 / 制作镜像 / 备份），「日志」点一下才在展开区里显示「日志 · &lt;名字&gt;」（限高、内部滚动）再点收起；页面底部不再有日志卡片，容器 exec 不可用那句说明也从页面顶部移进了展开区。确认条里的命令最多换行三行，完整命令同时在 tooltip 里，长路径不会在右边缘被裁掉。</p>
     <table>
       <thead><tr><th>动作</th><th>做什么</th><th>要点</th></tr></thead>
       <tbody>
@@ -892,12 +892,12 @@
     <h3>镜像子页</h3>
     <ul>
       <li>工具栏的五个表单按钮：<strong>拉取</strong>（<code>pull &lt;镜像引用&gt;</code>）、<strong>搜索</strong>（<code>search</code>，只读，不走审批）、<strong>导入</strong>、<strong>构建</strong>、<strong>清理</strong>。每个表单填好后先在确认条显示完整命令。</li>
-      <li><strong>搜索</strong>：结果表列出 名称 / 描述 / 星标 / 官方，每行有「拉取镜像」；「清空结果」回到本地镜像列表。搜不到时给出常见原因（主机连不上镜像仓库、运行时太旧不支持 <code>--format</code>、公司代理未配置）。</li>
+      <li><strong>搜索</strong>：结果表列出 名称 / 描述 / 星标 / 官方，点开一行后在展开区里有「拉取镜像」；「清空结果」回到本地镜像列表。搜不到时给出常见原因（主机连不上镜像仓库、运行时太旧不支持 <code>--format</code>、公司代理未配置）。</li>
       <li><strong>导入</strong>：两种来源——「主机文件」（<code>load -i &lt;主机文件&gt;</code>）和「本地文件」（先把本机 tar 上传到主机，再执行 <code>load -i</code>；「主机目标」留空 = <code>/tmp/&lt;文件名&gt;</code>；按钮「上传并导入」）。</li>
       <li><strong>构建</strong>：标签（如 <code>app:dev</code>）、可选的 Dockerfile（留空 = 上下文里的 Dockerfile）、主机上的上下文目录（如 <code>/srv/app</code>）；命令 <code>build -t &lt;标签&gt; &lt;上下文&gt;</code>。</li>
       <li><strong>清理</strong>：「清理构建缓存」= <code>builder prune -f</code>；「清理镜像」= <code>image prune -f</code>，勾「含全部未使用镜像（-a）」再加 <code>-a</code>。</li>
-      <li>本地镜像每行五个操作：<strong>推送</strong>（<code>push</code>）、<strong>更新</strong>（对同一个引用再 <code>pull</code> 一次）、<strong>导出</strong>（<code>save</code> 到表单里的「导出路径」，文件留在主机，可用文件面板下载）、<strong>标签</strong>（<code>tag</code> 到「新标签」）、<strong>删除</strong>（<code>rmi</code>；勾「删除时加 -f（强制）」才带 <code>-f</code>，确认条显示实际的 rmi 命令）。</li>
-      <li><code>&lt;none&gt;:&lt;none&gt;</code> 这种没有引用的镜像行只提供「删除」（按 ID 删）。</li>
+      <li>本地镜像点开一行后，展开区里五个操作：<strong>推送</strong>（<code>push</code>）、<strong>更新</strong>（对同一个引用再 <code>pull</code> 一次）、<strong>导出</strong>（<code>save</code> 到表单里的「导出路径」，文件留在主机，可用文件面板下载）、<strong>标签</strong>（<code>tag</code> 到「新标签」）、<strong>删除</strong>（<code>rmi</code>；勾「删除时加 -f（强制）」才带 <code>-f</code>，确认条显示实际的 rmi 命令）。</li>
+      <li><code>&lt;none&gt;:&lt;none&gt;</code> 这种没有引用的镜像行展开后只提供「删除」（按 ID 删）。</li>
     </ul>
 
     <h3>Compose 子页</h3>
@@ -924,11 +924,12 @@
       <thead><tr><th>子页</th><th>读</th><th>写</th></tr></thead>
       <tbody>
         <tr><td>网络</td><td><code>docker network ls</code> / <code>podman network ls</code>：名称、驱动。</td><td>新建网络（名称、驱动留空按运行时默认——docker 是 bridge、子网留空由运行时挑网段）；删除一个网络。</td></tr>
-        <tr><td>存储卷</td><td><code>docker volume ls</code> / <code>podman volume ls</code>：名称、驱动；点一行看 inspect 摘要（名称 / 驱动 / 作用域 / 挂载点 / 创建于）。</td><td>新建存储卷（名称、驱动）；「清理未使用」（删除所有没有被容器使用的存储卷，数据卷不会自动备份）；删除一个存储卷（正在被使用的会被运行时拒绝）。</td></tr>
+        <tr><td>存储卷</td><td><code>docker volume ls</code> / <code>podman volume ls</code>：名称、驱动；点开一行后在展开区点「查看详情」看 inspect 摘要（名称 / 驱动 / 作用域 / 挂载点 / 创建于），再点收起。</td><td>新建存储卷（名称、驱动）；「清理未使用」（删除所有没有被容器使用的存储卷，数据卷不会自动备份）；删除一个存储卷（正在被使用的会被运行时拒绝）。</td></tr>
         <tr><td>配置</td><td><code>docker config ls</code>（需要 swarm manager）：名称、创建时间。</td><td>新建配置（名称、主机上的文件路径——本程序只传路径，不读内容；只在 swarm manager 上可用）；删除一个配置。</td></tr>
       </tbody>
     </table>
     <ul>
+      <li>三个列表也只列条目：点一行在它正下方展开操作面板（网络、配置只有「删除」；存储卷是「查看详情」+「删除」），再点收起，一次只展开一条。</li>
       <li>三个列表各自成表，右上「刷新」重读当前子页；自己写完也会重读；探测刚选出运行时时，当前资源子页会自动补读一次。</li>
       <li>读取中时「读取中…」只在卡片标题行说一次，表体不再重复说第二遍（容器列表与 Compose 项目也一样只在页头说）；每次读取都会刷新页头的「更新于」。</li>
       <li>这台主机没有 docker / podman 时，各子页给一句说明而不是红色报错；<code>config</code> 是 docker swarm 的资源——podman 没有这条命令，没启用 swarm manager 的 docker 主机也会显示说明。</li>
@@ -1055,15 +1056,15 @@
       <li><strong>危险动作红色分级</strong>：写整份 crontab、停止 / 禁用 timer、改防火墙规则、服务的停止 / 禁用，用红色边框和红色确认按钮；其它动作用普通主按钮。</li>
       <li><strong>确认中按钮禁用</strong>：命令已经在路上时确认按钮变成「执行中…」且点不动，同一条命令不会发两次。</li>
       <li><strong>成功后有结果反馈</strong>：写 crontab 有「写入结果」卡，timer 与服务操作有「执行结果」，服务详情里写「已执行：命令」。</li>
-      <li><strong>页头提示与省略</strong>：任一读取或在飞的写入期间页头写「读取中…」；长主机名与长 unit 名按列宽省略，完整文字在 tooltip（以及下方详情卡）里。</li>
-      <li><strong>关键系统服务只读</strong>：名单里的 unit 不提供任何写操作 —— 行内操作列不画启动 / 停止 / 重启，也不画「更多」，改写「关键系统服务」；详情面板只读并写明「关键系统服务不在此处操作，请在终端自行处理」，连 --now 开关都不画；即使有人绕过界面去拼命令，构造 <code>systemctl</code> 命令的函数同样拒绝。判定忽略大小写、<code>.service</code> 后缀与 <code>@</code> 实例名：ssh / sshd；network / networking / NetworkManager / systemd-networkd / systemd-resolved；systemd-logind / systemd-journald / systemd-udevd / systemd-timesyncd；dbus / dbus-broker；firewalld / ufw / nftables / iptables；auditd。名单外的 unit 不受影响。</li>
+      <li><strong>页头提示与省略</strong>：任一读取或在飞的写入期间页头写「读取中…」；长主机名与长 unit 名按列宽省略，完整文字在 tooltip（以及展开区里的详情）里。</li>
+      <li><strong>关键系统服务只读</strong>：名单里的 unit 不提供任何写操作 —— 行展开后的操作面板不画 启动 / 停止 / 重启 / 重载 / 启用 / 禁用，也不画「同时立即生效（--now）」勾选框，只写「关键系统服务不在此处操作，请在终端自行处理」（「查看详情」「日志」两个只读按钮还在）；即使有人绕过界面去拼命令，构造 <code>systemctl</code> 命令的函数同样拒绝。判定忽略大小写、<code>.service</code> 后缀与 <code>@</code> 实例名：ssh / sshd；network / networking / NetworkManager / systemd-networkd / systemd-resolved；systemd-logind / systemd-journald / systemd-udevd / systemd-timesyncd；dbus / dbus-broker；firewalld / ufw / nftables / iptables；auditd。名单外的 unit 不受影响。</li>
     </ul>
     <table>
       <thead><tr><th>子页</th><th>能做什么</th></tr></thead>
       <tbody>
         <tr><td>定时任务</td><td><strong>用户 crontab</strong>：读 <code>crontab -l</code>（<code>no crontab</code> 视为空，不是错误），表格列出 分 / 时 / 日 / 月 / 周 / 命令。新增条目表单（分 0-59、时 0-23、日 1-31、月 1-12、周 0-7，命令不能含换行）先校验，再「生成写入计划」：展示将写入的整份 crontab 与精确命令，确认后整份 base64 写回（<code>printf %s '&lt;base64&gt;' | base64 -d | crontab -</code>），注释与 SHELL/PATH 等设置原样保留。修改一条 = 先删除再新增（删一条也是整份写回计划）；先读到当前 crontab 才能改。<strong>systemd timers</strong>：读 <code>systemctl list-timers --all --no-pager</code>，选中一个 timer 后可 启动 / 停止 / 启用 / 禁用，也可「立即触发」它对应的 service（同样先出确认条）；没有 systemd 或 list-timers 不可用时只影响这一半，crontab 照常可用。</td></tr>
         <tr><td>防火墙</td><td>右上「刷新」跑一次只读探测：看本机装了哪些防火墙工具（firewalld / ufw / nftables / iptables）、哪个在生效（「当前生效的：…」/「未发现」），可点已安装的后端看它的规则（firewalld 按区域、ufw 状态与规则表、nftables、iptables 表；解析不了的展示命令原始输出）。<strong>只有 firewalld 与 ufw 有「修改端口规则」表单</strong>：打开端口 / 关闭端口、端口或范围（如 <code>8080</code> 或 <code>8000-8010</code>）、协议（tcp / udp / sctp / dccp）、生效方式（永久（<code>--permanent + --reload</code>）或临时（立即生效，重启丢失））；「生成计划」→「准备执行」→ 确认条「确认」→ 审批。改过表单后旧计划作废，需重新生成。nftables / iptables 只读，页面写明本版本不提供直接写入；启停防火墙服务去「服务」子页。</td></tr>
-        <tr><td>服务</td><td>列表来自 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>，带筛选框（unit 名或描述）与「清空」，失败的 unit 排在最前。每行的操作列直接有 启动 / 停止 / 重启 与「更多」：「更多」（或点 unit 名）展开这个 unit 的详情面板，再点一下收起。面板里是 重载 / 启用 / 禁用 与「同时立即生效（--now）」勾选框（<code>--now</code> 只对启用 / 禁用生效，别的动作忽略它），下面依次是 <code>systemctl show</code> 的十一项属性（Id / Description / LoadState / ActiveState / SubState / UnitFileState / MainPID / ExecMainStatus / FragmentPath / Triggers / TriggeredBy，空值写 —）与 <code>journalctl -u &lt;unit&gt; -n 200 --no-pager</code> 的日志（限高、自带滚动条）。点一个动作只在卡片里显示「将执行：<code>systemctl …</code>」，点确认后走审批。只支持 <code>.service</code> unit，unit 名必须过白名单校验。主机没有运行 systemd（容器、sysvinit、WSL 等）时显示说明而不是报错。</td></tr>
+        <tr><td>服务</td><td>列表来自 <code>systemctl list-units --type=service --all --no-pager --plain --no-legend</code>，带筛选框（unit 名或描述）与「清空」，失败的 unit 排在最前。列表只列条目：UNIT / LOAD / ACTIVE / SUB / 描述 加行尾的折叠标记（折叠 <code>▸</code>、展开 <code>▾</code>），表头没有「操作」列；整行可点，点一下在这行<strong>正下方</strong>展开该 unit 的操作面板，再点收起，一次只展开一条。展开区里是 启动 / 停止 / 重启 / 重载 / 启用 / 禁用 与「查看详情」「日志」这些按钮，以及「同时立即生效（--now）」勾选框（<code>--now</code> 只对启用 / 禁用生效，别的动作忽略它）；「查看详情」点一下才显示 <code>systemctl show</code> 的十一项属性（Id / Description / LoadState / ActiveState / SubState / UnitFileState / MainPID / ExecMainStatus / FragmentPath / Triggers / TriggeredBy，空值写 —），「日志」点一下才显示 <code>journalctl -u &lt;unit&gt; -n 200 --no-pager</code> 的日志（两块都限高、内部滚动），两个都再点收起。点一个动作只在卡片里显示「将执行：<code>systemctl …</code>」，点确认后走审批。只支持 <code>.service</code> unit，unit 名必须过白名单校验。主机没有运行 systemd（容器、sysvinit、WSL 等）时显示说明而不是报错。</td></tr>
       </tbody>
     </table>
 
