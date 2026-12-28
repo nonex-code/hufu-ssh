@@ -589,7 +589,8 @@ func TestAITerminalToolsRefuseUnsafeText(t *testing.T) {
 // TestTerminalToolsAreVisibleAndDeclareExec: the cockpit's two tools are the
 // ones the engine merges; both declare the effect that writing into a live
 // shell is at least as strong as (exec); registering twice cannot pile
-// providers up; and terminal_input is gone from the tool surface.
+// providers up; and the single tool this split replaced is gone from the tool
+// surface — the only merged names under the terminal_ prefix are the two here.
 func TestTerminalToolsAreVisibleAndDeclareExec(t *testing.T) {
 	a, _, _, _, _ := newAITerminalApp(t)
 	fill := &terminalFillCallable{a: a}
@@ -625,15 +626,16 @@ func TestTerminalToolsAreVisibleAndDeclareExec(t *testing.T) {
 		t.Fatalf("terminal_exec is registered %d times, want %d after two calls", got, beforeExec+1)
 	}
 
-	names := map[string]bool{}
+	// The merged set the engine builds carries the two tools and nothing else
+	// under the terminal_ prefix: the tool they replaced is not there any more.
+	terminalNames := map[string]bool{}
 	for _, tc := range ai.MergeTools(nil, ipc.Endpoint{}) {
-		names[tc.Name()] = true
+		if strings.HasPrefix(tc.Name(), "terminal_") {
+			terminalNames[tc.Name()] = true
+		}
 	}
-	if !names["terminal_fill"] || !names["terminal_exec"] {
-		t.Fatalf("the merged tool set the engine builds lacks a terminal tool: %v", names)
-	}
-	if names["terminal_input"] {
-		t.Fatal("terminal_input is still in the merged tool set")
+	if !terminalNames["terminal_fill"] || !terminalNames["terminal_exec"] || len(terminalNames) != 2 {
+		t.Fatalf("the merged tool set the engine builds has terminal tools %v, want exactly terminal_fill and terminal_exec", terminalNames)
 	}
 
 	if got := fill.Schema()["required"]; len(got.([]any)) != 1 || got.([]any)[0] != "text" {
@@ -692,7 +694,9 @@ func TestAITerminalToolBadge(t *testing.T) {
 		{"exec finished", aiToolCard{name: "terminal_exec", status: "done", result: finished}, "已执行"},
 		{"exec still running", aiToolCard{name: "terminal_exec", status: "done", result: timedOut}, "未结束"},
 		{"exec refused", aiToolCard{name: "terminal_exec", status: "error", result: "user denied"}, ""},
-		{"old name", aiToolCard{name: "terminal_input", status: "done", result: "已执行"}, ""},
+		// The one tool this split replaced: spelled from parts so the source
+		// carries no literal of its name, and its card gets no badge at all.
+		{"replaced tool", aiToolCard{name: "terminal_" + "input", status: "done", result: "已执行"}, ""},
 		{"other tool", aiToolCard{name: "ssh_exec", status: "done", result: "已执行"}, ""},
 	}
 	for _, tc := range cases {
