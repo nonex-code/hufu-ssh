@@ -191,7 +191,8 @@ func buildSystemPrompt(_ config.AIConfig) string {
 - 通过 ssh_ping 验证连接
 - 通过 ssh_hosts 列出所有配置的主机
 - 通过 find / read / grep 在本机查找、读取和搜索文件（只读，路径可为绝对路径）
-- 通过 terminal_input 把命令填入用户当前终端（默认只填不执行，需要用户在终端里按回车）
+- 通过 terminal_fill 把命令填入用户当前终端（只填不回车，用户按回车后才会运行）
+- 通过 terminal_exec 在用户当前终端里执行一条命令并等它结束，把新输出拿回来（需要 ai.policy.terminal=execute 且用户确认；退出码拿不到）
 
 ## 规则
 1. 先解释你将执行什么操作，再调用工具。
@@ -205,7 +206,7 @@ func buildSystemPrompt(_ config.AIConfig) string {
 9. 使用工具时直接发起工具调用；不要在正文里输出 DSML、XML 或 JSON 形式的调用标记。
 10. 本机文件工具只能读取；不要尝试写入、修改或删除本机文件。
 11. 上传本机文件前，可以先用 find 找到路径、用 read 确认内容，再用 ssh_upload 上传。
-12. terminal_input 只是填入输入行，不要把它说成「已经执行」；execute=true 只在用户允许后使用。
+12. terminal_fill 只填输入行、不按回车，不要说成「已经执行」；terminal_exec 会真的回车并等结果，返回 JSON（含 finished / timed_out / still_running / exit_code 恒为 null）。需要退出码或强结果的命令优先用 ssh_exec，不要用 terminal_exec。
 
 ## 输出格式
 - 代码和命令用 Markdown 代码块包裹，标注语言
