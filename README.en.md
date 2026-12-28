@@ -77,6 +77,7 @@ first run (`MYGO_MIRROR=https://ghproxy.net` if GitHub is blocked).
 hufu-ssh                      # open the desktop window (same as hufu-ssh gui)
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # MCP on stdin/stdout, no credentials
+hufu-ssh mcp --flat-tools     # flat tool surface: the old 48 separate tools
 hufu-ssh daemon               # foreground agent
 hufu-ssh agent --auto         # internal: on-demand agent
 hufu-ssh init [--vault PATH] [--force]
@@ -401,24 +402,44 @@ restart. Automatic download/install is opt-in.
 }
 ```
 
-Tools, grouped by purpose:
+By default the server exposes only five tools and folds the rest into one entry
+you expand on demand (hosts push every tool's name, description and JSON schema
+into the model's context, so dozens of tools are pure overhead):
 
-- **Core transport**: `ssh_hosts`, `ssh_ping`, `ssh_exec`, `ssh_upload`,
-  `ssh_download`
-- **State reading**: `ssh_health`, `ssh_sample`, `monitor_history`
-- **Safe wrappers**: `ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
-  — write operations go through validated wrappers that check arguments before
-  running
-- **Operations**: `facts_get`, `check_run`, `runbook_list`, `runbook_show`,
-  `runbook_run` (the same `internal/opstools` implementation the panel and `ai`
-  use; `runbook_run`'s `dry_run` defaults to true; the MCP process never opens
-  the vault and therefore defaults to `ask`, so `dry_run=false` is refused —
-  pass `HUFU_AI_PARTICIPATION=allow|ask|deny` to lift it)
+- **`ssh_hosts`**, **`ssh_ping`**, **`ssh_exec`**: list hosts, ping, run a
+  command (`ssh_exec` supports `sudo`, PTY, timeouts and output limits)
+- **`ssh_transfer`**: send or receive a file —
+  `{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}`;
+  with `upload` `local` is this machine and `remote` is the host, and the other
+  way round for `download` (it replaces the old `ssh_upload` / `ssh_download`
+  pair)
+- **`hufu_op`**: `{op, args}`, one entry for the other 43 operations:
+  - omit `op`, or `op: "list"`: returns the catalogue
+    `{count, ops: [{name, group, summary}, ...]}` (sorted by `name`; `summary`
+    is only the first sentence of the original description); `args.group`
+    filters by `health` / `monitor` / `safe` / `ops` / `container` / `k8s` /
+    `compose`
+  - `op: "help"` with `args: {"name": "<op>"}`: returns that operation's full
+    description and argument schema (`{name, description, input_schema}`); an
+    unknown name is a plain error
+  - `op: "<name>"` with `args`: runs it, with the same behaviour and the same
+    result as the separate tool had. The names are unchanged: `ssh_health`,
+    `ssh_sample`, `monitor_history`, `facts_get`, `check_run`, `runbook_list` /
+    `runbook_show` / `runbook_run`, the 16 `ssh_safe_*` write wrappers
+    (arguments are validated before anything runs), `ssh_container_*`,
+    `ssh_k8s_*`, `ssh_compose_*`
 
-`ssh_exec` supports `sudo`, PTY, timeouts and output limits; every action is
-checked against the host's `policy` `block`/`review`, `approval` and optional
-path roots. MCP callers can additionally set `allow` / `approval` / `deny` per
+The operations are the same `internal/opstools` implementation the panel and `ai`
+use; `runbook_run`'s `dry_run` defaults to true; the MCP process never opens the
+vault and therefore defaults to `ask`, so `dry_run=false` is refused — pass
+`HUFU_AI_PARTICIPATION=allow|ask|deny` to lift it. Every action is checked
+against the host's `policy` `block`/`review`, `approval` and optional path
+roots; MCP callers can additionally set `allow` / `approval` / `deny` per
 `server`, `server.tool` or `*` through `mcp.permissions`.
+
+For a host that cannot expand on demand, start with `hufu-ssh mcp --flat-tools`:
+the tool surface goes back to the old flat list (one separate tool per
+operation, `ssh_upload` and `ssh_download` apart again); nothing else changes.
 
 ## Configuration
 

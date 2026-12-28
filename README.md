@@ -63,6 +63,7 @@ make vet
 hufu-ssh                      # 打开桌面窗口（同 hufu-ssh gui）
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # 在 stdin/stdout 上说 MCP，无凭据
+hufu-ssh mcp --flat-tools     # 平铺工具面：旧的 48 个独立工具
 hufu-ssh daemon               # 前台常驻 agent
 hufu-ssh agent --auto         # 内部：CLI/MCP 按需拉起
 hufu-ssh init [--vault PATH] [--force]
@@ -194,18 +195,23 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 
 窗口右上角的 MCP 图标会复制本机实际路径的配置。
 
-主要工具按用途分组：
+默认只暴露 5 个工具，其余操作收进一个入口按需展开（宿主会把每个工具的名字、描述和 JSON schema 都塞进模型上下文，几十个工具是纯开销）：
 
-- **核心传输**：`ssh_hosts`、`ssh_ping`、`ssh_exec`、`ssh_upload`、`ssh_download`
-- **状态读取**：`ssh_health`、`ssh_sample`、`monitor_history`
-- **安全封装**：`ssh_safe_{rm,write,rsync,dd,mkfs,mount,chmod,chown,kill,service,firewall,account,package,cron}`
-  等写操作走确认过的封装，参数先校验再执行
-- **运维**：`facts_get`、`check_run`、`runbook_list`、`runbook_show`、`runbook_run`
-  （与面板 / `ai` 同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认 true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被拒，用环境变量 `HUFU_AI_PARTICIPATION=allow|ask|deny` 显式放开）
+- **`ssh_hosts`**、**`ssh_ping`**、**`ssh_exec`**：主机列表、连通性、执行命令（`ssh_exec` 支持 `sudo`、PTY、超时和输出截断）
+- **`ssh_transfer`**：收发文件，`{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}`（`upload` 时 `local` 是本机、`remote` 是远端，`download` 反之；原来 `ssh_upload` / `ssh_download` 两个工具合成了它）
+- **`hufu_op`**：`{op, args}`，一个入口包下原来的 43 个操作：
+  - 不写 `op` 或 `op: "list"`：返回目录 `{count, ops: [{name, group, summary}, …]}`（按 `name` 排序，`summary` 只是原描述的第一句）；`args.group` 可按 `health` / `monitor` / `safe` / `ops` / `container` / `k8s` / `compose` 过滤
+  - `op: "help"` + `args: {"name": "<op>"}`：返回该操作的完整描述与参数 schema（`{name, description, input_schema}`）；名字不认识时明确报错
+  - `op: "<名字>"` + `args`：执行，效果和结果与原来的独立工具完全一样。名字也就是原来的工具名：`ssh_health`、`ssh_sample`、`monitor_history`、`facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`、16 个 `ssh_safe_*` 写操作封装（参数先校验再执行）、`ssh_container_*`、`ssh_k8s_*`、`ssh_compose_*`
 
-`ssh_exec` 支持 `sudo`、PTY、超时和输出截断；所有动作受主机 `policy` 的
-`block`/`review`、`approval` 和可选的路径根限制。MCP 调用方还可通过
+运维类操作与面板 / `ai` 是同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认
+true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被拒，用环境变量
+`HUFU_AI_PARTICIPATION=allow|ask|deny` 显式放开。所有动作受主机 `policy` 的
+`block`/`review`、`approval` 和可选的路径根限制；MCP 调用方还可通过
 `mcp.permissions` 按 `server` / `server.tool` / `*` 设 `allow` / `approval` / `deny`。
+
+宿主不支持按需展开时，用 `hufu-ssh mcp --flat-tools`：工具面回到旧的平铺模式（每个操作
+一个独立工具，`ssh_upload` / `ssh_download` 也分开），其它行为不变。
 
 ## 配置
 
