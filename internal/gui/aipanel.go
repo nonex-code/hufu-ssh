@@ -456,19 +456,31 @@ func (a *App) aiToolCardView(c *ui.Context, t *ui.Theme, tc *aiToolCard, key str
 	})
 }
 
-// aiTerminalToolBadge is the one word a terminal_input card needs in its
-// header: whether the command was put on the input line or actually run. The
-// tool's own answer is what says so — the model is told never to call a filled
-// line executed, and the card must not blur the two either.
+// aiTerminalToolBadge is the one word a terminal tool card needs in its
+// header: whether the line was only put in the input row (terminal_fill) or a
+// command was actually sent and waited on (terminal_exec) — the two must never
+// look alike. terminal_exec answers JSON; finished:true says the command
+// ended, anything else says the wait stopped with the command possibly still
+// running, and the badge says so instead of claiming it ran.
 func aiTerminalToolBadge(tc *aiToolCard) string {
-	if tc.name != "terminal_input" || tc.status != "done" {
+	if tc.status != "done" {
 		return ""
 	}
-	switch {
-	case strings.HasPrefix(tc.result, "已执行"):
-		return tr("已执行")
-	case strings.HasPrefix(tc.result, "已填入"):
-		return tr("已填入")
+	switch tc.name {
+	case "terminal_fill":
+		if strings.HasPrefix(tc.result, "已填入") {
+			return tr("已填入")
+		}
+	case "terminal_exec":
+		if finished, ok := aiTerminalExecFinished(tc.result); ok {
+			if finished {
+				return tr("已执行")
+			}
+			return tr("未结束")
+		}
+		if strings.HasPrefix(tc.result, "已执行") {
+			return tr("已执行")
+		}
 	}
 	return ""
 }
