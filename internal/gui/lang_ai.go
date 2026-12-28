@@ -32,6 +32,7 @@ func init() {
 		"off 关闭":        "off",
 		"已填入":           "Filled",
 		"已执行":           "Executed",
+		"未结束":           "Still running",
 		"AI 正在忙，请等它答完或先在面板里点停止":             "AI is busy: wait for its answer, or press Stop in the panel first",
 		"AI 未启用：在设置里配置 API Key 并开启 Copilot": "AI is off: set the API key and turn Copilot on in Settings",
 		"用法：ai <自然语言，例如：ai 看看磁盘>":           "Usage: ai <plain-language request, e.g. ai check the disk>",
