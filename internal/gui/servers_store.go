@@ -32,8 +32,9 @@ type serverEntry struct {
 }
 
 // localServerID is the embedded server's entry id. It is the zero-configuration
-// path: on a machine with no paired server it is the one entry, so a
-// double-click keeps working (invariant 1).
+// path and the list's built-in entry: this machine's own server is always the
+// first row of the registry, next to the paired (remote) servers — one server
+// among the others, not a fallback shown only when nothing has been paired.
 const localServerID = "local"
 
 // serverKey is the stable id of a paired server entry: the server's own id
@@ -63,9 +64,11 @@ func (a *App) localServerEntry() serverEntry {
 	return e
 }
 
-// loadServers fills the window's server registry from servers.json. The
-// embedded server is added only when nothing has been paired: a paired server
-// means the human chose one.
+// loadServers fills the window's server registry. This machine's embedded
+// server is always the first entry — the built-in server of the list — and the
+// servers in servers.json (the paired remote ones) follow it: every server the
+// window can talk to is one row of the same list, whether it is built in or
+// reached over TLS.
 //
 // A reload (after pairing or 解除配对) keeps the connections the entries
 // already had: the server that is in front keeps its live connection instead
@@ -94,6 +97,11 @@ func (a *App) loadServers() {
 		return o.conn
 	}
 	entries := make([]serverEntry, 0, 4)
+	// The embedded server is always in the list, first: it is the built-in one,
+	// not a fallback for "nothing paired yet" (servers_store.go: localServerID).
+	local := a.localServerEntry()
+	local.conn = sameConn(local)
+	entries = append(entries, local)
 	if dir, err := appdir.Dir(); err == nil {
 		// A missing servers.json is an empty list (pairing.LoadServers says so
 		// with a nil error); an error here is a file that exists and cannot be
@@ -127,14 +135,10 @@ func (a *App) loadServers() {
 			}
 		}
 	}
-	if len(entries) == 0 {
-		local := a.localServerEntry()
-		local.conn = sameConn(local)
-		entries = append(entries, local)
-	}
 	a.servers = entries
 	if a.serverIndex(a.curServer) < 0 {
 		a.curServer = entries[0].ID
+		a.syncCurrentScoped()
 	}
 }
 
@@ -196,6 +200,9 @@ func (a *App) selectServer(id string) {
 		a.saveWorkspace()
 	}
 	a.curServer = id
+	// The window-wide handles of the per-server state (a.ops) follow the server
+	// in front; the rest of the state is restored by the workspace below.
+	a.syncCurrentScoped()
 	// To where this server was the last time; a server never visited starts on
 	// its first session tab, or its home page. The page tabs it had come back
 	// with it; one it may not open here stays out while this server is in
@@ -216,8 +223,11 @@ func (a *App) selectServer(id string) {
 	a.invalidate()
 }
 
-// useLocalServer is the guidance card's one-click path: it puts the embedded
-// server into the registry (it may have been removed) and selects it.
+// useLocalServer selects the embedded server. It is the guidance card's
+// one-click path for the defensive state of an empty registry (loadServers
+// always keeps the embedded entry first, so in a real window the entry is
+// already there and this is only a walk to it); it puts the entry in when the
+// list does not have it, and selects it.
 func (a *App) useLocalServer() {
 	if a.serverIndex(localServerID) < 0 {
 		a.servers = append(a.servers, a.localServerEntry())

@@ -122,9 +122,10 @@ func TestLocalConnToNothingIsOffline(t *testing.T) {
 
 func TestAuditLoopIgnoresMissingFile(t *testing.T) {
 	a := readyApp(demoHosts...)
-	a.auditPath = filepath.Join(t.TempDir(), "nope.log")
-	if got := readAudit(a.auditPath, 10); got != nil {
+	p := filepath.Join(t.TempDir(), "nope.log")
+	a.setAuditPath(p)
+	if got := readAudit(p, 10); got != nil {
 		t.Fatalf("got %+v", got)
 	}
-	_ = os.Remove(a.auditPath)
+	_ = os.Remove(p)
 }

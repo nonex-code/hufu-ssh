@@ -671,7 +671,8 @@ func (a *App) deleteHost() {
 }
 
 // refreshHosts re-reads the host list through the connection so the window
-// shows exactly what an AI call would see (the hosts op).
+// shows exactly what an AI call would see (the hosts op). The answer lands
+// under that connection's own server.
 func (a *App) refreshHosts() {
 	rc := a.client()
 	if rc == nil {
@@ -685,7 +686,7 @@ func (a *App) refreshHosts() {
 			return
 		}
 		a.onMain(func() {
-			a.setHosts(resp.Hosts)
+			a.setHostsFor(rc.ownerID(), resp.Hosts)
 			a.invalidate()
 		})
 	}()

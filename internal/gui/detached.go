@@ -35,7 +35,7 @@ import (
 //   - activeTerminal(), and everything the main window keys on its own tabs
 //     (Ctrl+Tab, Ctrl+Alt+N, F5, the toolbar, syncTitle), do not see a
 //     detached session: it is no longer one of a.tabs.
-//   - A page keeps its state on the App (clusterSt, ops, settingsTab, …), so a
+//   - A page keeps its state on the App (clusterSts, ops, settingsTab, …), so a
 //     detached page is the same page in another window; closing that window
 //     only drops the tab.
 

@@ -60,8 +60,11 @@ func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 			ui.Text(c, note).FontSize(fontSmall).TextColor(t.TextMuted)
 		})
 		if st == ConnNoServer {
-			// The guidance card's two ways out: the embedded server in one
-			// click, or the settings page's server section.
+			// The guidance card's two ways out, for the defensive state of a
+			// window whose registry is empty (loadServers always keeps the
+			// embedded server first, so a real window never gets here): put
+			// the embedded server in and select it, or open the 服务端 page's
+			// server section.
 			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 				ctButton(c, t, "band:use-local", tr("使用本机内嵌"), ctButtonPrimary,
 					tr("用本机的内嵌服务端（零配置）"), func() { a.useLocalServer() })

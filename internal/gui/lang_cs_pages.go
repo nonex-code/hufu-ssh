@@ -22,7 +22,7 @@ func init() {
 		// serverpage.go
 		"这台窗口连接的 hufu-ssh 服务端；切换会换掉页面与标签的数据": "The hufu-ssh server this window is connected to; switching changes the data of the pages and tabs",
 		"在这里展开配对表单": "Unfold the pairing form right here",
-		"这台窗口还没有服务端：点上面的「使用本机内嵌」，或「添加服务端…」配对一台。": "This window has no server yet: pick 使用本机内嵌 above, or pair one with 添加服务端…",
+		"这台窗口还没有服务端：点上面的「添加服务端…」配对一台。": "This window has no server yet: pair one with 添加服务端… above",
 		"当前":      "Current",
 		"服务端 ID":  "Server ID",
 		"设备":      "Device",

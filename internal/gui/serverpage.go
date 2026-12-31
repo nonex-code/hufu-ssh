@@ -34,8 +34,6 @@ func (a *App) serverPageView(c *ui.Context, t *ui.Theme) {
 			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 				ctButton(c, t, "srv:add", tr("添加服务端…"), ctButtonPrimary,
 					tr("在这里展开配对表单"), func() { a.openServerPairForm() })
-				ctButton(c, t, "srv:use-local", tr("使用本机内嵌"), ctButtonPlain,
-					tr("用本机的内嵌服务端（零配置）"), func() { a.useLocalServer() })
 				if a.canReconnect() {
 					cur := *a.currentServer()
 					ctButton(c, t, "srv:reconnect", tr("重连"), ctButtonPlain,
@@ -70,11 +68,15 @@ func (a *App) serverRows(c *ui.Context, t *ui.Theme) {
 	if entries == nil {
 		entries = []serverEntry{a.localServerEntry()}
 	}
+	// The built-in server is the list's first row (servers_store.go: loadServers
+	// always puts the embedded server first), so it is chosen here like any
+	// other row — the header carries no "use the built-in server" button.
+	//
 	// The empty list is a defensive branch: loadServers always ends up with at
 	// least the embedded server (and a nil registry draws the embedded one too),
 	// so only a fixture that empties the registry reaches this sentence.
 	if len(entries) == 0 {
-		ui.Text(c, tr("这台窗口还没有服务端：点上面的「使用本机内嵌」，或「添加服务端…」配对一台。")).
+		ui.Text(c, tr("这台窗口还没有服务端：点上面的「添加服务端…」配对一台。")).
 			FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
@@ -282,6 +284,16 @@ func (a *App) unpairServer(e serverEntry) {
 	if rc, ok := e.conn.(*serverClient); ok {
 		rc.Close()
 	}
+	// The per-server state of a server that is no longer paired goes with it:
+	// its workspace, its library state (and status document), its cluster
+	// state and what the window read from it (hosts, audit trail, user
+	// runbooks) can never be shown again (workspace.go, ops.go, cluster.go,
+	// serverdata.go).
+	delete(a.workspaces, e.ID)
+	delete(a.opss, e.ID)
+	delete(a.clusterSts, e.ID)
+	delete(a.batchSts, e.ID)
+	a.dropServerData(e.ID)
 	a.loadServers()
 	if wasCurrent {
 		a.selectServer(a.curServer)

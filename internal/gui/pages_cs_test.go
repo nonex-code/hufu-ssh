@@ -54,11 +54,17 @@ func TestServerPageListsServersAndOpensRowUnderIt(t *testing.T) {
 	for _, want := range []string{
 		"服务端",
 		"这台窗口连接的 hufu-ssh 服务端；切换会换掉页面与标签的数据",
-		"添加服务端…", "使用本机内嵌", "本机内嵌", "10.0.0.5:7443", "当前",
+		"添加服务端…", "本机内嵌", "10.0.0.5:7443", "当前",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("the 服务端 page is missing %q: %v", want, tt.Texts())
 		}
+	}
+	// The built-in server is one row of the same list, so the header no longer
+	// offers a separate 「使用本机内嵌」 button: it is the first row, chosen like
+	// every other row (设为当前服务端).
+	if tt.HasText("使用本机内嵌") {
+		t.Fatalf("the header still offers 使用本机内嵌 although the built-in server is a row: %v", tt.Texts())
 	}
 	// A closed row shows no details: the panel is only under an open row.
 	if tt.HasText("服务端 ID") {
@@ -131,6 +137,13 @@ func TestServerPageIsTheEntranceWithNoServer(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("the empty 服务端 page is missing %q: %v", want, tt.Texts())
 		}
+	}
+	// The page's own empty-state sentence names only 添加服务端…: the built-in
+	// server is always a row of the list (loadServers puts it first), so the
+	// only way to add a server is pairing one. (The band above still offers
+	// 使用本机内嵌 for this emptied, defensive registry.)
+	if !tt.HasText("这台窗口还没有服务端：点上面的「添加服务端…」配对一台。") {
+		t.Fatalf("the empty-state sentence of the 服务端 page is missing: %v", tt.Texts())
 	}
 	// A server that is offline or locked does not close it either.
 	b := readyApp()
@@ -368,8 +381,9 @@ func TestServerPickerMenu(t *testing.T) {
 		t.Fatal("管理服务端… unfolded the pairing form")
 	}
 
-	// One row per server switches: 已连接 · ops-prod makes the remote current,
-	// and the embedded server is then offered as 使用本机内嵌.
+	// One row per server switches: 已连接 · ops-prod makes the remote current;
+	// the embedded server is one row of the same list, so 已连接 · 本机内嵌
+	// brings it back — there is no separate 使用本机内嵌 item any more.
 	if err := tt.Click("切换服务端：本机内嵌"); err != nil {
 		t.Fatalf("reopening the server picker: %v", err)
 	}
@@ -386,11 +400,16 @@ func TestServerPickerMenu(t *testing.T) {
 		t.Fatalf("opening the server picker on the remote: %v", err)
 	}
 	tt.Frame()
-	if err := tt.ChooseMenuItem(tr("使用本机内嵌")); err != nil {
-		t.Fatalf("choosing 使用本机内嵌: %v", err)
+	for _, it := range tt.Menu() {
+		if it == tr("使用本机内嵌") {
+			t.Fatalf("the server menu still offers 使用本机内嵌: %v", tt.Menu())
+		}
+	}
+	if err := tt.ChooseMenuItem("已连接 · 本机内嵌"); err != nil {
+		t.Fatalf("choosing the embedded server's row: %v", err)
 	}
 	if a.curServer != localServerID {
-		t.Fatalf("使用本机内嵌 left curServer = %q", a.curServer)
+		t.Fatalf("choosing 已连接 · 本机内嵌 left curServer = %q", a.curServer)
 	}
 
 	// 添加服务端… opens the page with the pairing form already unfolded.
@@ -796,6 +815,46 @@ func TestLoadServersRepairedServerGetsAFreshConnection(t *testing.T) {
 	a.loadServers()
 	if c3 := a.servers[a.serverIndex(serverKey(srv))].conn; c3 != c2 {
 		t.Fatal("an unchanged server was redialed on reload")
+	}
+}
+
+// TestLoadServersAlwaysListsTheBuiltInServerFirst: the embedded server is the
+// registry's first entry whether or not this device has paired a remote one —
+// it is the built-in server of the same list, not a fallback that disappears
+// as soon as a remote server exists (servers_store.go: loadServers). A reload
+// keeps its connection.
+func TestLoadServersAlwaysListsTheBuiltInServerFirst(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir, err := appdir.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := pairing.Server{Addr: "10.0.0.5:7443", Pin: "SHA256:aaa", DeviceID: "d-1"}
+	if err := pairing.UpsertServer(dir, srv); err != nil {
+		t.Fatal(err)
+	}
+	a := readyApp(demoHosts...)
+	a.loadServers()
+	if len(a.servers) != 2 {
+		t.Fatalf("registry = %d entries, want the built-in server plus the paired one: %v", len(a.servers), a.servers)
+	}
+	if a.servers[0].ID != localServerID || a.servers[0].Name != tr("本机内嵌") || a.servers[0].Kind != "local" {
+		t.Fatalf("first entry = %+v, want the built-in server", a.servers[0])
+	}
+	if a.servers[1].ID != serverKey(srv) {
+		t.Fatalf("second entry = %q, want the paired server %q", a.servers[1].ID, serverKey(srv))
+	}
+	// A window that has not chosen another server yet is on the built-in one.
+	if a.curServer != localServerID {
+		t.Fatalf("curServer = %q, want the built-in server", a.curServer)
+	}
+	// A reload keeps the built-in entry's connection: same id, no re-dial.
+	c1 := a.servers[0].conn
+	a.loadServers()
+	if c2 := a.servers[a.serverIndex(localServerID)].conn; c2 != c1 {
+		t.Fatal("a reload dropped the built-in server's connection")
 	}
 }
 

@@ -1022,7 +1022,7 @@ func (a *App) aiContextTab(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) hostInfo(alias string) *proto.HostInfo {
-	for _, h := range a.hosts {
+	for _, h := range a.hostsOf(a.curServerID()) {
 		if h.Alias == alias {
 			return &h
 		}

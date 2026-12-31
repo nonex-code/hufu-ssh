@@ -137,7 +137,7 @@ func TestAIContextStaysInBudgetAndScrubs(t *testing.T) {
 	tb.health = &proto.HealthSnapshot{Host: "prod", Reason: strings.Repeat("r", 3000), Status: "warn"}
 	demo := demoHosts[0]
 	demo.Notes = "hunter2 " + strings.Repeat("n", 4096)
-	a.hosts = []proto.HostInfo{demo}
+	a.setHosts([]proto.HostInfo{demo})
 	a.aiConfigFn = func() (*config.AIConfig, []string, bool) {
 		return &config.AIConfig{Context: config.AIContext{
 			IncludeServerInfo: true,

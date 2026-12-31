@@ -633,13 +633,15 @@ func TestClusterWindowExportJSONAndCSV(t *testing.T) {
 	clusterWaitRead(t, a, tt, "prod", 3)
 
 	st := a.ensureCluster()
-	// With no rows read there is nothing to export.
-	a.clusterSt = &clusterState{}
+	// With no rows read there is nothing to export: a fresh state for the
+	// server in front (the cluster sections are per server, a.clusterSts).
+	cur := a.curServerID()
+	a.clusterSts[cur] = &clusterState{serverID: cur}
 	a.exportCluster(healthExportJSON)
 	if got := a.ensureCluster().msg; got != tr("还没有可导出的行") {
 		t.Fatalf("exporting before a read said %q", got)
 	}
-	a.clusterSt = st
+	a.clusterSts[cur] = st
 
 	js, err := clusterExportBytes(st.sel, st.rows, healthExportJSON)
 	if err != nil {
@@ -1469,7 +1471,7 @@ func TestClusterRunExportJSONAndCSV(t *testing.T) {
 		t.Fatalf("exporting before a run said %q", got)
 	}
 	// A direct call on a fresh state says the same.
-	a.clusterSt = nil
+	a.clusterSts = nil
 	fresh := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-2"), clusters, clusterTestFetch(t))
 	fresh.exportClusterRun(healthExportJSON)
 	if got := fresh.ensureCluster().runMsg; got != tr("还没有可导出的运行结果") {

@@ -9,7 +9,9 @@ type ConnState int
 const (
 	// ConnNoServer is a window with no server at all to talk to: it shows the
 	// guidance card, not an empty list. It is the zero value, so a fresh App
-	// reports the honest state.
+	// reports the honest state. The registry never ends up empty in a real
+	// window — loadServers always puts the embedded server first — so this is
+	// the state of a defensive, emptied registry (pageUsable still gates on it).
 	ConnNoServer ConnState = iota
 	ConnConnected
 	ConnOffline

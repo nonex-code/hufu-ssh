@@ -52,8 +52,13 @@ func (sp *scriptPane) state() *scriptState {
 // when the pane opens.
 type scriptState struct {
 	host string
-	busy bool
-	err  string
+	// serverID is the server the tab this pane sits in belongs to
+	// (workspace.go: tabServer): the pane's requests and its host status travel
+	// on that server, not on whatever server is in front by the time a job's
+	// request goes out.
+	serverID string
+	busy     bool
+	err      string
 	// errFor says which block of the pane the error belongs to (one of the
 	// scriptErr* constants): the line is drawn beside the button that set it,
 	// never in a fixed line at the top of the pane.
@@ -158,9 +163,10 @@ func (a *App) scriptState(tb *terminalTab) *scriptState {
 	if st.host == "" {
 		st.host = tb.host
 	}
-	// The current server's user runbooks ride in the catalogue (cached; see
+	st.serverID = a.tabServer(tb)
+	// The tab's server's user runbooks ride in the catalogue (cached; see
 	// opsCatalogue.load).
-	st.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
+	st.opsCatalogue.userRunbooks = a.cachedUserRunbooksFor(a.tabServer(tb))
 	return st
 }
 
@@ -210,16 +216,29 @@ func (a *App) scriptHooks(st *scriptState) opsHooks {
 		h = *st.hooks
 	}
 	if h.call == nil {
-		h.call = a.opsCall
+		serverID := a.curServerID()
+		if st != nil && st.serverID != "" {
+			serverID = st.serverID
+		}
+		h.call = func(ctx context.Context, req proto.Request) opsResult {
+			return a.opsCallOn(ctx, serverID, req)
+		}
 	}
 	return h
 }
 
-// opsCall sends one Request on the current server's mux connection, the same
-// path the GUI's container pane uses, and folds the answer into the shape the
-// pane and the runbook executor read.
+// opsCall sends one Request on the current server's mux connection.
 func (a *App) opsCall(ctx context.Context, req proto.Request) opsResult {
-	resp := a.call(ctx, req)
+	return a.opsCallOn(ctx, a.curServerID(), req)
+}
+
+// opsCallOn sends one Request on one server's mux connection (callOn), the same
+// path the GUI's container pane uses, and folds the answer into the shape the
+// pane and the runbook executor read. The server is the tab's own: a job
+// started there keeps talking to that server after the window switched to
+// another one.
+func (a *App) opsCallOn(ctx context.Context, serverID string, req proto.Request) opsResult {
+	resp := callOn(ctx, a.serverClientFor(serverID), req)
 	out := opsResult{
 		stdout:     resp.Stdout,
 		stderr:     resp.Stderr,
@@ -571,7 +590,7 @@ func (a *App) scriptRunChecks(tb *terminalTab, collect bool) {
 		st.findingsFor = target
 		st.findingsAt = time.Now()
 		st.findingsCache = fromCac
-		store := a.opsStore()
+		store := a.opsStoreFor(a.tabServer(tb))
 		store.recordConclusion(host, target, profile, *counts, finding, st.findingsAt, !fromCac)
 		if _, ok := st.sceneByID(target); ok {
 			store.setSceneRun(host, target, opsSceneRun{At: st.findingsAt, Verdict: opsCheckVerdict(*counts)})

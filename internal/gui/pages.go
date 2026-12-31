@@ -14,7 +14,7 @@ import (
 //
 // The clusters are not a page of their own: a cluster is a group of servers, so
 // its section lives in the server manager page (servers.go: serverClusterSection)
-// and its state stays on the App (a.clusterSt).
+// and its state stays on the App, one per server (a.clusterSts).
 //
 // The AI Copilot is the one page that also has a second form: the sidebar
 // beside the sessions (a.aiPanel.open, ui.SplitPercent in views.go). The page
@@ -22,10 +22,13 @@ import (
 // from the page's own header (停靠为侧栏 / 取消侧栏), so no button does two
 // different things.
 //
-// The page's own state stays on the App (a.settingsTab, a.ops, a.clusterSt,
+// The page's own state stays on the App (a.settingsTab, a.ops, a.clusterSts,
 // a.completerUI, a.hostsUI, the activity filter, the help state, a.aiPanel), so
 // closing the tab and opening it again — or tearing it out and closing that
-// window — loses nothing but the tab.
+// window — loses nothing but the tab. The state that belongs to one server
+// rather than to the page (the open rows, the settings tab, the filters, the
+// library and cluster states) is kept per server in the workspace
+// (workspace.go).
 const (
 	pageSettings  = "settings"
 	pageServers   = "servers"

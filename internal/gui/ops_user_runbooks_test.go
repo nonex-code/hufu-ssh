@@ -17,11 +17,9 @@ func TestOpsCatalogueKeepsServerRunbooksAcrossReload(t *testing.T) {
 	a.opts.Endpoint = f.ep
 	attachTestServer(t, a, f.ep)
 
-	a.mu.Lock()
-	a.userRunbooks = []runbook.Entry{
+	a.setUserRunbooksFor(a.curServerID(), []runbook.Entry{
 		{ID: "srv-rb", Title: "服务端流程", Desc: "d", Source: "user", Steps: 2},
-	}
-	a.mu.Unlock()
+	})
 
 	a.ensureOps()
 	a.ops.load()
@@ -38,9 +36,7 @@ func TestOpsCatalogueKeepsServerRunbooksAcrossReload(t *testing.T) {
 
 	// R2: a background refresh of the cache (a new runbook appeared on the
 	// server) lands on the next load, without zeroing the catalogue.
-	a.mu.Lock()
-	a.userRunbooks = append(a.userRunbooks, runbook.Entry{ID: "srv-rb2", Title: "新流程", Source: "user", Steps: 1})
-	a.mu.Unlock()
+	a.setUserRunbooksFor(a.curServerID(), append(a.cachedUserRunbooks(), runbook.Entry{ID: "srv-rb2", Title: "新流程", Source: "user", Steps: 1}))
 	a.ensureOps()
 	a.ops.load()
 	if _, ok := a.ops.opsRunbookEntry("srv-rb2"); !ok {

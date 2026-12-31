@@ -29,7 +29,7 @@ func aiHostApp(t *testing.T, edit func(h *config.Host), info proto.HostInfo) (*A
 		cfg.Hosts["prod"] = h
 		return nil
 	})
-	a.hosts = []proto.HostInfo{info}
+	a.setHosts([]proto.HostInfo{info})
 	return a, ag
 }
 

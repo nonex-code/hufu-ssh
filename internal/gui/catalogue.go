@@ -75,7 +75,15 @@ func isConfigStale(err error) bool {
 // the cluster monitor and run, the container pane, the forward probe, the ops
 // scripts) now follows the server in front, local or paired.
 func (a *App) call(ctx context.Context, req proto.Request) proto.Response {
-	rc := a.client()
+	return callOn(ctx, a.client(), req)
+}
+
+// callOn sends one request on a given connection rather than on the current
+// server's: work that was started on one server (a cluster run, a matrix read,
+// a script pane's op) finishes on that server even after the human switched the
+// window to another one. A nil connection answers the same "not ready" the
+// window always said.
+func callOn(ctx context.Context, rc *serverClient, req proto.Request) proto.Response {
 	if rc == nil {
 		return proto.Response{Error: &proto.Error{Code: proto.ErrDaemonDown, Message: tr("agent 未就绪")}}
 	}
@@ -86,29 +94,29 @@ func (a *App) call(ctx context.Context, req proto.Request) proto.Response {
 	return resp
 }
 
-// setHosts lands the server's host list in the window. Temporary connections
-// stay out of it: they are the tab strip's own, and editing or deleting a host
-// that is not in the catalogue would be wrong.
-func (a *App) setHosts(list []proto.HostInfo) {
-	kept := make([]proto.HostInfo, 0, len(list))
-	for _, h := range list {
-		if !h.Temporary {
-			kept = append(kept, h)
+// serverClientFor is the mux connection of one registry entry, or nil when that
+// server has none (the placeholder connection of a headless window, an entry a
+// test built by hand). Work that belongs to a server resolves it here once, at
+// the start, and carries it: the server in front may change while it runs.
+func (a *App) serverClientFor(serverID string) *serverClient {
+	if e := a.serverByID(serverID); e != nil {
+		if rc, ok := e.conn.(*serverClient); ok {
+			return rc
 		}
 	}
-	a.mu.Lock()
-	a.hosts = kept
-	a.mu.Unlock()
+	return nil
 }
 
 // refreshHostList asks the server for the host list and lands it in the window
+// under the connection's own server (rc.ownerID()): a catalogue answer is that
+// server's catalogue, even when the window has already moved to another one
 // (the hosts op; the source is the connection's, settled at hello).
 func (a *App) refreshHostList(ctx context.Context, rc *serverClient) {
 	resp, err := rc.Do(ctx, proto.Request{Op: proto.OpHosts})
 	if err != nil || resp.Error != nil {
 		return
 	}
-	a.setHosts(resp.Hosts)
+	a.setHostsFor(rc.ownerID(), resp.Hosts)
 }
 
 // configEdit sends one config_edit to the server and reloads the catalogue

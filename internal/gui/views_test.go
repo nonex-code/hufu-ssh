@@ -28,14 +28,19 @@ func newTestApp() *App {
 
 func readyApp(hosts ...proto.HostInfo) *App {
 	setLanguage("zh")
-	return &App{
+	a := &App{
 		phase:     phaseReady,
-		hosts:     hosts,
 		copyText:  func(string) {},
 		activeTab: -1,
 		q:         newTransferQueue(),
 		prefs:     themePrefs{Language: "zh"},
 	}
+	// The host catalogue belongs to the server it came from: a fixture window
+	// is on the embedded server (serverdata.go).
+	if len(hosts) > 0 {
+		a.setHosts(hosts)
+	}
+	return a
 }
 
 var demoHosts = []proto.HostInfo{
@@ -216,10 +221,10 @@ func TestCopyMCPConfig(t *testing.T) {
 
 func TestActivityRowsAreRendered(t *testing.T) {
 	a := readyApp(demoHosts...)
-	a.activity = []auditEntry{
+	a.setActivityForCurrent([]auditEntry{
 		{Time: "2026-01-02T03:04:05.000Z", Op: "exec", Host: "prod", Command: "systemctl status nginx", OK: true, DurationMs: 42},
 		{Time: "2026-01-02T03:04:06.000Z", Op: "exec", Host: "prod", Command: "cat /etc/shadow", Elevated: true, ErrorCode: "blocked"},
-	}
+	})
 	tt := ui.NewTester(a.activityView, 680, 480)
 	if !tt.HasText("systemctl status nginx") {
 		t.Fatalf("activity row missing: %v", tt.Texts())
@@ -1499,7 +1504,7 @@ func TestManagerDeleteRemovesHost(t *testing.T) {
 
 	a := readyApp()
 	attachTestServer(t, a, ep)
-	a.hosts = []proto.HostInfo{{Alias: "prod", Addr: "192.0.2.10:22", User: "deploy"}}
+	a.setHosts([]proto.HostInfo{{Alias: "prod", Addr: "192.0.2.10:22", User: "deploy"}})
 
 	a.deleteHostByAlias("prod")
 
