@@ -43,16 +43,21 @@ func TestWorkspacePerServerKeepsPageViewState(t *testing.T) {
 	a.hostsUI.delAlias = "prod"
 	a.hostsUI.delGroup = "生产"
 	a.completerUI.abbrDel = "kl"
+	a.serversSel = "prod"
+	a.collapsedGroups = map[string]bool{"生产": true}
+	a.policyUI.cmd = "rm -rf"
 
 	// The remote server has never been visited: none of the embedded server's
 	// view state comes along.
 	a.selectServer(remote.ID)
 	if a.settingsTab != "" || a.serverQuery != "" || a.hostsUI.tagFilter != "" ||
 		a.hostsUI.groupFilter != "" || a.hostsUI.openRow != "" || a.hostsUI.delAlias != "" ||
-		a.hostsUI.delGroup != "" || a.completerUI.abbrDel != "" || len(a.hostsUI.selected) != 0 {
-		t.Fatalf("the remote server inherited view state of the embedded one: settingsTab=%q serverQuery=%q tag=%q group=%q selected=%v open=%q del=%q/%q abbrDel=%q",
+		a.hostsUI.delGroup != "" || a.completerUI.abbrDel != "" || len(a.hostsUI.selected) != 0 ||
+		a.serversSel != "" || len(a.collapsedGroups) != 0 || a.policyUI.cmd != "" {
+		t.Fatalf("the remote server inherited view state of the embedded one: settingsTab=%q serverQuery=%q tag=%q group=%q selected=%v open=%q del=%q/%q abbrDel=%q serversSel=%q collapsed=%v policyCmd=%q",
 			a.settingsTab, a.serverQuery, a.hostsUI.tagFilter, a.hostsUI.groupFilter, a.hostsUI.selected,
-			a.hostsUI.openRow, a.hostsUI.delAlias, a.hostsUI.delGroup, a.completerUI.abbrDel)
+			a.hostsUI.openRow, a.hostsUI.delAlias, a.hostsUI.delGroup, a.completerUI.abbrDel,
+			a.serversSel, a.collapsedGroups, a.policyUI.cmd)
 	}
 
 	// Its own view state stays with it.
@@ -62,26 +67,32 @@ func TestWorkspacePerServerKeepsPageViewState(t *testing.T) {
 	a.hostsUI.selected = map[string]bool{"db-1": true}
 	a.completerUI.abbrDel = "kk"
 	a.completerUI.clearArmed = true
+	a.serversSel = "db-1"
+	a.collapsedGroups = map[string]bool{"staging": true}
+	a.policyUI.cmd = "systemctl restart"
 
 	// Back on the embedded server: its place is exactly where it was left.
 	a.selectServer(local.ID)
 	if a.settingsTab != "terminal" || a.serverQuery != "web" || a.hostsUI.tagFilter != "prod" ||
 		a.hostsUI.groupFilter != "生产" || a.hostsUI.openRow != "srv:row:prod" ||
 		a.hostsUI.delAlias != "prod" || a.hostsUI.delGroup != "生产" || a.completerUI.abbrDel != "kl" ||
-		!a.hostsUI.selected["prod"] || a.hostsUI.selected["db-1"] || a.completerUI.clearArmed {
-		t.Fatalf("the embedded server's view state was not restored: settingsTab=%q serverQuery=%q tag=%q group=%q selected=%v open=%q del=%q/%q abbrDel=%q clearArmed=%v",
+		!a.hostsUI.selected["prod"] || a.hostsUI.selected["db-1"] || a.completerUI.clearArmed ||
+		a.serversSel != "prod" || !a.collapsedGroups["生产"] || a.policyUI.cmd != "rm -rf" {
+		t.Fatalf("the embedded server's view state was not restored: settingsTab=%q serverQuery=%q tag=%q group=%q selected=%v open=%q del=%q/%q abbrDel=%q clearArmed=%v serversSel=%q collapsed=%v policyCmd=%q",
 			a.settingsTab, a.serverQuery, a.hostsUI.tagFilter, a.hostsUI.groupFilter, a.hostsUI.selected,
-			a.hostsUI.openRow, a.hostsUI.delAlias, a.hostsUI.delGroup, a.completerUI.abbrDel, a.completerUI.clearArmed)
+			a.hostsUI.openRow, a.hostsUI.delAlias, a.hostsUI.delGroup, a.completerUI.abbrDel, a.completerUI.clearArmed,
+			a.serversSel, a.collapsedGroups, a.policyUI.cmd)
 	}
 
 	// And the remote server's is still its own.
 	a.selectServer(remote.ID)
 	if a.settingsTab != "about" || a.serverQuery != "db" || a.hostsUI.tagFilter != "staging" ||
 		!a.hostsUI.selected["db-1"] || a.hostsUI.selected["prod"] ||
-		a.completerUI.abbrDel != "kk" || !a.completerUI.clearArmed {
-		t.Fatalf("the remote server's view state was not restored: settingsTab=%q serverQuery=%q tag=%q selected=%v abbrDel=%q clearArmed=%v",
+		a.completerUI.abbrDel != "kk" || !a.completerUI.clearArmed ||
+		a.serversSel != "db-1" || !a.collapsedGroups["staging"] || a.policyUI.cmd != "systemctl restart" {
+		t.Fatalf("the remote server's view state was not restored: settingsTab=%q serverQuery=%q tag=%q selected=%v abbrDel=%q clearArmed=%v serversSel=%q collapsed=%v policyCmd=%q",
 			a.settingsTab, a.serverQuery, a.hostsUI.tagFilter, a.hostsUI.selected,
-			a.completerUI.abbrDel, a.completerUI.clearArmed)
+			a.completerUI.abbrDel, a.completerUI.clearArmed, a.serversSel, a.collapsedGroups, a.policyUI.cmd)
 	}
 }
 
@@ -339,6 +350,63 @@ func TestBatchRunLandsOnItsOwnServer(t *testing.T) {
 	a.selectServer(localServerID)
 	if st := a.batch(); len(st.report.Results) != 1 {
 		t.Fatalf("the embedded server's batch state lost its report: %+v", st)
+	}
+}
+
+// TestBatchDialogOnAnotherServerDoesNotStaleARun: the bulk dialog's generation
+// counter lives in the server's own state (batchState.gen), not in a
+// window-wide field: opening a dialog on another server must not invalidate a
+// run still in flight on the first one — its report lands and its running flag
+// clears (doc-reviewer #211 [1]).
+func TestBatchDialogOnAnotherServerDoesNotStaleARun(t *testing.T) {
+	a := readyApp()
+	local := a.localServerEntry()
+	remote := pairedServer(capRead, capExec)
+	a.servers = []serverEntry{local, remote}
+	a.curServer = local.ID
+	a.setHosts([]proto.HostInfo{{Alias: "web-1", Addr: "10.0.0.5:22"}})
+	a.toggleHostSelected("web-1")
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	a.hostsUI.execFn = func(ctx context.Context, host, command string) proto.Response {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		code := 0
+		return proto.Response{OK: true, ExitCode: &code, Stdout: "up"}
+	}
+
+	*a.batch() = batchState{mode: "exec", command: "uptime", concurrency: 1}
+	stA := a.batch()
+	a.startBatch()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the batch run never started")
+	}
+
+	// The window moves to the other server and opens a bulk dialog there.
+	a.selectServer(remote.ID)
+	a.openBatch("exec")
+	if a.batch() == stA {
+		t.Fatal("the other server's dialog is the embedded server's state")
+	}
+
+	close(release)
+	waitTrue(t, "the embedded server's run to land", func() bool {
+		return !stA.running && len(stA.report.Results) == 1
+	})
+	if stA.report.Results[0].Host != "web-1" || stA.report.Results[0].Status != daemon.BatchOK {
+		t.Fatalf("the report that landed = %+v", stA.report)
+	}
+	if stA.cancel != nil || stA.cancelling {
+		t.Fatalf("the finished run left its cancel state behind: cancel=%v cancelling=%v", stA.cancel != nil, stA.cancelling)
+	}
+	if stB := a.batchSts[remote.ID]; stB != nil && len(stB.report.Results) != 0 {
+		t.Fatalf("the report landed on the other server as well: %+v", stB)
 	}
 }
 

@@ -21,6 +21,16 @@ type serverData struct {
 	userRunbooks []runbook.Entry
 }
 
+// dropServerData forgets everything the window read from one server (its
+// hosts, its audit trail and its user runbooks): a server that is no longer
+// paired can never be shown again, and pairing the same address anew must not
+// show the old catalogue in the meantime.
+func (a *App) dropServerData(serverID string) {
+	a.mu.Lock()
+	delete(a.data, serverID)
+	a.mu.Unlock()
+}
+
 // dataLocked is one server's entry, created on first use. Caller holds a.mu.
 func (a *App) dataLocked(serverID string) *serverData {
 	if a.data == nil {

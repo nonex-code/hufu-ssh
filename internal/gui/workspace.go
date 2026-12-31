@@ -40,6 +40,17 @@ type workspace struct {
 	// The 命令补全 page's edit state (the armed 删除 key and the armed 清空):
 	// kept per server so switching does not drop a half-made choice.
 	completer completerUI
+
+	// serversSel is the host the 资产 page's wide window shows in its
+	// right-hand pane and collapsed is which of that server's group sections
+	// are folded: both name hosts and groups of this server's catalogue.
+	serversSel string
+	collapsed  map[string]bool
+
+	// policy is the 命令策略 page's form draft (the 添加规则 inputs and its last
+	// save message): a rule typed on one server must not be added to another
+	// one's policy.
+	policy policyUIState
 }
 
 // curServerID is the id the tab stamping and the strip filter compare with: the
@@ -110,6 +121,15 @@ func (a *App) saveWorkspace() {
 			}
 		}
 	}
+	var folded map[string]bool
+	if len(a.collapsedGroups) > 0 {
+		folded = make(map[string]bool, len(a.collapsedGroups))
+		for k, v := range a.collapsedGroups {
+			if v {
+				folded[k] = true
+			}
+		}
+	}
 	a.workspaces[a.curServerID()] = &workspace{
 		activeTab:   a.activeTab,
 		activePage:  a.activePage,
@@ -125,6 +145,9 @@ func (a *App) saveWorkspace() {
 		delAlias:    a.hostsUI.delAlias,
 		delGroup:    a.hostsUI.delGroup,
 		completer:   a.completerUI,
+		serversSel:  a.serversSel,
+		collapsed:   folded,
+		policy:      a.policyUI,
 	}
 }
 
@@ -148,6 +171,9 @@ func (a *App) restoreWorkspace(id string) {
 		a.hostsUI.delAlias = ""
 		a.hostsUI.delGroup = ""
 		a.completerUI = completerUI{}
+		a.serversSel = ""
+		a.collapsedGroups = nil
+		a.policyUI = policyUIState{}
 		return
 	}
 	a.activeTab = w.activeTab
@@ -173,6 +199,19 @@ func (a *App) restoreWorkspace(id string) {
 	a.hostsUI.delAlias = w.delAlias
 	a.hostsUI.delGroup = w.delGroup
 	a.completerUI = w.completer
+	if len(w.collapsed) > 0 {
+		folded := make(map[string]bool, len(w.collapsed))
+		for k, v := range w.collapsed {
+			if v {
+				folded[k] = true
+			}
+		}
+		a.collapsedGroups = folded
+	} else {
+		a.collapsedGroups = nil
+	}
+	a.serversSel = w.serversSel
+	a.policyUI = w.policy
 	if len(w.pages) > 0 {
 		// The page tabs come back with the server that had them (W8 UI-5).
 		restored := make([]string, 0, len(w.pages))

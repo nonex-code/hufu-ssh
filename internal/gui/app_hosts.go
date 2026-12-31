@@ -86,7 +86,6 @@ type hostAssets struct {
 	// batchDone signals a finished worker to a test; nil in production, where
 	// the window repaints through onMain instead.
 	batchDone func()
-	batchGen  int
 }
 
 // batchState is the bulk dialog: exec and transfer share the layout and the
@@ -106,6 +105,12 @@ type batchState struct {
 	saved       string
 	cancel      context.CancelFunc
 	report      daemon.BatchReport
+	// gen is this state's own generation: a new dialog (openBatch), closing it
+	// (closeBatch) or unpairing the server bumps it, and a worker drops its
+	// answer when the generation it started under is gone. It is per server
+	// (per state) on purpose: opening a dialog on another server must not
+	// invalidate a run of this one.
+	gen int
 }
 
 func (a *App) selection() map[string]bool {
@@ -292,14 +297,15 @@ func (a *App) batch() *batchState {
 // openBatch opens the bulk dialog in exec or transfer mode. It is a no-op head
 // first when there is no window; tests render batchView directly.
 func (a *App) openBatch(mode string) {
-	// A new dialog owns a new generation: whatever the previous worker is still
-	// doing must not write into this state when it finishes.
+	// A new dialog owns a new generation of this server's state: whatever a
+	// previous worker of this server is still doing must not write into it
+	// when it finishes.
 	st := a.batch()
 	if st.cancel != nil {
 		st.cancel()
 	}
-	a.hostsUI.batchGen++
-	*st = batchState{mode: mode, concurrency: daemon.DefaultBatchConcurrency}
+	gen := st.gen + 1
+	*st = batchState{mode: mode, concurrency: daemon.DefaultBatchConcurrency, gen: gen}
 	if a.hostsUI.batchWin != nil {
 		a.hostsUI.batchWin.Close()
 		a.hostsUI.batchWin = nil
@@ -337,7 +343,7 @@ func (a *App) closeBatch() {
 		st.cancel()
 		st.cancel = nil
 	}
-	a.hostsUI.batchGen++
+	st.gen++
 	st.running = false
 	st.cancelling = false
 	if a.hostsUI.batchWin != nil {
@@ -395,7 +401,7 @@ func (a *App) exportBatchReport() {
 	report := st.report
 	save := a.hostsUI.saveBatchFn
 	win := a.hostsUI.batchWin
-	gen := a.hostsUI.batchGen
+	gen := st.gen
 	go func() {
 		var (
 			path string
@@ -416,7 +422,7 @@ func (a *App) exportBatchReport() {
 		}
 		err = daemon.WriteBatchReport(path, report)
 		a.onMain(func() {
-			if a.hostsUI.batchGen != gen {
+			if st.gen != gen {
 				return
 			}
 			if err != nil {
@@ -467,7 +473,7 @@ func (a *App) startBatch() {
 	opts := daemon.BatchOptions{Concurrency: st.concurrency, FailFast: st.failFast}
 	ctx, cancel := context.WithCancel(context.Background())
 	st.cancel = cancel
-	gen := a.hostsUI.batchGen
+	gen := st.gen
 	// The run travels on the connection of the server in front when it was
 	// started (its targets are that server's hosts): switching the window to
 	// another server while it runs neither re-routes its requests nor loses its
@@ -486,7 +492,7 @@ func (a *App) startBatch() {
 			report, err = a.runBatchExecSync(ctx, rc, targets, command, opts)
 		}
 		a.onMain(func() {
-			if a.hostsUI.batchGen != gen {
+			if st.gen != gen {
 				return // the dialog was closed or reopened; this run is stale
 			}
 			st.running = false
