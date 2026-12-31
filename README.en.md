@@ -244,10 +244,10 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   is that page and the window title reads `hufu-ssh — <page>` (the AI side panel
   belongs to the session side and is not drawn then). `Esc` steps back to the
   sessions and leaves the page tab open (the 资产 (assets) page clears its filters
-  first). `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle the start page and the session
-  tabs and `Ctrl+Alt+digit` picks session n (page tabs are not in the loop; with
-  a page in front they leave it, show that session and give the keyboard back
-  to the terminal); `Ctrl+Shift+W` closes the tab in front — the page tab when a
+  first). `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle the start page, the session tabs
+  and then the page tabs (in the order they were opened), back to the start
+  page; `Ctrl+Alt+digit` picks session n only (page tabs have no number: with
+  a page in front it leaves the page and shows that session); `Ctrl+Shift+W` closes the tab in front — the page tab when a
   page is in front, the session tab otherwise; `Ctrl+Shift+T` (home) likewise
   leaves a page in front and shows the start page, keeping the page tab. The ✕
   closes the page tab; the
@@ -339,10 +339,22 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   completion. Candidates appear from the first character typed (prefix matches
   first; after a space it completes the next argument token; word-start,
   substring and one-typo matches need 3+ characters): they come from this
-  machine's records (`~/.hufu-ssh/complete/`, per host) and the shell's own
+  machine's records (`~/.hufu-ssh/complete/`, per host), the shell's own
   history files (`~/.bash_history`, `~/.zsh_history`, `$HISTFILE` — hints only,
-  lower weight, scrubbed the same way, never written to local records). After
-  moving with arrow keys or pressing `Tab`, typing again reads the draft back
+  lower weight, scrubbed the same way, never written to local records), and a
+  **built-in table of common commands** (cd / ls / cat / grep / ssh / scp /
+  tar / git / docker / kubectl / systemctl / journalctl / curl / sudo /
+  python3 and dozens more; it starts at the second character typed and always
+  ranks behind this machine's records and the shell history, is never written
+  to disk or to the records), so a host with no history yet can complete too.
+  Completion writes **one command only**: a guessed match (word-start,
+  substring, one typo) is only looked for in the first word of the line (the
+  command name), and accepting it backs over the typed word and writes just
+  that command name — a whole recorded command is never swapped in; once a
+  space is typed the line is an argument context and no whole-command
+  candidate is offered, only records sharing the typed prefix continue it (a
+  prefix match still appends the rest, what was typed is never replaced).
+  After moving with arrow keys or pressing `Tab`, typing again reads the draft back
   off the screen and completion resumes (accepting replaces the whole line).
   See the 「命令补全」 section of `internal/gui/help/help.html`.
 - **Containers**: the 「容器」 (Containers) pane of the session toolbar has
