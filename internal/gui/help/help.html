@@ -379,7 +379,7 @@
       <li>在主页输入框敲 <code>user@host</code>（可带 <code>:port</code>），按回车。</li>
       <li>输入的是已保存的<strong>别名</strong> → 打开那条连接。</li>
       <li>输入的是 <code>user@host:port</code>，且与某条已保存连接的登录名和地址一致 → 打开那条已保存的连接，不重复建临时连接。</li>
-      <li>其它能解析成地址的文字 → <strong>临时连接</strong>：不写入 vault，在内存里登记为可读的名字 <code>user@host:port</code>，标签关掉即丢弃。端口默认 22，用户默认本机登录名；默认先用 <code>~/.ssh/id_ed25519</code>，认证失败时可输入只保留在内存里的密码。</li>
+      <li>其它能解析成地址的文字 → <strong>临时连接</strong>：不写入 vault，在内存里登记为可读的名字 <code>user@host:port</code>，标签关掉即丢弃。端口默认 22，用户默认本机登录名。<strong>回车不会偷偷拿任何私钥去拨号</strong>：先弹「选择认证方式」窗口——从本机 <code>~/.ssh</code> 里探测到的私钥里选一把，或手填私钥路径（占位 <code>~/.ssh/id_ed25519</code>），或切到「密码」填登录口令；点「用这把私钥连接」/「用这个密码连接」才开始拨号，「取消」什么都不发。没选私钥或没填密码时，弹窗里写「先选一把私钥，或填写私钥路径」/「密码不能为空」。两者都不写进 vault，密码只留到这次会话结束。主页输入框下的提示行这时写的就是「Enter 选择认证方式后连接，不保存 · + 保存为配置」。</li>
       <li>无法解析的文字（含空白或路径分隔符）→ 收到明确提示，不会去连一个不可能工作的地址。</li>
       <li>输入框右侧 <code>+</code>：为空时打开新建连接表单；有文字时是「保存为配置」，会把这段文字预填进表单（已指向已保存连接时是「编辑连接」）。</li>
     </ol>
@@ -405,7 +405,7 @@
       <tbody>
         <tr><td>已保存主机用的是字面量密码</td><td>弹出输入密码窗口，写回 vault 后重新拨号。不会自动重试，避免把账号撞到锁定。</td></tr>
         <tr><td>用的是密钥或 <code>env:</code> / <code>file:</code> 引用</td><td>提示去连接表单修改，不在窗口里覆盖你托管的密钥。</td></tr>
-        <tr><td>临时连接</td><td>可以把密钥换成只保留在内存里的密码继续。</td></tr>
+        <tr><td>临时连接</td><td>回车时弹的「选择认证方式」窗口里就选好了私钥或密码；认证失败时不回退到别的密钥，回主页重新输入并选另一种认证方式。</td></tr>
         <tr><td>键盘交互 / OTP</td><td>守护进程弹出的 keyboard-interactive 会以弹窗询问；回答只在握手期间保留，不写日志、不落盘。</td></tr>
       </tbody>
     </table>
@@ -434,6 +434,7 @@
       <li>左端是 logo 与产品名「虎符 hufu-ssh」；中间空白处可拖动窗口；右侧为原生窗口按钮留出位置。</li>
       <li>品牌右边紧挨着<strong>服务端选择器</strong>（一行：服务端图标 + 当前服务端名 + 待审批数 + <code>▾</code>；图标用状态色标出已连接 / 离线 / 未认证 / 重连中 / 版本不匹配 / vault 已锁）：窗口里唯一一处说「我现在看的是哪台服务端」的地方，点开是服务端菜单（见下）。</li>
       <li>菜单按钮按类别分组，组与组之间有一条竖线；每个页面按钮（以及它的页面标签）用同一个图标：设置 gear、服务端 server、资产 stack、脚本库 script、命令策略 shield、审计 audit、命令补全 keyboard、审批收件箱 inbox、监控 gauge、帮助 help、AI Copilot bot（图形仍是原来的机器人头）。</li>
+      <li><strong>只有 6 个页面有快捷键</strong>：设置（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>）、资产（S）、审计（L）、命令补全（H）、脚本库（6）、AI Copilot（A）；服务端、命令策略、监控、审批收件箱、帮助都没有快捷键，只能点菜单行上的按钮。</li>
     </ul>
     <table>
       <thead><tr><th>组</th><th>按钮</th><th>作用</th></tr></thead>
@@ -445,8 +446,8 @@
         <tr><td>工具</td><td>命令补全</td><td>补全管理页面标签：Top 命令、缩写表、数据开关（见第 6 节）。全局常驻，没有打开会话也能点。</td></tr>
         <tr><td>工具</td><td>脚本库</td><td>打开<strong>脚本库</strong>页面标签：只维护脚本（内置与自定义的策略包、配置档、Runbook），宽窗左栏是脚本列表、右栏是选中脚本的完整定义与编辑器；没有主机下拉、不连主机、不采集，也<strong>没有任何执行按钮</strong>。它是普通按钮：没有状态点，也没有右键菜单。<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd> 同一入口。执行脚本在会话标签的「脚本」面板里，详见第 9 节。</td></tr>
         <tr><td>工具</td><td>命令策略</td><td>打开<strong>命令策略</strong>页面标签（盾形图标）：<strong>内置策略</strong>按组勾选启用（默认只开 4 条 <code>block</code>，「恢复默认」回到默认集）加上<strong>你自己加的规则</strong>（阻止 / 审阅两组，可删可加）；写的就是 <code>defaults.policy</code> 的 <code>enabled</code> / <code>block</code> / <code>review</code>（字段说明见第 19 节）。</td></tr>
-        <tr><td>工具</td><td>AI Copilot</td><td>打开<strong>AI Copilot</strong> 页面标签（单例；只在 AI 已配置时出现；侧栏开着或该页面在前时按钮高亮）。面板的另一种形态是会话区右侧的侧栏，由页面顶栏的「停靠为侧栏 / 取消侧栏」切换（见第 10 节）。</td></tr>
-        <tr><td>工具</td><td>审批收件箱</td><td>打开<strong>审批收件箱</strong>页面标签（图标 inbox）：服务端上挂起的审批一条一行、按 id 排序，点一行在行下展开原命令、为什么需要审批与 批准 / 拒绝 / 只做预检（预检要服务端支持 dry-run，尚未接入，点了会在页上直说），谁先答谁生效。</td></tr>
+        <tr><td>工具</td><td>AI Copilot</td><td>打开<strong>AI Copilot</strong> 页面标签（单例；只在 AI 已配置时出现；<strong>只在 AI Copilot 页面在前时</strong>按钮才上强调色——侧栏开着并不算页面在前）。面板的另一种形态是会话区右侧的侧栏，由页面顶栏的「停靠为侧栏 / 取消侧栏」切换（见第 10 节）。</td></tr>
+        <tr><td>工具</td><td>审批收件箱</td><td>打开<strong>审批收件箱</strong>页面标签（图标 inbox）：服务端上挂起的审批一条一行、<strong>按收到的先后顺序</strong>排（不排序），点一行在行下展开原命令、为什么需要审批与 批准 / 拒绝 / 只做预检（预检要服务端支持 dry-run，尚未接入，点了会在页上直说），谁先答谁生效。</td></tr>
         <tr><td>集成</td><td>复制 MCP 配置</td><td>把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变为对勾）。</td></tr>
         <tr><td>外观</td><td>主题（太阳 / 月亮）</td><td>点击弹出菜单，一次列出全部 9 个主题（基础 3 项 + 6 个主题，每项带色块预览，当前项打勾）；右键弹出同一个菜单，底部「更多主题设置…」进入 设置 → 外观。</td></tr>
         <tr><td>系统</td><td>设置</td><td>打开<strong>设置</strong>页面标签（见第 17 节）。</td></tr>
@@ -468,9 +469,12 @@
 
     <h3>标签行（第二行）</h3>
     <ul>
-      <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）。</li>
-      <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开。状态点：灰=连接中，绿=在线，红=失败。</li>
+      <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）；tooltip 写着「主页 (Ctrl+Shift+T)」。</li>
+      <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开（看的是当前服务端的会话，见下面「每个服务端一份工作区」）；只有活动标签右侧带 <code>×</code>，tooltip 是「&lt;名&gt; · 拖动可排序；右键可断开」。状态点：灰=连接中，绿=在线，红=失败。</li>
       <li><strong>页面标签</strong>：设置 / 服务端 / 资产 / 脚本库 / 命令策略 / 审计 / 命令补全 / 审批收件箱 / 监控 / 帮助 / AI Copilot（只在 AI 已配置时出现在菜单行上）十一个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样（关掉最后一处展示时会跑页面自己的清理，见下条）。</li>
+      <li><strong>标签太多时的溢出</strong>：标签行右端变成两条箭头「向左滚动标签」/「向右滚动标签」（到头那一侧变灰、点不动）加一个「全部标签」菜单（图标 tabs + <code>▾</code>）。菜单里列全部会话（「● 别名 · host」，属于别的服务端时前缀「服务端名 › 」）和已开的页面标签（按打开顺序），当前项带勾；点别的服务端的会话会先切服务端再跳过去。</li>
+      <li><strong>每个服务端一份工作区</strong>：标签条只画当前服务端的会话与页面标签；切服务端会把这一份的页面标签与已展开的行换掉，切回来恢复（当前服务端权能不允许的页面暂时隐藏但不丢）。别的服务端的会话只能从上面那个「全部标签」菜单进（窗口里不再混着两台服务端的会话）。</li>
+      <li><strong>页面标签的 tooltip</strong>：标签本身写「单击切换到该页面；拖出窗口可拆成独立窗口」，它的 <code>✕</code> 写「关闭页面 &lt;名&gt;」。</li>
       <li><strong>Esc 与标签快捷键</strong>：页面标签在前时 <code>Esc</code> 回到会话区（<strong>不关</strong>页面标签；「资产」页有筛选时先清筛选，再按一次才回会话区）；关页面标签用它标签上的 <code>✕</code> 或 <code>Ctrl</code>+<code>Shift</code>+<code>W</code> —— <code>Ctrl</code>+<code>Shift</code>+<code>W</code> 关的是<strong>当前标签</strong>：页面在前时关页面标签，会话在前时关会话标签。<code>Ctrl</code>+<code>Tab</code> / <code>Ctrl</code>+<code>Shift</code>+<code>Tab</code> 循环的是 首页 → 会话标签 → 页面标签（按打开顺序）→ 回首页，<code>Ctrl</code>+<code>Alt</code>+数字只选第 n 个<strong>会话标签</strong>（页面标签没有编号）；<strong>页面在前时按 Ctrl+Alt+数字会离开页面、切回会话区</strong>，显示对应的会话并把键盘焦点交回终端（编号超出会话数时什么也不做）。<code>Ctrl</code>+<code>Shift</code>+<code>T</code>（回首页）也是标签键：页面在前时同样离开页面、切回会话区并显示首页（页面标签保留）。点一个会话标签（或主页标签）同样离开页面，回到会话区并把键盘焦点交给终端。</li>
       <li><strong>拖出成独立窗口</strong>：把会话标签或页面标签拖出主窗口（松手在窗口外）→ 新开一个独立窗口，一窗一标签：会话窗口只显示这一个终端（没有主窗口的分屏、工具栏和 文件 / 转发 / 详情 / 容器 / 系统 / 脚本 面板），页面窗口就是那一个页面本身；主窗口里这条标签同时消失。在窗口内松手只是没拖动，标签留在原处。</li>
       <li><strong>独立窗口的关闭</strong>：窗口顶部一行是标签名字与一个 <code>✕</code>（关闭窗口）；关它，会话走和关标签一样的断开流程。页面窗口关掉时，如果这个页面没有开在别处，会像关页面标签一样跑页面自己的清理（取消在途的快照读取与正在跑的那次运行、清掉设置页已输入一半的主密码表单、销毁帮助页的视图），页面自己的状态（当前页签、筛选、选中的集群或脚本）还在，从菜单再开是一个新标签。<strong>同一个页面可以同时在两处</strong>（拖出成窗口后再从菜单打开，就是一个窗口加一个标签）：关掉其中一处不清任何状态，最后一处关掉才清理。拖出去的标签<strong>不能拖回主窗口</strong>合并；关主窗口时拆出去的窗口一起关。拆出去的会话不算主窗口的标签：<code>Ctrl</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Alt</code>+数字、<code>F5</code>、工具栏和标题同步都看不到它；分屏格里的标签被拖出时那一格随之消失、另一格回整页（见上面「标签分屏」）；帮助页拆出去时用内置的文本视图（网页视图属于主窗口）。</li>
@@ -478,6 +482,33 @@
       <li><strong>右键菜单</strong>：新会话（复制标签）、保存为配置…（仅临时连接）、左右分屏 / 上下分屏、断开。活动标签右侧带 <code>×</code> 直接断开。</li>
       <li><code>+</code> 菜单：已保存的服务器（按分组分子菜单）、本地 shell 列表、添加服务器…、管理服务器…、导入 ~/.ssh/config、设置…。</li>
       <li>标签标题跟着远端 shell 设置的标题变化（超长按列宽截断）。</li>
+    </ul>
+
+    <h3>连接状态带：标签行下面那一条</h3>
+    <ul>
+      <li>只在<strong>不是「已连接」</strong>时出现：左缘一条状态色条 + 状态词 + 一句原因或引导。</li>
+      <li>没有服务端时给「使用本机内嵌」与「添加服务端…」两个按钮；vault 已锁且这台设备有 <code>admin</code> 权能时给「在服务端解锁」，点开在下面展开一行「服务端主密码」+「确认解锁 / 取消」；需要重连时给「重连」。</li>
+      <li>已经连上但 <code>servers.json</code> 读失败时也会画这条带，标题写「服务端列表读取失败」。</li>
+    </ul>
+
+    <h3>页面按权能门控：缺权能时看到什么</h3>
+    <p>服务端的页面能不能开、能不能改，看这台设备在服务端台账上的权能。缺权能时页面不是默默消失：能开的会写明原因。</p>
+    <ul>
+      <li>缺 <code>read</code> 权能时，除客户端本地页面（设置、服务端、帮助等）以外的页面不出现在菜单行上，也打不开。</li>
+      <li>缺 <code>audit</code>：审计页写「本设备未授予 audit 权能：审计记录读不了。」</li>
+      <li>缺 <code>approve</code>：审批收件箱写「本设备未授予 approve 权能：不能作答审批。」</li>
+      <li>缺 <code>exec</code>：脚本库与命令策略页写「本设备未授予 exec 权能：不能改动服务端的脚本与策略。」</li>
+      <li>「服务端」页不受 <code>read</code> 权能影响——它读写的是本机的 <code>servers.json</code>。</li>
+    </ul>
+
+    <h3>命令策略页面：怎么用</h3>
+    <p>副标题写着它的作用：「AI 与脚本执行的每条 shell 命令都过这道闸；对象是所有主机。」整页分四节：内置策略 / 自定义规则 / 添加规则 / 匹配语义。vault 还没解锁时整页写「请先解锁 vault」。</p>
+    <ul>
+      <li><strong>内置策略</strong>：11 条检查分六组（删除破坏、磁盘与文件系统、关机重启、权限与所有权、远程访问自锁、容器与数据库），默认只开 4 条 <code>block</code>。顶部写着「勾上即生效；一个都没勾过时用默认集（只开删除破坏与磁盘类）。」旁边是「已启用 N / 11」与「恢复默认」（tooltip「回到默认集：只开默认项，去掉改过的勾选」）。</li>
+      <li><strong>自定义规则</strong>：两列「阻止列表」「审阅列表」，每条带一个「删除规则 &lt;规则&gt;」。</li>
+      <li><strong>添加规则</strong>：「命令」「参数」「路径」三个输入框 + 阻止 | 审阅分段开关 + 「添加」，下面一行预览「将添加：…」。三项可以只填一部分，但不能全空：全空时报「规则的命令、参数、路径不能全为空：空规则会匹配所有命令。」</li>
+      <li><strong>匹配语义</strong>（页上就是这么写的）：命令精确、参数子串、路径前缀；<code>=</code> 精确、<code>*</code> 通配不跨 <code>/</code>；三项都要对上；先阻止后审阅；含变量或子 shell 的动态命令一律转人工审阅。</li>
+      <li>写的就是 <code>defaults.policy</code> 的 <code>enabled</code> / <code>block</code> / <code>review</code>（字段说明见第 19 节）。</li>
     </ul>
 
     <h3>标签分屏：内容区分成两格</h3>
@@ -525,6 +556,8 @@
 
     <h3>会话工具栏</h3>
     <p>终端上方的一行：七个模式按钮——终端 / 文件 / 转发 / 详情 / 容器 / 系统 / 脚本（本地 shell 不显示这些模式按钮）——旁边还有<strong>「分屏」菜单</strong>、「新会话（复制标签）」，远程会话还有「保存为配置」或「编辑连接」。模式按钮随时切换，不丢终端内容。标题栏的「脚本库」按钮不在这里：它打开的是主窗口标签栏里的「脚本库」页面标签（只维护脚本，见第 9 节）；「系统」与「脚本」按钮属于这个会话标签（也在第 9 节）；「脚本」模式按钮用 script 图标（与「脚本库」页面同一个）。</p>
+    <p>这一行从左到右是：<strong>行首显示这台主机</strong>（host）；七个模式按钮；「分屏」按钮（带 <code>▾</code> 菜单）；「新会话（复制标签）」；以及连接信息那个按钮——<strong>临时连接是「保存为配置 &lt;host&gt;」</strong>，已保存的连接是<strong>「编辑连接 &lt;host&gt;」</strong>。本地 shell 标签隐藏七个模式按钮，但「分屏」与「新会话（复制标签）」还在。</p>
+    <p>「分屏」菜单里依次是：左右分屏 / 上下分屏 / 放大或还原当前分屏（放大时那行改写成「还原当前分屏」）/ 关闭当前分屏（副标题写着「撤掉这一格，标签仍在标签条上，不断开会话」）/ 一行灰掉的提示「切换分屏：点击目标格，或 Ctrl+Alt+Shift+方向」。</p>
     <p>每格里的会话标签照旧带自己的这一行工具栏（行首主机名、模式按钮、「分屏」菜单、新会话（复制标签）等）；分屏时每格顶上还多一条格栏（图标 + 标题 + <code>▾</code> + <code>✕</code>，只在分屏时出现）。</p>
 
     <h3>粘贴与终端报告</h3>
@@ -683,7 +716,7 @@
       <li>接受候选有两种方式：按 <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd> 接受第 n 个，或用鼠标点击候选行（点击后键盘回到终端）。</li>
       <li>敲下第一个字符就出候选：前缀匹配从第 1 个字符起就成立；行里打了空格之后改为补下一个参数 token；词首、子串和拼错一个字母的命中要求 3 个字符以上，而且只看<strong>命令名</strong>（第一个词）；候选面板最多 8 条。</li>
       <li><strong>只补命令名</strong>：靠词首 / 子串 / 拼错猜到的命中只写命令名本身（先退掉已输入的那个词），不把记过的整条命令替换上去；带参数的行（如 <code>cd xxx</code>）只按前缀续写，不再给出整条命令的候选。</li>
-      <li><strong>内置常用命令表</strong>：本机记录和 shell 自己的历史都没命中时也有候选（<code>cd</code>、<code>ls</code>、<code>grep</code>、<code>ssh</code>、<code>docker</code>、<code>kubectl</code>、<code>systemctl</code> 等常见命令，命令名打够 2 个字符起）。内置候选永远排在你自己的记录后面，同名前缀已被记录答到时不再重复弹裸命令名，也不写进记录。</li>
+      <li><strong>内置常用命令表</strong>：本机记录和 shell 自己的历史都没命中时也有候选（<code>cd</code>、<code>ls</code>、<code>grep</code>、<code>ssh</code>、<code>docker</code>、<code>kubectl</code>、<code>systemctl</code> 等常见命令，命令名打够 2 个字符起；窗口自带的 <code>mdview</code> / <code>xup</code> / <code>xdn</code> 也在表里）。内置候选永远排在你自己的记录后面，同名前缀已被记录答到时不再重复弹裸命令名，也不写进记录。</li>
       <li>候选面板内容：整条命令、下一个参数 token、以及你自定义的缩写。</li>
     </ul>
     <table>
@@ -733,7 +766,7 @@
       <tbody>
         <tr><td>暂停记录</td><td>新命令不再写入磁盘。</td></tr>
         <tr><td>落盘前脱敏</td><td>打码凭证样式（见下）；默认开。</td></tr>
-        <tr><td>保留天数</td><td>默认 90 天，可设 1–3650；超过的在下次整理时删除。</td></tr>
+        <tr><td>保留天数</td><td>默认 90 天，可设 1–3650（这一行的数字框就是输入处）；超过的在下次整理时删除。保存不成时这一段写「保存失败：…」。</td></tr>
         <tr><td>清空当前主机历史</td><td>只清当前会话主机的那份历史文件；「清空」在同一段里再确认一次（<code>确认清空？</code> → 确认清空 / 取消），结果写在该段（「已清空 &lt;host&gt;」）。</td></tr>
       </tbody>
     </table>
@@ -1387,7 +1420,9 @@
       <li>入口：终端工具栏「转发」。</li>
       <li>类型以三张卡片选择：<code>-L</code> 本地转发（本机监听 → 服务器 → 目标）、<code>-R</code> 远程转发（服务器监听 → 本机 → 目标）、<code>-D</code> 动态（SOCKS5，本机监听 → 经服务器出站）；每张带一句说明、流向示意与例子，表单字段随所选类型变化（<code>-R</code> 填服务器监听地址，<code>-D</code> 只需填本机监听地址），都校验 <code>host:port</code>。</li>
       <li>面板顶部横幅显示探测到的服务器转发策略（连上后向 sshd 询问 <code>AllowTcpForwarding</code>）：允许 / 仅本地转发（<code>-L</code>、<code>-D</code> 可用）/ 仅远程转发（<code>-R</code> 可用）/ 禁止 / 未能读取；被禁用的类型不能选，随时可点「重新检测」。</li>
-      <li>失败原因翻译成一句话（服务器禁止或拒绝了端口转发、本机或服务器端口已被占用、端口需要特权、目标不可达），点「显示原文」可展开原始错误。</li>
+      <li>主按钮叫<strong>「开始转发」</strong>（服务器策略不允许这种类型时它是禁用状态，tooltip 写「服务器策略不允许这种转发」）；地址输入框的占位文字是 <code>0.0.0.0:8080</code> · <code>127.0.0.1:8080</code> · <code>127.0.0.1:3000</code> · <code>10.0.0.9:5432</code>，下面一行提示「127.0.0.1 = 仅本机；0.0.0.0 = 对外」。服务器转发策略还在检测时写「检测中…」；被禁的类型写「服务器策略不允许」。<code>-R</code> 的 GatewayPorts 另有三种提示（<code>yes</code> / <code>clientspecified</code> / <code>no</code>）。</li>
+      <li>失败原因翻译成一句话（服务器禁止或拒绝了端口转发、本机或服务器端口已被占用、端口需要特权、目标不可达），点「显示原文」（再看一次就是「收起原文」）可展开原始错误。</li>
+      <li>空态写「还没有转发规则。选择上面的类型，填好地址后点「开始转发」。」；有隧道时上面一行是计数「已建立 · N」，每条隧道的状态词是「运行中」或「启动中…」。</li>
       <li>已打开的隧道每条一行（类型徽标、监听与目标、状态；来自主机配置的标「来自配置」），整行可点：在行正下方展开面板，里面是危险色的「停止」（能停的隧道）或「这条转发来自这台主机的配置，不在这里停止」，一次只展开一条。<kbd>F5</kbd> 刷新。</li>
       <li>主机配置里的 <code>forwards</code> 会在会话建立时自动打开。</li>
       <li>隧道绑在会话（服务端的会话）上，用它自己的 SSH 连接；本地 shell 会话没有这一页。</li>
@@ -1400,10 +1435,12 @@
     <p class="lead">SFTP 双栏：左本地、右远端。</p>
     <ul>
       <li>每栏有地址栏、前进 / 后退历史、可展开的目录树与文件列表（权限与大小）。</li>
-      <li>操作：上传（本地 → 远端）、下载（远端 → 本地）、新建目录、重命名、删除。删除不弹对话框：工具栏、「右键 → 删除」与 <kbd>Delete</kbd> 三条入口都只在该栏工具栏下面出页内确认条（「将执行：删除 &lt;路径或 N 项&gt;」+「目录会连同内容一起删除，不能撤销。」+ 危险色「确认删除」/「取消」），换选或换目录就收回。</li>
-      <li>多选：<kbd>Ctrl</kbd> 加选多项；右键菜单；从系统拖文件到远端栏上传；在本地与远端栏之间拖拽。</li>
-      <li>传输进队列：一次一个，跨标签排队；顶部显示「正在传输 / 完成」状态。</li>
-      <li><kbd>F5</kbd> 重新读取两边的树。</li>
+      <li>操作：上传（本地 → 远端）、下载（远端 → 本地）、新建文件夹（菜单里写「新建文件夹…」，新名输入框的占位是「新文件夹名」）、重命名、删除。删除不弹对话框：工具栏、「右键 → 删除」与 <kbd>Delete</kbd> 三条入口都只在该栏工具栏下面出页内确认条（「将执行：删除 &lt;路径或 N 项&gt;」+「目录会连同内容一起删除，不能撤销。」+ 危险色「确认删除」/「取消」），换选或换目录就收回。</li>
+      <li>多选：<kbd>Ctrl</kbd> 加选多项，<kbd>Shift</kbd> 点击是范围选择，<kbd>Ctrl</kbd>+<kbd>A</kbd> 全选（正在内联输入框里打字时不抢）；右键菜单（进入目录 / 展开·折叠 / 设为上传下载目标 / 下载 或 上传到远端 / 重命名 / 删除 / 新建文件夹… / 复制名称 / 复制路径 / 刷新）；从系统拖文件到远端栏上传；在本地与远端栏之间拖拽。双击目录走进去，双击文件直接传到另一侧。</li>
+      <li>键盘：<kbd>F2</kbd> 重命名、<kbd>Delete</kbd> 删除、<kbd>F5</kbd> 重读两边的树。</li>
+      <li>传输队列：面板<strong>底部</strong>一条可折叠的「传输队列」（tooltip「展开或折叠传输队列」）：头部是「N 个进行中」与「清空已完成」，每条的状态词是 排队 / 进行中 / 完成 / 失败 / 已取消，进行中的项带「取消」。空态写「暂无传输任务：选中文件后点中间的上传或下载，也可以把文件拖到另一侧」。一次一个，跨标签排队。</li>
+      <li>每栏的工具条与栏头：栏标题是「本地」/「远端 · &lt;host&gt;」，工具条上还有「上一级」「刷新」与一行计数「N 项 · 已选 M 项」；中间那栏是「上传 →」「← 下载」与「或拖到另一侧」；路径栏的 tooltip 写着「路径栏：输入路径后回车跳转」。</li>
+      <li>空态分三种：「还没有目录」「加载中…」「空目录」，旁边带一行拖放提示。</li>
     </ul>
     <div class="callout note">
       <div class="callout-title">注意</div>
@@ -1423,14 +1460,16 @@
     <table>
       <thead><tr><th>过滤条</th><th>取值</th></tr></thead>
       <tbody>
-        <tr><td>actor</td><td><code>human</code> / <code>ai</code></td></tr>
-        <tr><td>来源</td><td><code>gui</code> / <code>ai</code> / <code>cli</code> / <code>mcp</code></td></tr>
-        <tr><td>主机</td><td>别名</td></tr>
-        <tr><td>结果</td><td>全部 / 成功 / 失败 / 拒绝</td></tr>
+        <tr><td>actor</td><td>文本框，占位文字「actor：human/ai」</td></tr>
+        <tr><td>来源</td><td>文本框，占位文字「来源：ai/cli/gui/mcp/server/tls」</td></tr>
+        <tr><td>主机</td><td>文本框，占位文字「主机」（写别名）</td></tr>
+        <tr><td>结果</td><td>只有它是个真的下拉：全部结果 / 结果：成功 / 结果：失败 / 结果：拒绝</td></tr>
       </tbody>
     </table>
     <ul>
-      <li>空字段匹配全部；有筛选时可一键清除。</li>
+      <li>空字段匹配全部；有筛选时出现一个 <code>✕</code> 图标按钮（tooltip「清除筛选」）一键清掉。</li>
+      <li>空态分两种：一条记录都没有时写「还没有记录。人或 AI 通过 GUI、MCP 或 CLI 操作时会出现在这里。」；筛选没有命中写「没有符合筛选条件的记录。」</li>
+      <li>导出走系统保存对话框（标题「导出审计日志」，默认名 <code>hufu-audit-&lt;yyyyMMdd-HHmmss&gt;.csv|.jsonl</code>，写成 0600），导出的是<strong>当前筛选后的集合</strong>；状态行写「正在导出…」/「已导出：&lt;路径&gt;」/「导出失败：…」，没有可导的东西时写「没有审计日志可导出。」</li>
       <li>导出 JSONL（与 daemon 同一形状，可被再次阅读）或 CSV（稳定表头，便于表格与报告）。</li>
       <li>导出只读当前文件与轮转出的历史文件，总量有上限。</li>
     </ul>
@@ -1478,7 +1517,8 @@
     <h3>空态与批量结果</h3>
     <ul>
       <li>空态分两种：还没有服务器时给图标、一句说明和「添加第一台服务器」「新建分组」两个下一步；筛选 / 搜索没有结果时给「没有匹配的服务器。」与「清空筛选」。</li>
-      <li>批量执行与批量传输：结果以矩阵显示，可以导出报告；可中途取消，取消后仍能查看已完成的部分。</li>
+      <li><strong>批量执行 / 批量传输对话框</strong>：列着目标主机清单与「并发上限」、「失败即停」（fail-fast）；批量传输另有「本地路径」「远端目录」「包含后缀」「排除后缀」四个输入。按钮是「开始执行」/「开始上传」、「取消」、「关闭」、「导出结果」。校验句就在框里：「还没有选择主机…」「批量传输需要本地路径和远端目录。」「命令不能为空。」</li>
+      <li>批量结果是矩阵：列 主机 / 状态 / 退出码 / 耗时 / 输出摘要，状态词是 成功 / 失败 / 跳过 / 已取消，上面一行汇总「N 台：X 成功，Y 失败，Z 跳过」；可导出报告，可中途取消，取消后仍能看已完成的部分。</li>
       <li>分组顺序存在 <code>defaults.groups</code>；空分组也保留，方便之后往里放主机。</li>
       <li><strong>集群就在这里</strong>：配置里 <code>clusters</code> 定的集群是列表最上面的<strong>集群段</strong>（在分组段之前，只读配置）：段头整行可点，一次只展开一个；展开后是监控矩阵、这个集群的成员主机（与分组里同一套行：点一行在行下展开 连接 / 编辑 / 移到分组 / 删除，勾选框在行上）与「运行」区（见第 7 节）。筛选生效时，没有匹配成员的集群段会藏起来（当前展开的那个除外）；配置里没有 <code>clusters</code> 就没有集群段。</li>
       <li>锁定 vault 时会清掉「资产」页面里的临时选择状态。</li>
@@ -1618,6 +1658,17 @@
         <tr><td>关于</td><td>版本、检查更新（默认启动时每天检查一次，可关）、自动检查 / 自动下载安装开关、更新状态与「下载并安装」「重启并应用更新」、开源项目列表。</td></tr>
       </tbody>
     </table>
+    <h3>「本客户端」与「本服务端」两种设置</h3>
+    <p>设置页顶部有一个分段开关「本客户端 | 本服务端」，右边一行小字说清区别：本客户端「只在这台机器上生效（gui.json）」，本服务端「随服务端走，同服务端的其他客户端也看到」。</p>
+    <ul>
+      <li><strong>本服务端是只读页</strong>：列 服务端 / 地址 / 连接状态 / 本设备权能，下面写着「这些设置存在服务端；在这里修改需要服务端 API 与 admin 权能（尚未接入，本页暂为只读）。」</li>
+      <li>已连接且本设备有 <code>admin</code> 权能时，这一页多一个「锁定服务端 vault」（tooltip「丢掉服务端的 vault 密钥；进程与监听不退」）。</li>
+    </ul>
+    <ul>
+      <li>外观页有「快速切换」小节，把主题切换放在一起；终端页的预设是 跟随主题 / Catppuccin / Tokyo Night / One Dark / Solarized，下面写着「终端跟随当前主题的背景色、文字色与背景图；选了上面的预设则以预设为准。」</li>
+      <li>关于页有「设计」小节与「打开 Release 页面」按钮；更新状态的文案是「已是最新版本（v）」「发现新版本 v（当前 w）」「正在下载并安装更新…」「更新已安装，重启后生效。」「上次检查：…」。</li>
+      <li>安全页改主密码：新主密码「至少 8 位」，校验不过写「两次输入的新主密码不一致」「新主密码不能与当前密码相同」；成功写「主密码已修改。下次解锁请使用新密码。」，并给一个「再改一次」。</li>
+    </ul>
     <p>外观 / 语言这些窗口偏好也有同名 AI 工具：<code>settings_get</code>（只读，返回 theme / appearance / terminal_theme / language 与文件路径）与 <code>settings_set</code>（白名单 <code>theme</code> / <code>terminal_theme</code> / <code>language</code>，只改给出的键，gui.json 里其它键原样保留；窗口开着时它关闭会把内存里的整份偏好写回，最稳是关窗后再改）。<strong>AI / MCP 设置本身（<code>ai.*</code> / <code>mcp.*</code>）不在任何 AI 工具的能力范围里。</strong></p>
   </section>
 
@@ -1687,6 +1738,7 @@
       <li><strong>浏览器里的终端是 v1</strong>：<code>hufu-ssh serve --web</code> 能发页面、浏览器经 WebSocket <code>/mux</code> 连上服务端（身份取台账设备，永远不是本地 socket 的 <code>kind=local</code>；除非 <code>allow_remote_unlock</code> 否则不能解锁），终端也已实现：<code>internal/vtscreen</code>（浏览器侧的 VT 解析器，纯 Go）解析 <code>session.out</code> 字节，<code>termWidget</code> 接缝在浏览器侧（<code>termweb_js.go</code>）用 mygo 的 <code>ui</code> 画格（桌面仍是 libghostty-vt，渲染路径未变）。v1 只有渲染 + 键盘 + resize（含回滚 2000 行、DSR/DA 回复、SyncOutput 攒帧、标题）：无选区 / 复制、无鼠标上报、无超链接、无粘贴（<code>bracketedPaste</code> 帮手已备，<code>InputCommand "paste"</code> 未接）、无光标闪烁；浏览器端到端仍没有在真浏览器里验证过；文件对话框、本地 shell、本地文件写、自更新在浏览器里明确报错（<code>internal/gui/clientenv_js.go</code>）。详见第 20 节「服务器形态」与 <code>docs/web-frontend.md</code>。</li>
       <li><strong>Windows 上 CLI 与 <code>serve --web</code> 的看输出问题</strong>：<code>make build</code> / <code>make desktop</code> / <code>make package</code> 的 <code>hufu-ssh.exe</code> 是 windowsgui 子系统（双击不弹黑窗），所以在 Git Bash (mintty) / PowerShell / cmd 里 <code>server web-token</code>、<code>serve</code>、<code>-h</code> 的 stdout 看不到（命令其实执行了）。要在终端里跑 CLI / MCP / <code>serve</code>，用 <code>make cli</code> 编出控制台子系统的 <code>build/hufu-ssh-cli.exe</code>（stdout/stderr 与主密码提示在 cmd / PowerShell / mintty 都正常，同样内嵌终端库）；手工 <code>go build -o build/hufu-cli.exe .</code>（不加 <code>-H=windowsgui</code>，但不内嵌终端库）备查。继续用 windowsgui 的 <code>hufu-ssh.exe</code> 时：看输出重定向到文件（<code>hufu-ssh server web-token … &gt; token.txt 2&gt;&amp;1</code> 再 <code>cat</code>），主密码走环境变量（<code>HUFU_MASTER_PASSWORD=… hufu-ssh serve --web &gt; serve.log 2&gt;&amp;1 &amp;</code> 再 <code>tail -f serve.log</code>；windowsgui 构建在 mintty / cmd 里读不了终端，<code>read passphrase: Access is denied</code>）。</li>
       <li><strong>崩溃与崩溃日志</strong>：每一帧界面绘制（主窗口与拖出的独立窗口）都包了 recover——某一帧抛 panic 只掉那一帧（屏上写「界面绘制出错（已记入崩溃日志）」+ 出事位置 + 日志路径，程序继续运行），记录追加到 <code>~/.hufu-ssh/crash.log</code>（时间、版本、pid、位置、panic 值与完整 goroutine 栈；找不到主目录时退到系统临时目录）。主入口的 panic 记入同一个文件后以退出码 3 退出；运行时的致命错误（并发写 map、没人 recover 的 goroutine panic）也被指向这个 crash.log。启动时若 crash.log 在 24 小时内被写过，首页会写一行「上次异常退出（MM-DD HH:MM），详情见 &lt;路径&gt;」。帧层 panic 目前没有节流（同一个坏帧每帧都记一条）。</li>
+      <li><strong>明确没有的功能</strong>：没有托盘图标 / 最小化到托盘；没有界面缩放或字号设置（只有主题、终端配色预设与字体说明）；没有桌面通知的开关（桌面通知由主机的 <code>health.notify</code> 决定，应用内横幅总是显示）；没有按时间自动切主题，也没有标签页固定（pin）。</li>
     </ol>
   </section>
 
@@ -1791,7 +1843,7 @@ hufu-ssh version</code></pre>
       <li><strong>会话上的 SFTP（<code>fs_*</code>）</strong>：<code>fs_list</code> / <code>fs_stat</code> / <code>fs_rename</code> / <code>fs_mkdir</code> / <code>fs_rm</code>，都带 <code>session</code>、走该会话的 SFTP 通道（<code>session</code> 权能，human-only）；<code>fs_mkdir</code> 有 <code>all</code>、<code>fs_rm</code> 有 <code>recursive</code>；写类各记一条带 device 的审计；会话不在回 <code>session_gone</code>。</li>
       <li><strong><code>audit query</code> 的输出</strong>：仍是「一次一个 JSON 对象」——<code>{ok, action, audit:{format, entries[] | csv, next_cursor, truncated}, duration_ms}</code>，所以 <code>--format csv</code> 的正文在 <code>audit.csv</code>（<code>jq -r .audit.csv</code>），要裸文件用 <code>--out FILE</code>（0600）。</li>
       <li><strong>AI Copilot 在服务端</strong>：<code>copilot_send</code>（<code>{"text": "…", "conversation_id"?: "…"}</code>）把一轮对话交给服务端——模型调用、工具调用与 transcript 都在服务端，这一轮的结果在同一个应答里整轮回来（<code>copilot{conversation_id, reply, tool_calls[], messages}</code>，不再逐字流式；流式帧 <code>copilot.delta</code> 等是后续版本），这一轮本身记一条审计。MCP 工具审批走服务端审批门，终端的 <code>ai</code> 命令整轮落地，设置页的模型列表用 <code>ai_models</code>（服务端的密钥）。</li>
-      <li><strong>服务端 / 审批收件箱 / 监控三个页面与权能退化</strong>：窗口多了 <strong>服务端</strong>（这台窗口能连的服务端：本机内嵌与配对过的远端，配对、切换与解除配对都在这里，见第 15 节；它<strong>替掉了原来的「总览」页面</strong>）、<strong>审批收件箱</strong>（按 id 排序的挂起审批，点一行展开原命令与 批准 / 拒绝 / 只做预检，可就地作答）、<strong>监控</strong>（这台服务端的主机，跨主机采样要服务端的常驻采集、尚未接入，数值列留空）三个页面标签；权能不足不隐藏页面而是说明原因：缺 <code>read</code> 时读服务端的页面都不可用，缺 <code>approve</code> 审批收件箱只能看不能答，缺 <code>audit</code> 审计页与 AI 对话记录读不了，缺 <code>exec</code> 脚本库与命令策略页不给改动按钮。<strong>服务端页不受 <code>read</code> 权能影响</strong>：它读写的是本机的 <code>servers.json</code>，没有服务端、离线、vault 已锁、缺任何权能时都照常能开。</li>
+      <li><strong>服务端 / 审批收件箱 / 监控三个页面与权能退化</strong>：窗口多了 <strong>服务端</strong>（这台窗口能连的服务端：本机内嵌与配对过的远端，配对、切换与解除配对都在这里，见第 15 节；它<strong>替掉了原来的「总览」页面</strong>）、<strong>审批收件箱</strong>（按收到的先后顺序排的挂起审批，点一行展开原命令与 批准 / 拒绝 / 只做预检，可就地作答）、<strong>监控</strong>（这台服务端的主机，跨主机采样要服务端的常驻采集、尚未接入，数值列留空）三个页面标签；权能不足不隐藏页面而是说明原因：缺 <code>read</code> 时读服务端的页面都不可用，缺 <code>approve</code> 审批收件箱只能看不能答，缺 <code>audit</code> 审计页与 AI 对话记录读不了，缺 <code>exec</code> 脚本库与命令策略页不给改动按钮。<strong>服务端页不受 <code>read</code> 权能影响</strong>：它读写的是本机的 <code>servers.json</code>，没有服务端、离线、vault 已锁、缺任何权能时都照常能开。</li>
       <li><strong>单实例</strong>：端点目录里有一个 <code>agent.lock</code> 文件锁；已有活着的服务端在监听同一个端点时，第二个 <code>serve</code> 拒绝启动，不会删掉别人的 socket；只有没人应答的 socket 才被清掉重建。Windows 靠命名管道本身（同名管道建不出来）。</li>
       <li><strong>端点守卫</strong>（unix socket 端点，Linux / macOS）：<code>serve</code> 每 30 秒核对自己绑的 socket 身份（inode / dev），被换掉或删掉就写一条审计（<code>op</code> 是 <code>endpoint_stolen</code>，<code>actor=system</code>）并停止监听。Windows 用命名管道，别的进程顶替不了它，这项检查在 Windows 上不开。</li>
       <li><strong>窗口成为 mux 客户端后服务端新增的 op</strong>：<code>config_get</code>、<code>config_edit</code> 的新动作（<code>ai_save</code> / <code>mcp_save</code> / <code>defaults_save</code> / <code>notify_save</code> / <code>monitor_save</code> / <code>policy_save</code> / <code>policy_delete</code>，以及 <code>host_save</code> 的 <code>host_key</code> / <code>ai</code> / <code>ai_confirm</code> / <code>ai_confirm_window</code> / <code>passphrase_ref</code> / <code>elevate</code>、<code>host_set_secret</code>、<code>host_import_sshconfig</code>；这些动作和目录编辑一样过审批门并记审计）、<code>temp_host_*</code>、<code>vault_passwd</code>、<code>host_test</code>、<code>ops_status_get/save</code>、<code>ai_session_read/save/list/delete</code>、<code>upload_dir</code> / <code>download_dir</code> / <code>write_string</code> / <code>fs_home</code>、<code>script_list/show/save/delete/import/export</code>、<code>completer_state</code> / <code>completer_import</code> / <code>completer_abbr_add</code> / <code>completer_abbr_delete</code> / <code>completer_prefs</code> / <code>completer_clear_host</code>、<code>policy_list/save/delete</code>、<code>device_list/revoke</code>、<code>settings_get/set</code>、<code>ai_models</code>、<code>copilot_send</code>。保存语义：<code>ai_save</code> / <code>policy_save</code> / <code>defaults_save</code> / <code>notify_save</code> / <code>monitor_save</code> 是补丁（深合并，数组整表替换，省略的键保留、写 <code>null</code> 或 <code>""</code> 清空）；<code>mcp_save</code> 整块替换（同一 server 的 header / env 键写成 <code>""</code> 保留旧字面值，省略的键等于删除）。</li>
