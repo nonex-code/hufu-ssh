@@ -75,7 +75,15 @@ func isConfigStale(err error) bool {
 // the cluster monitor and run, the container pane, the forward probe, the ops
 // scripts) now follows the server in front, local or paired.
 func (a *App) call(ctx context.Context, req proto.Request) proto.Response {
-	rc := a.client()
+	return callOn(ctx, a.client(), req)
+}
+
+// callOn sends one request on a given connection rather than on the current
+// server's: work that was started on one server (a cluster run, a matrix read,
+// a script pane's op) finishes on that server even after the human switched the
+// window to another one. A nil connection answers the same "not ready" the
+// window always said.
+func callOn(ctx context.Context, rc *serverClient, req proto.Request) proto.Response {
 	if rc == nil {
 		return proto.Response{Error: &proto.Error{Code: proto.ErrDaemonDown, Message: tr("agent 未就绪")}}
 	}
@@ -84,6 +92,19 @@ func (a *App) call(ctx context.Context, req proto.Request) proto.Response {
 		return proto.Response{Error: &proto.Error{Code: proto.ErrDaemonDown, Message: err.Error()}}
 	}
 	return resp
+}
+
+// serverClientFor is the mux connection of one registry entry, or nil when that
+// server has none (the placeholder connection of a headless window, an entry a
+// test built by hand). Work that belongs to a server resolves it here once, at
+// the start, and carries it: the server in front may change while it runs.
+func (a *App) serverClientFor(serverID string) *serverClient {
+	if e := a.serverByID(serverID); e != nil {
+		if rc, ok := e.conn.(*serverClient); ok {
+			return rc
+		}
+	}
+	return nil
 }
 
 // setHosts lands the server's host list in the window. Temporary connections

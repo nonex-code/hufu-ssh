@@ -138,6 +138,7 @@ func (a *App) loadServers() {
 	a.servers = entries
 	if a.serverIndex(a.curServer) < 0 {
 		a.curServer = entries[0].ID
+		a.syncCurrentScoped()
 	}
 }
 
@@ -199,6 +200,9 @@ func (a *App) selectServer(id string) {
 		a.saveWorkspace()
 	}
 	a.curServer = id
+	// The window-wide handles of the per-server state (a.ops) follow the server
+	// in front; the rest of the state is restored by the workspace below.
+	a.syncCurrentScoped()
 	// To where this server was the last time; a server never visited starts on
 	// its first session tab, or its home page. The page tabs it had come back
 	// with it; one it may not open here stays out while this server is in

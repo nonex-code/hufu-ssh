@@ -32,8 +32,11 @@ import (
 // there is none), its member hosts as the manager's own server rows, and the
 // 运行 panel (cluster M2). One section is open at a time.
 //
-// The state lives on the App (a.clusterSt), as it did when this was a page: the
+// The state is per server (a.clusterSts, keyed by the registry entry id): the
 // cluster whose section is open, its matrix, the open row, the run in flight.
+// The sections belong to the server whose catalogue the clusters come from, so
+// a read or a run started on one server lands in that server's state even when
+// the window has moved on to another one (workspace.go).
 // The matrix rows keep the row-expansion style the tables use (panelsRow /
 // panelsExpand / panelsDetail): a click on a member row opens its detail under
 // it, one row at a time, and a second click closes it.
@@ -96,10 +99,16 @@ type clusterEntry struct {
 	Members []string
 }
 
-// clusterState is the 集群 window's state: the cluster picked in the list, the
-// last matrix read for it, the row whose detail is open and the read in
-// flight. It lives on the App, not on a tab: the window is window-wide.
+// clusterState is one server's cluster view state: the cluster picked in the
+// list, the last matrix read for it, the row whose detail is open and the read
+// in flight. It lives on the App, keyed by server id (a.clusterSts): the
+// window is window-wide, the clusters of each server are that server's.
 type clusterState struct {
+	// serverID is the registry entry this state belongs to: the clusters, the
+	// matrix and the run are that server's, and its connection is the one they
+	// travel on (App.serverClientFor).
+	serverID string
+
 	open     bool
 	sel      string // the cluster picked; "" before the first pick
 	expanded string // the member row whose detail is open; "" for none
@@ -140,13 +149,24 @@ type clusterState struct {
 	runbooks    []runbook.Entry // the library picker's list, read once
 }
 
-// ensureCluster returns the cluster window's state, creating it on first use.
-func (a *App) ensureCluster() *clusterState {
-	if a.clusterSt == nil {
-		a.clusterSt = &clusterState{}
+// clusterStateFor is one server's cluster state, creating it on first use.
+func (a *App) clusterStateFor(serverID string) *clusterState {
+	if a.clusterSts == nil {
+		a.clusterSts = map[string]*clusterState{}
 	}
-	a.clusterSt.initRun()
-	return a.clusterSt
+	st := a.clusterSts[serverID]
+	if st == nil {
+		st = &clusterState{serverID: serverID}
+		a.clusterSts[serverID] = st
+	}
+	st.initRun()
+	return st
+}
+
+// ensureCluster is the cluster state of the server in front: the sections on
+// the 资产 page show the clusters of the catalogue the current server gave.
+func (a *App) ensureCluster() *clusterState {
+	return a.clusterStateFor(a.curServerID())
 }
 
 // initRun applies the 运行 panel's defaults once: a command task, dry-run on
@@ -324,8 +344,12 @@ func (a *App) loadClusterMonitor(e *clusterEntry) {
 	st.loading = true
 	members := append([]string(nil), e.Members...)
 	name := e.Name
+	// The read goes out on this state's server, not on whatever server is in
+	// front when each host's answer is asked for: the matrix belongs to the
+	// server whose clusters it read.
+	rc := a.serverClientFor(st.serverID)
 	go func() {
-		snaps, errs := a.clusterFetchAll(ctx, members)
+		snaps, errs := a.clusterFetchAll(ctx, rc, members)
 		a.onMain(func() {
 			if st.job != job {
 				// Superseded by another cluster or another 刷新: this answer
@@ -349,7 +373,7 @@ func (a *App) loadClusterMonitor(e *clusterEntry) {
 // clusterFetchConcurrency reads at once, and each failure is kept for that one
 // host, so an unreachable member cannot take the matrix down. Once the context
 // is done no new member is started.
-func (a *App) clusterFetchAll(ctx context.Context, members []string) (map[string]health.Snapshot, map[string]string) {
+func (a *App) clusterFetchAll(ctx context.Context, rc *serverClient, members []string) (map[string]health.Snapshot, map[string]string) {
 	snaps := make(map[string]health.Snapshot, len(members))
 	errs := make(map[string]string)
 	var mu sync.Mutex
@@ -369,7 +393,7 @@ func (a *App) clusterFetchAll(ctx context.Context, members []string) (map[string
 				return
 			}
 			defer func() { <-sem }()
-			snap, err := a.clusterHealthFor(ctx, host)
+			snap, err := a.clusterHealthFor(ctx, rc, host)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -384,13 +408,13 @@ func (a *App) clusterFetchAll(ctx context.Context, members []string) (map[string
 }
 
 // clusterHealthFor reads one member's last health snapshot from the agent
-// (proto.OpHealth, read-only). a.clusterFetch is the test seam: a headless
-// test answers without a daemon.
-func (a *App) clusterHealthFor(ctx context.Context, host string) (health.Snapshot, error) {
+// (proto.OpHealth, read-only) on the connection rc. a.clusterFetch is the test
+// seam: a headless test answers without a daemon.
+func (a *App) clusterHealthFor(ctx context.Context, rc *serverClient, host string) (health.Snapshot, error) {
 	if fn := a.clusterFetch; fn != nil {
 		return fn(ctx, host)
 	}
-	resp := a.call(ctx, proto.Request{
+	resp := callOn(ctx, rc, proto.Request{
 		Op:     proto.OpHealth,
 		Host:   host,
 		Source: proto.SourceGUI,
@@ -975,12 +999,16 @@ func (a *App) spawnClusterRun(targets []string, task cluster.Task, opts cluster.
 	st.runStarted = 0
 	st.runTotal = len(targets)
 	a.clusterInvalidate()
+	// The run travels on this state's server connection, and its report lands
+	// in this server's state: switching the window to another server while it
+	// runs neither re-routes its requests nor loses its matrix.
+	rc := a.serverClientFor(st.serverID)
 	go func() {
 		var report daemon.BatchReport
 		if fn := a.clusterRun; fn != nil {
 			report = fn(ctx, targets, task, opts)
 		} else {
-			report = a.clusterRunProd(ctx, targets, task, opts, func(started int) {
+			report = a.clusterRunProd(ctx, rc, targets, task, opts, func(started int) {
 				a.onMain(func() {
 					if st.runJob != job {
 						return
@@ -1011,11 +1039,17 @@ func (a *App) spawnClusterRun(targets []string, task cluster.Task, opts cluster.
 	}()
 }
 
-// clusterRunProd is the production seam: cluster.Run against the agent
-// endpoint, with client.Call as the transport. progress is told how many
-// distinct hosts the run has dispatched so far (a runbook sends several
-// requests per host, so the count is by host, not by request).
-func (a *App) clusterRunProd(ctx context.Context, targets []string, t cluster.Task, opts cluster.Options, progress func(started int)) daemon.BatchReport {
+// clusterCallOn is the transport of one run request: callOn on the connection
+// the run was started on. It is a package var so a test can record which
+// connection a run actually used.
+var clusterCallOn = callOn
+
+// clusterRunProd is the production seam: cluster.Run against the run's server
+// connection (rc), not against whatever server is in front by the time each
+// request goes out. progress is told how many distinct hosts the run has
+// dispatched so far (a runbook sends several requests per host, so the count is
+// by host, not by request).
+func (a *App) clusterRunProd(ctx context.Context, rc *serverClient, targets []string, t cluster.Task, opts cluster.Options, progress func(started int)) daemon.BatchReport {
 	var mu sync.Mutex
 	seen := make(map[string]bool, len(targets))
 	call := func(ctx context.Context, req proto.Request) proto.Response {
@@ -1031,7 +1065,7 @@ func (a *App) clusterRunProd(ctx context.Context, targets []string, t cluster.Ta
 				progress(n)
 			}
 		}
-		return a.call(ctx, req)
+		return clusterCallOn(ctx, rc, req)
 	}
 	return cluster.Run(ctx, targets, t, call, opts)
 }

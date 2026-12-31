@@ -91,9 +91,15 @@ type opsPackEditor struct {
 
 // opsState is the 脚本库 window: the open flag, the local script catalogue and
 // the library's own view state (filter, search, the expanded script and its
-// editors). It lives on App (a.ops) and shares the persisted host store with
-// every session's 脚本 pane (a.opsStore).
+// editors). It lives on App, one per server (a.opss, a.ops being the one of the
+// server in front), and shares the persisted host store with every session's
+// 脚本 pane (a.opsStore). The status document behind that store is the
+// server's (ops_status_get / ops_status_save), so the whole state is the
+// server's too.
 type opsState struct {
+	// serverID is the registry entry whose server this state belongs to.
+	serverID string
+
 	open bool
 	err  string
 
@@ -132,15 +138,40 @@ type opsState struct {
 	exportMsg string
 }
 
-// ensureOps returns the library window's state, creating it on first use.
+// ensureOps returns the library state of the server in front, creating it on
+// first use.
 func (a *App) ensureOps() *opsState {
-	if a.ops == nil {
-		a.ops = &opsState{}
+	return a.ensureOpsFor(a.curServerID())
+}
+
+// ensureOpsFor is the library state of one server, creating it on first use.
+// Each server has its own: its own status document, its own chosen script and
+// its own search.
+func (a *App) ensureOpsFor(serverID string) *opsState {
+	if a.opss == nil {
+		a.opss = map[string]*opsState{}
+	}
+	op := a.opss[serverID]
+	if op == nil {
+		op = &opsState{serverID: serverID}
+		a.opss[serverID] = op
+	}
+	if serverID == a.curServerID() {
+		a.ops = op
 	}
 	// The current server's user runbooks ride in the catalogue (script_list),
 	// read from a cache so a page render never waits for the network.
-	a.ops.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
-	return a.ops
+	op.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
+	return op
+}
+
+// opsFor is one server's library state, or nil when it was never built: what
+// the window has opened on the server in front is not another server's.
+func (a *App) opsFor(serverID string) *opsState {
+	if a.opss == nil {
+		return nil
+	}
+	return a.opss[serverID]
 }
 
 // openOps shows the 脚本库 page, a tab of the main window (pages.go); a second

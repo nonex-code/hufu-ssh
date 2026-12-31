@@ -207,23 +207,34 @@ func saveOpsStatusFile(f opsStatusFile) {
 // opsStore is the persisted per-host memory of the script pane
 // (~/.hufu-ssh/ops-status.json): the last conclusion of every host, its recent
 // changing actions, the history of its checkups and the last run of every
-// script. It hangs off the App-level opsState (a.ops.store) so every session's
-// 脚本 pane reads and writes the same one file; the 脚本库 window itself never
-// touches it.
+// script. It hangs off the server's opsState (a.ops.store, one per server) so
+// every session's 脚本 pane of that server reads and writes the same document;
+// the 脚本库 window itself never touches it.
 type opsStore struct {
+	// serverID is whose document this store holds: the status lives with the
+	// server (ops_status_get / ops_status_save), so two servers never share
+	// one store.
+	serverID  string
 	loaded    bool
 	app       *App // the window whose server holds the document (nil in tests)
 	statuses  map[string]opsHostStatus
 	sceneRuns map[string]map[string]opsSceneRun
 }
 
-// loadOpsStatus reads the ops workbench's per-host memory from the server
-// (ops_status_get). The first time the server has nothing yet and this machine
-// carries a pre-mux ops-status.json, that file is imported (saved through
-// ops_status_save) so an upgrade does not look like lost history. Without a
-// connection (a headless window) the local file is read directly.
+// loadOpsStatus reads the ops workbench's per-host memory of the server in
+// front (ops_status_get). The first time the server has nothing yet and this
+// machine carries a pre-mux ops-status.json, that file is imported (saved
+// through ops_status_save) so an upgrade does not look like lost history.
+// Without a connection (a headless window) the local file is read
+// directly.
 func (a *App) loadOpsStatus() opsStatusFile {
-	rc := a.client()
+	return a.loadOpsStatusFor(a.curServerID())
+}
+
+// loadOpsStatusFor is loadOpsStatus on one server's connection: the document is
+// that server's, so loading it never reads another server's status.
+func (a *App) loadOpsStatusFor(serverID string) opsStatusFile {
+	rc := a.serverClientFor(serverID)
 	if rc == nil {
 		return loadOpsStatusFile()
 	}
@@ -234,17 +245,22 @@ func (a *App) loadOpsStatus() opsStatusFile {
 	f := parseOpsStatus(resp.Data)
 	if opsStatusEmpty(f) {
 		if local := loadOpsStatusFile(); !opsStatusEmpty(local) {
-			a.saveOpsStatus(local)
+			a.saveOpsStatusFor(serverID, local)
 			return local
 		}
 	}
 	return f
 }
 
-// saveOpsStatus writes the document to the server (ops_status_save); without
-// a connection it writes the local file.
+// saveOpsStatus writes the document to the server in front (ops_status_save);
+// without a connection it writes the local file.
 func (a *App) saveOpsStatus(f opsStatusFile) {
-	rc := a.client()
+	a.saveOpsStatusFor(a.curServerID(), f)
+}
+
+// saveOpsStatusFor writes one server's document to that server.
+func (a *App) saveOpsStatusFor(serverID string, f opsStatusFile) {
+	rc := a.serverClientFor(serverID)
 	if rc == nil {
 		saveOpsStatusFile(f)
 		return
@@ -299,15 +315,22 @@ func opsStatusEmpty(f opsStatusFile) bool {
 	return len(f.Hosts) == 0 && len(f.Scenes) == 0
 }
 
-// opsStore returns the window-wide status store, loading it once.
+// opsStore returns the status store of the server in front, loading it once.
 func (a *App) opsStore() *opsStore {
-	s := &a.ensureOps().store
+	return a.opsStoreFor(a.curServerID())
+}
+
+// opsStoreFor is one server's status store, loaded once from that server's
+// connection: two servers keep two documents.
+func (a *App) opsStoreFor(serverID string) *opsStore {
+	s := &a.ensureOpsFor(serverID).store
 	if s.loaded {
 		return s
 	}
 	s.loaded = true
 	s.app = a
-	f := a.loadOpsStatus()
+	s.serverID = serverID
+	f := a.loadOpsStatusFor(serverID)
 	s.statuses = f.Hosts
 	s.sceneRuns = f.Scenes
 	if s.statuses == nil {
@@ -327,7 +350,7 @@ func (s *opsStore) save() {
 		Scenes:  s.sceneRuns,
 	}
 	if s.app != nil {
-		s.app.saveOpsStatus(doc)
+		s.app.saveOpsStatusFor(s.serverID, doc)
 		return
 	}
 	saveOpsStatusFile(doc)

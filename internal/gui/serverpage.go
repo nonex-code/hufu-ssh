@@ -284,6 +284,12 @@ func (a *App) unpairServer(e serverEntry) {
 	if rc, ok := e.conn.(*serverClient); ok {
 		rc.Close()
 	}
+	// The per-server state of a server that is no longer paired goes with it:
+	// its workspace, its library state (and status document) and its cluster
+	// state can never be shown again (workspace.go, ops.go, cluster.go).
+	delete(a.workspaces, e.ID)
+	delete(a.opss, e.ID)
+	delete(a.clusterSts, e.ID)
 	a.loadServers()
 	if wasCurrent {
 		a.selectServer(a.curServer)

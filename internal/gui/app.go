@@ -151,10 +151,13 @@ type App struct {
 	// settingsScope is which half of the settings page is shown: this client
 	// or the current server (settings_scope.go). Main thread only.
 	settingsScope string
-	// The server page's own state: which row is open in its list, the pairing
+	// The 服务器 page's own state: which row is open in its list, the pairing
 	// form under the header (open flag, the two fields, its last note and the
 	// pairing in flight) and which row's 解除配对 is armed for a second click
 	// (MEMORY #2: one row open at a time; a destructive action asks twice).
+	// The list itself is this device's (servers.json), not one server's, so
+	// this state stays window-wide; the open row is kept per server in the
+	// workspace.
 	// Main thread only, like the pages it belongs to.
 	srvOpen    string
 	srvAdd     bool
@@ -190,14 +193,19 @@ type App struct {
 	answeredNote string
 	// The 脚本库 page (issue #37). Main thread only: its state lives on the
 	// App, not on a session tab, because the page acts on the host its
-	// selector names.
-	ops *opsState
+	// selector names. One state per server (opss), and ops is the one of the
+	// server in front — the same pointer, refreshed when the server switches
+	// (workspace.go: a server's status document and its library view are its
+	// own).
+	ops  *opsState
+	opss map[string]*opsState
 	// The 命令策略 page's form (#962). Main thread only.
 	policyUI policyUIState
-	// The 集群 page (cluster M1): its state, and the one-host health read its
-	// monitor goes through — nil means the real client.Call, a test hands in
-	// its own.
-	clusterSt    *clusterState
+	// The cluster sections of the 资产 page (cluster M1): one state per server
+	// (clusterSts, keyed by registry entry id), and the one-host health read
+	// its monitor goes through — nil means the real client.Call, a test hands
+	// in its own.
+	clusterSts   map[string]*clusterState
 	clusterFetch func(ctx context.Context, host string) (health.Snapshot, error)
 	// clusterRun is the 运行 panel's run seam: nil means cluster.Run against
 	// the agent endpoint, a test hands in its own so no daemon is needed.
