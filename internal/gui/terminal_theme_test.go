@@ -252,6 +252,11 @@ func TestThemeSwitchRepaintsOpenTerminal(t *testing.T) {
 		t.Skipf("terminal library unavailable: %v", err)
 	}
 	a, tt, sh := terminalApp(t, "paper", "window")
+	// Changing a theme is a settings_set on the server now: attach a fake
+	// server that holds the preference.
+	f := startFakeSessionMux(t)
+	a.opts.Endpoint = f.ep
+	attachTestServer(t, a, f.ep)
 	waitShownTheme(t, sh, terminalPageColor(themeSpecFor("paper").Palette))
 
 	a.setTheme("navy")

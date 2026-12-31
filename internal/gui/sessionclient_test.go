@@ -34,6 +34,20 @@ type fakeSessionMux struct {
 	sid   string
 	ep    ipc.Endpoint
 
+	// caps is what the hello grants this device (nil = allCaps).
+	caps []string
+	// settings is the appearance preference the fake stores for
+	// settings_get / settings_set (nil = the server holds none yet, and
+	// settings_get answers an empty document).
+	settings map[string]string
+	// completerState / completer records: the answers completer_state and
+	// completer_records_get give (empty = the store has nothing yet).
+	completerStateJSON   string
+	completerRecordsJSON string
+	// completerDenied makes the completer writes answer a capability refusal
+	// (a device without admin, as the real server does).
+	completerDenied bool
+
 	// copilot_send's answer, per test.
 	copilotReply string
 	copilotErr   string
@@ -79,6 +93,11 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 			Server: wire.ServerIdentity{Version: "test"},
 			Device: wire.DeviceIdentity{ID: "local", Kind: wire.DeviceLocal, Caps: allCaps},
 		}
+		f.mu.Lock()
+		if f.caps != nil {
+			info.Device.Caps = f.caps
+		}
+		f.mu.Unlock()
 		if err := wire.Encode(conn, &wire.Frame{Kind: wire.KindHelloAck,
 			HelloAck: &wire.HelloAck{Op: wire.OpHello, OK: true, ServerInfo: &info}}); err != nil {
 			return
@@ -114,6 +133,69 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 			switch op, _ := line["op"].(string); op {
 			case proto.OpConfigGet:
 				resp.Data = json.RawMessage(`{"rev":1,"hosts":{},"ai":{"enabled":true,"endpoint":"http://provider.invalid/v1","active_model":"m1","models":[{"id":"m1"}]}}`)
+			case "settings_get":
+				f.mu.Lock()
+				s := f.settings
+				f.mu.Unlock()
+				if s != nil {
+					resp.Data, _ = json.Marshal(map[string]any{
+						"ok":             true,
+						"theme":          s["theme"],
+						"appearance":     appearanceOfThemeKey(s["theme"]),
+						"terminal_theme": s["terminal_theme"],
+						"language":       s["language"],
+					})
+				}
+			case "settings_set":
+				f.mu.Lock()
+				if f.settings == nil {
+					f.settings = map[string]string{"theme": "system", "terminal_theme": "window", "language": "system"}
+				}
+				for _, k := range []string{"theme", "terminal_theme", "language"} {
+					if v, ok := args[k].(string); ok {
+						f.settings[k] = v
+					}
+				}
+				f.mu.Unlock()
+				resp.Data = json.RawMessage(`{"ok":true}`)
+			case "completer_state":
+				f.mu.Lock()
+				doc := f.completerStateJSON
+				f.mu.Unlock()
+				if doc == "" {
+					doc = `{"ok":true,"prefs":{"paused":false,"sanitize":true,"retentionDays":90,"maxRowsPerHost":100000,"abbr":[],"pinned":[],"hidden":[]},"abbr":[],"hosts":{}}`
+				}
+				resp.Data = json.RawMessage(doc)
+			case "completer_records_get":
+				f.mu.Lock()
+				doc := f.completerRecordsJSON
+				f.mu.Unlock()
+				if doc == "" {
+					doc = `{"ok":true,"count":0,"hosts":{}}`
+				}
+				resp.Data = json.RawMessage(doc)
+			case "completer_import":
+				f.mu.Lock()
+				denied := f.completerDenied
+				f.mu.Unlock()
+				if denied {
+					resp = proto.Response{Error: &proto.Error{Code: proto.ErrBlocked, Message: "blocked: admin required"}}
+					break
+				}
+				if prefs, ok := args["prefs"]; ok {
+					resp.Data, _ = json.Marshal(map[string]any{"ok": true, "prefs": prefs})
+				} else {
+					resp.Data = json.RawMessage(`{"ok":true}`)
+				}
+			case "completer_record_add", "completer_clear_host":
+				f.mu.Lock()
+				denied := f.completerDenied
+				f.mu.Unlock()
+				if denied {
+					resp = proto.Response{Error: &proto.Error{Code: proto.ErrBlocked, Message: "blocked: admin required"}}
+					break
+				}
+				resp.Data = json.RawMessage(`{"ok":true}`)
 			case "ai_models":
 				resp.Data = json.RawMessage(`{"ok":true,"count":2,"models":["m1","m2"]}`)
 			case "session_open":

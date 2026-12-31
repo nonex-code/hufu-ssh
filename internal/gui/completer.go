@@ -10,27 +10,31 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 )
 
-// completeStore is the window's one history store: ~/.hufu-ssh/complete,
-// shared by every tab (plan §2.7). It is opened on first use and is never
-// created until there is a line to record, so a fresh install leaves no file
-// behind. A store that cannot be opened leaves completion switched off —
-// never the session.
-func (a *App) completeStore() *completer.FileStore {
+// completeStore is the window's one history store, shared by every tab
+// (plan §2.7). The history itself lives on the server now
+// (completer_server.go): the store is the server's, behind a temporary local
+// cache that the suggestion engine reads. It is opened on first use, and the
+// read from the server runs off the main thread — the terminal is wired
+// before the answer lands, and the candidates fill in when it does. A store
+// that cannot be opened leaves completion switched off — never the session.
+func (a *App) completeStore() completerStore {
 	a.completeOnce.Do(func() {
 		if a.complete != nil {
 			return // a test pinned its own store in a temp directory
 		}
-		dir, err := appdir.Dir()
-		if err != nil {
-			log.Printf("completer: %v", err)
-			return
+		// The pre-mux store on this machine: read once for the one-time
+		// import, never written any more.
+		local := ""
+		if dir, err := appdir.Dir(); err == nil {
+			local = filepath.Join(dir, "complete")
 		}
-		st, err := completer.Open(filepath.Join(dir, "complete"))
+		st, err := a.newServerCompleterStore(local)
 		if err != nil {
 			log.Printf("completer: open store: %v", err)
 			return
 		}
 		a.complete = st
+		go st.load()
 	})
 	return a.complete
 }

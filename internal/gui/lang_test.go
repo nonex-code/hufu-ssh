@@ -120,7 +120,9 @@ func TestEnglishViewsHaveNoChinese(t *testing.T) {
 }
 
 func TestLanguageSwitchAppliesWithoutRestart(t *testing.T) {
-	a := readyApp()
+	// The preferences are the server's now: changing one writes settings_set
+	// and re-reads settings_get, so the window needs a connection with admin.
+	a, _, _ := prefsTestApp(t)
 	a.prefs.Language = "en"
 	a.savePrefs()
 	t.Cleanup(func() { setLanguage("zh") })
@@ -141,7 +143,7 @@ func TestLanguageSwitchAppliesWithoutRestart(t *testing.T) {
 }
 
 func TestLanguageControlSwitchesImmediately(t *testing.T) {
-	a := readyApp()
+	a, _, _ := prefsTestApp(t)
 	a.settingsTab = "language"
 	a.prefs.Language = "zh"
 	tt := ui.NewTester(a.settingsView, 840, 600)

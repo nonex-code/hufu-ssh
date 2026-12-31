@@ -185,7 +185,9 @@ func TestWindowStateKeepsTheme(t *testing.T) {
 // gallery: every theme is listed, a click applies it at once, and the English
 // names are all there too.
 func TestThemeGallerySettings(t *testing.T) {
-	a := readyApp(demoHosts...)
+	// The gallery's click writes the theme to the server (settings_set): the
+	// window needs a connection whose device holds admin.
+	a, _, _ := prefsTestApp(t, demoHosts...)
 	a.settingsTab = "appearance"
 	tt := ui.NewTester(a.settingsView, 900, 900)
 	for _, sp := range themeSpecs {
