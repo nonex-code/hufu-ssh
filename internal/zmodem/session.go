@@ -144,6 +144,21 @@ func (s *Session) Done() bool {
 	}
 }
 
+// Leftover returns the bytes that arrived after the session had what it
+// needed: the tail of a chunk that held the peer's farewell, or whatever the
+// shell printed right behind it. The caller hands them to the terminal, so a
+// prompt that arrived in the same read is not lost.
+func (s *Session) Leftover() []byte {
+	s.in.mu.Lock()
+	defer s.in.mu.Unlock()
+	if len(s.in.buf) == 0 {
+		return nil
+	}
+	out := append([]byte(nil), s.in.buf...)
+	s.in.buf = nil
+	return out
+}
+
 // Run drives the protocol until the transfer finishes or ctx is cancelled.
 // On cancellation it tells the peer to cancel (CAN*5), so the remote sz/rz
 // stops instead of waiting for a reply that never comes.
@@ -287,8 +302,9 @@ func (b *inbox) read(ctx context.Context, d time.Duration) (byte, error) {
 
 // Detect looks for the beginning of a ZMODEM session in the bytes a terminal
 // just received: the hex header a remote sz opens with (ZRQINIT) or the one a
-// remote rz opens with (ZRINIT). It returns which side to start and how many
-// bytes from the start of that header the session needs to see.
+// remote rz opens with (ZRINIT). It returns which side to start and where that
+// header begins in b: the bytes before it (an "rz waiting to receive." line, a
+// shell prompt) belong to the terminal, the ones from there on to the session.
 func Detect(b []byte) (Kind, int, bool) {
 	for i := 0; i+4 < len(b); i++ {
 		if b[i] != zpad || b[i+1] != zpad || b[i+2] != zdle || b[i+3] != zhex {
@@ -303,9 +319,9 @@ func Detect(b []byte) (Kind, int, bool) {
 		}
 		switch typ & 0x7f {
 		case zrqinit:
-			return KindReceive, i + 4 + 14, true
+			return KindReceive, i, true
 		case zrinit:
-			return KindSend, i + 4 + 14, true
+			return KindSend, i, true
 		}
 	}
 	return 0, 0, false

@@ -69,6 +69,9 @@ type terminalTab struct {
 	// completer is the command completion observer for this tab: a side
 	// channel on the same session, nil when the history store is unavailable.
 	completer *completer.Completer
+	// zmodem is the tab's ZMODEM side (a remote sz/rz on the same stream):
+	// nil on a local shell, which has no session to speak over.
+	zmodem *zmodemBridge
 	// errCode is the protocol error code behind err, when the daemon
 	// classified the failure; the pane picks its wording and its buttons from
 	// it. errOpen remembers whether the raw text is unfolded.
@@ -286,6 +289,12 @@ func (a *App) releasePane(tb *terminalTab) {
 	if tb.completer != nil {
 		_ = tb.completer.Close()
 		tb.completer = nil
+	}
+	if tb.zmodem != nil {
+		// A transfer still in flight is cancelled (the remote sz/rz gets its
+		// five CANs) and the terminal is no longer written to.
+		tb.zmodem.close()
+		tb.zmodem = nil
 	}
 	if tb.cmds != nil {
 		tb.cmds.Close()
