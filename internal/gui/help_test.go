@@ -875,6 +875,7 @@ func TestHelpDocStatesTheAuditedFacts(t *testing.T) {
 		"ssh_compose_logs",
 		// 15. the server page.
 		"每个服务端各有一份工作区",
+		"2 秒",
 		// 20. the appendix: the output contract and the flags.
 		"输出契约与参数解析规则",
 		"container compose",
