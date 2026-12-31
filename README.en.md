@@ -39,8 +39,8 @@ the same wire frames (hello + NDJSON mux) and use the same op table.
   screen, mouse reporting, bracketed paste, hyperlinks, IME, zoom and
   scrollback. Every release embeds the native library for its platform.
 - **Desktop workflow**: draggable tabs that can also be torn out into windows
-  of their own, page tabs (settings / servers / script library / command policy /
-  activity log / command completion / help / AI Copilot), session groups, local shells
+  of their own, page tabs (settings / server / assets / script library / command policy /
+  audit / command completion / approval inbox / monitoring / help / AI Copilot), session groups, local shells
   (PowerShell / cmd / WSL / Git Bash / `$SHELL`), dual-pane SFTP, port
   forwarding and a host monitor.
 - **Auditable**: actions and results go to an audit log; AI actions can require
@@ -237,15 +237,13 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
 
 - **Tabs**: several sessions per host; drag to reorder, drop on the left/right
   half of another tab to insert before/after, drop on `+` to move to the end.
-- **Page tabs**: the eight tools — 设置 / 服务器 / 脚本库 / 命令策略 / 活动日志 / 命令补全 /
-  帮助 / AI Copilot (the last one sits on the menu row only when AI is
-  configured) — are page tabs of the main window (icon + title + ✕), after the session
-  tabs; they no longer each open a window of their own. A menu-row button or its
-  shortcut opens the page, and each page has exactly one tab: a second click
+- **Page tabs**: the eleven pages — 设置 (settings) / 服务端 (server) / 资产 (assets) / 脚本库 (script library) / 命令策略 (command policy) / 审计 (audit) / 命令补全 (command completion) / 审批收件箱 (approval inbox) / 监控 (monitoring) / 帮助 (help) / AI Copilot (the last one sits on the menu row only when AI is configured) — are page tabs of the main window (icon + title + ✕), after the session
+  tabs; they no longer each open a window of their own. The menu-row button and the page tab of a page share its icon: 设置 gear, 服务端 server, 资产 stack, 脚本库 script, 命令策略 shield, 审计 audit, 命令补全 keyboard, 审批收件箱 inbox, 监控 gauge, 帮助 help, AI Copilot bot. Its
+  button or shortcut opens the page, and each page has exactly one tab: a second click
   only brings the open tab to the front. With a page in front the content area
   is that page and the window title reads `hufu-ssh — <page>` (the AI side panel
   belongs to the session side and is not drawn then). `Esc` steps back to the
-  sessions and leaves the page tab open (the server manager clears its filters
+  sessions and leaves the page tab open (the 资产 (assets) page clears its filters
   first). `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle the start page and the session
   tabs and `Ctrl+Alt+digit` picks session n (page tabs are not in the loop; with
   a page in front they leave it, show that session and give the keyboard back
@@ -256,6 +254,39 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   page's own state stays on the app, so opening it again shows what it showed
   before (closing the last place showing it runs the page's own cleanup, see
   the next bullet).
+- **Server page (pairing, switching, unpairing)**: the 服务端 button in the first
+  group of the menu row (server icon, **no shortcut**) opens the 服务端 page tab of
+  the main window, which **replaces the old Overview page**: the embedded server of
+  this machine and every remote server this device has paired with, one row each
+  (server name + state word + waiting approvals when this device holds `approve` +
+  a 当前 mark on the one in front); a click opens that row's details right under it
+  (address — 本机 IPC 端点 for the embedded one — / kind (本机内嵌 or TLS 远端) / server
+  ID / device (name · device id) / paired at / this device's capabilities / waiting
+  approvals) with the actions 设为当前服务端, 重连 (every row that needs
+  reconnecting has it) and 解除配对 (paired servers only: the first click turns it
+  in place into 确认解除配对 / 取消 and the second one drops that entry from
+  `servers.json` — `pairing.RemoveServer`, written atomically and idempotent — while
+  `device.key` stays; unpairing the current server lands the window on what is
+  left), one row open at a time. The header is the title 服务端 plus 添加服务端…, 使用本机内嵌
+  and 重连 (when the current server needs reconnecting): 添加服务端… unfolds the pairing
+  form right under the button row (pairing URL `hufu-pair://…` + an optional device
+  name + 配对 / 取消, with failures and success written inside the form). The pairing
+  client is the same implementation `hufu-ssh connect` uses (`PairClient` in
+  `internal/pairing`), and it writes `device.key` and `servers.json` only after the
+  server accepts. The page is client-local: it opens with no server, offline, with the
+  vault locked and without the `read` capability. The home tab no longer carries
+  the 当前服务端 and 全部服务端 blocks — just the status/flash line, the local shell row
+  and the host list.
+- **Server picker (left end of the menu row)**: one button (server glyph in the
+  state colour + the current server's name + waiting approvals + ▾) whose menu
+  reads, top to bottom: two **information rows that cannot be clicked** (本设备权能：…
+  and 连接：<state> · N hosts · N waiting approvals) → a separator → one row per
+  server (state word · name, ticked on the current one; a click switches) → a
+  separator → 管理服务端… (opens the server page), 添加服务端… (opens the server page
+  with the pairing form unfolded), 重连 (when the current server needs it) and
+  使用本机内嵌 (when the embedded server is not the current one). With no server at
+  all, the status band's 添加服务端… opens the server page with the pairing form
+  unfolded too.
 - **Tearing a tab out**: drag a session tab or a page tab out of the main
   window (let go outside it) and a window of its own opens with that one tab —
   a session window shows only that terminal (no split panes and no files /
@@ -379,11 +410,11 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   stay — they only read), and the function that builds the command refuses too). Writes again
   go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab and deleting an entry, deleting a firewall rule, changing a port rule, stopping / disabling a timer, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维脚本」 section
   of `internal/gui/help/help.html`.
-- **Servers**: grouped list (the cluster sections sit at the top of the list — see the next bullet); **at a window 960 DIP wide or more it is two columns**: the list on the left (cluster sections, groups, host rows — a click selects a host) and a fixed 440 DIP right pane (its own scroll, a hairline between) with the selected host's details (alias plus badges, 地址 / 用户 / 认证 / 分组 / 标签 / 备注 / 收藏 / 转发 / 最近连接; an empty group reads 未分组, other empty values a dash) and its actions (连接 / 编辑 / 移到分组 / 删除, with delete confirmed in a strip under those buttons); with nothing selected the pane says 左边选一台服务器，这里显示它的详情和操作 (closing the page tab, or the window it was torn out into, forgets the selection and an armed delete); **in a narrow window (below 960) the list lists entries only and a click opens the row's panel right under it** (the same expand style as containers / services / schedules, one row open at a time): each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with a fold marker at the end, and the panel under it holds 连接 (the one filled primary button), edit, move to group and delete (pressing delete pops no dialog: an in-page confirmation bar opens in that row's panel — 将执行：删除连接 <alias>, the consequence, a danger 确认删除 / 取消); a group header carries the select-all checkbox and the fold marker ▸/▾, and clicking the rest of the header opens 添加服务器 / 重命名分组 / 解散分组 (danger) under it, with dissolving confirmed in an in-page bar under those buttons; an empty group's row opens 添加服务器; filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and a second press steps back to the session area without closing the tab; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
+- **Assets page (the former server manager)**: grouped list (the cluster sections sit at the top of the list — see the next bullet); **at a window 960 DIP wide or more it is two columns**: the list on the left (cluster sections, groups, host rows — a click selects a host) and a fixed 440 DIP right pane (its own scroll, a hairline between) with the selected host's details (alias plus badges, 地址 / 用户 / 认证 / 分组 / 标签 / 备注 / 收藏 / 转发 / 最近连接; an empty group reads 未分组, other empty values a dash) and its actions (连接 / 编辑 / 移到分组 / 删除, with delete confirmed in a strip under those buttons); with nothing selected the pane says 左边选一台服务器，这里显示它的详情和操作 (closing the page tab, or the window it was torn out into, forgets the selection and an armed delete); **in a narrow window (below 960) the list lists entries only and a click opens the row's panel right under it** (the same expand style as containers / services / schedules, one row open at a time): each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with a fold marker at the end, and the panel under it holds 连接 (the one filled primary button), edit, move to group and delete (pressing delete pops no dialog: an in-page confirmation bar opens in that row's panel — 将执行：删除连接 <alias>, the consequence, a danger 确认删除 / 取消); a group header carries the select-all checkbox and the fold marker ▸/▾, and clicking the rest of the header opens 添加服务器 / 重命名分组 / 解散分组 (danger) under it, with dissolving confirmed in an in-page bar under those buttons; an empty group's row opens 添加服务器; filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and a second press steps back to the session area without closing the tab; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
 - **Clusters and cluster monitoring**: a cluster is not a page of its own and has
   no menu button: each cluster the vault's `clusters` define is a **cluster
-  section** at the top of the 「服务器」 (Servers) page tab (opened from the menu
-  row's 服务器管理 button), above the host groups. Under a small 集群 heading the
+  section** at the top of the 「资产」 (assets) page tab (opened from the first
+  group of the menu row: the 资产 button, or `Ctrl+Shift+S`), above the host groups. Under a small 集群 heading the
   line reads 成员来自配置的 clusters；展开一个集群看它的监控矩阵与运行; each cluster has
   one header row (the whole row clicks): a fold marker ▸/▾, the cluster name, a count
   pill with `N 个成员`, a health summary badge (未读取 / 读取中… / 正常 n · 警告 n ·
@@ -416,7 +447,7 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   requests already sent are aborted on the daemon side by each host's 20-second
   `Request.Timeout`, and the hosts that never started or were still in flight
   come back as 已取消 (cancelled, not failed) while finished rows stay on
-  screen; folding the cluster, opening another one or closing the 「服务器」 page
+  screen; folding the cluster, opening another one or closing the 「资产」 page
   tab cancels too. The result matrix has host / status (成功 / 失败 / 跳过 / 已取消,
   green / red / grey) / exit code / summary; a click opens stdout, stderr, the
   error and the duration under that row, one row at a time. Above the rows sit
@@ -428,7 +459,7 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   `cluster-run-<name>-<time>.json|csv`. A run goes through the same `OpExec`
   path, approval gate and audit trail as the CLI (source `gui`), so a runbook's
   real step asks for human approval here too. The sections live inside the
-  「服务器」 page (its tab, or the window it was torn out into). On the command
+  「资产」 page (its tab, or the window it was torn out into). On the command
   line: `hufu-ssh cluster ls|show|monitor|run`.
 - **Files**: dual-pane SFTP with upload/download, mkdir, rename, delete,
   permissions and a transfer queue; deleting (toolbar, context menu or the
@@ -707,7 +738,7 @@ skip automatic checks). Manual checks are in About. If an update is available,
 the app downloads the matching archive, verifies the release `SHA256SUMS.txt`
 and the archive's inner checksum, installs the new executable and asks for a
 restart. Automatic download/install is opt-in.
-In server/client mode the window gains three page tabs: **Overview** (this server's summary and the device's capabilities), **Approval inbox** (the server's pending approvals, in id order, answered in place) and **Monitor** (monitoring and alerts). A missing capability does not hide the page, it says why: without `read` no server-backed page works; without `approve` the inbox shows the pending approvals but cannot answer them; without `audit` the activity log and the AI transcripts cannot be read; without `exec` the script library and the command-policy page draw no edit buttons.
+In server/client mode the window gains three page tabs: **服务端 (server)** (the servers this window can talk to — the embedded one and every server this device has paired with; pairing, switching the current server and unpairing all live here, see the page-tab bullet above; it replaces the old **Overview**), **Approval inbox** (审批收件箱: the server's pending approvals, in id order, a click opens the command and 批准 / 拒绝 / 只做预检, answered in place) and **Monitoring** (监控: this server's hosts; the cross-host samples need the server's resident collector and are not wired yet, so the columns stay empty). A missing capability does not hide the page, it says why: without `read` no server-backed page works; without `approve` the inbox shows the pending approvals but cannot answer them; without `audit` the audit page and the AI transcripts cannot be read; without `exec` the script library and the command-policy page draw no edit buttons. The server page is not affected by `read`: it reads and writes this machine's `servers.json`, so it opens with no capability at all.
 
 ## Server / client
 
@@ -984,7 +1015,7 @@ The JSON inside the vault looks like this:
   must be > 0 and ≤ 24h), and the question comes back once the window expires
   or the host's switches / window changed. A yes is audited as `ai_confirm`
   (「AI 确认空窗期开启 <alias> N 分钟」). The window edits the same fields: in
-  the server manager, the AI section of the wide detail pane (or of a narrow
+  the 资产 page, the AI section of the wide detail pane (or of a narrow
   row's expanded panel) carries the two checkboxes 「允许 AI 操作」 and
   「AI 连接时需要确认」, a 「确认空窗期（分钟）」 box (blank inherits the global
   default; whole minutes 1..1440 in the UI, editable only while confirmation
