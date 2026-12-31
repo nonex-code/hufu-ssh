@@ -257,14 +257,16 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
 - **One workspace per server**: the tab strip shows only the current server's
   sessions and page tabs; switching servers swaps that server's page tabs, its
   open rows and each page's view state — the settings tab in front, the assets
-  page's search / tag and group filters / selected hosts / open row, the script
-  library's chosen script together with that server's host status document
-  (`ops-status`, over `ops_status_get` / `ops_status_save`), the cluster matrix
-  and run report, and the completer page's armed choice — and coming back
-  restores them. A cluster matrix read or a cluster run still in flight stays on
-  the server it was started on (its requests travel on that server's connection
-  and the answer lands only in that server's state), and is still there when
-  you come back.
+  page's search / tag and group filters / selected hosts / open row, that
+  server's host catalogue and audit trail, the script library's chosen script
+  together with that server's host status document (`ops-status`, over
+  `ops_status_get` / `ops_status_save`) and its user runbooks, the bulk
+  dialog's report, the cluster matrix and run report, and the completer page's
+  armed choice — and coming back restores them. A host read, a bulk run, a
+  cluster matrix read or a cluster run still in flight stays on the server it
+  was started on (its requests travel on that server's connection and the
+  answer lands only in that server's state), and is still there when you come
+  back.
 - **Server page (pairing, switching, unpairing)**: the 服务端 button in the first
   group of the menu row (server icon, **no shortcut**) opens the 服务端 page tab of
   the main window, which **replaces the old Overview page**: the embedded server of
