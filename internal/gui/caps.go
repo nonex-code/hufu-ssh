@@ -139,8 +139,8 @@ func (a *App) capNoteView(c *ui.Context, t *ui.Theme, note string) {
 	})
 }
 
-// capsSummary is the one line the overview and the settings page show about
-// the device's capabilities.
+// capsSummary is the one line the server picker's menu and the settings page
+// show about the device's capabilities.
 func (a *App) capsSummary() string {
 	caps := a.serverCaps()
 	if caps == nil {

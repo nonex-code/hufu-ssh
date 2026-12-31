@@ -84,7 +84,7 @@ func TestUnlockWithoutPasswordShowsHint(t *testing.T) {
 func TestReadyViewShowsTabs(t *testing.T) {
 	tt := ui.NewTester(readyApp(demoHosts...).view, 1000, 700)
 	// The strip holds the home tab only; saved connections live on the page.
-	if !tt.HasText("主页") || !tt.HasText("服务器管理") {
+	if !tt.HasText("主页") || !tt.HasText("资产") {
 		t.Fatalf("strip incomplete: %v", tt.Texts())
 	}
 	if tt.HasText("断开 prod") {
@@ -1238,10 +1238,10 @@ func TestTitleBarHasServerManager(t *testing.T) {
 	a.activeTab = 0
 	tt := ui.NewTester(a.view, 1000, 700)
 
-	if !tt.HasText("服务器管理") {
-		t.Fatalf("manager button missing from the strip: %v", tt.Texts())
+	if !tt.HasText("资产") {
+		t.Fatalf("the assets page button is missing from the strip: %v", tt.Texts())
 	}
-	if err := tt.Click("服务器管理"); err != nil {
+	if err := tt.Click("资产"); err != nil {
 		t.Fatal(err) // headless openServers is a no-op, but the hit must hit
 	}
 }

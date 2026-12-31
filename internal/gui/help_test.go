@@ -28,6 +28,7 @@ var helpSectionTitles = []string{
 	"文件面板",
 	"活动日志",
 	"服务器管理",
+	"服务端",
 	"MCP",
 	"设置",
 	"快捷键",
@@ -236,10 +237,10 @@ func TestHelpDocHasSidebarLayout(t *testing.T) {
 	}
 	// Every section heading carries its number in a .sec-num span, so the
 	// numbered table of contents and the headings cannot drift apart: the
-	// guide has 19 numbered sections (xup and xdn share one).
+	// guide has 20 numbered sections (xup and xdn share one).
 	h2 := regexp.MustCompile(`<h2 id="[^"]+"><span class="sec-num">[0-9]+\.</span> `).FindAllString(helpDocHTML, -1)
-	if len(h2) != 19 {
-		t.Errorf("help document has %d numbered section headings, want 19", len(h2))
+	if len(h2) != 20 {
+		t.Errorf("help document has %d numbered section headings, want 20", len(h2))
 	}
 }
 
@@ -250,7 +251,7 @@ func TestHelpPlainTextIsReadable(t *testing.T) {
 	if len(txt) < 4000 {
 		t.Fatalf("plain-text help is suspiciously short: %d bytes", len(txt))
 	}
-	for _, want := range []string{"# 虎符 hufu-ssh 使用指南", "## 1. 快速开始", "## 18. 限制与已知边界", "  · "} {
+	for _, want := range []string{"# 虎符 hufu-ssh 使用指南", "## 1. 快速开始", "## 19. 限制与已知边界", "  · "} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("plain text is missing %q", want)
 		}

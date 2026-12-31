@@ -35,16 +35,18 @@ const (
 	pageCompleter = "completer"
 	pageHelp      = "help"
 	pageCopilot   = "copilot"
-	// The three pages the server/client design adds (design #109/#112): the
-	// overview the home tab shows, the approval inbox, and the cross-host
-	// monitor.
-	pageOverview = "overview"
-	pageInbox    = "inbox"
-	pageMonitor  = "monitor"
+	// The pages the server/client design adds (design #109/#112): the servers
+	// this window can switch between, the approval inbox, and the cross-host
+	// monitor. pageServer is this client's own list of servers (servers.json)
+	// and the one place a server is paired or forgotten, so it is client-local
+	// (connstate.go: pageClientLocal).
+	pageServer  = "server"
+	pageInbox   = "inbox"
+	pageMonitor = "monitor"
 )
 
 // pageIDs is every page a tab can show, in the order the tab tests walk them.
-var pageIDs = []string{pageSettings, pageServers, pageOps, pagePolicy, pageActivity, pageCompleter, pageHelp, pageCopilot, pageOverview, pageInbox, pageMonitor}
+var pageIDs = []string{pageSettings, pageServers, pageOps, pagePolicy, pageActivity, pageCompleter, pageHelp, pageCopilot, pageServer, pageInbox, pageMonitor}
 
 // pageTitle is the name a page goes by: the tab label, the window title while
 // it is in front, and the title of a window it is torn out into.
@@ -70,8 +72,8 @@ func pageTitle(id string) string {
 		return tr("帮助")
 	case pageCopilot:
 		return tr("AI Copilot")
-	case pageOverview:
-		return tr("总览")
+	case pageServer:
+		return tr("服务端")
 	case pageInbox:
 		return tr("审批收件箱")
 	case pageMonitor:
@@ -87,23 +89,23 @@ func pageIcon(id string) string {
 	case pageSettings:
 		return "gear"
 	case pageServers:
-		return "server"
+		return "stack"
 	case pageOps:
-		return "wrench"
+		return "script"
 	case pagePolicy:
 		return "shield"
 	case pageActivity:
 		return "audit"
 	case pageCompleter:
-		return "history"
+		return "keyboard"
 	case pageHelp:
 		return "help"
 	case pageCopilot:
-		return "log"
-	case pageOverview:
-		return "home"
+		return "bot"
+	case pageServer:
+		return "server"
 	case pageInbox:
-		return "alert"
+		return "inbox"
 	case pageMonitor:
 		return "gauge"
 	}
@@ -213,6 +215,15 @@ func (a *App) pageClosed(id string) {
 		a.completerUI.loaded = false
 	case pageHelp:
 		a.closeHelpView()
+	case pageServer:
+		// The pairing form, its last note, the open row and the armed 解除配对
+		// belong to the page being shown: opening it again starts clean.
+		a.srvOpen = ""
+		a.srvAdd = false
+		a.srvURL = ""
+		a.srvName = ""
+		a.srvNote = ""
+		a.srvUnpair = ""
 	}
 }
 
@@ -302,8 +313,8 @@ func (a *App) pageView(c *ui.Context, t *ui.Theme, id string) {
 		a.helpView(c)
 	case pageCopilot:
 		a.aiPageView(c, t)
-	case pageOverview:
-		a.overviewPageView(c, t)
+	case pageServer:
+		a.serverPageView(c, t)
 	case pageInbox:
 		a.inboxView(c, t)
 	case pageMonitor:
@@ -372,6 +383,9 @@ func pageShortcutID(id string) string {
 		return "strip:complete"
 	case pageCopilot:
 		return "strip:copilot"
+	case pageServer:
+		// Its own key: the server picker in the menu row owns strip:server.
+		return "strip:pagesrv"
 	}
 	return ""
 }

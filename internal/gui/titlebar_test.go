@@ -12,12 +12,12 @@ import (
 // AI Copilot is absent from these tests (it is offered only when the Copilot
 // is usable, and readyApp has no AI engine), so it is not listed.
 //
-// The pages are buttons on this row again, grouped: 服务器 (服务器管理 + 总览),
+// The pages are buttons on this row again, grouped: 服务器 (服务端 + 资产),
 // 工作台 (脚本库 / 命令策略 / 监控), 记录与审批 (审计 / 命令补全 / 审批收件箱),
 // then the Copilot (when offered), 集成, 外观 and 系统.
 var titleBarMenuLabels = []string{
-	"服务器管理",
-	"总览",
+	"服务端",
+	"资产",
 	"脚本库",
 	"命令策略",
 	"监控",
@@ -77,7 +77,7 @@ func TestTitleBarHasTwoRows(t *testing.T) {
 	if !ok {
 		t.Fatalf("the menu row has no product name: %v", tt.Texts())
 	}
-	first, _ := tt.Find("服务器管理")
+	first, _ := tt.Find("服务端")
 	if brand.X >= first.X {
 		t.Errorf("brand at x=%.0f is not left of the first menu button (x=%.0f)", brand.X, first.X)
 	}
@@ -114,11 +114,11 @@ func TestTitleBarMenuOrderAndGroups(t *testing.T) {
 				titleBarMenuLabels[i], rects[i].X, titleBarMenuLabels[i-1], rects[i-1].X, rects[i-1].X+rects[i-1].W)
 		}
 	}
-	// Gaps: 服务器管理→总览 are one group (the server group); 总览→脚本库
+	// Gaps: 服务端→资产 are one group (the server group); 资产→脚本库
 	// crosses a group boundary (into the workbench group).
 	gap := func(i int) float32 { return rects[i].X - (rects[i-1].X + rects[i-1].W) }
-	inGroup := gap(1) // 服务器管理 → 总览
-	between := gap(2) // 总览 → 脚本库
+	inGroup := gap(1) // 服务端 → 资产
+	between := gap(2) // 资产 → 脚本库
 	if between <= inGroup {
 		t.Errorf("the group boundary gap (%.0f) must exceed the in-group gap (%.0f)", between, inGroup)
 	}

@@ -21,7 +21,14 @@ type serverEntry struct {
 	// Kind is "local" for the embedded server, "tls" for a paired one.
 	Kind string
 	Caps []string
-	conn serverConn
+	// The pairing record (pairing.Server): the server's own id, the device
+	// this machine became when it paired, and when that happened. The server
+	// page's open row shows them; the embedded server has none.
+	ServerID   string
+	DeviceID   string
+	DeviceName string
+	PairedAt   time.Time
+	conn       serverConn
 }
 
 // localServerID is the embedded server's entry id. It is the zero-configuration
@@ -59,7 +66,33 @@ func (a *App) localServerEntry() serverEntry {
 // loadServers fills the window's server registry from servers.json. The
 // embedded server is added only when nothing has been paired: a paired server
 // means the human chose one.
+//
+// A reload (after pairing or 解除配对) keeps the connections the entries
+// already had: the server that is in front keeps its live connection instead
+// of being redialed because a second server was added next to it. A server
+// that was paired again (new DeviceID or PairedAt) does not inherit the old
+// connection: the old session still holds the old device identity, so the new
+// device key only takes effect on a fresh dial.
 func (a *App) loadServers() {
+	old := make(map[string]serverEntry, len(a.servers))
+	for _, e := range a.servers {
+		if e.conn != nil {
+			old[e.ID] = e
+		}
+	}
+	// sameConn hands back the connection an entry with this id, address and
+	// pairing record already had, so a reload does not drop it.
+	sameConn := func(e serverEntry) serverConn {
+		o, ok := old[e.ID]
+		if !ok || o.Addr != e.Addr || o.Kind != e.Kind {
+			return e.conn
+		}
+		if o.DeviceID != e.DeviceID || !o.PairedAt.Equal(e.PairedAt) {
+			// Paired again: the old session holds the old device identity.
+			return e.conn
+		}
+		return o.conn
+	}
 	entries := make([]serverEntry, 0, 4)
 	if dir, err := appdir.Dir(); err == nil {
 		// A missing servers.json is an empty list (pairing.LoadServers says so
@@ -76,19 +109,28 @@ func (a *App) loadServers() {
 		}
 		if err == nil {
 			for _, s := range sf.Servers {
-				entries = append(entries, serverEntry{
-					ID:   serverKey(s),
-					Name: s.Addr,
-					Addr: s.Addr,
-					Kind: "tls",
-					Caps: append([]string(nil), s.Caps...),
-					conn: newRemoteConnFor(serverKey(s), s.Addr),
-				})
+				id := serverKey(s)
+				e := serverEntry{
+					ID:         id,
+					Name:       s.Addr,
+					Addr:       s.Addr,
+					Kind:       "tls",
+					Caps:       append([]string(nil), s.Caps...),
+					ServerID:   s.ServerID,
+					DeviceID:   s.DeviceID,
+					DeviceName: s.DeviceName,
+					PairedAt:   s.PairedAt,
+					conn:       newRemoteConnFor(id, s.Addr),
+				}
+				e.conn = sameConn(e)
+				entries = append(entries, e)
 			}
 		}
 	}
 	if len(entries) == 0 {
-		entries = append(entries, a.localServerEntry())
+		local := a.localServerEntry()
+		local.conn = sameConn(local)
+		entries = append(entries, local)
 	}
 	a.servers = entries
 	if a.serverIndex(a.curServer) < 0 {
@@ -143,6 +185,11 @@ func (a *App) selectServer(id string) {
 	if a.serverIndex(id) < 0 {
 		return
 	}
+	// The 服务端 page belongs to no server: it is this device's own list of
+	// them (servers.json), so making a server current from that page leaves
+	// it in front — the list stays where it was and the 当前 mark moves to the
+	// new row. Every other page goes with its server (workspace.go).
+	keepServerPage := a.activePage == pageServer
 	if a.curServer != id {
 		// Where the server we are leaving was: its tab, its page, its open
 		// rows stay with it (workspace.go).
@@ -155,6 +202,12 @@ func (a *App) selectServer(id string) {
 	// front and is not dropped from the window (W8 UI-5).
 	a.restoreWorkspace(id)
 	a.pages = a.allowedPages(a.pages)
+	if keepServerPage {
+		if !a.pageOpen(pageServer) {
+			a.pages = append(a.pages, pageServer)
+		}
+		a.activePage = pageServer
+	}
 	// A paired remote server is dialed when it becomes the current one; the
 	// embedded server needs no dial (its local IPC path is the attach stream).
 	if e := a.currentServer(); e != nil {
@@ -229,19 +282,30 @@ func backoffFor(n int) time.Duration {
 	return 15 * time.Second
 }
 
-// canReconnect reports whether the status band should offer a retry: a paired
-// remote server that is not connected can always be dialed again.
+// canReconnect reports whether the status band should offer a retry for the
+// server in front: a paired remote server that is not connected can always be
+// dialed again.
 func (a *App) canReconnect() bool {
 	e := a.currentServer()
 	if e == nil {
 		return false
 	}
+	return a.canReconnectEntry(*e)
+}
+
+// canReconnectEntry is the same question for one entry: what the open row's
+// 重连 in the 服务端 page asks about, which may be a server that is not in
+// front. A locked vault is a live connection — the server answers, it just
+// refuses writes — so dialing again would change nothing (connectRemote
+// returns on ConnLocked too): no 重连 button for it, the band offers 解锁
+// instead.
+func (a *App) canReconnectEntry(e serverEntry) bool {
 	rc, ok := e.conn.(*serverClient)
 	if !ok {
 		return false
 	}
 	switch rc.State() {
-	case ConnConnected, ConnReconnecting:
+	case ConnConnected, ConnReconnecting, ConnLocked:
 		return false
 	}
 	return true

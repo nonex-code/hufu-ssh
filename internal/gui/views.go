@@ -221,12 +221,7 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 		// The pages are buttons on this row again: they open a page tab
 		// (openPageByID, the same opener the new-tab menu used), and each one
 		// is drawn only when this device may open it (pageOffered).
-		a.stripGroup(c, t, func() {
-			a.stripButton(c, t, "servers", "server", tr("服务器管理"), t.TextMuted, func() { a.openServers() })
-			if a.pageOffered(pageOverview) {
-				a.stripPageButton(c, t, pageOverview)
-			}
-		})
+		a.stripPageGroup(c, t, pageServer, pageServers)
 		a.stripPageGroup(c, t, pageOps, pagePolicy, pageMonitor)
 		a.stripPageGroup(c, t, pageActivity, pageCompleter, pageInbox)
 		a.stripPageGroup(c, t, pageCopilot)
@@ -244,7 +239,7 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			a.stripButton(c, t, "settings", "gear", tr("设置"), t.TextMuted, func() { a.openSettings() })
 			a.stripButton(c, t, "help", "help", tr("帮助"), t.TextMuted, func() { a.openHelp() })
 			if a.updateAvailable() {
-				a.stripButton(c, t, "update", "arrow-up", tr("有新版本 ")+a.upd.Version, t.Accent, func() {
+				a.stripButton(c, t, "update", "download", tr("有新版本 ")+a.upd.Version, t.Accent, func() {
 					a.settingsTab = "about"
 					a.openSettings()
 				})
@@ -1009,10 +1004,6 @@ func (a *App) startPage(c *ui.Context, t *ui.Theme, s uiState) {
 				ui.Text(c, notice).FontSize(fontSmall).TextColor(t.Warning)
 			}
 			a.flashLine(c, t)
-			// The overview: the current server, the servers one row each, then
-			// the field and the list that open a session.
-			a.overviewSummary(c, t, s)
-			a.overviewServers(c, t)
 			a.localShellRow(c, t)
 			a.hostList(c, t, s)
 		})
