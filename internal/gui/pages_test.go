@@ -224,8 +224,10 @@ func TestAllSevenPagesOpenAsTabs(t *testing.T) {
 }
 
 // TestCycleTabFromAPageShowsTheSession: Ctrl+Tab and Ctrl+Alt+N are the
-// keyboard's tab switches, so while a page is in front they leave it and show
-// the session they name — the switch is never a change of state nobody can see.
+// keyboard's tab switches, so while a page is in front they leave it — the
+// switch is never a change of state nobody can see. Ctrl+Tab walks the whole
+// strip (首页 → 会话 → 页面, views.go: cycleTab), so from a page tab the next one
+// is the start page; Ctrl+Alt+N names a session and goes straight there.
 // Ctrl+Shift+W closes the tab in front, which is the page tab then.
 func TestCycleTabFromAPageShowsTheSession(t *testing.T) {
 	a := readyApp(demoHosts...)
@@ -235,14 +237,15 @@ func TestCycleTabFromAPageShowsTheSession(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 760)
 	tt.Frame()
 
-	// Ctrl+Tab from the page: the session it moves to comes to the front.
+	// The page tab is the last tab of the strip, so Ctrl+Tab wraps around to
+	// the start page.
 	tt.Key(ui.Ctrl, ui.KeyTab)
 	tt.Frame()
 	if a.activePage != "" {
 		t.Fatalf("Ctrl+Tab left the page in front: active=%q", a.activePage)
 	}
-	if a.activeTab != 0 {
-		t.Fatalf("Ctrl+Tab went to activeTab=%d, want 0 (the start page is before it)", a.activeTab)
+	if a.activeTab != -1 {
+		t.Fatalf("Ctrl+Tab from the page went to activeTab=%d, want the start page (-1)", a.activeTab)
 	}
 	if tt.HasText("窗口外观") {
 		t.Fatalf("the page is still what the window shows after Ctrl+Tab: %v", tt.Texts())
@@ -251,7 +254,13 @@ func TestCycleTabFromAPageShowsTheSession(t *testing.T) {
 		t.Fatalf("Ctrl+Tab closed the page tab: %v", a.pages)
 	}
 
-	// The next Ctrl+Tab cycles the sessions only: pages are not in the loop.
+	// From the start page Ctrl+Tab walks the sessions and then the page tabs
+	// again: the pages are part of the loop.
+	tt.Key(ui.Ctrl, ui.KeyTab)
+	tt.Frame()
+	if a.activeTab != 0 || a.activePage != "" {
+		t.Fatalf("Ctrl+Tab from the start page: activeTab=%d activePage=%q, want the first session", a.activeTab, a.activePage)
+	}
 	tt.Key(ui.Ctrl, ui.KeyTab)
 	tt.Frame()
 	if a.activeTab != 1 || a.activePage != "" {
@@ -259,8 +268,8 @@ func TestCycleTabFromAPageShowsTheSession(t *testing.T) {
 	}
 	tt.Key(ui.Ctrl, ui.KeyTab)
 	tt.Frame()
-	if a.activeTab != -1 || a.activePage != "" {
-		t.Fatalf("Ctrl+Tab did not wrap to the start page: activeTab=%d activePage=%q", a.activeTab, a.activePage)
+	if a.activePage != pageSettings {
+		t.Fatalf("Ctrl+Tab after the last session: activeTab=%d activePage=%q, want the page tab", a.activeTab, a.activePage)
 	}
 
 	// Ctrl+Alt+2 with the page in front: that session shows.

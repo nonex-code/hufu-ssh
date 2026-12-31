@@ -199,6 +199,9 @@ func (a *App) shortcutCloseTab() {
 // last tab does nothing. Like Ctrl+Tab it leaves a page in front (the session it
 // names is what shows), and it comes back to a session that is already the
 // activeTab when a page is covering it.
+//
+// The number counts session tabs only: a page tab is reached with Ctrl+Tab,
+// which walks the whole strip, never by number (the shortcuts page says so).
 func (a *App) shortcutGotoTab(n int) {
 	if n < 1 || n > len(a.tabs) {
 		return
@@ -261,11 +264,11 @@ var shortcutGroups = []struct {
 	rows  [][2]string // what, keys
 }{
 	{"标签", [][2]string{
-		{"下一个标签", "Ctrl+Tab"},
-		{"上一个标签", "Ctrl+Shift+Tab"},
+		{"下一个标签（含页面）", "Ctrl+Tab"},
+		{"上一个标签（含页面）", "Ctrl+Shift+Tab"},
 		{"新建标签页（回首页）", "Ctrl+Shift+T"},
 		{"关闭当前标签", "Ctrl+Shift+W"},
-		{"切换到第 N 个标签", "Ctrl+Alt+1 … Ctrl+Alt+9"},
+		{"切换到第 N 个会话标签", "Ctrl+Alt+1 … Ctrl+Alt+9"},
 	}},
 	{"面板（当前会话）", [][2]string{
 		{"终端面板", "Ctrl+Shift+1"},

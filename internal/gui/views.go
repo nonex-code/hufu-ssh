@@ -164,22 +164,58 @@ func (a *App) shortcuts(c *ui.Context) {
 	})
 }
 
-// cycleTab moves through the start page and the sessions, wrapping around.
-// Ctrl+Tab is the keyboard's tab switch, so it also leaves a page in front: the
-// session it moves to is the one that shows (a switch to a tab nobody can see
-// would be a hidden change of state).
+// cycleTab moves through every tab the strip holds, in the strip's own order:
+// the start page, the sessions, then the page tabs in the order they were
+// opened, and around to the start page again. A page the user opened is a tab
+// of the window like a session, so Ctrl+Tab reaches it (user, 2027-02: 标签切换
+// 只能切换会话标签，页面标签切不到) — Ctrl+Alt+N still counts sessions only.
 func (a *App) cycleTab(step int) {
-	n := len(a.tabs) + 1 // the start page sits at -1
-	if n <= 1 {
+	n := len(a.tabs) + len(a.pages) + 1 // the start page sits at 0
+	if n <= 1 || step == 0 {
 		return
 	}
-	cur := (a.activeTab + 1 + step) % n
+	cur := (a.tabPos() + step) % n
 	if cur < 0 {
 		cur += n
 	}
-	a.activeTab = cur - 1
-	a.activePage = ""
-	a.askTerminalFocus()
+	a.showTabPos(cur)
+}
+
+// tabPos is where the tab in front sits in the strip's order: 0 for the start
+// page, 1..len(tabs) for a session, then the page tabs. A page in front is the
+// one activePage names — that is what the window shows — so it answers before
+// activeTab, which is the session the page is covering.
+func (a *App) tabPos() int {
+	if a.activePage != "" {
+		if i := a.pageIndex(a.activePage); i >= 0 {
+			return len(a.tabs) + 1 + i
+		}
+	}
+	if a.activeTab >= 0 && a.activeTab < len(a.tabs) {
+		return a.activeTab + 1
+	}
+	return 0
+}
+
+// showTabPos puts the tab at a place in that order in front. The start page and
+// a session both leave a page in front and ask the keyboard back to the
+// terminal; a page tab only names the page, so the session behind it stays
+// where it was — which is where Esc (dismissPage) and Ctrl+Shift+T come back to.
+func (a *App) showTabPos(pos int) {
+	switch {
+	case pos <= 0:
+		a.activeTab = -1
+		a.activePage = ""
+		a.askTerminalFocus()
+	case pos <= len(a.tabs):
+		a.activeTab = pos - 1
+		a.activePage = ""
+		a.askTerminalFocus()
+	case pos <= len(a.tabs)+len(a.pages):
+		a.activePage = a.pages[pos-len(a.tabs)-1]
+	default:
+		return
+	}
 	a.invalidate()
 }
 
