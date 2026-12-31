@@ -55,7 +55,9 @@ func TestNextTokensWholeWord(t *testing.T) {
 }
 
 // TestCompleteSpellingNearMiss: a one-edit misspelling of a command word
-// still finds the command, and accepting replaces what was typed.
+// still finds the command, and accepting writes that command name alone — the
+// bar may hint at the whole line the command came from, but what lands on the
+// prompt is one command.
 func TestCompleteSpellingNearMiss(t *testing.T) {
 	st, now := openTestStore(t)
 	addRec(t, st, "prod", "kubectl get pods", now)
@@ -64,7 +66,7 @@ func TestCompleteSpellingNearMiss(t *testing.T) {
 	if len(got) != 1 || got[0].Text != "kubectl get pods" {
 		t.Fatalf("Complete = %+v", got)
 	}
-	if want := strings.Repeat("\x7f", len("kubctl")) + "kubectl get pods"; got[0].Insert != want {
+	if want := strings.Repeat("\x7f", len("kubctl")) + "kubectl"; got[0].Insert != want {
 		t.Fatalf("Insert = %q, want %q", got[0].Insert, want)
 	}
 	// Too short to guess from, and a different first letter is not a miss.

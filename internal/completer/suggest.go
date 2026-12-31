@@ -20,7 +20,8 @@ type Candidate struct {
 	// Source says where the candidate came from: "host" for this host's own
 	// history, "shell" for the remote shell's own history file (~/.bash_history,
 	// ~/.zsh_history: suggestions only, never a record), "global" for another
-	// host open in this window.
+	// host open in this window, "builtin" for the built-in table of common
+	// commands (builtins.go: a hint for a host with no history of its own).
 	Source string
 	// Uses is how many times the candidate was used (frecency breaks ties).
 	Uses int
@@ -61,10 +62,11 @@ type scoredCandidate struct {
 }
 
 // Match qualities: how well a candidate answers what was typed. What the user
-// is typing (the prefix) is the first answer; a word that starts the same
-// inside a command, the same word anywhere inside it, and a command word one
-// spelling edit away are offered behind it, never in front of a prefix hit of
-// comparable weight.
+// is typing (the prefix) is the first answer; the command word beginning with
+// the typed word, the typed word sitting inside the command word, and a command
+// word one spelling edit away are offered behind it, never in front of a prefix
+// hit of comparable weight. All three guesses reach the command name only: a
+// word inside the arguments is not a command (see matchQuality).
 const (
 	matchPrefix    = 1.0
 	matchWordStart = 0.6
@@ -83,23 +85,36 @@ const (
 	maxShellHistoryUses = 3
 )
 
+// SourceBuiltin marks a candidate that came from the built-in command table
+// rather than from real use (builtins.go).
+const SourceBuiltin = "builtin"
+
 // bySuggestionSource orders the sources when the same text comes from more
-// than one: a record of the user's own says more than the shell's history.
-var suggestionSourceRank = map[string]int{"host": 3, "shell": 2, "global": 1}
+// than one: a record of the user's own says more than the shell's history,
+// which says more than another host, which says more than the built-in table.
+var suggestionSourceRank = map[string]int{"host": 3, "shell": 2, "global": 1, SourceBuiltin: 0}
 
 // matchQuality says how well text answers prefix, and with it how a candidate
 // made from it is inserted:
 //
-//   - matchPrefix: text starts with prefix; accepting appends the rest;
+//   - matchPrefix: text starts with prefix; accepting appends the rest of the
+//     line, so nothing that was typed is lost;
 //   - matchWordStart / matchSubstring: the typed word (one word, 3+ runes)
-//     starts a word inside text, or sits anywhere inside it; accepting backs
-//     over the typed word and writes the whole command, like an abbreviation;
-//   - matchTypo: the command word is one or two edits away from the typed
-//     word; accepting replaces it the same way.
+//     starts the command word of text, or sits inside the command word;
+//   - matchTypo: the command word of text is one or two edits away from the
+//     typed word.
 //
-// ok is false when text is no answer at all. A line with arguments is only
-// completed by prefix: guessing a whole command from one word inside a
-// half-typed argument list would replace what was typed with something else.
+// ok is false when text is no answer at all.
+//
+// Only the command word (the first word) is ever guessed at: the words behind
+// it are an argument list, and completing them is NextTokens' business once
+// the user has typed a space. A line the user is still typing the first word
+// of is completed by what was really typed — a prefix — and a guess
+// (matchWordStart, matchSubstring, matchTypo) completes the command name
+// alone, never a whole history line: what accepting one of those writes is
+// firstWord(text), see completeInsert. A line that already carries a space is
+// answered by a prefix continuation only, so a half-typed argument list is
+// never replaced by some other command.
 func matchQuality(prefix, text string) (float64, bool) {
 	if text == prefix {
 		// Already typed: there is nothing to add.
@@ -111,25 +126,45 @@ func matchQuality(prefix, text string) (float64, bool) {
 	if strings.ContainsAny(prefix, " \t") || utf8.RuneCountInString(prefix) < 3 {
 		return 0, false
 	}
+	cmd := firstWord(text)
+	if cmd == "" {
+		// Not a plain command (shell syntax or nothing at all): there is no
+		// command word to guess from.
+		return 0, false
+	}
 	switch {
-	case strings.Contains(text, " "+prefix):
+	case strings.HasPrefix(cmd, prefix):
 		return matchWordStart, true
-	case strings.Contains(text, prefix):
+	case strings.Contains(cmd, prefix):
 		return matchSubstring, true
-	case nearMiss(prefix, firstWord(text)):
+	case nearMiss(prefix, cmd):
 		return matchTypo, true
 	}
 	return 0, false
 }
 
-// Complete returns whole-line suggestions for what is typed so far, ranked by
-// how well the candidate matches and by frecency: every command that starts
-// with prefix first, then — for a one-word line — commands a word inside
-// which the typed word sits and near-miss spellings of the command word (both
-// of those replace the typed word on accept, see matchQuality). The
-// candidates come from the user's own records on this host, the shell's own
-// history for this host, and (only while there is room) the other hosts open
-// in this window.
+// completeInsert is what accepting the candidate sends to the shell. A prefix
+// hit appends the rest of the line (the usual completion of what was typed);
+// a guessed hit (a word start, a word inside, a near miss) writes the command
+// name and nothing else, backing over the typed word — the bar may hint at the
+// whole line the command came from, but a completion puts one command on the
+// line, never a whole remembered command line.
+func completeInsert(prefix, text string, q float64, backspaces string) string {
+	if q == matchPrefix {
+		return text[len(prefix):]
+	}
+	return backspaces + firstWord(text)
+}
+
+// Complete returns whole-command suggestions for what is typed so far, ranked
+// by how well the candidate matches and by frecency: every command that starts
+// with prefix first, then — for a one-word line — commands whose command word
+// (the first word) begins with, contains or nearly spells the typed word (all
+// of those complete the command name alone, see matchQuality). The candidates
+// come from the user's own records on this host, the shell's own history for
+// this host, (only while there is room) the other hosts open in this window,
+// and last — with nothing of its own to show — the built-in table of common
+// commands (builtins.go).
 func (s *FileStore) Complete(host, prefix string) []Candidate {
 	if strings.TrimSpace(prefix) == "" {
 		return nil
@@ -157,12 +192,9 @@ func (s *FileStore) Complete(host, prefix string) []Candidate {
 		}
 		sc := agg[text]
 		if sc == nil {
-			insert := text[len(prefix):]
-			if q != matchPrefix {
-				insert = backspaces + text
-			}
 			sc = &scoredCandidate{
-				cand:   Candidate{Text: text, Insert: insert, Source: source},
+				cand: Candidate{Text: text, Insert: completeInsert(prefix, text, q, backspaces),
+					Source: source},
 				pinned: pinned[strings.ToLower(firstWord(text))] || pinned[strings.ToLower(text)],
 			}
 			agg[text] = sc
@@ -204,7 +236,9 @@ func (s *FileStore) Complete(host, prefix string) []Candidate {
 	if len(out) > maxCandidates {
 		out = out[:maxCandidates]
 	}
-	return out
+	// The built-in commands of builtins.go come last: they only take the room
+	// history left, so a host with no history at all is still completable.
+	return builtinCandidates(out, prefix, hidden)
 }
 
 // nearMiss reports whether typed (a whole word) is a plausible misspelling of

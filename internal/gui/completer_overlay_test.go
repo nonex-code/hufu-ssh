@@ -351,8 +351,9 @@ func TestCompleterOverlayWithoutACursorFallsBack(t *testing.T) {
 // no panel and no overlay behind, and the hint is not shown at all.
 func TestCompleterOverlayDrawsNothingWithoutCandidates(t *testing.T) {
 	a := completerTestApp(t)
-	// Nothing in the store: "kub" matches nothing.
-	tb := overlayTab(t, a, "user@host:~$ kub", 80, 24)
+	// Nothing in the store and no builtin command begins with "zzz" (the
+	// built-in table answers "kub" with kubectl, see internal/completer/builtins.go).
+	tb := overlayTabDraft(t, a, "user@host:~$ zzz", 80, 24, "zzz")
 	if len(tb.completer.Suggest()) != 0 {
 		t.Fatal("the empty store offered candidates")
 	}
