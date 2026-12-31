@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -317,6 +316,12 @@ func applyDraft(cfg *config.Config, editAlias string, d editorDraft) (string, er
 // draftHost resolves the form the way a saved host is resolved: paths are
 // expanded and env:/file: references are read, so a test dials exactly what
 // saving would store.
+//
+// It goes through config.PrepareHost — the call the daemon makes for a
+// temporary connection, and the one a load of the whole catalogue ends in for
+// each host — instead of re-parsing the draft as a catalogue of its own: a
+// one-host catalogue would reject every reference to another host (a ProxyJump
+// hop, say) that the saved host resolves through the catalogue (validateJumps).
 func (a *App) draftHost() (*config.Host, error) {
 	cfg := a.config()
 	if cfg == nil {
@@ -330,16 +335,7 @@ func (a *App) draftHost() (*config.Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	tmp := &config.Config{Hosts: map[string]*config.Host{"t": h}}
-	data, err := tmp.Marshal()
-	if err != nil {
-		return nil, err
-	}
-	parsed, err := config.Parse(data, filepath.Dir(a.opts.VaultPath))
-	if err != nil {
-		return nil, err
-	}
-	return parsed.Hosts["t"], nil
+	return cfg.PrepareHost(h)
 }
 
 // testDraft dials the host the form describes, without saving it: the
