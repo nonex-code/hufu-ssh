@@ -642,8 +642,8 @@ func TestServersBulkActionsNeedASelection(t *testing.T) {
 	if err := tt.Click("批量执行"); err != nil {
 		t.Fatalf("批量执行 is not hittable: %v", err)
 	}
-	if a.hostsUI.batch.mode != "" {
-		t.Fatalf("批量执行 ran with no selection: %q", a.hostsUI.batch.mode)
+	if a.batch().mode != "" {
+		t.Fatalf("批量执行 ran with no selection: %q", a.batch().mode)
 	}
 
 	if err := tt.Click("选择 web1"); err != nil {
@@ -659,8 +659,8 @@ func TestServersBulkActionsNeedASelection(t *testing.T) {
 	if err := tt.Click("批量执行"); err != nil {
 		t.Fatalf("click 批量执行: %v", err)
 	}
-	if a.hostsUI.batch.mode != "exec" {
-		t.Fatalf("批量执行 did not open the batch dialog: %q", a.hostsUI.batch.mode)
+	if a.batch().mode != "exec" {
+		t.Fatalf("批量执行 did not open the batch dialog: %q", a.batch().mode)
 	}
 }
 

@@ -805,15 +805,7 @@ func (a *App) deleteHostByAlias(alias string) {
 				return
 			}
 			// Drop it from the list at once, then resync with the server.
-			a.mu.Lock()
-			kept := make([]proto.HostInfo, 0, len(a.hosts))
-			for _, h := range a.hosts {
-				if h.Alias != alias {
-					kept = append(kept, h)
-				}
-			}
-			a.hosts = kept
-			a.mu.Unlock()
+			a.dropHost(alias)
 			a.invalidate()
 			a.refreshHosts()
 			a.invalidateServers()

@@ -59,6 +59,10 @@ func (a *App) syncCurrentScoped() {
 	if a.opss != nil {
 		a.ops = a.opss[a.curServerID()]
 	}
+	a.hostsUI.batch = nil
+	if a.batchSts != nil {
+		a.hostsUI.batch = a.batchSts[a.curServerID()]
+	}
 }
 
 // tabServer is the server a session tab belongs to. A tab without a stamp is

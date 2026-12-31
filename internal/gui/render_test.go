@@ -261,13 +261,13 @@ func sessionApp() *App {
 func activityApp() *App {
 	a := readyApp(demoHosts...)
 	if p, err := appdir.AuditLogPath(); err == nil {
-		a.auditPath = p
+		a.setAuditPath(p)
 	}
-	a.activity = []auditEntry{
+	a.setActivityForCurrent([]auditEntry{
 		{Time: "2026-01-02T03:04:05.000Z", Op: "exec", Host: "prod", Command: "systemctl status nginx", OK: true, DurationMs: 42},
 		{Time: "2026-01-02T03:04:06.000Z", Op: "upload", Host: "prod", Local: "build/app.tar.gz", Remote: "/srv/app/app.tar.gz", OK: true, Bytes: 10485760, DurationMs: 812},
 		{Time: "2026-01-02T03:04:07.000Z", Op: "exec", Host: "staging", Command: "cat /etc/shadow", Elevated: true, ErrorCode: "blocked"},
-	}
+	})
 	return a
 }
 

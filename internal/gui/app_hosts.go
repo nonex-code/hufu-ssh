@@ -61,8 +61,11 @@ type hostAssets struct {
 	tagFilter   string
 	groupFilter string
 	selected    map[string]bool
-	batch       batchState
-	batchWin    *mygo.Window
+	// batch points at the bulk dialog's state of the server in front: the
+	// state itself lives per server (App.batchSts, a.batch). batchWin is the
+	// dialog window, one window whatever server it shows.
+	batch    *batchState
+	batchWin *mygo.Window
 	// openRow is the one row whose panel is open under it on the server
 	// manager page ("srv:row:<alias>", "srv:grphdr:<group>",
 	// "srv:grpempty:<group>"; "" for none): the list lists entries only and a
@@ -268,16 +271,35 @@ func protoHostMeta(h proto.HostInfo) config.HostMeta {
 
 // --- bulk actions ------------------------------------------------------------
 
+// batch returns the bulk dialog's state of the server in front: the dialog's
+// fields, the run in flight and its report are that server's (batchSts, keyed
+// by registry entry id). A run started on one server keeps its own state even
+// after the window switches away.
+func (a *App) batch() *batchState {
+	id := a.curServerID()
+	if a.batchSts == nil {
+		a.batchSts = map[string]*batchState{}
+	}
+	st := a.batchSts[id]
+	if st == nil {
+		st = &batchState{}
+		a.batchSts[id] = st
+	}
+	a.hostsUI.batch = st
+	return st
+}
+
 // openBatch opens the bulk dialog in exec or transfer mode. It is a no-op head
 // first when there is no window; tests render batchView directly.
 func (a *App) openBatch(mode string) {
 	// A new dialog owns a new generation: whatever the previous worker is still
 	// doing must not write into this state when it finishes.
-	if a.hostsUI.batch.cancel != nil {
-		a.hostsUI.batch.cancel()
+	st := a.batch()
+	if st.cancel != nil {
+		st.cancel()
 	}
 	a.hostsUI.batchGen++
-	a.hostsUI.batch = batchState{mode: mode, concurrency: daemon.DefaultBatchConcurrency}
+	*st = batchState{mode: mode, concurrency: daemon.DefaultBatchConcurrency}
 	if a.hostsUI.batchWin != nil {
 		a.hostsUI.batchWin.Close()
 		a.hostsUI.batchWin = nil
@@ -310,13 +332,14 @@ func (a *App) openBatch(mode string) {
 }
 
 func (a *App) closeBatch() {
-	if a.hostsUI.batch.cancel != nil {
-		a.hostsUI.batch.cancel()
-		a.hostsUI.batch.cancel = nil
+	st := a.batch()
+	if st.cancel != nil {
+		st.cancel()
+		st.cancel = nil
 	}
 	a.hostsUI.batchGen++
-	a.hostsUI.batch.running = false
-	a.hostsUI.batch.cancelling = false
+	st.running = false
+	st.cancelling = false
 	if a.hostsUI.batchWin != nil {
 		a.hostsUI.batchWin.Close()
 		a.hostsUI.batchWin = nil
@@ -326,9 +349,16 @@ func (a *App) closeBatch() {
 // closeHostsUI drops the server manager's transient state on lock. A locked
 // vault must not keep a selection: after unlocking, the same aliases can mean
 // different hosts and a batch would silently target machines the user did not
-// tick this time.
+// tick this time. Every server's bulk dialog state goes with it.
 func (a *App) closeHostsUI() {
+	for _, st := range a.batchSts {
+		if st != nil && st.cancel != nil {
+			st.cancel()
+		}
+	}
 	a.closeBatch()
+	a.batchSts = nil
+	a.hostsUI.batch = nil
 	a.clearSelection()
 	a.hostsUI.tagFilter, a.hostsUI.groupFilter = "", ""
 }
@@ -337,7 +367,7 @@ func (a *App) closeHostsUI() {
 // matrix is readable; the worker reports back through onMain exactly like a
 // completed run.
 func (a *App) cancelBatch() {
-	st := &a.hostsUI.batch
+	st := a.batch()
 	if !st.running || st.cancelling {
 		return
 	}
@@ -358,7 +388,7 @@ func (a *App) invalidateBatch() {
 // exportBatchReport saves the last matrix where the operator picks. It is
 // asynchronous because the native save dialog must run off the UI thread.
 func (a *App) exportBatchReport() {
-	st := &a.hostsUI.batch
+	st := a.batch()
 	if len(st.report.Results) == 0 {
 		return
 	}
@@ -401,7 +431,7 @@ func (a *App) exportBatchReport() {
 
 // startBatch validates the dialog, then runs the selection off the main thread.
 func (a *App) startBatch() {
-	st := &a.hostsUI.batch
+	st := a.batch()
 	if st.running {
 		return
 	}
@@ -438,6 +468,11 @@ func (a *App) startBatch() {
 	ctx, cancel := context.WithCancel(context.Background())
 	st.cancel = cancel
 	gen := a.hostsUI.batchGen
+	// The run travels on the connection of the server in front when it was
+	// started (its targets are that server's hosts): switching the window to
+	// another server while it runs neither re-routes its requests nor loses its
+	// matrix.
+	rc := a.serverClientFor(a.curServerID())
 	a.invalidateBatch()
 
 	go func() {
@@ -446,9 +481,9 @@ func (a *App) startBatch() {
 			err    error
 		)
 		if mode == "transfer" {
-			report, err = a.runBatchTransferSync(ctx, targets, local, remote, filter, opts)
+			report, err = a.runBatchTransferSync(ctx, rc, targets, local, remote, filter, opts)
 		} else {
-			report, err = a.runBatchExecSync(ctx, targets, command, opts)
+			report, err = a.runBatchExecSync(ctx, rc, targets, command, opts)
 		}
 		a.onMain(func() {
 			if a.hostsUI.batchGen != gen {
@@ -471,13 +506,13 @@ func (a *App) startBatch() {
 	}()
 }
 
-func (a *App) runBatchExecSync(ctx context.Context, targets []string, command string, opts daemon.BatchOptions) (daemon.BatchReport, error) {
+func (a *App) runBatchExecSync(ctx context.Context, rc *serverClient, targets []string, command string, opts daemon.BatchOptions) (daemon.BatchReport, error) {
 	call := a.hostsUI.execFn
 	report, err := daemon.RunExec(ctx, targets, opts, func(ctx context.Context, host string) proto.Response {
 		if call != nil {
 			return call(ctx, host, command)
 		}
-		return a.call(ctx, proto.Request{
+		return callOn(ctx, rc, proto.Request{
 			Op:      proto.OpExec,
 			Source:  proto.SourceGUI,
 			Host:    host,
@@ -488,9 +523,9 @@ func (a *App) runBatchExecSync(ctx context.Context, targets []string, command st
 	return report, err
 }
 
-func (a *App) runBatchTransferSync(ctx context.Context, targets []string, local, remote string, filter daemon.FileFilter, opts daemon.BatchOptions) (daemon.BatchReport, error) {
+func (a *App) runBatchTransferSync(ctx context.Context, rc *serverClient, targets []string, local, remote string, filter daemon.FileFilter, opts daemon.BatchOptions) (daemon.BatchReport, error) {
 	report, err := daemon.RunTasks(ctx, targets, opts, func(ctx context.Context, host string) daemon.BatchResult {
-		n, uerr := a.uploadToHost(ctx, host, local, remote, filter)
+		n, uerr := a.uploadToHostOn(ctx, rc, host, local, remote, filter)
 		row := daemon.BatchResult{Host: host, Status: daemon.BatchOK, Bytes: n}
 		if uerr != nil {
 			row.Status = daemon.BatchFailed
@@ -504,11 +539,18 @@ func (a *App) runBatchTransferSync(ctx context.Context, targets []string, local,
 	return report, err
 }
 
+// uploadToHost copies one local file (or directory) to one host of the server
+// in front.
 func (a *App) uploadToHost(ctx context.Context, host, local, remote string, filter daemon.FileFilter) (int64, error) {
+	return a.uploadToHostOn(ctx, a.client(), host, local, remote, filter)
+}
+
+// uploadToHostOn copies to one host of the server behind rc: a bulk transfer
+// carries the connection it was started on.
+func (a *App) uploadToHostOn(ctx context.Context, rc *serverClient, host, local, remote string, filter daemon.FileFilter) (int64, error) {
 	if a.hostsUI.uploadFn != nil {
 		return a.hostsUI.uploadFn(ctx, host, local, remote, filter)
 	}
-	rc := a.client()
 	if rc == nil {
 		return 0, errNotReady()
 	}
@@ -571,7 +613,7 @@ func batchStatusLabel(status string) string {
 
 func (a *App) batchView(c *ui.Context) {
 	t := a.applyTheme(c)
-	st := &a.hostsUI.batch
+	st := a.batch()
 	c.OnWindowShortcut(0, ui.KeyEscape, func() {
 		// Esc cancels a running bulk run (the modal hides the manager, so there
 		// is no other way out of a long one) and closes the dialog otherwise.

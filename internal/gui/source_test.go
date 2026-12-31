@@ -29,7 +29,7 @@ func TestGUIBatchExecOnTheMuxConnection(t *testing.T) {
 	}
 	t.Cleanup(rc.Close)
 
-	report, err := a.runBatchExecSync(context.Background(), []string{"web1", "web2"}, "uptime",
+	report, err := a.runBatchExecSync(context.Background(), a.client(), []string{"web1", "web2"}, "uptime",
 		daemon.BatchOptions{Concurrency: 2})
 	if err != nil {
 		t.Fatal(err)

@@ -159,9 +159,9 @@ func (a *App) ensureOpsFor(serverID string) *opsState {
 	if serverID == a.curServerID() {
 		a.ops = op
 	}
-	// The current server's user runbooks ride in the catalogue (script_list),
-	// read from a cache so a page render never waits for the network.
-	op.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
+	// The server's user runbooks ride in the catalogue (script_list), read from a
+	// cache so a page render never waits for the network.
+	op.opsCatalogue.userRunbooks = a.cachedUserRunbooksFor(serverID)
 	return op
 }
 
@@ -757,7 +757,7 @@ func (a *App) opsReloadScenes() {
 	for _, tb := range a.tabs {
 		if tb != nil && tb.scriptPane != nil && tb.scriptPane.st != nil {
 			tb.scriptPane.st.opsCatalogue = opsCatalogue{}
-			tb.scriptPane.st.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
+			tb.scriptPane.st.opsCatalogue.userRunbooks = a.cachedUserRunbooksFor(a.tabServer(tb))
 		}
 	}
 }

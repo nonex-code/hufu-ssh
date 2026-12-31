@@ -27,26 +27,40 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
 )
 
-// scriptCall sends one script-library op with its arguments object.
+// scriptCall sends one script-library op with its arguments object on the
+// current server's connection.
 func (a *App) scriptCall(op string, args map[string]any) (proto.Response, error) {
+	return a.scriptCallOn(a.curServerID(), op, args)
+}
+
+// scriptCallOn sends one script-library op on one server's connection: a
+// document lives with the server, so the call goes to that server and not to
+// whichever one is in front.
+func (a *App) scriptCallOn(serverID, op string, args map[string]any) (proto.Response, error) {
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return proto.Response{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), socketTimeout)
 	defer cancel()
-	resp := a.call(ctx, proto.Request{Op: op, Args: raw})
+	resp := callOn(ctx, a.serverClientFor(serverID), proto.Request{Op: op, Args: raw})
 	if resp.Error != nil {
 		return proto.Response{}, errors.New(resp.Error.Message)
 	}
 	return resp, nil
 }
 
-// serverRunbookEntries lists the user runbooks the server holds
+// serverRunbookEntries lists the user runbooks the server in front holds
 // (script_list kind=runbook, custom ones only: the embedded list is local and
 // merged by the caller).
 func (a *App) serverRunbookEntries() ([]runbook.Entry, error) {
-	resp, err := a.scriptCall("script_list", map[string]any{"kind": "runbook"})
+	return a.serverRunbookEntriesFor(a.curServerID())
+}
+
+// serverRunbookEntriesFor lists the user runbooks one server holds
+// (script_list kind=runbook, custom ones only).
+func (a *App) serverRunbookEntriesFor(serverID string) ([]runbook.Entry, error) {
+	resp, err := a.scriptCallOn(serverID, "script_list", map[string]any{"kind": "runbook"})
 	if err != nil {
 		return nil, err
 	}
@@ -171,30 +185,35 @@ func (a *App) deleteRunbookOrLocal(id string) error {
 	return nil
 }
 
-// userRunbookCache is the server's user runbook list, refreshed in the
-// background (script_list) and read synchronously by the catalogue builder, so
-// no page render waits for a round trip.
+// userRunbookCache is one server's user runbook list, refreshed in the
+// background (script_list on that server) and read synchronously by the
+// catalogue builder, so no page render waits for a round trip. Each server's
+// list lives in its own entry: another server's user runbooks are not offered
+// under its name.
 func (a *App) cachedUserRunbooks() []runbook.Entry {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]runbook.Entry(nil), a.userRunbooks...)
+	return a.cachedUserRunbooksFor(a.curServerID())
 }
 
-// refreshUserRunbooks re-reads the server's user runbook list off the main
-// thread and lands it in the cache.
+// refreshUserRunbooks re-reads the current server's user runbook list off the
+// main thread and lands it in that server's cache.
 func (a *App) refreshUserRunbooks() {
-	if a.client() == nil {
+	a.refreshUserRunbooksFor(a.curServerID())
+}
+
+// refreshUserRunbooksFor re-reads one server's user runbook list (script_list)
+// on that server's connection and lands it in that server's cache.
+func (a *App) refreshUserRunbooksFor(serverID string) {
+	rc := a.serverClientFor(serverID)
+	if rc == nil || rc.session() == nil {
 		return
 	}
 	go func() {
-		list, err := a.serverRunbookEntries()
+		list, err := a.serverRunbookEntriesFor(serverID)
 		if err != nil {
 			return
 		}
 		a.onMain(func() {
-			a.mu.Lock()
-			a.userRunbooks = list
-			a.mu.Unlock()
+			a.setUserRunbooksFor(serverID, list)
 			a.invalidate()
 		})
 	}()

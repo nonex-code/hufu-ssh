@@ -107,29 +107,16 @@ func (a *App) serverClientFor(serverID string) *serverClient {
 	return nil
 }
 
-// setHosts lands the server's host list in the window. Temporary connections
-// stay out of it: they are the tab strip's own, and editing or deleting a host
-// that is not in the catalogue would be wrong.
-func (a *App) setHosts(list []proto.HostInfo) {
-	kept := make([]proto.HostInfo, 0, len(list))
-	for _, h := range list {
-		if !h.Temporary {
-			kept = append(kept, h)
-		}
-	}
-	a.mu.Lock()
-	a.hosts = kept
-	a.mu.Unlock()
-}
-
 // refreshHostList asks the server for the host list and lands it in the window
+// under the connection's own server (rc.ownerID()): a catalogue answer is that
+// server's catalogue, even when the window has already moved to another one
 // (the hosts op; the source is the connection's, settled at hello).
 func (a *App) refreshHostList(ctx context.Context, rc *serverClient) {
 	resp, err := rc.Do(ctx, proto.Request{Op: proto.OpHosts})
 	if err != nil || resp.Error != nil {
 		return
 	}
-	a.setHosts(resp.Hosts)
+	a.setHostsFor(rc.ownerID(), resp.Hosts)
 }
 
 // configEdit sends one config_edit to the server and reloads the catalogue

@@ -327,12 +327,11 @@ func (rc *serverClient) loadCatalogue(ctx context.Context, a *App) error {
 		// The audit trail: the path the catalogue names (defaults.audit_log), or
 		// — for this machine's own server — the file beside the data directory,
 		// which is where the daemon puts it when nothing names one
-		// (auditPathFor). It is set every time, empty included: switching to a
-		// server with no trail of its own must not keep showing another's.
+		// (auditPathFor). It is that server's trail (serverdata.go, keyed by
+		// rc.ownerID()), set every time, empty included: switching to a server
+		// with no trail of its own must not keep showing another's.
 		audit := auditPathFor(cfg, rc.kind)
-		a.mu.Lock()
-		a.auditPath = audit
-		a.mu.Unlock()
+		a.setAuditPathFor(rc.ownerID(), audit)
 		a.refreshHostList(ctx, rc)
 	}
 	return nil

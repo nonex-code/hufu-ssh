@@ -16,6 +16,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/pairing"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/runbook"
 )
 
 // ── 每个服务端一份工作区 ──────────────────────────────────────────────────
@@ -128,6 +129,216 @@ func TestUnpairingDropsTheServersWorkspaceState(t *testing.T) {
 	}
 	if a.curServer != localServerID {
 		t.Fatalf("curServer = %q, want the built-in server", a.curServer)
+	}
+}
+
+// ── 服务端数据（主机目录 / 审计尾巴 / 用户 runbook）按服务端 ──────────────
+
+// TestHostsArePerServer: the host catalogue belongs to the server its catalogue
+// came from (serverdata.go): a switch shows the other server's hosts, not the
+// last one's, and coming back finds them again.
+func TestHostsArePerServer(t *testing.T) {
+	a := readyApp()
+	local := a.localServerEntry()
+	remote := pairedServer(capRead, capExec)
+	a.servers = []serverEntry{local, remote}
+	a.curServer = local.ID
+	a.setHostsFor(local.ID, []proto.HostInfo{{Alias: "local-1", Addr: "10.0.0.5:22"}})
+	if got := a.snapshot().hosts; len(got) != 1 || got[0].Alias != "local-1" {
+		t.Fatalf("the embedded server's hosts = %+v", got)
+	}
+
+	// The other server has no catalogue of its own yet: the embedded server's
+	// hosts do not follow it.
+	a.selectServer(remote.ID)
+	if got := a.snapshot().hosts; len(got) != 0 {
+		t.Fatalf("the other server inherited the embedded one's hosts: %+v", got)
+	}
+	// Its own catalogue lands in its own entry (what loadCatalogue does with
+	// the connection's owner id).
+	a.setHostsFor(remote.ID, []proto.HostInfo{{Alias: "remote-1", Addr: "10.0.0.9:22"}})
+	if got := a.snapshot().hosts; len(got) != 1 || got[0].Alias != "remote-1" {
+		t.Fatalf("the other server's hosts = %+v", got)
+	}
+
+	// Back on the embedded server: its own list is still there.
+	a.selectServer(local.ID)
+	if got := a.snapshot().hosts; len(got) != 1 || got[0].Alias != "local-1" {
+		t.Fatalf("the embedded server's hosts came back as %+v", got)
+	}
+	if got := a.hostsOf(remote.ID); len(got) != 1 || got[0].Alias != "remote-1" {
+		t.Fatalf("the other server's hosts were lost: %+v", got)
+	}
+}
+
+// TestAuditTrailIsPerServer: the audit trail path and the tail read from it are
+// the server's own: switching servers does not keep showing the last server's
+// audit rows.
+func TestAuditTrailIsPerServer(t *testing.T) {
+	a := readyApp()
+	local := a.localServerEntry()
+	remote := pairedServer(capRead, capExec)
+	a.servers = []serverEntry{local, remote}
+	a.curServer = local.ID
+	a.setAuditPathFor(local.ID, "/var/lib/hufu/local-audit.log")
+	a.setActivity(local.ID, []auditEntry{{Time: "2026-01-02T03:04:05.000Z", Op: "exec", Host: "prod", Command: "local-cmd", OK: true}})
+	a.setAuditPathFor(remote.ID, "/srv/hufu/remote-audit.log")
+	a.setActivity(remote.ID, []auditEntry{{Time: "2026-01-02T03:04:06.000Z", Op: "exec", Host: "web-1", Command: "remote-cmd", OK: true}})
+
+	s := a.snapshot()
+	if s.auditPath != "/var/lib/hufu/local-audit.log" || len(s.activity) != 1 || s.activity[0].Command != "local-cmd" {
+		t.Fatalf("the embedded server's audit trail = path %q rows %+v", s.auditPath, s.activity)
+	}
+
+	a.selectServer(remote.ID)
+	s = a.snapshot()
+	if s.auditPath != "/srv/hufu/remote-audit.log" || len(s.activity) != 1 || s.activity[0].Command != "remote-cmd" {
+		t.Fatalf("the other server's audit trail = path %q rows %+v (the last server's log must not stay)", s.auditPath, s.activity)
+	}
+
+	a.selectServer(local.ID)
+	s = a.snapshot()
+	if s.auditPath != "/var/lib/hufu/local-audit.log" || len(s.activity) != 1 || s.activity[0].Command != "local-cmd" {
+		t.Fatalf("the embedded server's audit trail came back as path %q rows %+v", s.auditPath, s.activity)
+	}
+}
+
+// TestUserRunbooksArePerServer: the user runbooks cached from script_list are
+// the server's that answered: the other server's list is not offered under its
+// name, and the 脚本库 catalogue of each server carries its own.
+func TestUserRunbooksArePerServer(t *testing.T) {
+	a := readyApp()
+	local := a.localServerEntry()
+	remote := pairedServer(capRead, capExec)
+	a.servers = []serverEntry{local, remote}
+	a.curServer = local.ID
+	a.setUserRunbooksFor(local.ID, []runbook.Entry{{ID: "local-rb", Title: "本地流程", Source: "user", Steps: 1}})
+	a.setUserRunbooksFor(remote.ID, []runbook.Entry{{ID: "remote-rb", Title: "远端流程", Source: "user", Steps: 2}})
+
+	if got := a.cachedUserRunbooks(); len(got) != 1 || got[0].ID != "local-rb" {
+		t.Fatalf("the embedded server's user runbooks = %+v", got)
+	}
+	if got := a.ensureOps().opsCatalogue.userRunbooks; len(got) != 1 || got[0].ID != "local-rb" {
+		t.Fatalf("the embedded server's catalogue = %+v", got)
+	}
+
+	a.selectServer(remote.ID)
+	if got := a.cachedUserRunbooks(); len(got) != 1 || got[0].ID != "remote-rb" {
+		t.Fatalf("the other server's user runbooks = %+v", got)
+	}
+	if got := a.ensureOps().opsCatalogue.userRunbooks; len(got) != 1 || got[0].ID != "remote-rb" {
+		t.Fatalf("the other server's catalogue = %+v", got)
+	}
+
+	a.selectServer(local.ID)
+	if got := a.cachedUserRunbooks(); len(got) != 1 || got[0].ID != "local-rb" {
+		t.Fatalf("the embedded server's user runbooks came back as %+v", got)
+	}
+}
+
+// TestBatchStateIsPerServer: the bulk dialog's state — the fields, the run in
+// flight and its report — is the server's whose hosts it targets: switching
+// servers starts clean and coming back finds the matrix.
+func TestBatchStateIsPerServer(t *testing.T) {
+	a := readyApp(demoHosts...)
+	local := a.localServerEntry()
+	remote := pairedServer(capRead, capExec)
+	a.servers = []serverEntry{local, remote}
+	a.curServer = local.ID
+
+	*a.batch() = batchState{mode: "exec", command: "uptime", concurrency: 5}
+	a.selectServer(remote.ID)
+	if st := a.batch(); st.mode != "" || st.command != "" || len(st.report.Results) != 0 {
+		t.Fatalf("the other server inherited the embedded one's batch state: %+v", st)
+	}
+	*a.batch() = batchState{mode: "transfer", local: "/tmp/a", remote: "/srv/a", concurrency: 3}
+
+	a.selectServer(local.ID)
+	if st := a.batch(); st.mode != "exec" || st.command != "uptime" {
+		t.Fatalf("the embedded server's batch state came back as %+v", st)
+	}
+	if st := a.batchSts[remote.ID]; st == nil || st.mode != "transfer" || st.local != "/tmp/a" {
+		t.Fatalf("the other server's batch state = %+v", st)
+	}
+}
+
+// TestBatchRunLandsOnItsOwnServer: a bulk run started on one server keeps its
+// report on that server after the window switches away, and its requests go to
+// that server's connection, not to the server in front.
+func TestBatchRunLandsOnItsOwnServer(t *testing.T) {
+	a := readyApp()
+	rcA := newLocalConn(ipc.Endpoint{Network: "test", Addr: "a"})
+	rcA.sess = &ipc.MuxSession{}
+	rcB := newRemoteConnFor("tls:b", "10.9.9.9:7443")
+	rcB.sess = &ipc.MuxSession{}
+	a.servers = []serverEntry{
+		{ID: localServerID, Name: tr("本机内嵌"), Kind: "local", conn: rcA},
+		{ID: "tls:b", Name: "10.9.9.9:7443", Addr: "10.9.9.9:7443", Kind: "tls", conn: rcB},
+	}
+	a.curServer = localServerID
+	a.setHostsFor(localServerID, []proto.HostInfo{{Alias: "web-1", Addr: "10.0.0.5:22"}})
+	a.toggleHostSelected("web-1")
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var used []*ipc.MuxSession
+	prev := remoteDo
+	remoteDo = func(ctx context.Context, sess *ipc.MuxSession, req proto.Request) (proto.Response, error) {
+		if req.Op != proto.OpExec {
+			return proto.Response{OK: true}, nil
+		}
+		mu.Lock()
+		used = append(used, sess)
+		mu.Unlock()
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		code := 0
+		return proto.Response{OK: true, ExitCode: &code, Stdout: "up"}, nil
+	}
+	t.Cleanup(func() { remoteDo = prev })
+
+	*a.batch() = batchState{mode: "exec", command: "uptime", concurrency: 1}
+	stA := a.batch()
+	a.startBatch()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the batch run never sent a request")
+	}
+
+	// The window moves to the other server while the run is in flight.
+	a.selectServer("tls:b")
+	if st := a.batchSts["tls:b"]; st != nil && (st.running || len(st.report.Results) != 0) {
+		t.Fatalf("the other server's state took the embedded server's run: %+v", st)
+	}
+	close(release)
+	waitTrue(t, "the batch report on its own server", func() bool {
+		return !stA.running && len(stA.report.Results) == 1
+	})
+	if got := stA.report.Results; len(got) != 1 || got[0].Host != "web-1" || got[0].Status != daemon.BatchOK {
+		t.Fatalf("the batch report that landed = %+v", stA.report)
+	}
+	if st := a.batchSts["tls:b"]; st != nil && len(st.report.Results) != 0 {
+		t.Fatalf("the batch report landed on the other server as well: %+v", st)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(used) == 0 {
+		t.Fatal("the batch run sent no request")
+	}
+	for i, sess := range used {
+		if sess != rcA.sess {
+			t.Fatalf("batch request %d went to session %p, want the run's own server session %p (not the server in front)", i, sess, rcA.sess)
+		}
+	}
+	// Coming back, the report is in the dialog state of the embedded server.
+	a.selectServer(localServerID)
+	if st := a.batch(); len(st.report.Results) != 1 {
+		t.Fatalf("the embedded server's batch state lost its report: %+v", st)
 	}
 }
 

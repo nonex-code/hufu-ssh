@@ -55,7 +55,7 @@ func TestServerRowDeleteAsksInPlace(t *testing.T) {
 		}
 		return nil
 	})
-	a.hosts = []proto.HostInfo{{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key"}}
+	a.setHosts([]proto.HostInfo{{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key"}})
 	tt := ui.NewTester(a.serversView, 900, 700)
 	tt.Frame()
 
@@ -116,7 +116,7 @@ func TestGroupDissolveAsksInPlace(t *testing.T) {
 		}
 		return nil
 	})
-	a.hosts = []proto.HostInfo{{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key", Group: "生产"}}
+	a.setHosts([]proto.HostInfo{{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key", Group: "生产"}})
 	tt := ui.NewTester(a.serversView, 900, 700)
 	tt.Frame()
 

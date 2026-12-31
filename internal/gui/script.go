@@ -164,9 +164,9 @@ func (a *App) scriptState(tb *terminalTab) *scriptState {
 		st.host = tb.host
 	}
 	st.serverID = a.tabServer(tb)
-	// The current server's user runbooks ride in the catalogue (cached; see
+	// The tab's server's user runbooks ride in the catalogue (cached; see
 	// opsCatalogue.load).
-	st.opsCatalogue.userRunbooks = a.cachedUserRunbooks()
+	st.opsCatalogue.userRunbooks = a.cachedUserRunbooksFor(a.tabServer(tb))
 	return st
 }
 

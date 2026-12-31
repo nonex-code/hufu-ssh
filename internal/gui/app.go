@@ -29,7 +29,6 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/opstools"
 	"github.com/nonex-code/hufu-ssh/internal/pairing"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
-	"github.com/nonex-code/hufu-ssh/internal/runbook"
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 	"github.com/nonex-code/hufu-ssh/internal/update"
 )
@@ -70,11 +69,12 @@ type App struct {
 	phase      phase
 	needsVault bool
 	errMsg     string
-	hosts      []proto.HostInfo
-	auditPath  string
-	activity   []auditEntry
-	copied     bool
-	pending    []proto.Approval
+	// data is what the window read from each server: its hosts, the audit
+	// trail path and the tail read from it, and its user runbooks, keyed by
+	// registry entry id (serverdata.go).
+	data    map[string]*serverData
+	copied  bool
+	pending []proto.Approval
 
 	// main-thread only
 	password string
@@ -257,6 +257,11 @@ type App struct {
 	// hostsUI carries the server manager's tag filter, multi-selection and the
 	// bulk exec/transfer dialog. Main thread only.
 	hostsUI hostAssets
+	// batchSts is the bulk dialog's state per server (the fields, the run in
+	// flight and its report): the targets are one server's hosts, so a run and
+	// its matrix belong to that server. hostsUI.batch points at the one of the
+	// server in front (a.batch). Main thread only.
+	batchSts map[string]*batchState
 	// serversSel is the host the server manager's wide window shows in its
 	// right-hand pane (the alias, "" when the list has none selected). It is
 	// cleared when the host leaves the list (deleted, filtered out) or when
@@ -315,12 +320,9 @@ type App struct {
 	// conversation the next turn continues (copilot_send).
 	copilotOn        bool
 	aiConversationID string
-	// userRunbooks caches the current server's user runbooks (script_list);
-	// opsCatalogue.load merges them with the embedded ones. Guarded by mu.
-	userRunbooks []runbook.Entry
-	aiErr        string // non-empty when AI init failed
-	aiPanel      aiPanelState
-	aiStore      aiSessionSaver // saved conversations, nil in tests
+	aiErr            string // non-empty when AI init failed
+	aiPanel          aiPanelState
+	aiStore          aiSessionSaver // saved conversations, nil in tests
 	// The AI cockpit's writes into the terminal the human is looking at
 	// (issue #10). The policy comes from ai.policy.terminal; these three are
 	// the seams a headless window needs — it has no agent to read the policy
@@ -562,18 +564,19 @@ func (a *App) snapshot() uiState {
 	if cfg := a.config(); cfg != nil {
 		groups = append(groups, cfg.Defaults.Groups...)
 	}
+	cur := a.curServerID()
 	return uiState{
 		phase:      a.phase,
 		needsVault: a.needsVault,
 		copied:     a.copied,
 		errMsg:     a.errMsg,
-		hosts:      append([]proto.HostInfo(nil), a.hosts...),
+		hosts:      a.hostsLocked(cur),
 		groups:     groups,
-		activity:   append([]auditEntry(nil), a.activity...),
-		auditPath:  a.auditPath,
+		activity:   a.activityLocked(cur),
+		auditPath:  a.auditPathLocked(cur),
 		serversErr: a.serversErr,
 		recent:     append([]recentConn(nil), a.recent...),
-		pending:    a.pendingOfServerLocked(a.curServerID()),
+		pending:    a.pendingOfServerLocked(cur),
 	}
 }
 
@@ -680,7 +683,7 @@ func (a *App) enterReady(rc *serverClient) {
 		// once the window is ready.
 		go func() {
 			a.migrateUserRunbooks()
-			a.refreshUserRunbooks()
+			a.refreshUserRunbooksFor(rc.ownerID())
 		}()
 		cfg := rc.Config()
 		if cfg.AI != nil {
@@ -718,8 +721,7 @@ func (a *App) lock() {
 	a.aiConversationID = ""
 	a.aiErr = ""
 	a.phase = phaseLocked
-	a.hosts = nil
-	a.activity = nil
+	a.data = nil
 	a.pending = nil
 	a.errMsg = ""
 	a.mu.Unlock()
@@ -914,7 +916,10 @@ func (a *App) dropPending(id string) {
 
 // --- audit ---------------------------------------------------------------
 
-// auditLoop refreshes the activity panel while the vault is unlocked.
+// auditLoop refreshes the activity panel while the vault is unlocked. Every
+// server with an audit trail of its own is tailed, and the tail lands in that
+// server's entry: the page shows the tail of the server in front, and a switch
+// never shows the last server's log under another one's name.
 func (a *App) auditLoop() {
 	ticker := time.NewTicker(1500 * time.Millisecond)
 	defer ticker.Stop()
@@ -926,20 +931,35 @@ func (a *App) auditLoop() {
 		}
 		a.mu.Lock()
 		ready := a.phase == phaseReady
-		path := a.auditPath
+		paths := make(map[string]string, len(a.data))
+		for id, d := range a.data {
+			if d.auditPath != "" {
+				paths[id] = d.auditPath
+			}
+		}
 		a.mu.Unlock()
-		if !ready || path == "" {
+		if !ready || len(paths) == 0 {
 			continue
 		}
-		entries := readAudit(path, 80)
-		a.mu.Lock()
-		changed := len(entries) != len(a.activity)
-		if !changed && len(entries) > 0 {
-			changed = entries[len(entries)-1].Time != a.activity[len(a.activity)-1].Time ||
-				entries[len(entries)-1].Command != a.activity[len(a.activity)-1].Command
+		changed := false
+		for id, path := range paths {
+			entries := readAudit(path, 80)
+			a.mu.Lock()
+			d := a.data[id]
+			if d != nil {
+				old := d.activity
+				same := len(entries) == len(old)
+				if same && len(entries) > 0 {
+					same = entries[len(entries)-1].Time == old[len(old)-1].Time &&
+						entries[len(entries)-1].Command == old[len(old)-1].Command
+				}
+				if !same {
+					d.activity = entries
+					changed = true
+				}
+			}
+			a.mu.Unlock()
 		}
-		a.activity = entries
-		a.mu.Unlock()
 		if changed {
 			a.invalidate()
 			a.invalidateActivity()

@@ -108,7 +108,8 @@ func TestSelectionAcrossGroupsDedupesAndClears(t *testing.T) {
 
 func TestGroupSelectAllAndDeselect(t *testing.T) {
 	a := hostAssetsApp()
-	prod := []proto.HostInfo{a.hosts[0], a.hosts[1]}
+	hs := a.hostsOf(a.curServerID())
+	prod := []proto.HostInfo{hs[0], hs[1]}
 	a.setGroupSelected(prod, true)
 	if !a.groupAllSelected(prod) || a.selectedCount() != 2 {
 		t.Fatalf("group select = %v", a.selectedAliases())
@@ -134,7 +135,7 @@ func TestRunBatchExecSyncMatrix(t *testing.T) {
 	for _, alias := range []string{"web1", "db1", "web2"} {
 		a.toggleHostSelected(alias)
 	}
-	report, err := a.runBatchExecSync(context.Background(), a.selectedAliases(), "uptime",
+	report, err := a.runBatchExecSync(context.Background(), a.client(), a.selectedAliases(), "uptime",
 		daemon.BatchOptions{Concurrency: 2})
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +176,7 @@ func TestRunBatchTransferSync(t *testing.T) {
 	}
 	a.toggleHostSelected("web1")
 	a.toggleHostSelected("db1")
-	report, err := a.runBatchTransferSync(context.Background(), a.selectedAliases(),
+	report, err := a.runBatchTransferSync(context.Background(), a.client(), a.selectedAliases(),
 		"/tmp/app.tar.gz", "/srv/app", daemon.FileFilter{}, daemon.BatchOptions{Concurrency: 2})
 	if err != nil {
 		t.Fatal(err)
@@ -197,12 +198,12 @@ func TestRunBatchTransferSync(t *testing.T) {
 
 func TestStartBatchWithoutSelectionShowsHint(t *testing.T) {
 	a := hostAssetsApp()
-	a.hostsUI.batch = batchState{mode: "exec", command: "uptime", concurrency: 5}
+	*a.batch() = batchState{mode: "exec", command: "uptime", concurrency: 5}
 	a.startBatch()
-	if !strings.Contains(a.hostsUI.batch.err, "还没有选择主机") {
-		t.Fatalf("err = %q", a.hostsUI.batch.err)
+	if !strings.Contains(a.batch().err, "还没有选择主机") {
+		t.Fatalf("err = %q", a.batch().err)
 	}
-	if a.hostsUI.batch.running {
+	if a.batch().running {
 		t.Fatal("an empty selection must not start a batch")
 	}
 }
@@ -210,10 +211,10 @@ func TestStartBatchWithoutSelectionShowsHint(t *testing.T) {
 func TestStartBatchRejectsEmptyCommand(t *testing.T) {
 	a := hostAssetsApp()
 	a.toggleHostSelected("web1")
-	a.hostsUI.batch = batchState{mode: "exec", command: "  ", concurrency: 5}
+	*a.batch() = batchState{mode: "exec", command: "  ", concurrency: 5}
 	a.startBatch()
-	if !strings.Contains(a.hostsUI.batch.err, "命令不能为空") {
-		t.Fatalf("err = %q", a.hostsUI.batch.err)
+	if !strings.Contains(a.batch().err, "命令不能为空") {
+		t.Fatalf("err = %q", a.batch().err)
 	}
 }
 
@@ -222,7 +223,7 @@ func TestBatchViewShowsTargetsAndMatrix(t *testing.T) {
 	a.toggleHostSelected("web1")
 	a.toggleHostSelected("db1")
 	code := 0
-	a.hostsUI.batch = batchState{
+	*a.batch() = batchState{
 		mode: "exec", command: "uptime", concurrency: 5,
 		report: daemon.BatchReport{
 			Op: proto.OpExec, Targets: []string{"web1", "db1"}, OK: false,
@@ -243,7 +244,7 @@ func TestBatchViewShowsTargetsAndMatrix(t *testing.T) {
 		}
 	}
 
-	a.hostsUI.batch = batchState{mode: "transfer", local: "/tmp/a", remote: "/srv/a", concurrency: 5}
+	*a.batch() = batchState{mode: "transfer", local: "/tmp/a", remote: "/srv/a", concurrency: 5}
 	tt = ui.NewTester(a.batchView, 760, 640)
 	for _, want := range []string{"批量传输", "本地路径", "远端目录", "开始上传"} {
 		if !tt.HasText(want) {
@@ -336,7 +337,7 @@ func TestBatchTransferPassesFilterToUpload(t *testing.T) {
 		got = filter
 		return 7, nil
 	}
-	a.hostsUI.batch = batchState{
+	*a.batch() = batchState{
 		mode: "transfer", local: t.TempDir(), remote: "/srv/app",
 		include: "tar.gz, log", exclude: "tmp", concurrency: 2,
 	}
@@ -349,15 +350,15 @@ func TestBatchTransferPassesFilterToUpload(t *testing.T) {
 	if strings.Join(got.Exclude, ",") != "tmp" {
 		t.Fatalf("exclude = %v", got.Exclude)
 	}
-	if len(a.hostsUI.batch.report.Results) != 1 || a.hostsUI.batch.report.Results[0].Bytes != 7 {
-		t.Fatalf("report = %+v", a.hostsUI.batch.report)
+	if len(a.batch().report.Results) != 1 || a.batch().report.Results[0].Bytes != 7 {
+		t.Fatalf("report = %+v", a.batch().report)
 	}
 }
 
 func TestBatchViewShowsTransferFilterFields(t *testing.T) {
 	a := hostAssetsApp()
 	a.toggleHostSelected("web1")
-	a.hostsUI.batch = batchState{mode: "transfer", local: "/tmp/a", remote: "/srv/a", concurrency: 5}
+	*a.batch() = batchState{mode: "transfer", local: "/tmp/a", remote: "/srv/a", concurrency: 5}
 	tt := ui.NewTester(a.batchView, 760, 640)
 	for _, want := range []string{"包含后缀", "排除后缀"} {
 		if !tt.HasText(want) {
@@ -369,7 +370,7 @@ func TestBatchViewShowsTransferFilterFields(t *testing.T) {
 func TestBatchExportWritesReport(t *testing.T) {
 	a := hostAssetsApp()
 	code := 0
-	a.hostsUI.batch = batchState{
+	*a.batch() = batchState{
 		mode: "exec", command: "uptime", concurrency: 5,
 		report: daemon.BatchReport{
 			Op: proto.OpExec, Targets: []string{"web1"}, OK: true,
@@ -404,7 +405,7 @@ func TestBatchViewEnglishHasNoChinese(t *testing.T) {
 	t.Cleanup(func() { setLanguage("zh") })
 	a.toggleHostSelected("web1")
 	code := 0
-	a.hostsUI.batch = batchState{
+	*a.batch() = batchState{
 		mode: "exec", command: "uptime", concurrency: 5,
 		report: daemon.BatchReport{
 			Op: proto.OpExec, Targets: []string{"web1"}, OK: true,
@@ -450,26 +451,26 @@ func TestReopenedBatchIgnoresStaleWorker(t *testing.T) {
 		return proto.Response{OK: true, Host: host, Stdout: "new\n"}
 	}
 	a.openBatch("exec")
-	a.hostsUI.batch.command = "first"
+	a.batch().command = "first"
 	a.startBatch()
 	<-started
 
 	a.openBatch("exec")
-	a.hostsUI.batch.command = "second"
+	a.batch().command = "second"
 	done := batchDoneChan(a)
 	a.startBatch()
 	waitBatchDone(t, done)
-	if got := a.hostsUI.batch.report.Command; got != "second" {
+	if got := a.batch().report.Command; got != "second" {
 		t.Fatalf("report command = %q", got)
 	}
 
 	close(release)
 	time.Sleep(50 * time.Millisecond)
-	if got := a.hostsUI.batch.report.Command; got != "second" {
+	if got := a.batch().report.Command; got != "second" {
 		t.Fatalf("stale worker overwrote the report: %q", got)
 	}
-	if len(a.hostsUI.batch.report.Results) != 1 || !strings.Contains(a.hostsUI.batch.report.Results[0].Stdout, "new") {
-		t.Fatalf("report = %+v", a.hostsUI.batch.report)
+	if len(a.batch().report.Results) != 1 || !strings.Contains(a.batch().report.Results[0].Stdout, "new") {
+		t.Fatalf("report = %+v", a.batch().report)
 	}
 }
 
@@ -518,7 +519,7 @@ func TestBatchDialogCanCancelARunningRun(t *testing.T) {
 		return proto.Response{OK: false, Host: host,
 			Error: &proto.Error{Code: proto.ErrTimeout, Message: "aborted"}}
 	}
-	a.hostsUI.batch = batchState{mode: "exec", command: "sleep 600", concurrency: 2}
+	*a.batch() = batchState{mode: "exec", command: "sleep 600", concurrency: 2}
 	done := batchDoneChan(a)
 	a.startBatch()
 	<-started
@@ -530,16 +531,16 @@ func TestBatchDialogCanCancelARunningRun(t *testing.T) {
 	if err := tt.Click("取消"); err != nil {
 		t.Fatalf("cancel click: %v", err)
 	}
-	if !a.hostsUI.batch.cancelling {
-		t.Fatalf("the click did not request a cancel: %+v", a.hostsUI.batch)
+	if !a.batch().cancelling {
+		t.Fatalf("the click did not request a cancel: %+v", a.batch())
 	}
 	close(release)
 
 	waitBatchDone(t, done)
-	if a.hostsUI.batch.running || a.hostsUI.batch.cancelling {
-		t.Fatalf("the batch is still marked running: %+v", a.hostsUI.batch)
+	if a.batch().running || a.batch().cancelling {
+		t.Fatalf("the batch is still marked running: %+v", a.batch())
 	}
-	report := a.hostsUI.batch.report
+	report := a.batch().report
 	if len(report.Results) != 1 || report.Results[0].Status != daemon.BatchCancelled {
 		t.Fatalf("cancelled report = %+v", report.Results)
 	}

@@ -290,6 +290,7 @@ func (a *App) unpairServer(e serverEntry) {
 	delete(a.workspaces, e.ID)
 	delete(a.opss, e.ID)
 	delete(a.clusterSts, e.ID)
+	delete(a.batchSts, e.ID)
 	a.loadServers()
 	if wasCurrent {
 		a.selectServer(a.curServer)

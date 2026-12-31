@@ -54,10 +54,10 @@ func TestActivityFilter(t *testing.T) {
 
 func TestActivityViewAppliesFilters(t *testing.T) {
 	a := readyApp(demoHosts...)
-	a.activity = []auditEntry{
+	a.setActivityForCurrent([]auditEntry{
 		{Time: "2026-01-02T03:04:05.000Z", Op: "exec", Host: "prod", Actor: "ai", Source: proto.SourceAI, Command: "uptime", OK: true},
 		{Time: "2026-01-02T03:04:06.000Z", Op: "exec", Host: "staging", Actor: "human", Source: proto.SourceCLI, Command: "df -h", OK: true},
-	}
+	})
 	st := a.activityFilter()
 	st.filter = auditFilter{Actor: "human"}
 	t.Cleanup(func() { activityState.Delete(a) })
@@ -78,10 +78,10 @@ func TestActivityViewAppliesFilters(t *testing.T) {
 // claim it only shows AI traffic.
 func TestActivityViewShowsEveryActor(t *testing.T) {
 	a := readyApp()
-	a.activity = []auditEntry{{
+	a.setActivityForCurrent([]auditEntry{{
 		Time: "2026-01-02T03:04:06.000Z", Op: "exec", Host: "staging",
 		Actor: "human", Source: proto.SourceCLI, Command: "df -h", OK: true,
-	}}
+	}})
 	t.Cleanup(func() { activityState.Delete(a) })
 
 	tt := ui.NewTester(a.activityView, 760, 520)
@@ -217,7 +217,7 @@ func TestReadAuditAll(t *testing.T) {
 // an empty "successful" file. The dialog is never reached in this case.
 func TestExportActivityWithoutAuditLogExplainsWhy(t *testing.T) {
 	a := readyApp(demoHosts...)
-	a.auditPath = ""
+	a.setAuditPath("")
 	a.exportActivity("csv")
 	st := a.activityFilter()
 	if !st.exportErr {

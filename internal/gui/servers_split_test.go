@@ -164,7 +164,7 @@ func TestServersWideWindowDeleteAsksInThePane(t *testing.T) {
 		}
 		return nil
 	})
-	a.hosts = []proto.HostInfo{{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key"}}
+	a.setHosts([]proto.HostInfo{{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key"}})
 	tt := ui.NewTester(a.serversView, 1200, 900)
 	tt.Frame()
 	if err := tt.Click("prod"); err != nil {
@@ -522,7 +522,7 @@ func TestServersPageCloseClearsTheSelection(t *testing.T) {
 		}
 		return nil
 	})
-	a.hosts = []proto.HostInfo{{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key"}}
+	a.setHosts([]proto.HostInfo{{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key"}})
 	a.newWindowFn = (&windowSpy{}).newWindow
 	a.openServers()
 	tt := ui.NewTester(a.serversView, 1200, 900)
