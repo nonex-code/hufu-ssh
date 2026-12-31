@@ -13,6 +13,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/mdview"
 	"github.com/nonex-code/hufu-ssh/internal/termcmd"
 	"github.com/nonex-code/hufu-ssh/internal/xfer"
+	"github.com/nonex-code/hufu-ssh/internal/zmodem"
 )
 
 // screen is the part of the terminal widget a termcmd session needs. The
@@ -99,6 +100,9 @@ func (h *termHost) Ask(ctx context.Context, prompt string) (byte, error) {
 type shellConn struct {
 	rw   io.ReadWriter
 	sess *termcmd.Session
+	// zm is the tab's ZMODEM side: a remote sz or rz speaks on this very
+	// stream, and its bytes must never reach the screen (termzmodem.go).
+	zm *zmodemBridge
 	// comp, when set, is handed a copy of every chunk the shell prints, for
 	// the two states that are read off the byte stream (alt-screen, OSC 7).
 	comp *completer.Completer
@@ -198,14 +202,53 @@ func (c *shellConn) Read(p []byte) (int, error) {
 		c.shown = false
 		c.sess.Output(nil)
 	}
-	n, err := c.rw.Read(p)
-	if n > 0 {
-		c.shown = true
-		if c.comp != nil {
-			c.comp.ObserveBytes(p[:n])
+	for {
+		// What a finished transfer left behind belongs to the screen.
+		if c.zm != nil {
+			if n := c.zm.drain(p); n > 0 {
+				c.shown = true
+				if c.comp != nil {
+					c.comp.ObserveBytes(p[:n])
+				}
+				return n, nil
+			}
 		}
+		n, err := c.rw.Read(p)
+		if n > 0 {
+			if c.zm != nil && c.zm.active() {
+				// A ZMODEM transfer is in flight: the bytes are the
+				// protocol's, not the screen's, and the terminal waits
+				// until it is over.
+				c.zm.feedWire(p[:n])
+				continue
+			}
+			if c.zm != nil {
+				if kind, at, ok := zmodem.Detect(p[:n]); ok {
+					run := c.zm.start(kind)
+					run.feed(p[at:])
+					// What the remote printed in front of its first frame is
+					// the protocol's doorbell ("rz\r", "rz waiting to
+					// receive."), not a line for the screen.
+					if at > 0 {
+						if keep := zmodemGreeting(p[:at]); len(keep) > 0 {
+							copy(p, keep)
+							c.shown = true
+							if c.comp != nil {
+								c.comp.ObserveBytes(p[:len(keep)])
+							}
+							return len(keep), nil
+						}
+					}
+					continue
+				}
+			}
+			c.shown = true
+			if c.comp != nil {
+				c.comp.ObserveBytes(p[:n])
+			}
+		}
+		return n, err
 	}
-	return n, err
 }
 
 // Close closes the shell underneath: the widget closes its Conn when the
@@ -238,6 +281,14 @@ func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.
 		})
 	}
 	w := &shellConn{rw: shell, sess: sess, comp: comp}
+	// The ZMODEM side of this tab: a remote sz/rz speaks on the same stream.
+	// It writes protocol bytes straight to the shell (they are nobody's
+	// typing) and prints its status lines through the terminal.
+	w.zm = newZmodemBridge(a, tb, func(b []byte) error {
+		_, err := shell.Write(b)
+		return err
+	}, host.Feed)
+	tb.zmodem = w.zm
 	// The remote PTY learns the screen's size from the widget through this
 	// Conn (issue #19): the daemon's shell knows how to resize the PTY, a
 	// local shell or a test double does not and keeps nil. The session is
@@ -274,6 +325,13 @@ func (a *App) wireCommands(tb *terminalTab, shell io.ReadWriter, opts *terminal.
 			}
 			return taken
 		case key == ui.KeyC && mods&ui.Ctrl != 0:
+			// A ZMODEM transfer in flight is the thing Ctrl+C cancels: the
+			// protocol tells the remote sz/rz (five CANs) and the terminal
+			// has its stream back.
+			if w.zm != nil && w.zm.active() {
+				w.zm.cancel()
+				return true
+			}
 			return sess.OnKey(termcmd.KeyCtrlC)
 		default:
 			// Every other key is the shell's, and while a handler runs it is

@@ -342,6 +342,18 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   `mdview` / `xup` / `xdn` in the terminal (paths are read as that shell sees
   them; cmd / PowerShell cannot report their working directory, so relative
   paths are refused), and they have command completion too.
+- **ZMODEM (remote `sz` / `rz`)**: with lrzsz installed on the remote host,
+  typing `sz file` in the terminal downloads it and `rz` uploads files — the
+  protocol rides the terminal's own byte stream, so no extra port is needed.
+  On `sz` the window asks for a directory (the system dialog) and reports
+  「正在接收 … 42%」 / 「已保存到 …」 in the terminal; `rz` opens a multi-file
+  picker and the files land in the remote working directory. The protocol
+  bytes never reach the screen, nothing is modal and no second window opens;
+  `Ctrl+C` cancels (the remote gets ZMODEM's cancel); one transfer per tab at a
+  time; only the common 16-bit CRC path, no resume; the names a sender proposes
+  are cleaned (no path, no `..`, no control characters) so a file never lands
+  outside the chosen directory; a browser has no file dialogs, so this works in
+  the desktop window only.
 - **Command completion**: works in remote sessions and local shell tabs alike.
   The candidate panel floats inside the terminal, pinned to the input line (the
   cursor) and following it as you type; near the bottom of the window it flips
