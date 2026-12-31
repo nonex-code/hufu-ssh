@@ -23,6 +23,9 @@ type zmodemTestConn struct {
 	rest   []byte
 	mu     sync.Mutex
 	remote *zmodem.Session
+	// written is everything the terminal side sent to the shell, so a test
+	// can see what reached the remote.
+	written []byte
 }
 
 func (c *zmodemTestConn) Read(p []byte) (int, error) {
@@ -44,6 +47,7 @@ func (c *zmodemTestConn) Read(p []byte) (int, error) {
 
 func (c *zmodemTestConn) Write(p []byte) (int, error) {
 	c.mu.Lock()
+	c.written = append(c.written, p...)
 	r := c.remote
 	c.mu.Unlock()
 	if r != nil {
@@ -150,6 +154,44 @@ func TestZmodemRemoteSzLandsInTheChosenDirectory(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("the terminal never said %q: %q", want, all)
 		}
+	}
+}
+
+// TestZmodemSwallowsTypingWhileATransferRuns: while a transfer is in flight
+// the stream belongs to the protocol — a keystroke typed then would be read by
+// the remote sz/rz as a garbled frame, so the terminal's write path drops it
+// (Ctrl+C is taken earlier, in OnKey, and cancels the transfer instead).
+func TestZmodemSwallowsTypingWhileATransferRuns(t *testing.T) {
+	a := readyApp()
+	conn := &zmodemTestConn{ch: make(chan []byte, 8)}
+	w, _ := zmodemTestTab(t, a, conn)
+
+	// With no transfer running, typing reaches the shell as it always does.
+	if _, err := w.Write([]byte("echo hi\r")); err != nil {
+		t.Fatal(err)
+	}
+	conn.mu.Lock()
+	sawTyping := strings.Contains(string(conn.written), "echo hi")
+	conn.mu.Unlock()
+	if !sawTyping {
+		t.Fatal("the terminal's typing never reached the shell")
+	}
+
+	run := w.zm.start(zmodem.KindReceive)
+	if _, err := w.Write([]byte("ls\r")); err != nil {
+		t.Fatal(err)
+	}
+	w.zm.cancel()
+	select {
+	case <-run.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancelled transfer did not finish")
+	}
+
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+	if strings.Contains(string(conn.written), "ls\r") {
+		t.Fatalf("typing during a ZMODEM transfer reached the shell: %q", conn.written)
 	}
 }
 
