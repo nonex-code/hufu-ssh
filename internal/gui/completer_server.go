@@ -55,6 +55,12 @@ type completerStore interface {
 // that host is needed — a session tab opening on it, or the 命令补全 page
 // showing it (completer_records_get {"host": …}). The window never pulls every
 // host's whole history just to show one.
+//
+// The cache belongs to the connection in front: the history and the
+// preferences are the server's, so switching to another server drops the
+// previous one's records, preferences and load state (connLocked) and reads
+// the new server's again — two servers with a host of the same alias never
+// share a history in the window.
 type serverCompleterStore struct {
 	a   *App
 	st  *completer.FileStore
@@ -68,6 +74,11 @@ type serverCompleterStore struct {
 	loaded  bool
 	loading bool
 	closed  bool
+	// loadedRC is the connection the cache was filled from (nil before the
+	// first load); gen counts the switches, so a read that started on the
+	// previous server cannot land in the new server's cache.
+	loadedRC *serverClient
+	gen      int
 	// hostsRead / hostsReading are the hosts whose records are in the cache /
 	// on their way there, so a host is asked once.
 	hostsRead    map[string]bool
@@ -296,6 +307,9 @@ func (s *serverCompleterStore) ClearHost(host string) error {
 // on demand (ensureHost) — a window showing one session does not pull every
 // host's whole history.
 //
+// The cache belongs to the connection in front (connLocked): a switch to
+// another server drops the previous server's store and reads the new one's.
+//
 // The first time the server has nothing yet (no host with history, default
 // preferences) and this machine still carries the pre-mux ~/.hufu-ssh/complete,
 // that directory is imported once and renamed to complete.imported, so an
@@ -303,21 +317,24 @@ func (s *serverCompleterStore) ClearHost(host string) error {
 //
 // Safe to call more than once: the first call does the work, the rest return.
 func (s *serverCompleterStore) load() {
+	rc := s.a.client()
+	if rc == nil {
+		return
+	}
 	s.mu.Lock()
+	s.connLocked(rc)
 	if s.loaded || s.loading {
 		s.mu.Unlock()
 		return
 	}
-	rc := s.a.client()
-	if rc == nil {
-		s.mu.Unlock()
-		return
-	}
 	s.loading = true
+	gen := s.gen
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		s.loading = false
+		if s.gen == gen {
+			s.loading = false
+		}
 		s.mu.Unlock()
 	}()
 
@@ -337,15 +354,29 @@ func (s *serverCompleterStore) load() {
 		}
 	}
 
+	s.mu.Lock()
+	if s.gen != gen {
+		// Another server came in front while this read was running: its store
+		// is the one that counts, and this answer is dropped.
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
 	if err := s.st.SetPrefs(prefs); err != nil {
 		log.Printf("hufu-ssh: seed completer preferences: %v", err)
 	}
 	for host, list := range seed {
-		s.seedRecords(host, list)
+		s.seedRecordsOn(gen, host, list)
 	}
 	s.mu.Lock()
-	s.loaded = true
+	loaded := s.gen == gen
+	if loaded {
+		s.loaded = true
+	}
 	s.mu.Unlock()
+	if !loaded {
+		return
+	}
 	s.a.onMain(func() {
 		// The panel may have been drawn before the answer landed: reseed it
 		// and refresh the tabs' candidate bars.
@@ -355,6 +386,36 @@ func (s *serverCompleterStore) load() {
 		// A tab opened before the store was ready still wants its host.
 		s.a.ensureOpenTabHosts()
 	})
+}
+
+// connLocked makes the cache belong to the connection in front: another server
+// means another store, so the previous one's records, preferences and load
+// state are dropped (the cache is read again by load). The record settings go
+// back to the store's defaults rather than the previous server's — they are
+// the server's, and the new one's arrive with its completer_state.
+//
+// Called with s.mu held, from the main thread (the frame, the tab wiring and
+// the completion page are its only callers). Returns true when the connection
+// changed.
+func (s *serverCompleterStore) connLocked(rc *serverClient) bool {
+	if s.loadedRC == rc {
+		return false
+	}
+	s.loadedRC = rc
+	s.loaded, s.loading = false, false
+	s.gen++
+	for host := range s.hostsRead {
+		_ = s.st.ClearHost(host)
+	}
+	s.hostsRead = map[string]bool{}
+	s.hostsReading = map[string]bool{}
+	if err := s.st.SetPrefs(completer.Prefs{
+		Sanitize: true, RetentionDays: 90, MaxRowsPerHost: 100000,
+		Abbr: []completer.Abbr{}, Pinned: []string{}, Hidden: []string{},
+	}); err != nil {
+		log.Printf("hufu-ssh: reset the completer cache: %v", err)
+	}
+	return true
 }
 
 // fetchState reads the preferences and the list of hosts that have history
@@ -385,28 +446,40 @@ func (s *serverCompleterStore) fetchState(rc *serverClient) (prefs completer.Pre
 // ensureHost puts one host's records into the cache (completer_records_get
 // with {"host": …}) the first time that host is needed: a session tab opening
 // on it, or the 命令补全 page looking at it. Cheap to call on every frame — a
-// host is asked once, and the read runs off the main thread.
+// host is asked once, and the read runs off the main thread on the connection
+// it was started for (a switch to another server in the meantime drops its
+// answer).
 func (s *serverCompleterStore) ensureHost(host string) {
 	if host == "" {
-		return
-	}
-	s.mu.Lock()
-	if s.hostsRead[host] || s.hostsReading[host] || s.closed {
-		s.mu.Unlock()
 		return
 	}
 	rc := s.a.client()
 	if rc == nil {
 		// No connection yet (or none at all): try again when there is one.
-		s.mu.Unlock()
 		return
 	}
-	s.hostsReading[host] = true
+	s.mu.Lock()
+	switched := s.connLocked(rc)
+	busy := s.hostsRead[host] || s.hostsReading[host] || s.closed
+	gen := s.gen
+	if !busy {
+		s.hostsReading[host] = true
+	}
 	s.mu.Unlock()
+	if switched {
+		// Another server came in front: what was loaded belonged to the old one.
+		s.a.refreshCompleters()
+		s.a.invalidatePage(pageCompleter)
+	}
+	if busy {
+		return
+	}
 	go func() {
-		ok := s.fetchHost(host)
+		ok := s.fetchHostOn(rc, host, gen)
 		s.mu.Lock()
-		delete(s.hostsReading, host)
+		if s.gen == gen {
+			delete(s.hostsReading, host)
+		}
 		s.mu.Unlock()
 		if ok {
 			s.a.onMain(func() {
@@ -417,11 +490,24 @@ func (s *serverCompleterStore) ensureHost(host string) {
 	}()
 }
 
-// fetchHost reads one host's records (completer_records_get with its host) and
-// puts them into the cache. It is synchronous: ensureHost runs it on its own
-// goroutine, and a test calls it directly.
+// fetchHost reads one host's records on the connection in front and puts them
+// into the cache (a test's synchronous entry point).
 func (s *serverCompleterStore) fetchHost(host string) bool {
 	rc := s.a.client()
+	if rc == nil {
+		return false
+	}
+	s.mu.Lock()
+	gen := s.gen
+	s.mu.Unlock()
+	return s.fetchHostOn(rc, host, gen)
+}
+
+// fetchHostOn reads one host's records (completer_records_get with its host)
+// and puts them into the cache, unless the connection moved on meanwhile
+// (gen). It is synchronous: ensureHost runs it on its own goroutine, and a
+// test calls fetchHost directly.
+func (s *serverCompleterStore) fetchHostOn(rc *serverClient, host string, gen int) bool {
 	if rc == nil {
 		return false
 	}
@@ -446,13 +532,35 @@ func (s *serverCompleterStore) fetchHost(host string) bool {
 			return false
 		}
 	}
+	s.mu.Lock()
+	stale := s.gen != gen
+	s.mu.Unlock()
+	if stale {
+		// The server in front changed while this read was running: the
+		// answer belongs to the one we left.
+		return false
+	}
 	for h, list := range view.Hosts {
 		s.seedRecords(h, list)
 	}
 	s.mu.Lock()
-	s.hostsRead[host] = true
+	if s.hostsRead != nil {
+		s.hostsRead[host] = true
+	}
 	s.mu.Unlock()
 	return true
+}
+
+// seedRecordsOn hands one host's records to the cache unless the server in
+// front changed while they were on their way (gen).
+func (s *serverCompleterStore) seedRecordsOn(gen int, host string, list []completer.Record) {
+	s.mu.Lock()
+	stale := s.gen != gen
+	s.mu.Unlock()
+	if stale {
+		return
+	}
+	s.seedRecords(host, list)
 }
 
 // seedRecords hands one host's records to the cache and remembers the host as
@@ -612,10 +720,20 @@ func (a *App) maybeLoadCompleter() {
 	if !ok || s == nil {
 		return
 	}
+	rc := a.client()
+	if rc == nil {
+		return
+	}
 	s.mu.Lock()
+	switched := s.connLocked(rc)
 	loaded := s.loaded
 	need := !s.loaded && !s.loading
 	s.mu.Unlock()
+	if switched {
+		// Another server came in front: its store is read again from scratch.
+		a.refreshCompleters()
+		a.invalidatePage(pageCompleter)
+	}
 	if need {
 		go s.load()
 		return

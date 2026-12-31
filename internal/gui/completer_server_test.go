@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -437,6 +438,96 @@ func TestCompleterImportSkippedWhenServerHasRecords(t *testing.T) {
 	}
 	if got := st.Complete("prod", "local only"); len(got) != 0 {
 		t.Fatalf("the local line leaked into the cache: %+v", got)
+	}
+}
+
+// TestCompleterStoreFollowsTheServerInFront: the history and the preferences
+// are the server's, so the cache belongs to the connection in front. Switching
+// to another server — even one with a host of the same alias — drops the
+// previous server's records, abbreviation table and retention, and reads the
+// new server's.
+func TestCompleterStoreFollowsTheServerInFront(t *testing.T) {
+	now := time.Now().UnixMilli()
+	recs := func(text string) string {
+		b, _ := json.Marshal(map[string]any{"ok": true, "count": 1, "hosts": map[string]any{
+			"prod": []completer.Record{{ID: "r-" + text, T: now, Text: text, K: "k", H: "prod"}},
+		}})
+		return string(b)
+	}
+	state := func(abbrKey, abbrVal string, days int) string {
+		b, _ := json.Marshal(map[string]any{"ok": true,
+			"prefs": map[string]any{"paused": false, "sanitize": true, "retentionDays": days, "maxRowsPerHost": 100000,
+				"abbr": []completer.Abbr{{K: abbrKey, V: abbrVal}}, "pinned": []string{}, "hidden": []string{}},
+			"abbr":  []completer.Abbr{{K: abbrKey, V: abbrVal}},
+			"hosts": map[string]any{"prod": []map[string]any{{"key": "k", "uses": 1, "score": 1}}},
+		})
+		return string(b)
+	}
+
+	fA := startFakeSessionMux(t)
+	fA.completerStateJSON = state("a1", "alpha", 90)
+	fA.completerRecordsJSON = recs("alpha command")
+	fB := startFakeSessionMux(t)
+	fB.completerStateJSON = state("b1", "beta", 30)
+	fB.completerRecordsJSON = recs("beta command")
+
+	a := readyApp(demoHosts...)
+	a.opts.Endpoint = fA.ep
+	rcA := a.localClient()
+	a.servers = []serverEntry{a.localServerEntry()}
+	a.curServer = localServerID
+	if err := rcA.Connect(context.Background(), a); err != nil {
+		t.Fatalf("connect server A: %v", err)
+	}
+	t.Cleanup(func() { rcA.Close() })
+	st, err := a.newServerCompleterStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.complete = st
+	t.Cleanup(func() { _ = st.Close() })
+
+	st.load()
+	if !st.fetchHost("prod") {
+		t.Fatal("fetchHost(prod) on server A failed")
+	}
+	if got := st.Complete("prod", "alpha"); len(got) == 0 || got[0].Text != "alpha command" {
+		t.Fatalf("server A candidates = %+v", got)
+	}
+	if got := st.Prefs(); got.RetentionDays != 90 || len(got.Abbr) != 1 || got.Abbr[0].K != "a1" {
+		t.Fatalf("server A prefs = %+v", got)
+	}
+
+	// The window switches to server B: another connection, its own store.
+	rcB := &serverClient{id: "srvB", kind: "local", ep: fB.ep, state: ConnOffline, asked: map[string]bool{}}
+	if err := rcB.Connect(context.Background(), a); err != nil {
+		t.Fatalf("connect server B: %v", err)
+	}
+	t.Cleanup(func() { rcB.Close() })
+	a.servers = append(a.servers, serverEntry{ID: "srvB", Name: "B", Kind: "local", conn: rcB})
+	a.curServer = "srvB"
+
+	st.load()
+	if _, ok := fB.callFor("completer_state"); !ok {
+		t.Fatal("server B's completer_state was not read after the switch")
+	}
+	// A's records and preferences are gone: nothing of A is offered under B's
+	// host of the same name.
+	if got := st.Complete("prod", "alpha"); len(got) != 0 {
+		t.Fatalf("server A's records survived the switch: %+v", got)
+	}
+	if got := st.Prefs(); got.RetentionDays != 30 || len(got.Abbr) != 1 || got.Abbr[0].K != "b1" {
+		t.Fatalf("prefs after the switch = %+v, want server B's", got)
+	}
+	// B's own host reads on demand, as before.
+	if !st.fetchHost("prod") {
+		t.Fatal("fetchHost(prod) on server B failed")
+	}
+	if got := st.Complete("prod", "beta"); len(got) == 0 || got[0].Text != "beta command" {
+		t.Fatalf("server B candidates = %+v", got)
+	}
+	if got := st.Complete("prod", "alpha"); len(got) != 0 {
+		t.Fatalf("server A's record came back after the switch: %+v", got)
 	}
 }
 
