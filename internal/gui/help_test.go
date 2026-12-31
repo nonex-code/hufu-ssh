@@ -764,3 +764,86 @@ func TestHelpParseSmallDocument(t *testing.T) {
 		}
 	}
 }
+
+// TestHelpDocStatesTheAuditedFacts: a line-by-line audit of the guide against
+// the code listed what was out of date. The corrected sentences and the facts
+// the guide used to leave out have to stay in the document.
+func TestHelpDocStatesTheAuditedFacts(t *testing.T) {
+	for _, want := range []string{
+		// 1. quick connect: the auth chooser, not a silent id_ed25519.
+		"选择认证方式",
+		// 2. window: the status band, the inbox order, capability gating.
+		"连接状态带",
+		"按收到的先后顺序",
+		"本设备未授予 audit 权能",
+		"只在 AI Copilot 页面在前时",
+		// 2. the policy page and the pages driven by capabilities.
+		"命令策略页面：怎么用",
+		// 4. xup / xdn and mdview exit codes.
+		"通配符只支持用在最后一段路径上",
+		"所有文件都读失败",
+		"忽略 N 个重复的源",
+		// 6. the completer panel.
+		"mdview",
+		// 7. monitoring: the always sampler, retention, the webhook, alerts.
+		"常驻 worker",
+		"不自动删",
+		"notify.webhook",
+		"alerts_query",
+		"独立的「监控」页面标签",
+		// 8. containers and clusters.
+		"save -o",
+		"只支持 docker / podman / nerdctl",
+		// 9. ops: the check packs, the safe actions, the runbooks.
+		"ssh-baseline",
+		"dengbao-l3",
+		"ssh_safe_config_set",
+		"ssh_safe_kill",
+		"account-rotate",
+		"cve-remediate",
+		"ssh-upgrade-post",
+		"ops_status_get",
+		"/var/backups/hufu-ssh/",
+		// 10. AI: the terminal ai exit codes and the missing read-only tools.
+		"ssh_k8s_get",
+		"ssh_compose_logs",
+		// 15. the server page.
+		"每个服务端各有一份工作区",
+		"2 秒",
+		// 20. the appendix: the output contract and the flags.
+		"输出契约与参数解析规则",
+		"container compose",
+		"--no-unlock",
+		"--audit-log",
+		"HUFU_STATE_DIR",
+		"HUFU_LOG_FILE",
+		"HUFU_HEADLESS",
+		"HUFU_SESSION_RECORD",
+		"web-tokens.json",
+		"pair-pending.json",
+	} {
+		if !strings.Contains(helpDocHTML, want) {
+			t.Errorf("help document does not state %q", want)
+		}
+	}
+
+	// The sentences the audit found wrong must not come back.
+	for _, gone := range []string{
+		"或从窗口启动时",
+		"告警只在客户端采样期间评估",
+		"没有外部通知渠道",
+		"只用于手动修剪",
+		"这份存储是窗口级的",
+		"机器 id 只作小字副标题",
+		"没有前缀命令",
+		"新建目录",
+		"默认先用",
+		"不是守护进程级的后台监控",
+		"侧栏开着或该页面在前时",
+		"导出后的完整路径显示在面板顶部",
+	} {
+		if strings.Contains(helpDocHTML, gone) {
+			t.Errorf("help document still carries the out-of-date sentence %q", gone)
+		}
+	}
+}

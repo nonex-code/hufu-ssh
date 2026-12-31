@@ -608,7 +608,7 @@
         <tr><td>没有操作数</td><td><code>xup</code> 弹本机文件选择器；<code>xdn</code> 弹远端列表选择，再弹本地目录选择。</td></tr>
         <tr><td>一个操作数</td><td>它是源，目标按对话框 / 当前目录决定：<code>xdn</code> 单文件默认「另存为」、单目录选目录；<code>xup</code> 目标默认远端当前目录。</td></tr>
         <tr><td>多个操作数，最后一个像目标</td><td>最后一个作目标（<code>xdn</code> 的本地路径、<code>xup</code> 的远端路径），其余是源。</td></tr>
-        <tr><td>多个操作数，最后一个不像目标</td><td>全是源：<code>xup a.txt b.log</code> 进远端当前目录；<code>xdn</code> 多个源时必须给本地目录，否则报错「不是目录」。</td></tr>
+        <tr><td>多个操作数，最后一个不像目标</td><td>全是源：<code>xup a.txt b.log</code> 进远端当前目录。<code>xdn</code> 的最后一个操作数不像本地目标时，全部当源处理，随后弹一次本地目录选择框；只有当最后那个像本地目标、却不是目录时才报「不是目录」。</td></tr>
         <tr><td><code>xdn</code> 单源 + 本地目标不是目录</td><td>当作重命名目标（要求上级目录存在）。</td></tr>
         <tr><td>目标目录不存在</td><td>自动创建（<code>mkdir -p</code> 语义）。</td></tr>
         <tr><td>整个 <code>/</code> 或远端家目录</td><td>先问一次 y/N。</td></tr>
@@ -617,7 +617,8 @@
 
     <h3>通配符与路径</h3>
     <ul>
-      <li>远端 shell 看不到这一行，所以通配符在本地展开：<code>*</code>、<code>?</code>、<code>[abc]</code> / <code>[a-z]</code> / <code>[^abc]</code>。</li>
+      <li>远端 shell 看不到这一行，所以通配符在本地展开：<code>*</code>、<code>?</code>、<code>[abc]</code> / <code>[a-z]</code> / <code>[^abc]</code>（<code>[!abc]</code> 也是取反）。</li>
+      <li><strong>通配符只能用在最后一段路径上</strong>：目录那几段带通配符会被直接拒绍，提示「通配符只支持用在最后一段路径上」。</li>
       <li>以点开头的名字只匹配以点开头的模式；<code>**</code> 当 <code>*</code>。</li>
       <li><code>~</code> 与 <code>~/</code> 是远端家目录；相对路径以远端 shell 当前目录为基准（用一次 <code>pwd -P</code> 读）。</li>
       <li><code>~user</code> 不展开。</li>
@@ -629,7 +630,7 @@
       <tbody>
         <tr><td><kbd>o</kbd></td><td>覆盖</td><td><kbd>O</kbd></td><td>全部覆盖</td></tr>
         <tr><td><kbd>s</kbd></td><td>跳过</td><td><kbd>S</kbd></td><td>全部跳过</td></tr>
-        <tr><td><kbd>r</kbd></td><td>重命名</td><td><kbd>R</kbd></td><td>全部重命名</td></tr>
+        <tr><td><kbd>r</kbd></td><td>重命名（编号规则：<code>a.txt</code> → <code>a.1.txt</code>、<code>.gitignore</code> → <code>.gitignore.1</code>、<code>archive.tar.gz</code> → <code>archive.tar.1.gz</code>）</td><td><kbd>R</kbd></td><td>全部重命名</td></tr>
         <tr><td><kbd>c</kbd></td><td>取消（<kbd>Ctrl</kbd>+<kbd>C</kbd> 也可）</td><td colspan="2">大写答案记住到本次命令结束</td></tr>
       </tbody>
     </table>
@@ -638,6 +639,10 @@
     <ul>
       <li>传输中一行进度原地刷新：文件名、百分比、速率、剩余时间、多久没收到字节。</li>
       <li>结束总是打印汇总，例如 <code>xup: 已上传 3 项 (12.4 MiB, 1.3s)</code>，带跳过 / 失败数，以及「已取消」或「连接已中断」。</li>
+      <li><strong>停滞提示</strong>：进度条每 100 毫秒刷新一次；连续 2 秒没收到字节就在那行后面加「（已停滞 Xs）」，方便判断是卡住了还是慢。</li>
+      <li><strong>重复的源会去重</strong>：同一个源写了两次只传一次，并打一行警告「xup: 警告：忽略 N 个重复的源」（<code>xdn</code> 同理）。</li>
+      <li><strong>其它会看到的提示</strong>：「无法保留修改时间，继续」（目标端不支持设置 mtime 时继续传）、「xup: 远程不允许写入（只读或权限不足），已停止」（写不进去就不再继续）、「xup: 无法确定远程当前目录，请用绝对路径」（读不到远端 shell 的 cwd 时，退出码 1）。</li>
+      <li><strong>终端层面的提示</strong>：已经有一个客户端命令在跑时再敲一行，那一行不会执行，只写「另一个命令正在运行，该行未执行」；某一行因为含 shell 语法或前缀命令没有被当作客户端命令处理时，会补一行说明「该行含 shell 语法或前缀命令，未作为 xup 处理」（把名字换成实际那个命令）。</li>
     </ul>
     <table>
       <thead><tr><th>退出码</th><th>含义</th></tr></thead>
@@ -700,7 +705,8 @@
       <div class="callout-title">限制</div>
       <ul>
         <li>单个文件读取上限 <strong>8 MiB</strong>，超过直接提示不渲染。</li>
-        <li>退出码：<code>0</code> 全部成功；<code>1</code> 部分失败；<code>2</code> 用法错误；<code>3</code> SFTP 不可用；<code>130</code> 取消（多个文件之间）。</li>
+        <li>退出码：<code>0</code> 全部成功；<code>1</code> 部分失败；<code>2</code> 用法错误（一个文件也没给时就是打印用法并退出 2）；<code>3</code> SFTP 不可用，或<strong>所有文件都读失败</strong>；<code>130</code> 取消（多个文件之间）。</li>
+        <li>给的参数是个目录时直接写「是个目录」，不会去渲染它。</li>
       </ul>
     </div>
   </section>
@@ -796,7 +802,8 @@
     <h3>采样时机</h3>
     <ul>
       <li>采样器跟着<strong>会话</strong>走（在服务端）：<code>monitor.mode</code> 默认 <code>while_session</code>（会话活着就有样本，会话 / 客户端关掉就没有新样本），<code>always</code> 时服务端常驻采样，<code>off</code> 不采。</li>
-      <li>面板显示的是采样器保留的样本。它不是守护进程级的后台监控。</li>
+      <li><strong>谁在评估告警</strong>：三个采样路径都会评估——会话采样器、<code>monitor.mode: always</code> 时 daemon 的常驻 worker（它自己按间隔采集并跑四种检查，不需要窗口开着）、以及按需采样。所以不是「只在客户端开着窗口时才评估」。</li>
+      <li>面板显示的是采样器保留的样本；<code>always</code> 模式下这些样本是 daemon 常驻采集写的，与窗口开不开无关。</li>
     </ul>
 
     <h3>详情面板（工具栏「详情」）</h3>
@@ -822,7 +829,14 @@
         <tr><td>系统</td><td>进程数、failed units、OOM、打开文件数</td></tr>
       </tbody>
     </table>
-    <p>每张卡片有当前值、按阈值着色的百分比、两个增量，以及近期样本的 sparkline（历史范围用聚合点，在缺口处断线）。折叠状态记在配置里。</p>
+    <p>每张卡片有当前值、两个增量（「上次… · 会话…」）以及近期样本的 sparkline（历史范围用聚合点，在缺口处断线）。<strong>百分比条只画在资源与存储两组</strong>：网络 / TCP / 进程 / 失败单元 / OOM / 打开文件这几张卡的百分比是 —（没有有意义的比值），文字也不按阈值变色。折叠状态记在配置里。</p>
+    <ul>
+      <li><strong>文件系统表</strong>可以点表头排序（挂载点 / 占用 / Inode，默认按占用降序）；超过 8 行时折叠成一行「展开其余 N 个」/「折叠」。</li>
+      <li><strong>顶部「变化最大」三张卡</strong>：把变化最大的三项指标单独列出来。</li>
+      <li><strong>「深度采样」区</strong>（开得深采样才有）：打开文件句柄、进程按 CPU、进程按内存、磁盘 IO 读·写·繁忙%；没样本时写「未启用深度采样」，不支持的项单独列出。</li>
+      <li><strong>页脚</strong>：运行时长、N 个登录用户、服务状态（三态 + 原因），以及「数据来源：会话采集器」或「按需采样」。</li>
+      <li><strong>导出</strong>弹对话框「导出采样」，默认名 <code>health-&lt;host&gt;-&lt;时间&gt;.json|csv</code>；还没有数据时 flash 写「还没有可导出的采样」。</li>
+    </ul>
 
     <h3>历史与缺口</h3>
     <ul>
@@ -835,11 +849,11 @@
     <table>
       <thead><tr><th>项目</th><th>说明</th></tr></thead>
       <tbody>
-        <tr><td>落盘（默认关）</td><td>开启方式：<code>monitor.save: true</code>、环境变量 <code>HUFU_MONITOR_SAVE=1</code>，或从窗口启动时。</td></tr>
+        <tr><td>落盘（默认关）</td><td>开启方式只有两种：<code>monitor.save: true</code>（或主机的 <code>health.monitor</code> 块）、环境变量 <code>HUFU_MONITOR_SAVE</code>（认 <code>1</code> / <code>true</code> / <code>yes</code> / <code>on</code>）。没有「从窗口启动时自动开」这条路。</td></tr>
         <tr><td>目录</td><td>默认 <code>~/.hufu-ssh/monitor</code>；<code>monitor.dir</code> 或 <code>HUFU_MONITOR_DIR</code> 覆盖。</td></tr>
         <tr><td>写入方式</td><td>每主机一个目录；每个进程写自己的分片 <code>raw-&lt;天&gt;.&lt;pid&gt;.jsonl.gz</code>（每次追加一个完整 gzip 成员），无文件锁；<code>runs.jsonl</code> 记录客户端存活区间。</td></tr>
         <tr><td>深度采样</td><td><code>monitor.deep_interval</code> 非 0 时额外一轮：top 进程、内存、diskstats、打开文件数。默认关（0）。</td></tr>
-        <tr><td>保留与清理</td><td><code>monitor.retain_days</code> 只用于手动修剪（0 = 不自动删）。面板的「清理」按钮或 <code>hufu-ssh monitor history --purge</code> 删除该主机全部已存历史：独立操作 <code>monitor_purge</code>，过审批门并进审计。</td></tr>
+        <tr><td>保留与清理</td><td><code>monitor.retain_days</code> 大于 0 时，<code>always</code> 模式的 worker 每轮采样前自动修剪：删掉过期的 <code>raw-*</code>、<code>alerts-*</code> 与过期 runs；写 0 才是不自动删。另外面板的「清理」按钮或 <code>hufu-ssh monitor history --purge</code> 删该主机全部已存历史：独立操作 <code>monitor_purge</code>，过审批门并进审计（审计里这一条目前的来源记成 cli、工具名为空）。</td></tr>
         <tr><td>导出</td><td>JSON 或 CSV；实时范围导出当前会话环形样本，历史范围导出该范围聚合后的点。</td></tr>
       </tbody>
     </table>
@@ -878,29 +892,57 @@
       <li>所以只有 <code>sshd</code> 的发行版不会误报「ssh 未运行」，只有 <code>ssh</code> 的发行版也不会误报「sshd 未运行」。</li>
     </ul>
 
+    <h3>独立的「监控」页面标签</h3>
+    <p>菜单行「工具」组里的「监控」（图标 gauge，<strong>没有快捷键</strong>）是一个独立页面：标题「监控」，副标题写「单机详情在会话的「详情」面板」，并写明「跨主机采样要服务端的常驻采集（尚未接入）」；当前服务端不是本机内嵌时还会多一句「这页的数据仍来自本机 daemon」。</p>
+    <ul>
+      <li>表格一行一台主机，列是 主机 / 状态 / CPU% / 内存% / 磁盘%；还没采到的行写「未采集」，三个数值列是 <code>—</code>。</li>
+      <li>这台页不做跨主机采样（要服务端的常驻采集，尚未接入），单机详情看会话里的「详情」面板。</li>
+    </ul>
+
+    <h3>配置键：<code>health</code> 与 <code>health.monitor</code></h3>
+    <ul>
+      <li><code>defaults.health</code> 与主机的 <code>hosts.&lt;别名&gt;.health</code> 里可写：<code>services</code>（关键服务名单）、<code>cooldown</code>（冷却，默认 5 分钟）、<code>notify</code>（是否桌面通知）、<code>interval</code>、<code>timeout</code>、<code>retries</code>、<code>retain</code>；预警阈值 <code>warn</code> / <code>crit</code> 默认 80 / 90。</li>
+      <li>采样本身的配置在 <code>defaults.health.monitor</code>（主机级则是主机自己的 <code>health.monitor</code>）：<code>enabled</code>（<code>false</code> 等于 <code>off</code>）、<code>mode</code>（<code>while_session</code> / <code>always</code> / <code>off</code>）、<code>save</code>、<code>interval</code>（0 = 跟随 <code>health.interval</code>）、<code>deep_interval</code>、<code>dir</code>、<code>retain_days</code>、<code>groups</code>（分组折叠状态）。</li>
+      <li>边界：<code>interval</code> 与 <code>deep_interval</code> 是 1 秒..1 小时；<code>retain_days</code> 是 0..3650；<code>dir</code> 最长 512；<code>mode</code> 写了不认的值会在加载配置时就报错。</li>
+    </ul>
+
+    <h3>告警库与 webhook</h3>
+    <ul>
+      <li>告警的触发与恢复（<code>firing</code> / <code>cleared</code>）各落一行到 <code>alerts-YYYY-MM-DD.jsonl.gz</code>，字段是 <code>ts</code>、<code>host</code>、<code>kind</code>、<code>target</code>、<code>severity</code>、<code>value</code>、<code>message</code>、<code>state</code>、<code>first_at</code>、<code>cleared_at</code>、<code>trigger</code>、<code>source</code>。</li>
+      <li>读它的协议 op 叫 <code>alerts_query</code>（要 <code>read</code> 权能，可按 <code>host</code> / <code>severity</code> / <code>state</code> / <code>since</code> / <code>until</code> 过滤，<code>limit</code> 默认 200、上限 1000，取最新）。<strong>目前它没有 MCP / AI 工具，也没有窗口界面在用</strong>：只能在协议层或自己的脚本里调。</li>
+      <li>webhook（默认关）写在 <code>notify.webhook</code>：<code>enabled</code>、<code>url</code>、<code>min_severity</code>（<code>warning</code> 默认 / <code>critical</code>）。投递失败重试 3 次（4xx 不重试），最终失败写一条审计（<code>op=notify</code>、<code>tool=webhook</code>、<code>actor=system</code>）。</li>
+    </ul>
+
+    <h3>历史步长、三态宽限与快捷键</h3>
+    <ul>
+      <li>按步长分桶取均值；默认步长集合是 15s / 30s / 1m / 5m / 15m / 30m / 1h / 6h / 24h，目标不超过 240 个点。</li>
+      <li>覆盖三态不是「一没样本就判错」：运行区间有 2 分钟的宽限、样本有 3 分钟的宽限，在宽限内仍算 <code>ok</code>。</li>
+      <li>快捷键：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>4</kbd> 详情面板、<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>5</kbd> 容器面板、<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> 刷新当前面板（刷新监控时会同时重读历史）。</li>
+    </ul>
+
     <h3>集群段：集群与监控矩阵（在「资产」页面里）</h3>
     <ul>
-      <li><strong>入口</strong>：集群不是单独的页面，也没有自己的菜单按钮 —— 配置里 <code>clusters</code> 定义的每个集群都是「资产」页面标签（菜单行第一组的「资产」按钮，或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>）列表最上面的<strong>集群段</strong>，排在分组段之前（它们上面一行小标题「集群」与说明「成员来自配置的 clusters；展开一个集群看它的监控矩阵与运行」）。每个集群一个段头（整行可点）：折叠标记 <code>▸</code> / <code>▾</code>（22 DIP，与各张表里的同一个）+ 集群名 + 成员数 + 健康摘要徽标（<code>未读取</code> / <code>读取中…</code> / <code>正常 n · 警告 n · 告警 n · 错误 n</code>，颜色按最坏状态）+ 角色 + 备注。</li>
-      <li><strong>展开规则</strong>：默认全部折叠，<strong>一次只展开一个</strong>：点段头展开它（并读它的快照），再点一下或展开另一个就折起。折叠或换开另一个会取消还在读的快照和正在跑的那次运行，并清掉那次读到的结果；关掉「资产」页面标签（最后一处展示）同样取消。</li>
+      <li><strong>入口</strong>：集群不是单独的页面，也没有自己的菜单按钮 —— 配置里 <code>clusters</code> 定义的每个集群都是「资产」页面标签（菜单行第一组的「资产」按钮，或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>）列表最上面的<strong>集群段</strong>，排在分组段之前（它们上面一行小标题「集群」与说明「成员来自配置的 clusters；展开一个集群看它的监控矩阵与运行」）。每个集群一个段头（整行可点）：折叠标记 <code>▸</code> / <code>▾</code>（22 DIP，与各张表里的同一个）+ 集群名 + 成员数（数字徽标与「N 个成员」各写一次）+ 健康摘要徽标（<code>未读取</code> / <code>读取中…</code> / 只列非 0 的计数，如「正常 2 · 警告 1」；全 0 时是空串；颜色按最坏状态）+ 角色（写成「角色：a=x、b=y」，按别名排序）+ 备注（原文直出）。</li>
+      <li><strong>展开规则</strong>：默认全部折叠，<strong>一次只展开一个</strong>：点段头展开它（并读它的快照），再点一下或展开另一个就折起。折叠或换开另一个会取消还在读的快照和正在跑的那次运行，并清掉那次读到的结果；关掉「资产」页面标签（最后一处展示）只取消在途的读取与运行，已经读到的结果与运行结果还在（下次展开/折叠才清）。</li>
       <li><strong>集群从哪来</strong>：vault 里的 <code>clusters</code>（显式成员 + 选择器，见第 20 节配置速查）。集群段只读配置、不额外探测主机；展开后的监控矩阵才向 agent 读每台成员的健康快照；一个成员也没有时写「这个集群还没有成员：在配置里的 members、tags、group 或 keyword 加主机」；配置里没有 <code>clusters</code> 时「资产」页面里就没有集群段。筛选生效时，没有匹配成员的集群段会藏起来（当前展开的那个除外）。</li>
       <li><strong>展开之后</strong>：先是监控矩阵，再是这个集群的成员主机（与分组里同一套行：窄窗下点一行在行下展开 连接 / 编辑 / 移到分组 / 删除，宽窗 ≥ 960 下点一行是选中到右栏，勾选框都在行上，见第 14 节；同一个主机在分组里和集群里各有一行，互不遮蔽），有成员时最后是「运行」区。</li>
-      <li><strong>监控矩阵</strong>（展开的集群）：标题行写「监控矩阵 · &lt;集群&gt;」+ 成员数 +「上次刷新 HH:MM:SS」，右侧是「刷新」「导出 JSON」「导出 CSV」；列是 主机 / 状态 / CPU% / 内存% / 磁盘% / load1 / 告警 / 折叠标记；每台成员一行，状态徽标是 正常 / 警告 / 告警 / 错误；状态徽标按状态着色（正常绿 / 警告琥珀 / 告警与错误红），告警数也随该行状态着色；百分比与 load1 用弱化色。</li>
+      <li><strong>监控矩阵</strong>（展开的集群）：标题行写「监控矩阵 · &lt;集群&gt;」+ 成员数 +「上次刷新 HH:MM:SS」，右侧是「刷新」「导出 JSON」「导出 CSV」；列是 主机 / 状态 / CPU% / 内存% / 磁盘% / load1 / 告警 / 折叠标记；每台成员一行，状态徽标是 正常 / 警告 / 告警 / 错误；状态徽标按状态着色（正常绿 / 警告琥珀 / 告警与错误红），告警数也随该行状态着色；百分比与 load1 用弱化色。读失败（error）的那一行，CPU% / 内存% / 磁盘% / load1 画的是 <code>—</code> 而不是 0；告警数为 0 时也画 <code>—</code>。</li>
       <li><strong>每行的分档</strong>：有快照的成员按快照里的活动告警分——有 error / critical 是「告警」、有 warn 是「警告」、没有是「正常」；读不到快照或读失败的那行是「错误」并带原因（已清除的告警不计）。</li>
       <li><strong>点一行</strong>：在行正下方展开这台主机的详情（状态、最严重级别、告警数、读取时间、读不到时的错误信息，以及告警清单；没有告警写「没有告警」），一次只展开一条，再点收起。</li>
       <li><strong>怎么读</strong>：展开一个集群 / 点矩阵的「刷新」时，对它的每台成员并发各读一次健康快照（同时最多 5 台、整次 20 秒超时；一台读不到不会拖住别的行）；读取中写「读取中…」，读完写「上次刷新 HH:MM:SS」；折叠或换开另一个集群会取消上一份还在读的请求（晚到的答案不会画到当前矩阵上）。</li>
-      <li><strong>导出</strong>：「导出 JSON」（<code>{cluster, rows}</code>）与「导出 CSV」（每台成员一行）弹保存对话框，默认文件名 <code>cluster-&lt;集群&gt;-&lt;时间&gt;.json|csv</code>，导出后写「已导出到 …」；还没读到矩阵时写「还没有可导出的行」。</li>
-      <li><strong>运行区</strong>（展开的集群有成员时，在监控矩阵下面）：标题行 <code>运行 · &lt;集群&gt;</code>；任务二选一——<strong>命令行</strong>（单行输入框）或<strong>脚本库脚本</strong>（从脚本库里选，显示标题与 id，空库里没有脚本时写「脚本库里还没有可用的脚本」）；脚本库模式下多一个 <code>dry-run（只跑只读守卫）</code> 复选，<strong>默认勾上</strong>；「并发上限」1..32（默认 5）、失败策略 <code>继续 | 立刻停</code>（默认继续）与主按钮「运行」（任务为空、集群一个成员也没有、或正在跑时禁用）。集群没有成员时没有「运行」区。</li>
-      <li><strong>跑的时候</strong>：标题行写「运行中 n/m…」（n 是已派发的主机数，不是实时输出流）并出现「取消」（点下后变「正在取消…」）。取消只停掉本次任务的等待：已经发出的请求由每台 20 秒的 <code>Request.Timeout</code> 在 daemon 侧到点中止（不承诺立刻杀掉远端进程），未开始和还在飞的台记「已取消」（不是失败），已完成的台留在屏幕上；折叠这个集群、换开另一个集群，或关掉「资产」页面标签（最后一处展示）也会取消并清掉这次运行的结果。</li>
-      <li><strong>结果矩阵</strong>：列是 主机 / 状态 / 退出码 / 摘要，状态徽章是 成功（绿）/ 失败（红）/ 跳过、已取消（灰），没有退出码的行显示 <code>—</code>；点一行在它正下方展开这台主机的 stdout、stderr、错误码、错误与耗时，一次只展开一条，再点收起。上面一行是汇总「N 台：x 成功，y 失败」（有跳过或已取消时再写「，z 跳过」），以及「重试失败的」（只重跑真正失败的台，跳过与已取消的不算失败、不重跑；沿用屏幕上这次运行的任务与设置并重新生成任务 id，重试结果按主机就地并回原位置，主机顺序不变）、「导出结果 JSON」（报告本体）与「导出结果 CSV」（八列 <code>host,status,exit_code,error_code,error,duration_ms,stdout,stderr</code>），文件名 <code>cluster-run-&lt;集群&gt;-&lt;时间&gt;.json|csv</code>。</li>
-      <li><strong>审计与审批</strong>：运行走的是和 CLI、终端一样的 <code>OpExec</code> 路径：命令任务的 <code>Tool</code> 是 <code>cluster_run</code>，runbook 的步骤是 <code>runbook_step</code>、facts 采集是 <code>runbook_facts</code>，来源记 <code>gui</code>，任务 id 是 <code>cluster-&lt;集群&gt;-&lt;时间&gt;</code>（runbook 每台是 <code>&lt;task_id&gt;-&lt;host&gt;</code>），审计日志里整轮是一条 trace；runbook 的真跑步骤照样弹人工审批，dry-run 只跑只读守卫。集群段随「服务器」页面一起显示（页面标签，或它拖出的独立窗口），没有自己的页面标签。</li>
-      <li><strong>命令行</strong>：<code>hufu-ssh cluster diff &lt;name&gt; [--concurrency N] [--timeout S] [--endpoint ADDR]</code> 跨主机对比五件事（<code>os.id</code> / <code>os.version_id</code> / <code>os.kernel</code> / <code>os.arch</code> / <code>sshd.version</code>）：每台成员一次只读 facts 采集（<code>Tool</code> 是 <code>cluster_diff_facts</code>，会话 id <code>cluster-&lt;集群&gt;-&lt;时间&gt;-&lt;host&gt;</code>），输出 <code>{ok, cluster, hosts, failed, fields[{name, same, values{host: value}}], started_at, duration_ms}</code>；<code>--concurrency</code> 默认 5（夹到 32）、<code>--timeout</code> 每台默认 60 秒（1..300），一台失败进 <code>failed</code>、<code>ok</code> 变 false 但命令仍退出 0；未知集群或用法错退出 1。集群任务：<code>hufu-ssh cluster run &lt;cluster&gt; (--cmd "&lt;命令&gt;" | --runbook &lt;id|文件&gt;)</code>（完整选项见第 20 节）。<code>--cmd</code> 与 <code>--runbook</code> 恰好给一个；<code>--dry-run</code> 只能配 <code>--runbook</code>（配 <code>--cmd</code> 是用法错）；<code>--concurrency</code> 默认 5（≤0 取默认，>32 夹到 32）；<code>--fail-fast</code> 第一台失败后不再派发新主机；<code>--batch-size N</code> 分批（0 = 不分批，>0 是每批台数）与 <code>--pause S</code> 批间停顿秒数（可小数）；<code>--timeout S</code> 是每台预算，默认 20 秒（≤0 或 >300 用法错，同时随请求下发给 daemon，到点由 daemon 中止远端命令并返回带已有输出的超时行）；<code>--report-dir DIR</code> 存 runbook 每台的报告。输出是展平的 <code>cluster</code> / <code>task_id</code> 加批量报告（<code>targets</code>、<code>results</code> 每行 <code>host/status/exit_code/stdout/stderr/error_code/error/duration_ms</code>、<code>duration_ms</code>，用了分批时还有 <code>batch_size</code> / <code>pause_between_ms</code>）。退出码：无失败 0；失败全是拒绝（审批/策略/路径/提升） 5；其它失败 3；未知集群或用法错 1；没有成员的集群不是错，空数组 + 0。</li>
+      <li><strong>导出</strong>：「导出 JSON」（<code>{cluster, rows}</code>）与「导出 CSV」（每台成员一行，十列 <code>host,status,cpu_pct,mem_pct,disk_pct,load1,alerts,severity,error,updated_at</code>）弹保存对话框（标题「导出集群监控」，运行结果那张卡是「导出运行结果」），默认文件名 <code>cluster-&lt;集群&gt;-&lt;时间&gt;.json|csv</code>（运行结果那份是 <code>cluster-run-…</code>），导出后写「已导出到 …」；还没读到矩阵时写「还没有可导出的行」。</li>
+      <li><strong>运行区</strong>（展开的集群有成员时，在监控矩阵下面）：标题行 <code>运行 · &lt;集群&gt;</code>；任务二选一——<strong>命令行</strong>（单行输入框，占位 <code>uptime</code>）或<strong>脚本库脚本</strong>（从脚本库里选，出的是脚本 chip：内置脚本加当前服务端的用户脚本，显示标题与 id；空库里没有脚本时写「脚本库里还没有可用的脚本」）；脚本库模式下多一个 <code>dry-run（只跑只读守卫）</code> 复选，<strong>默认勾上</strong>；「并发上限」1..32（默认 5）、失败策略 <code>继续 | 立刻停</code>（默认继续）与主按钮「运行」（任务为空、集群一个成员也没有、或正在跑时禁用）。集群没有成员时没有「运行」区。</li>
+      <li><strong>跑的时候</strong>：标题行写「运行中 n/m…」（n 是已派发的主机数，不是实时输出流）并出现「取消」（点下后变「正在取消…」）。取消只停掉本次任务的等待：已经发出的请求由每台 20 秒的 <code>Request.Timeout</code> 在 daemon 侧到点中止（不承诺立刻杀掉远端进程），未开始和还在飞的台记「已取消」（不是失败），已完成的台留在屏幕上；折叠这个集群、换开另一个集群也会取消并清掉这次运行的结果（关掉「资产」页面标签只取消、不清结果）。</li>
+      <li><strong>结果矩阵</strong>：列是 主机 / 状态 / 退出码 / 摘要，状态徽章是 成功（绿）/ 失败（红）/ 跳过、已取消（灰），没有退出码的行显示 <code>—</code>；点一行在它正下方展开这台主机的 stdout、stderr、错误码、错误与耗时，一次只展开一条，再点收起。上面一行是汇总「N 台：x 成功，y 失败」（有跳过或已取消时再写「，z 跳过」），以及「重试失败的」（只重跑真正失败的台，跳过与已取消的不算失败、不重跑；沿用屏幕上这次运行的任务与设置并重新生成任务 id，重试结果按主机就地并回原位置，主机顺序不变）、「导出结果 JSON」（报告本体）与「导出结果 CSV」（八列 <code>host,status,exit_code,error_code,error,duration_ms,stdout,stderr</code>），文件名 <code>cluster-run-&lt;集群&gt;-&lt;时间&gt;.json|csv</code>。矩阵里那一行「摘要」是这台主机输出的第一行、截到 80 个字符；展开一行后 stdout 与 stderr 各最多保留 4000 个字符，没有输出就写「（无输出）」。</li>
+      <li><strong>审计与审批</strong>：运行走的是和 CLI、终端一样的 <code>OpExec</code> 路径：命令任务的 <code>Tool</code> 是 <code>cluster_run</code>，runbook 的步骤是 <code>runbook_step</code>、facts 采集是 <code>runbook_facts</code>，来源记 <code>gui</code>（展开集群 / 点「刷新」读矩阵的那次只读请求也一样：<code>Source=gui</code>、<code>Tool=cluster_monitor</code>），任务 id 是 <code>cluster-&lt;集群&gt;-&lt;时间&gt;</code>（runbook 每台是 <code>&lt;task_id&gt;-&lt;host&gt;</code>），审计日志里整轮是一条 trace；runbook 的真跑步骤照样弹人工审批，dry-run 只跑只读守卫。集群段随「服务器」页面一起显示（页面标签，或它拖出的独立窗口），没有自己的页面标签。</li>
+      <li><strong>命令行</strong>：<code>hufu-ssh cluster diff &lt;name&gt; [--concurrency N] [--timeout S] [--endpoint ADDR]</code> 跨主机对比五件事（<code>os.id</code> / <code>os.version_id</code> / <code>os.kernel</code> / <code>os.arch</code> / <code>sshd.version</code>）：每台成员一次只读 facts 采集（<code>Tool</code> 是 <code>cluster_diff_facts</code>，会话 id <code>cluster-&lt;集群&gt;-&lt;时间&gt;-&lt;host&gt;</code>），输出 <code>{ok, cluster, hosts, failed, fields[{name, same, values{host: value}}], started_at, duration_ms}</code>；<code>--concurrency</code> 默认 5（夹到 32）、<code>--timeout</code> 每台默认 60 秒（1..300），一台失败进 <code>failed</code>、<code>ok</code> 变 false 但命令仍退出 0；未知集群或用法错退出 1。集群任务：<code>hufu-ssh cluster run &lt;cluster&gt; (--cmd "&lt;命令&gt;" | --runbook &lt;id|文件&gt;)</code>（完整选项见第 20 节）。<code>--cmd</code> 与 <code>--runbook</code> 恰好给一个；<code>--dry-run</code> 只能配 <code>--runbook</code>（配 <code>--cmd</code> 是用法错）；<code>--concurrency</code> 默认 5（≤0 取默认，>32 夹到 32）；<code>--fail-fast</code> 第一台失败后不再派发新主机；<code>--batch-size N</code> 分批（0 = 不分批，>0 是每批台数）与 <code>--pause S</code> 批间停顿秒数（可小数）；<code>--timeout S</code> 是每台预算，默认 20 秒（≤0 或 >300 用法错，同时随请求下发给 daemon，到点由 daemon 中止远端命令并返回带已有输出的超时行）；<code>--report-dir DIR</code> 存 runbook 每台的报告。输出是展平的 <code>cluster</code> / <code>task_id</code> 加批量报告（<code>targets</code>、<code>results</code> 每行 <code>host/status/exit_code/stdout/stderr/error_code/error/duration_ms</code>、<code>duration_ms</code>，用了分批时还有 <code>batch_size</code> / <code>pause_between_ms</code>，另外还有 <code>op</code>、<code>command</code>、<code>ok</code>、<code>fail_fast</code>、<code>concurrency</code>、<code>started_at</code>、<code>finished_at</code>，每行另带 <code>bytes</code>；连的是 TLS 端点时这一轮改由服务端 job 执行并轮询结果，JSON 形状与退出码和在本机跑一样）。退出码：无失败 0；失败全是拒绝（审批/策略/路径/提升） 5；其它失败 3；未知集群或用法错 1；没有成员的集群不是错，空数组 + 0。另三个子命令：<code>hufu-ssh cluster ls</code>（<code>{ok, count, clusters[{name, members, roles, notes}]}</code>）、<code>cluster show &lt;name&gt;</code>（<code>{ok, cluster}</code>）、<code>cluster monitor &lt;name&gt;</code>（<code>{ok, cluster, ts, count, matrix[]}</code>；有一行读失败则 <code>ok=false</code>、但命令仍退出 0；空集群 <code>count=0</code> 也退出 0；<code>--concurrency</code> 默认 5、≤0 取默认、&gt;32 夹到 32，<code>--timeout</code> 默认 20 秒且必须在 1..300）。<code>diff</code> 的 <code>same</code> 判定：没有一台主机报出这个字段时算 <code>same=false</code>；读失败的主机在 <code>values</code> 里是空串、进 <code>failed</code> 并把 <code>ok</code> 拉成 false。</li>
     </ul>
 
     <div class="callout warn">
       <div class="callout-title">限制</div>
       <ul>
-        <li>告警只在客户端采样期间评估。</li>
-        <li>没有外部通知渠道（只做应用内横幅 + 可选桌面通知）。</li>
+        <li>告警在采样器（会话采样器 / <code>always</code> worker / 按需采样）评估时触发；<code>always</code> 模式下不需要窗口开着。</li>
+        <li>通知渠道：应用内横幅总是显示，<code>health.notify</code> 可选桌面通知；服务端另外可选一个 webhook（<code>notify.webhook</code>，默认关，见下面的「告警库与 webhook」）。
         <li>一次采集失败不会被当成连接断开：只有链路真的断了才报「SSH 连接断开」。</li>
         <li>集群段的矩阵是一次性读每台成员当前的健康快照（只读 <code>OpHealth</code>，每台各读一次），不读监控历史、不落盘；告警数是快照里的活动告警数。</li>
       </ul>
@@ -926,7 +968,8 @@
     <h3>只读（不给审批）</h3>
     <ul>
       <li>容器列表：ID、名字、镜像、状态、端口、创建时间——<strong>「创建」列只显示日期</strong>，完整时间在单元格的 tooltip 里；镜像列表。</li>
-      <li>单个容器的日志：最近 N 行；命中字节上限时保留最新行。日志在展开区里点「日志」才显示，限高在展开区自己滚动，页面底部不再有日志卡。</li>
+      <li>只发现 <code>kubectl</code> 时，容器页会直说：「这台主机上有 kubectl，但容器页只支持 docker / podman / nerdctl；集群请在 K8s 页查看」。</li>
+      <li>单个容器的日志：最近 N 行（默认 200、上限 5000）；最多渲染 200 行，字节上限 512 KiB 且保留最新行，其它读取上限 1 MiB。日志在展开区里点「日志」才显示，限高在展开区自己滚动，页面底部不再有日志卡。</li>
       <li>概览：docker / podman 的 <code>info</code> 与 <code>system df</code>，以及 kubectl 的集群信息（见下）。</li>
       <li>Compose：项目列表与 <code>ps</code> / <code>logs</code>。</li>
       <li>K8s：列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
@@ -953,17 +996,17 @@
     <table>
       <thead><tr><th>动作</th><th>做什么</th><th>要点</th></tr></thead>
       <tbody>
-        <tr><td>创建容器</td><td><code>run -d</code> 表单：镜像名、名字、端口 <code>-p</code>、环境变量 <code>-e</code>、挂载 <code>-v</code>、重启策略、启动命令；「创建并启动」先出确认条。</td><td>端口 / 环境变量 / 挂载每行一条（如 <code>8080:80</code>、<code>A=1</code>、<code>/srv/www:/usr/share/nginx/html:ro</code>）；任何一项不合法都不会生成命令，原因显示在这个表单里；名字留空 = 运行时随机命名；重启策略可选 默认 / no / always / on-failure / unless-stopped。</td></tr>
-        <tr><td>导入容器</td><td><code>import &lt;主机上的 tar&gt; [新镜像名]</code>。</td><td>读的是主机文件，本地文件请先在文件页上传；新镜像名留空 = 用 tar 里的镜像名。</td></tr>
-        <tr><td>编辑</td><td>「应用更新」= <code>update</code> 改重启策略 / CPU 上限 / 内存上限；「改名」= <code>rename</code>。</td><td>docker 不能改端口、环境变量和挂载（要改只能重建，用『升级』或『创建容器』）；「不改」= 不把那个标志写进命令；podman 的 update 需要 4.5 以上。</td></tr>
-        <tr><td>升级</td><td>「读取配置并准备重建」先用只读 <code>inspect</code> 读回容器，再把 pull + stop + rm + run 的全部命令放进确认条。</td><td>无法精确还原的配置会明确拒绝并逐条写出原因（见下面的限制）；拒绝时不布防确认条，主机不会有任何改动。</td></tr>
+        <tr><td>创建容器</td><td><code>run -d</code> 表单：镜像名（占位 <code>nginx:1.25</code>）、名字（留空 = 运行时随机命名）、端口 <code>-p</code>、环境变量 <code>-e</code>、挂载 <code>-v</code>、重启策略、启动命令（占位「容器内命令，例如 nginx -g 'daemon off;'」）；按钮「创建并启动」+「收起」，点了先出确认条。</td><td>端口 / 环境变量 / 挂载每行一条（占位文字就是「每行一条，例如 8080:80 / A=1 / /srv/www:/usr/share/nginx/html:ro」）；任何一项不合法都不会生成命令，原因显示在这个表单里；重启策略可选 默认 / no / always / on-failure / unless-stopped。</td></tr>
+        <tr><td>导入容器</td><td><code>import &lt;主机上的 tar&gt; [新镜像名]</code>；两个输入框是主机上的 tar 路径（占位 <code>/srv/backup/rootfs.tar</code>）与新镜像名，按钮「导入」+「收起」。</td><td>读的是主机文件，本地文件请先在文件页上传；新镜像名留空 = 用 tar 里的镜像名。</td></tr>
+        <tr><td>编辑</td><td>「应用更新」= <code>update</code> 改重启策略 / CPU 上限（占位 <code>1.5</code>）/ 内存上限（占位 <code>512m</code>）；另一行是新名字（占位「另外起一个名字」）+「改名」= <code>rename</code>。</td><td>docker 不能改端口、环境变量和挂载（要改只能重建，用『升级』或『创建容器』）；「不改」= 不把那个标志写进命令；podman 的 update 需要 4.5 以上。</td></tr>
+        <tr><td>升级</td><td>「读取配置并准备重建」先用只读 <code>inspect</code> 读回容器（读取时按钮旁写「读取中…」），再把 pull + stop + rm + run 的全部命令放进确认条。</td><td>无法精确还原的配置会明确拒绝并逐条写出原因（见下面的限制）；拒绝时不布防确认条，主机不会有任何改动。</td></tr>
         <tr><td>制作镜像</td><td><code>commit &lt;容器&gt; &lt;新镜像名&gt;</code>（如 <code>registry.local/web:snap1</code>）。</td><td>把容器当前的文件系统做成新镜像，先出确认条。</td></tr>
         <tr><td>备份</td><td><code>export &lt;容器&gt; &lt;主机上的绝对路径&gt;</code>。</td><td>把整份文件系统导出成主机上的一个 tar；容器停着也能导；路径必须是主机上的绝对路径（如 <code>/srv/backup/web.tar</code>）。</td></tr>
       </tbody>
     </table>
     <div class="callout warn">
       <div class="callout-title">升级的边界（拒绝而不是猜）</div>
-      <p>升级用 <code>inspect</code> 读回端口、环境变量、挂载、重启策略、命令、标签、主机名等能原样还原的项目；下面这些无法用 <code>run</code> 的命令行标志精确还原，会被拒绝并在卡片里列出原因，不会悄悄丢掉：由 compose 管理的容器（请到 Compose 子页用 <code>up -d</code> 重建）、按镜像 ID 创建的容器、健康检查（HEALTHCHECK / <code>--health-cmd</code>）、特权与额外能力、设备映射、安全选项、内核参数、资源限额（<code>--memory</code> / <code>--cpus</code> 等）、<code>--ulimit</code>、<code>--tmpfs</code>、<code>--add-host</code>、DNS 设置、<code>--link</code>、<code>--volumes-from</code>、<code>--group-add</code>、各类命名空间（<code>--pid</code> / <code>--ipc</code> / <code>--uts</code> / <code>--userns</code>）、<code>--cgroup-parent</code>、自定义运行时、只读根文件系统、<code>--rm</code>、<code>--init</code>、非默认 <code>--shm-size</code>、非默认日志驱动、自定义网络、多段入口点，以及不能用 <code>-v</code> 还原的挂载类型。</p>
+      <p>升级用 <code>inspect</code> 读回这些能原样还原的项目：端口、环境变量、挂载（含传播 <code>:rshared</code> / <code>:rslave</code>）、重启策略（含 <code>on-failure:N</code> 的重试次数）、启动命令与单段入口点、标签、主机名与域名、运行用户（<code>--user</code>）、工作目录（<code>--workdir</code>）、停止信号与停止超时（<code>--stop-signal</code> / <code>--stop-timeout</code>，0..3600 之外拒绝）。下面这些无法用 <code>run</code> 的命令行标志精确还原，会被拒绝并在卡片里列出原因，不会悄悄丢掉：由 compose 管理的容器（请到 Compose 子页用 <code>up -d</code> 重建）、按镜像 ID 创建的容器、健康检查（HEALTHCHECK / <code>--health-cmd</code>）、特权与额外能力、设备映射、安全选项、内核参数、资源限额（<code>--memory</code> / <code>--cpus</code> 等）、<code>--ulimit</code>、<code>--tmpfs</code>、<code>--add-host</code>、DNS 设置、<code>--link</code>、<code>--volumes-from</code>、<code>--group-add</code>、各类命名空间（<code>--pid</code> / <code>--ipc</code> / <code>--uts</code> / <code>--userns</code>）、<code>--cgroup-parent</code>、自定义运行时、只读根文件系统、<code>--rm</code>、<code>--init</code>、非默认 <code>--shm-size</code>、非默认日志驱动、自定义网络、多段入口点，以及不能用 <code>-v</code> 还原的挂载类型。</p>
     </div>
 
     <h3>镜像子页</h3>
@@ -971,9 +1014,9 @@
       <li>工具栏的五个表单按钮：<strong>拉取</strong>（<code>pull &lt;镜像引用&gt;</code>）、<strong>搜索</strong>（<code>search</code>，只读，不走审批）、<strong>导入</strong>、<strong>构建</strong>、<strong>清理</strong>。每个表单填好后先在确认条显示完整命令。</li>
       <li><strong>搜索</strong>：结果表列出 名称 / 描述 / 星标 / 官方，点开一行后在展开区里有「拉取镜像」；「清空结果」回到本地镜像列表。搜不到时给出常见原因（主机连不上镜像仓库、运行时太旧不支持 <code>--format</code>、公司代理未配置）。</li>
       <li><strong>导入</strong>：两种来源——「主机文件」（<code>load -i &lt;主机文件&gt;</code>）和「本地文件」（先把本机 tar 上传到主机，再执行 <code>load -i</code>；「主机目标」留空 = <code>/tmp/&lt;文件名&gt;</code>；按钮「上传并导入」）。</li>
-      <li><strong>构建</strong>：标签（如 <code>app:dev</code>）、可选的 Dockerfile（留空 = 上下文里的 Dockerfile）、主机上的上下文目录（如 <code>/srv/app</code>）；命令 <code>build -t &lt;标签&gt; &lt;上下文&gt;</code>。</li>
+      <li><strong>构建</strong>：标签（如 <code>app:dev</code>）、可选的 Dockerfile（留空 = 上下文里的 Dockerfile）、主机上的上下文目录（如 <code>/srv/app</code>）；命令是 <code>build -t &lt;标签&gt; &lt;上下文&gt;</code>，填了 Dockerfile 就是 <code>build -t &lt;标签&gt; -f &lt;Dockerfile&gt; &lt;上下文&gt;</code>。</li>
       <li><strong>清理</strong>：「清理构建缓存」= <code>builder prune -f</code>；「清理镜像」= <code>image prune -f</code>，勾「含全部未使用镜像（-a）」再加 <code>-a</code>。</li>
-      <li>本地镜像点开一行后，展开区里五个操作：<strong>推送</strong>（<code>push</code>）、<strong>更新</strong>（对同一个引用再 <code>pull</code> 一次）、<strong>导出</strong>（<code>save</code> 到表单里的「导出路径」，文件留在主机，可用文件面板下载）、<strong>标签</strong>（<code>tag</code> 到「新标签」）、<strong>删除</strong>（<code>rmi</code>；勾「删除时加 -f（强制）」才带 <code>-f</code>，确认条显示实际的 rmi 命令）。</li>
+      <li>本地镜像点开一行后，展开区里五个操作：<strong>推送</strong>（<code>push</code>）、<strong>更新</strong>（对同一个引用再 <code>pull</code> 一次）、<strong>导出</strong>（<code>save -o &lt;导出路径&gt; &lt;引用&gt;</code>，文件留在主机，可用文件面板下载）、<strong>标签</strong>（<code>tag</code> 到「新标签」）、<strong>删除</strong>（<code>rmi</code>；勾「删除时加 -f（强制）」才带 <code>-f</code>，确认条显示实际的 rmi 命令）。</li>
       <li><code>&lt;none&gt;:&lt;none&gt;</code> 这种没有引用的镜像行展开后只提供「删除」（按 ID 删）。</li>
       <li><strong>输入与错误都在按下按钮的地方</strong>：导出路径、新标签两个输入框开在那一行的展开区里（按钮下面，带「确定」/「取消」），被拒时输入保持打开、原因就写在同一块；工具卡上的表单（拉取 / 导入 / 构建 / 两个清理）把拒绝原因写在自己表单的下一行（导入的「先填本地文件路径」等也在表单里）；推送 / 更新 / 导出 / 标签 / 删除与搜索结果「拉取镜像」的拒绝写在那一行的展开区（按钮下方）；换一行、收起或换工具卡会清掉这些行，页顶不再有它们的位置。</li>
     </ul>
@@ -982,7 +1025,7 @@
     <ul>
       <li>项目表只列条目：项目 / 状态 / 配置目录 加行尾的折叠标记（折叠 <code>▸</code>、展开 <code>▾</code>）；整行可点，点一下在该项<strong>正下方</strong>展开操作面板，再点收起，一次只展开一条。</li>
       <li>只读：项目列表、<code>ps -a</code>、<code>logs --tail N</code>——在展开区的按钮里就是 <code>ps</code> 与 日志；写操作：<code>up -d</code> / <code>down</code> / <code>restart</code>（<code>up</code> 需要目录；<code>down</code> 绝不带 <code>-v</code>）。展开区里是 <code>ps</code> / 日志 / <code>up -d</code> / <code>down</code>（危险样式）/ 重启 这几个按钮；点 <code>ps</code> 或 日志 才在展开区里显示「输出 · &lt;项目&gt; · &lt;ps|logs&gt;」（限高、内部滚动），再点一下收起（行仍展开），页面底部不再有输出卡片。</li>
-      <li><strong>新建项目</strong>（操作栏「新建项目」）：表单填 项目名（小写字母、数字、<code>-</code> 和 <code>_</code>）、主机目录（必须是主机上已存在的目录，例如 <code>/srv/app</code>）、compose 文件内容（最大 16 KiB），按钮「保存并启动」或「只保存不启动」。</li>
+      <li><strong>新建项目</strong>（操作栏「新建项目」）：表单填 项目名（小写字母、数字、<code>-</code> 和 <code>_</code>；首字符必须是小写字母或数字，最长 63 个字符）、主机目录（必须是主机上已存在的目录，例如 <code>/srv/app</code>）、compose 文件内容（最大 16 KiB，旁边有 <code>N/16384</code> 字节计数）。「保存并启动」与「只保存不启动」是<strong>模式选择段</strong>，真正布防确认条的按钮叫<strong>「写入」</strong>（旁边是「收起」）。</li>
       <li>「保存并启动」做的是同一件事：把内容以 base64 写进 <code>&lt;目录&gt;/docker-compose.yml</code>（<code>printf %s '&lt;base64&gt;' | base64 -d &gt; &lt;路径&gt;</code>，YAML 不经过 shell 解析），写成功后再 <code>up -d</code>（<code>-p &lt;项目&gt; -f &lt;路径&gt;</code>，先试 compose v2 插件，失败回退 v1；写失败时不会跑 up）。「只保存不启动」只写文件。</li>
       <li>确认条显示目标路径与 up 命令；内容以 base64 出现在命令里，不展开原文。</li>
       <li>「新建编排」与「按目录操作」是<strong>同一张卡</strong>：项目目录输入、展开后的新建表单（项目名 / 主机目录 / 内容 / 保存并启动或只保存不启动）与计划行都在这一张卡里，项目表因此多留出一张卡的高度。展开表单时卡片同样限高 55% 并在内部滚动，窗口不足 780 高时表单占整页、项目列表让位。项目名与配置目录列被截断时 tooltip 给出全文。</li>
@@ -995,7 +1038,8 @@
       <li>表格只列条目（每种资源只给该有的列，最后是行尾的折叠标记 <code>▸</code>/<code>▾</code>，表头没有「操作」列）；整行可点，点一下在这行<strong>正下方</strong>展开该对象的操作面板，再点收起，一次只展开一条。展开区里的按钮按资源类型：pods 是 日志 / describe / 删除；services 是 describe / 删除；daemonsets 是 日志 / describe / 滚动重启 / 删除；deployments 与 statefulsets 是 日志 / describe / 扩缩容 / 滚动重启 / 删除（删除为危险样式）。点 日志 或 describe 才在展开区里显示「输出 · …」（限高、内部滚动），再点一下收起（行仍展开）；单元格被截断时 hover 显示完整值。</li>
       <li><strong>输入与错误都在行下</strong>：「扩缩容」的副本数输入开在该行的展开区里（带「确定」/「取消」），数量不合法就在同一块里写原因；行内写动作（滚动重启 / 删除）被拒的原因在该行展开区；日志 / describe 读取失败写在该行自己的输出块里。页顶不再有这些位置。</li>
       <li>K8s 边界：<code>secrets</code> / <code>configmaps</code> 不在可操作或可 describe 的范围内。</li>
-      <li>kubeconfig 只是一个<strong>远端路径字符串</strong>，从不被读取或保存内容。</li>
+      <li>kubeconfig 只是一个<strong>远端路径字符串</strong>，从不被读取或保存内容；写进这一格的内容还有硬校验：含换行或 NUL、看上去像文件内容（带 <code>: </code>、<code>apiVersion:</code>、<code>kind:</code>、<code>clusters:</code>、<code>users:</code>、<code>contexts:</code>）或超过 4096 字节都会被拒绝。命名空间用更严的 DNS-1123 label（不允许带点）。</li>
+      <li>子页顶上的两个输入框是「命名空间」（占位「留空 = 全部命名空间」）与「kubeconfig 路径」（占位「留空 = 远端默认」）；扩缩容只对 deployments / statefulsets 有意义（其它资源类型也会画那个按钮），副本数范围 0..1000。没装 kubectl 时提示「没有发现 kubectl：无法读取集群（安装后点『重新探测』）」，空表写「这里还没有读取到对象 / 点上方资源类型或页头『刷新』读取」，行内输出块标题是「输出 · &lt;资源&gt;/&lt;名&gt; · &lt;logs|describe&gt;」。</li>
     </ul>
 
     <h3>网络 / 存储卷 / 配置</h3>
@@ -1012,7 +1056,11 @@
       <li><strong>错误就近</strong>：新建网络 / 新建存储卷（含「清理未使用」同卡）/ 新建配置三张表单拒绝的输入，原因写在这张表单卡里；行里的「删除」被拒写在那一行展开区（只跟着按它的那一行），页头不再有它们。</li>
       <li>三个列表各自成表，右上「刷新」重读当前子页；自己写完也会重读；探测刚选出运行时时，当前资源子页会自动补读一次。</li>
       <li>读取中时「读取中…」只在卡片标题行说一次，表体不再重复说第二遍（容器列表与 Compose 项目也一样只在页头说）；每次读取都会刷新页头的「更新于」。</li>
-      <li>这台主机没有 docker / podman 时，各子页给一句说明而不是红色报错；<code>config</code> 是 docker swarm 的资源——podman 没有这条命令，没启用 swarm manager 的 docker 主机也会显示说明。</li>
+      <li>这台主机没有 docker / podman 时，各子页给一句说明而不是红色报错（「这台主机上没有 docker / podman：无法管理网络」这类）；<code>config</code> 是 docker swarm 的资源——podman 没有这条命令，没启用 swarm manager 的 docker 主机也会显示说明。</li>
+      <li>三张建表单的字段与按钮：「新建网络」是 名称 / 驱动 / 子网 +「创建」，下面写「驱动留空按运行时默认（docker 是 bridge）；子网留空由运行时挑网段」；「新建存储卷」是 名称 / 驱动 +「创建」+「清理未使用」（危险样式，说明「清理删除所有没有被容器使用的存储卷；数据卷不会自动备份」）；「新建配置」是 名称 / 主机上的文件 +「创建」，下面写「内容是主机上这个文件的内容：本程序只传路径，不读文件；只在 swarm manager 上可用」。</li>
+      <li>三张表的标题分别是「网络列表」「存储卷列表」「配置列表」，空态写「点右上『刷新』重新读取；列表来自 docker network ls / podman network ls」（另两张同理换成 volume ls 与 docker config ls，后者注明需要 swarm manager）；存储卷点开后的「查看详情」给出五行：名称 / 驱动 / 作用域 / 挂载点 / 创建于。</li>
+      <li><strong>K8s 的允许集</strong>（比子页上的五个资源更宽）：只读白名单还有 <code>jobs</code> / <code>cronjobs</code> / <code>namespaces</code> / <code>events</code> / <code>replicasets</code>（窗口里没有暴露）；可扩缩容 = <code>deployments</code> / <code>replicasets</code> / <code>statefulsets</code>；可滚动重启 = <code>daemonsets</code> / <code>deployments</code> / <code>statefulsets</code>；可删 8 种，<strong>不含 namespaces 与 nodes</strong>；写动作只有 <code>scale</code> / <code>rollout_restart</code> / <code>delete</code>。</li>
+      <li>同一批动作在命令行与 AI 工具里也都有（<code>hufu-ssh container …</code>，参数见第 20 节）：不带 <code>--confirm</code> 只打计划并跑一次只读守卫，带 <code>--confirm</code> 才发出去并带审批，被拒时退出码 5；<code>--backend</code> 收 <code>docker</code> / <code>podman</code> / <code>nerdctl</code> / <code>kubectl</code> 四个值，但 <code>kubectl</code> 不作为容器后端（会报 not supported）。</li>
     </ul>
 
     <h3>写操作：先计划后执行</h3>
@@ -1046,8 +1094,8 @@
     <h3>两个入口与分工</h3>
     <ul>
       <li><strong>脚本库页面</strong>：标题栏菜单行的<strong>「脚本库」按钮</strong>（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>）在主窗口标签栏里打开的页面标签（单例；拖出主窗口就是一个独立窗口；<kbd>Esc</kbd> 回到会话区，不关标签）。它是普通按钮——没有状态点、没有右键菜单；「资产」页行内与会话标签右键也不再有运维入口。页面里<strong>没有主机下拉、不连任何主机、不采集事实，也没有任何执行按钮</strong>，顶栏写着「只维护脚本：执行在会话的「脚本」页」。</li>
-      <li><strong>会话「脚本」面板</strong>：会话工具栏的「脚本」按钮（与 文件 / 转发 / 详情 / 容器 / 系统 并列；本地 shell 不显示这些模式按钮）。面板固定顶部是这台主机名 +「脚本：&lt;名字&gt;」选择器 +「直接做」，下面就是执行区与结果区，同屏显示。</li>
-      <li><strong>脚本的名字就是它自己的标题</strong>：等保 2.0 三级 · 主机与 OpenSSH 基线、OpenSSH 与基础主机基线、端口与防火墙放行巡检、漏洞基线：已装包版本对照漏洞清单、OpenSSH 升级与复检（单机）、OpenSSH 加固（单机）、账户轮换：停用默认 / 临时账户的口令（单机）、CVE 修复：升级 OpenSSL / OpenSSH 并 reload sshd（单机）；机器 id 只作小字副标题。</li>
+      <li><strong>会话「脚本」面板</strong>：会话工具栏的「脚本」按钮（与 终端 / 文件 / 转发 / 详情 / 容器 / 系统 并列，终端排最前；本地 shell 不显示这些模式按钮）。面板固定顶部是这台主机名 +「脚本：&lt;名字&gt;」选择器 +「直接做」，下面就是执行区与结果区，同屏显示。</li>
+      <li><strong>脚本的名字就是它自己的标题</strong>：等保 2.0 三级 · 主机与 OpenSSH 基线、OpenSSH 与基础主机基线、端口与防火墙放行巡检、漏洞基线：已装包版本对照漏洞清单、OpenSSH 升级与复检（单机）、OpenSSH 加固（单机）、账户轮换：停用默认 / 临时账户的口令（单机）、CVE 修复：升级 OpenSSL / OpenSSH 并 reload sshd（单机）；列表行只显示标题与说明（不画 id），id 见右栏详情的字段、检查项那一行与选择器的 tooltip。</li>
       <li>命令行：<code>hufu-ssh facts</code> / <code>check</code> / <code>safe</code> / <code>run</code>；MCP：<code>hufu_op</code> 的 op <code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code> / <code>show</code> / <code>run</code>、<code>ssh_safe_*</code>。</li>
     </ul>
 
@@ -1124,8 +1172,9 @@
         </ul>
         「<strong>新失败</strong>」= 这一次 FAIL 而上一次的失败列表里没有它；「<strong>已修复</strong>」只算「上一次 FAIL 而这一次通过了（PASS）」——上一次 FAIL、这一次是 SKIP（这次读不到事实）或 WARN 都不算修好，这一次的包里已经没有这条 id 也不算。</li>
       <li><strong>「体检趋势」卡</strong>：一行迷你条，每个小方块代表一次保留的体检，从左到右由旧到新，颜色 红 = 有失败、黄 = 只有警告、绿 = 干净、灰 = 没有计数的老快照；点一下展开历史列表（时间、结论、四个计数、目标包），再点收起——展开态按主机各自记住；旁边是「上次体检：失败 N · 警告 N · X 前」（没有计数的老记录只写时间）与「导出历史报告…」。没有历史时写「还没有体检历史：体检一次后这里会出现趋势。」</li>
-      <li><strong>导出历史报告…</strong>：写到 <code>~/.hufu-ssh/exports/ops-history-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.md</code>，导出后的完整路径显示在面板顶部。报告含主机与地址、导出时间、保留条数（最多 20 次），然后每次体检倒序列出：时间与结论、四个计数（老记录写「这次体检没有记录计数」）、目标、失败项 id；没有历史时正文写「（还没有体检历史）」。「导出报告…」（当前结论）是另一份报告。</li>
-      <li><strong>跨重启记住结论</strong>：每台主机的上次结论与时间、失败 / 警告项、最近做过的改动动作（最多 6 条）、每台主机最近 20 次体检的历史，以及每个脚本（策略包 / 配置档 / Runbook）上次运行的结论与时间，都存在 <code>~/.hufu-ssh/ops-status.json</code>（文件版本 3；旧版 v1 / v2 照样读并自动迁移；文件缺失或读不了时当作没体检过，不是启动错误）。这份存储是窗口级的：同一个窗口里每个「脚本」面板读写同一份文件，脚本库页面不读它。重启后重开仍能看到结论、体检趋势、「上次体检」与选择器里每项的上次运行。</li>
+      <li><strong>导出历史报告…</strong>：写到 <code>~/.hufu-ssh/exports/ops-history-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.md</code>，导出后的完整路径写在结果区那一排按钮下面（不是面板顶部）。报告含主机与地址、导出时间、保留条数（最多 20 次），然后每次体检倒序列出：时间与结论、四个计数（老记录写「这次体检没有记录计数」）、目标、失败项 id；没有历史时正文写「（还没有体检历史）」。「导出报告…」（当前结论）是另一份报告。</li>
+      <li><strong>跨重启记住结论</strong>：每台主机的上次结论与时间、失败 / 警告项、最近做过的改动动作（最多 6 条）、每台主机最近 20 次体检的历史，以及每个脚本（策略包 / 配置档 / Runbook）上次运行的结论与时间，都存在 <code>~/.hufu-ssh/ops-status.json</code>（文件版本 3；旧版 v1 / v2 照样读并自动迁移；文件缺失或读不了时当作没体检过，不是启动错误）。这份存储<strong>由服务端（daemon）保存</strong>：窗口通过 <code>ops_status_get</code> / <code>ops_status_save</code> 两个 op 读写同一个文件，所以同一服务端上开多少个窗口都共用一份；保存属于 <code>admin</code> 权能（AI / MCP 设备写不了），单次保存上限 8 MiB；完全没有连接时才落到本机这份同名文件，服务端还没有数据而本机有旧文件时会自动导入一次。重启后重开仍能看到结论、体检趋势、「上次体检」与选择器里每项的上次运行。</li>
+      <li><strong>这份文件里到底存了什么</strong>：顶层是 <code>{version:3, hosts, scenes}</code>；每台主机有 <code>at</code>、<code>target</code>、<code>profile</code>、<code>counts{pass,fail,warn,skip}</code>、<code>worst</code>（最多 20 条）、<code>actions[{at,text}]</code>（最多 6 条）、<code>history</code>（最多 20 条）；<code>history</code> 每条是 <code>at</code>、<code>verdict</code>（<code>ok</code> / <code>warn</code> / <code>fail</code>）、四个计数、<code>target</code>、<code>profile</code> 与 <code>fails[]</code>；<code>scenes[主机][脚本]</code> 记每个脚本上次运行的 <code>at</code>、<code>verdict</code> 与 <code>dry</code>（是不是试运行）。导出的报告只带最近 3 条动作；一次保存上限 8 MiB；旧文件（v1 只记时间戳、v2 只有上次结论）读进来会自动迁移。</li>
     </ul>
 
     <h3>会话里的「系统」页：定时任务 / 防火墙 / 服务</h3>
@@ -1140,7 +1189,7 @@
       <li><strong>成功后有结果反馈</strong>：写 crontab 有「写入结果」卡，timer 与服务操作有「执行结果」，服务详情里写「已执行：命令」。</li>
       <li><strong>错误就近（系统页）</strong>：服务行里点动作没布防（unit 名被拒、<code>--now</code> 用在别的动词上，或关键系统服务）的原因写在该行展开区的按钮下面，只跟着按它的那一行（换行 / 刷新 / 布防成功就收回）；「查看详情」读 <code>systemctl show</code> 失败写在该 unit 的详情块里；定时任务与防火墙表单 / 行内动作的拒绝写在各自卡片与行里。页头那条错误行只留给「整页读取失败」与「已确认写入在主机上失败」。</li>
       <li><strong>页头提示与省略</strong>：任一读取或在飞的写入期间页头写「读取中…」；长主机名与长 unit 名按列宽省略，完整文字在 tooltip（以及展开区里的详情）里。</li>
-      <li><strong>关键系统服务只读</strong>：名单里的 unit 不提供任何写操作 —— 行展开后的操作面板不画 启动 / 停止 / 重启 / 重载 / 启用 / 禁用，也不画「同时立即生效（--now）」勾选框，只写「关键系统服务不在此处操作，请在终端自行处理」（「查看详情」「日志」两个只读按钮还在）；即使有人绕过界面去拼命令，构造 <code>systemctl</code> 命令的函数同样拒绝。判定忽略大小写、<code>.service</code> 后缀与 <code>@</code> 实例名：ssh / sshd；network / networking / NetworkManager / systemd-networkd / systemd-resolved；systemd-logind / systemd-journald / systemd-udevd / systemd-timesyncd；dbus / dbus-broker；firewalld / ufw / nftables / iptables；auditd。名单外的 unit 不受影响。</li>
+      <li><strong>关键系统服务只读</strong>：名单里的 unit 不提供任何写操作 —— 行展开后的操作面板不画 启动 / 停止 / 重启 / 重载 / 启用 / 禁用，也不画「同时立即生效（--now）」勾选框，只写「关键系统服务不在此处操作，请在终端自行处理」（「查看详情」「日志」两个只读按钮还在）；即使有人绕过界面去拼命令，构造 <code>systemctl</code> 命令的函数同样拒绝。判定忽略大小写、<code>.service</code> 后缀与 <code>@</code> 实例名：ssh / sshd；network / networking / NetworkManager / systemd-networkd / systemd-resolved；systemd-logind / systemd-journald / systemd-udevd / systemd-timesyncd；dbus / dbus-broker；firewalld / ufw / nftables / iptables；auditd。名单外的 unit 不受影响。<strong>这份名单在「服务」子页与 AI / MCP 的服务、timer 写工具里生效</strong>；「定时任务」子页的那些 timer 动作（启动 / 停止 / 启用 / 禁用 / 立即触发）只做 unit 语法校验，不过这份名单——所以那一页上仍然可能拼出 <code>systemctl start 'sshd.service'</code> 这类命令，动关键服务请自己看清楚再确认。</li>
     </ul>
     <table>
       <thead><tr><th>子页</th><th>能做什么</th></tr></thead>
@@ -1151,21 +1200,30 @@
       </tbody>
     </table>
 
+    <h3>「系统」页的字段、命令与校验（细节）</h3>
+    <ul>
+      <li><strong>定时任务表单</strong>：五个字段 分 0-59 / 时 0-23 / 日 1-31 / 月 1-12 / 周 0-7，月和周另收英文别名（<code>jan</code>…<code>dec</code>、<code>sun</code>…<code>sat</code>）；每段支持 <code>*</code>、单个数字、<code>n-m</code> 与 <code>/step</code> 的逗号列表；命令里不允许 NUL 或换行。写回是 <code>printf %s '&lt;base64&gt;' | base64 -d | crontab -</code>；删一条等于整份写回（注释与 <code>NAME=value</code> 这类设置原样保留）；还没读到 crontab 时不出「删除」按钮。timer 的动作是 <code>systemctl &lt;start|stop|enable|disable&gt; '&lt;unit&gt;'</code>，「立即触发 &lt;service&gt;」是 <code>systemctl start '&lt;ACTIVATES&gt;'</code>。状态列写「可写」/「只读」。</li>
+      <li><strong>防火墙探测与状态词</strong>：一次探测跑四段（<code>## hufu-fw:firewalld</code> / <code>ufw</code> / <code>nftables</code> / <code>iptables</code>），每个后端的状态词是 在跑 / 未运行 / 无权限 / 读取失败。读命令分别是 <code>firewall-cmd --list-all</code>、<code>ufw status verbose</code>、<code>nft list ruleset</code>、<code>iptables -S</code>。</li>
+      <li><strong>防火墙开 / 关端口的精确命令</strong>：firewalld 是 <code>firewall-cmd [--permanent] --add-port='&lt;端口&gt;/&lt;协议&gt;'</code>（或 <code>--remove-port=…</code>，<code>--permanent</code> 之后再 <code>firewall-cmd --reload</code>）；ufw 是 <code>ufw allow '&lt;规格&gt;'</code> / <code>ufw delete allow '&lt;规格&gt;'</code>。端口写 1-65535 或 <code>a-b</code>，协议 tcp / udp / sctp / dccp（默认 tcp）。删一条 ufw 规则是 <code>ufw delete &lt;allow|deny|reject|limit&gt; [out] '&lt;规格&gt;'</code>。某一行删不了时有三种原因写在行里：只读后端、字段没法安全重建、ufw 的 FWD（转发）规则。</li>
+      <li><strong>服务的六个动词与 unit 名校验</strong>：行内是 启动 / 停止 / 重启，展开区里另有 重载 / 启用 / 禁用；命令是 <code>systemctl &lt;动词&gt; [--now] '&lt;unit&gt;'</code>（<code>--now</code> 只对启用 / 禁用有效）。unit 名必须非空、不超过 256 字节、不含 NUL / CR / LF / 空白、不以 <code>-</code> 开头、只含 <code>A-Za-z0-9@._:-</code>、并且带一个点；只有 <code>.service</code> 能改。</li>
+    </ul>
     <h3>事实 facts</h3>
     <ul>
-      <li>一次往返采集：OS、sshd 版本与生效配置（<code>sshd -T</code>，去掉 hostkey / listenaddress）、sshd_config 权限与 <code>sshd -t</code>、包版本、已安装包与版本（Debian / Ubuntu 的 <code>dpkg-query -W</code> 带状态只收 installed，RHEL 系 <code>rpm -qa</code>，最多 2000 行）、是否需重启、账户检查（空密码用户、sudoers NOPASSWD）、authorized_keys、审计 / NTP 服务、监听端口、防火墙规则。</li>
+      <li>一次往返采集：OS、sshd 版本与生效配置（<code>sshd -T</code>，去掉 hostkey / listenaddress）、sshd_config 权限与 <code>sshd -t</code>、包版本（这一段只查 <code>openssh-server</code>：没装写 <code>not-installed</code>，主机上没有包管理器写 <code>unknown</code>）、已安装包与版本（Debian / Ubuntu 的 <code>dpkg-query -W</code> 带状态只收 installed，RHEL 系 <code>rpm -qa</code>，最多 2000 行）、是否需重启、账户检查（空密码用户、sudoers NOPASSWD）、authorized_keys、审计 / NTP 服务、监听端口、防火墙规则（采集脚本一共 12 段；每段都截断：<code>users</code> 20 行、<code>keys</code> 50、<code>listen</code> 50、<code>firewall</code> 50、<code>installed</code> 2000，被截断的那一段一律不派生任何判定）。</li>
       <li>采集是普通 exec：策略、审批、审计照常生效；结果缓存到 <code>~/.hufu-ssh/facts/&lt;host&gt;.json</code>。</li>
       <li>采集脚本从不使用 <code>sudo</code>：读不了的文件（例如 <code>/etc/shadow</code>）记作 UNSUPPORTED 并跳过，不猜。</li>
       <li>快照带 schema 版本（当前是 4）：旧版缓存快照没有 <code>installed</code>（已安装包）与 <code>cve</code>（漏洞命中）字段，相关检查因此是 <code>SKIP</code>，不会当成通过。</li>
-      <li><code>hufu-ssh facts &lt;host&gt; [--refresh|--last]</code>：<code>--last</code> 只读缓存不碰主机；<code>--refresh</code> 强制重采（两者互斥）。MCP：<code>hufu_op</code> 的 op <code>facts_get</code>。</li>
+      <li><code>hufu-ssh facts &lt;host&gt; [--refresh|--last] [--endpoint ADDR]</code>：<code>--last</code> 只读缓存不碰主机；<code>--refresh</code> 强制重采（两者互斥）。MCP：<code>hufu_op</code> 的 op <code>facts_get</code>。采集本身是一次普通 exec（超时 60 秒、输出上限 1 MiB），缓存写在 <code>~/.hufu-ssh/facts/&lt;host&gt;.json</code>（0600，原子改名）；主机别名里带 <code>/</code>、<code>\</code>、<code>:</code> 或 <code>..</code> 会被直接拒绝。</li>
     </ul>
 
     <h3>巡检 check</h3>
     <ul>
       <li>拿策略包（pack）或包组合（profile）对事实快照求值，产出 findings：每项 <code>PASS</code> / <code>FAIL</code> / <code>WARN</code> / <code>SKIP</code>，外加计数与结论。</li>
       <li>查找顺序：<code>./.hufu/policies</code> → <code>~/.hufu-ssh/policies</code> → 内置。新增一条检查是一个文件，不是重新编译。</li>
-      <li>内置：<code>ssh-baseline</code>、<code>dengbao-l3</code>（带 profile <code>dengbao-l3</code>）、<code>ssh-hardening-post</code>、<code>ssh-upgrade-post</code>、<code>net-firewall</code>、<code>cve-baseline</code>（后两个见下面的巡检包说明）。</li>
-      <li><code>hufu-ssh check &lt;host&gt; --pack NAME | --profile NAME [--facts FILE]</code>：不带 <code>--facts</code> 会先采集事实并写缓存；带 <code>--facts FILE</code> 则完全离线评估、不拨号。</li>
+      <li>内置 6 个包、共 38 条检查：<code>ssh-baseline</code>（13 条）、<code>dengbao-l3</code>（15 条）、<code>ssh-hardening-post</code>（4 条）、<code>ssh-upgrade-post</code>（3 条）、<code>net-firewall</code>（2 条）、<code>cve-baseline</code>（1 条）；后两个见下面的巡检包说明。另外一个内置配置档 <code>dengbao-l3</code> 就是把 <code>ssh-baseline</code>（13）与 <code>dengbao-l3</code>（15）两包按顺序合跑 = 28 条检查（两包检查 id 不重名，不做去重）。</li>
+      <li>包 schema 是 1；一条检查用 <code>path</code> / <code>all</code> / <code>any</code> 三者之一，比较符只有 <code>eq</code> / <code>ne</code> / <code>gt</code> / <code>lt</code> / <code>matches</code> / <code>not_matches</code>；<code>*post</code> 那几个包是流程的收尾复检。</li>
+      <li><code>hufu-ssh check &lt;host&gt; --pack NAME | --profile NAME [--facts FILE] [--endpoint ADDR]</code>：不带 <code>--facts</code> 会先采集事实并写缓存；带 <code>--facts FILE</code> 则完全离线评估、不拨号，此时输出里多 <code>offline</code> 与 <code>verdict</code>（<code>pass</code> / <code>fail</code>）。<code>--pack</code> 与 <code>--profile</code> 互斥。</li>
+      <li>快照的顶层字段：<code>schema_version</code>、<code>collected_at</code>、<code>host</code>、<code>os</code>（id / version_id / kernel / arch）、<code>sshd</code>（version / effective / files / config_test_rc）、<code>packages</code>、<code>installed</code>、<code>reboot</code>、<code>users</code>、<code>keys</code>、<code>audit</code>、<code>net</code>、<code>cve</code>、<code>unsupported</code>。<code>unsupported</code> 在事实页里以「未支持」一行显示。</li>
       <li>结论在负载里，不在退出码里：跑完退出码 0；只有采集失败或策略阻止才用别的退出码。MCP：<code>hufu_op</code> 的 op <code>check_run</code>。</li>
     </ul>
     <div class="callout note">
@@ -1228,9 +1286,11 @@
       </tbody>
     </table>
     <ul>
+      <li><strong>16 个动作各自要什么参数</strong>（带 <code>*</code> 的是必填；公共的是 <code>host*</code> 与 <code>confirm</code> / <code>dry_run</code>，<code>dry_run</code> 默认 true）：<code>ssh_safe_rm</code> paths*（显式路径，不接受通配符）；<code>ssh_safe_write</code> path*、content*（≤64KB）、mode；<code>ssh_safe_rsync</code> source*、target*、delete；<code>ssh_safe_dd</code> input*、output*、bs、count、allow_device；<code>ssh_safe_mkfs</code> device*、fstype*；<code>ssh_safe_mount</code> action*（mount / umount）、target*、source、fstype、options；<code>ssh_safe_chmod</code> path*、mode*、recursive；<code>ssh_safe_chown</code> path*、owner*、recursive；<code>ssh_safe_kill</code> pid*、name*、signal（默认 TERM）、force（要 KILL 必须写 true）；<code>ssh_safe_service</code> name*、action*（start / stop / restart / reload / disable / mask / status）；<code>ssh_safe_firewall</code> backend*（iptables / nft / ufw / firewalld）、command*；<code>ssh_safe_system</code> action*（reboot / shutdown / sysctl）、key、value；<code>ssh_safe_account</code> action*（useradd / usermod / userdel / passwd / sshd）、user、args；<code>ssh_safe_package</code> action*（remove / downgrade / install / upgrade）、package*；<code>ssh_safe_cron</code> action*（set / remove）、content；<code>ssh_safe_config_set</code> path*、value*、key（只认白名单里的文件：<code>/etc/ssh/sshd_config</code> 与 <code>sshd_config.d/*.conf</code>、<code>/etc/sudoers</code> 与 <code>/etc/sudoers.d/*</code>、<code>/etc/sysctl.conf</code>、<code>/etc/sysctl.d/*.conf</code>）。</li>
+      <li><strong>写死不许动的名单</strong>：危险路径 <code>/</code>、<code>/etc</code>、<code>/usr</code>、<code>/bin</code>、<code>/sbin</code>、<code>/lib</code>、<code>/lib64</code>、<code>/boot</code>、<code>/var</code>、<code>/root</code>、<code>/home</code>；受保护服务 <code>sshd</code> / <code>ssh</code> / <code>systemd</code> / <code>systemd-logind</code> / <code>network</code> / <code>networking</code> / <code>NetworkManager</code> / <code>dbus</code>；受保护包 <code>systemd</code> / <code>kernel</code> / <code>linux-image</code> / <code>linux-headers</code> / <code>openssh-server</code> / <code>openssh</code> / <code>sshd</code> / <code>glibc</code> / <code>libc6</code> / <code>sudo</code>。备份写在主机上的 <code>/var/backups/hufu-ssh/&lt;文件名&gt;.&lt;时间戳&gt;</code>。</li>
       <li>界面上在「脚本」面板按「直接做」挑一个安全动作，走表单 → 计划 → 只读预检 → 确认 → 执行 → 复检（见上面的「会话「脚本」面板」）。</li>
       <li><code>hufu-ssh safe list</code> 列出全部名称。</li>
-      <li><code>hufu-ssh safe &lt;name&gt; --host H --args '{...}' [--dry-run] [--confirm]</code>：不带 <code>--confirm</code> 只打印计划并最多在主机上跑只读 guard。</li>
+      <li><code>hufu-ssh safe &lt;name&gt; --host H --args '{...}' [--dry-run] [--confirm] [--endpoint ADDR]</code>：主机也可以写成第二个位置参数（不给 <code>--host</code>）；不带 <code>--confirm</code> 只打印计划并最多在主机上跑只读 guard。<code>hufu-ssh safe list</code> 的输出里带一个 <code>count</code>。</li>
       <li><code>--confirm</code>（等价于 <code>confirm=true</code> 且 <code>dry_run=false</code>）才发送真实脚本，且带 <code>RequireApproval</code>：人还要在审批窗口确认一次。策略阻止或拒绝审批退出码 <code>5</code>。</li>
       <li>AI 引擎、MCP（同名 <code>ssh_safe_*</code>：默认是 <code>hufu_op</code> 的 op，<code>--flat-tools</code> 下是独立工具）和 runbook 的 <code>safe</code> 步骤都用同一个构建器。</li>
     </ul>
@@ -1250,7 +1310,8 @@
       <li><code>Step.Facts</code> 是<strong>声明性元数据</strong>：列出这一步关心的段落（校验要求非空），实际执行的是同一条采集脚本，一次往返把全部段落收齐。</li>
       <li><code>hufu-ssh run list</code> / <code>hufu-ssh run &lt;host&gt; &lt;file|id&gt; [--dry-run] [--report DIR]</code>：每一步是普通 exec，整次运行在审计里是一条轨迹（会话 id 就是运行 id）。<code>--dry-run</code> 只跑只读 guard，不改主机。</li>
       <li>失败即停。<code>on_failure: rollback</code> 时按后进先出回滚已执行步骤——只有步骤的运行时备份路径被回显时才会自动回滚，其余标记为「人工处理」，绝不自动执行。</li>
-      <li>查找：给出路径，或 <code>./.hufu/runbooks</code>、<code>~/.hufu-ssh/runbooks</code>、内置。内置 4 个：<code>account-rotate</code>、<code>cve-remediate</code>、<code>openssh-upgrade</code>、<code>ssh-hardening</code>。</li>
+      <li>查找：给出路径，或 <code>./.hufu/runbooks</code>、<code>~/.hufu-ssh/runbooks</code>、内置。内置 4 个（括号里是 <code>on_failure</code>）：<code>account-rotate</code>（rollback）：采集 facts（os / users / keys）→ <code>ssh_safe_account</code> 给 guest 改口令 → 再采集一次 users；<code>cve-remediate</code>（stop）：facts（os / pkg / sshd-ver）→ <code>ssh_safe_package</code> 升级 openssl → 升级 openssh-server → <code>ssh_safe_service</code> reload sshd → facts（pkg / sshd-ver / sshd-files）→ 跑检查包 <code>ssh-upgrade-post</code>；<code>openssh-upgrade</code>（rollback）：facts（os / pkg / sshd-ver / sshd-conf）→ 升级 openssh-server → facts → reload sshd → 检查包 <code>ssh-upgrade-post</code>；<code>ssh-hardening</code>（rollback）：facts（os / sshd-ver / sshd-conf / sshd-files）→ 依次 <code>ssh_safe_config_set</code> 把 PermitRootLogin=no、PasswordAuthentication=no、MaxAuthTries=3 → facts（sshd-conf / sshd-files）→ 检查包 <code>ssh-hardening-post</code>。</li>
+      <li>报告里的回滚状态：整份报告的 <code>rollback</code> 是 <code>none</code> / <code>partial</code> / <code>failed</code> / <code>manual</code>，每一步的 <code>rollback_state</code> 是 <code>done</code> / <code>failed</code> / <code>manual</code>；预览与真实执行走同一套计划生成，看到的步骤不会和跑时不一样。</li>
       <li>MCP：<code>hufu_op</code> 的 op <code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code>（<code>dry_run</code> 默认 true）。</li>
       <li>在「脚本」面板选中一个流程后，预览只读显示步骤卡片（失败自动展开）；<strong>没有「整本一次批准」按钮</strong>：真实运行要先在底部确认条点「确认执行」，每个会改主机的步骤仍是一次独立审批。</li>
       <li><strong>查看完整定义</strong>：预览里可点「查看完整定义 / 收起完整定义」，展开与脚本库页面的详情同一个视图 —— 每一步的类型、目标与参数（<code>args</code> 格式化 JSON）；<code>safe</code> 步骤的计划行、试运行会执行的脚本、真实运行会执行的脚本、备份与回滚；<code>check</code> 步骤的检查项；<code>facts</code> 步骤的采集段；失败处理（<code>on_failure</code>）；以及原始 JSON。两处的定义与运行时计划走同一批函数，不会漂移。</li>
@@ -1316,8 +1377,9 @@
     <h3>终端里问 AI：<code>ai &lt;自然语言&gt;</code></h3>
     <ul>
       <li>在远程终端敲 <code>ai 看看磁盘</code> 回车：这一行不会到远端 shell，文字送进与面板同一段 AI 会话，回答画在提示符上方。</li>
-      <li>多轮就是再敲一次 <code>ai</code>；<kbd>Ctrl</kbd>+<kbd>C</kbd> 中断当前回答。</li>
-      <li>面板正在流式输出时会提示「AI 正在忙」；只写 <code>ai</code> 不带内容会打印用法。</li>
+      <li>多轮就是再敲一次 <code>ai</code>；<kbd>Ctrl</kbd>+<kbd>C</kbd> 中断当前回答（写一行「（已中断）」）。</li>
+      <li>这一行只拦首词是 <code>ai</code> 的整行；回答是<strong>整段回传</strong>（不是逐字流式）：先画「· &lt;工具&gt; 完成 / 失败」那样的工具行，再画回复。</li>
+      <li>退出码：<code>0</code> 成功；<code>1</code> 未启用、AI 正在忙或出错；<code>2</code> 没给内容（打印「用法：ai &lt;自然语言，例如：ai 看看磁盘&gt;」）；<code>130</code> 被 <kbd>Ctrl</kbd>+<kbd>C</kbd> 中断。没启用时写「AI 未启用：在设置里配置 API Key 并开启 Copilot」；面板正在流式输出时写「AI 正在忙，请等它答完或先在面板里点停止」（都退出 1）。</li>
       <li>本地 shell 没有这个命令。</li>
     </ul>
 
@@ -1340,9 +1402,10 @@
       </tbody>
     </table>
     <p>原有的只读工具也还在（<code>ssh_health</code>、<code>ssh_sample</code>、<code>ssh_read</code>、<code>ssh_tail</code>、<code>ssh_service</code>、<code>ssh_process</code>、<code>ssh_disk</code>、<code>ssh_container_list</code> / <code>ssh_container_logs</code> / <code>ssh_container_images</code>、<code>ssh_k8s_logs</code> / <code>ssh_k8s_describe</code> 等），写操作仍走 <code>ssh_exec</code>、<code>ssh_upload</code> / <code>ssh_download</code>、<code>ssh_safe_*</code> 封装以及容器 / K8s 的写工具。</p>
+    <p>上表没有逐个列出的只读工具还有：<code>ssh_k8s_get</code>（按资源名读集群对象）、<code>ssh_compose_ls</code> / <code>ssh_compose_ps</code> / <code>ssh_compose_logs</code>（列 compose 项目、<code>compose ps -a</code>、读最近 N 行日志且不跟随），以及最常见的那两个 <code>ssh_hosts</code> 与 <code>ssh_ping</code>。<code>ssh_safe_*</code> 的 16 个名字在第 9 节与第 16 节都列全了。</p>
 
-    <h3>AI 的写工具：65 个同名工具（59 个写 · plan-first + 6 个只读）</h3>
-    <p>除了只读工具，AI 还有 65 个与 MCP <code>hufu_op</code> 目录同名的工具（见第 16 节）：其中 6 个只读（<code>script_list</code>、<code>cluster_list</code> / <code>cluster_monitor</code> / <code>cluster_diff</code>、<code>settings_get</code>、<code>ai_session_list</code>，不走闸门），其余 59 个会改东西、都是「计划先行（plan-first）」：默认只把将执行的精确命令与计划交给你看，不改主机；真正执行必须 <code>confirm=true</code> 且 <code>dry_run=false</code>，<strong>而且</strong>当前生效的「AI 参与程度」允许（见下一节）。按「改什么」分三路：<strong>远端命令</strong>（40 个：下表 35 个 + <code>cluster_run</code> / <code>monitor_purge</code> / <code>file_mkdir</code> / <code>file_rename</code> / <code>batch_upload</code>）——通过后是一次普通的 <code>OpExec</code>（或 <code>OpUpload</code> / <code>OpMonitorPurge</code>），<code>Source=ai</code>，带 <code>RequireApproval=true</code>，由审批窗口里的人确认并写入审计；<strong>本机文件</strong>（10 个：<code>script_save</code> / <code>script_delete</code> / <code>script_import</code> / <code>script_export</code> 写 <code>~/.hufu-ssh</code> 下的 <code>runbooks</code> / <code>policies</code> / <code>exports</code>；<code>completer_abbr_add</code> / <code>completer_abbr_delete</code> / <code>completer_prefs</code> / <code>completer_clear_host</code> 写 <code>~/.hufu-ssh/complete/</code>；<code>settings_set</code> 写 <code>&lt;vault 目录&gt;/gui.json</code>；<code>ai_session_delete</code> 写 <code>~/.hufu-ssh/ai-sessions/</code>）——<strong>不经 daemon：没有审批弹窗、也不写 daemon 审计</strong>，人工同意就是把它放开（脚本 / 全局设为 <code>allow</code>）；<strong>连接目录</strong>（9 个：<code>host_save</code> / <code>host_delete</code> / <code>group_save</code> / <code>group_delete</code> / <code>host_move_group</code> / <code>forward_save</code> / <code>forward_delete</code> / <code>cluster_save</code> / <code>cluster_delete</code>）——发 <code>OpConfigEdit</code>，走 daemon 的审批闸门与审计（approval 摘要只含目标名；明文口令只收 <code>env:</code> / <code>file:</code> 引用；由持 vault 主密码的 agent 串行读改写并重新封存，与窗口编辑器同一个更新路径）。两面是同一份实现（<code>internal/opstools</code>）、同一道闸门与同一个计划形状。</p>
+    <h3>AI 的写工具：59 个 plan-first 写工具 + 6 个只读（与 MCP 目录同名）</h3>
+    <p>除了只读工具，AI 还有 65 个与 MCP <code>hufu_op</code> 目录同名的工具（见第 16 节）：其中 6 个只读（<code>script_list</code>、<code>cluster_list</code> / <code>cluster_monitor</code> / <code>cluster_diff</code>、<code>settings_get</code>、<code>ai_session_list</code>，不走闸门），其余 59 个会改东西、都是「计划先行（plan-first）」：默认只把将执行的精确命令与计划交给你看，不改主机；真正执行必须 <code>confirm=true</code> 且 <code>dry_run=false</code>，<strong>而且</strong>当前生效的「AI 参与程度」允许（见下一节）。按「改什么」分三路：<strong>远端命令</strong>（40 个：下表 35 个 + <code>cluster_run</code> / <code>monitor_purge</code> / <code>file_mkdir</code> / <code>file_rename</code> / <code>batch_upload</code>）——通过后是一次普通的 <code>OpExec</code>（或 <code>OpUpload</code> / <code>OpMonitorPurge</code>），<code>Source=ai</code>，带 <code>RequireApproval=true</code>，由审批窗口里的人确认并写入审计；<strong>本机文件</strong>（10 个：<code>script_save</code> / <code>script_delete</code> / <code>script_import</code> / <code>script_export</code> 写 <code>~/.hufu-ssh</code> 下的 <code>runbooks</code> / <code>policies</code> / <code>exports</code>；<code>completer_abbr_add</code> / <code>completer_abbr_delete</code> / <code>completer_prefs</code> / <code>completer_clear_host</code> 写 <code>~/.hufu-ssh/complete/</code>；<code>settings_set</code> 写 <code>&lt;vault 目录&gt;/gui.json</code>；<code>ai_session_delete</code> 写 <code>~/.hufu-ssh/ai-sessions/</code>）——<strong>不经 daemon：没有审批弹窗、也不写 daemon 审计</strong>，人工同意就是把全局「AI 参与程度」设为 <code>allow</code>（这 59 个只看全局参与程度，脚本 / 步骤上的 <code>ai</code> 声明只管 <code>runbook_run</code> 与 <code>cluster_run</code> 的 runbook 模式）；<strong>连接目录</strong>（9 个：<code>host_save</code> / <code>host_delete</code> / <code>group_save</code> / <code>group_delete</code> / <code>host_move_group</code> / <code>forward_save</code> / <code>forward_delete</code> / <code>cluster_save</code> / <code>cluster_delete</code>）——发 <code>OpConfigEdit</code>，走 daemon 的审批闸门与审计（approval 摘要只含目标名；明文口令只收 <code>env:</code> / <code>file:</code> 引用；由持 vault 主密码的 agent 串行读改写并重新封存，与窗口编辑器同一个更新路径）。两面是同一份实现（<code>internal/opstools</code>）、同一道闸门与同一个计划形状。</p>
     <table>
       <thead><tr><th>组</th><th>工具</th><th>做什么</th></tr></thead>
       <tbody>
@@ -1384,7 +1447,7 @@
     </table>
     <ul>
       <li><strong>怎么合成</strong>：一步自己的 <code>ai</code> 覆盖所在 Runbook 的 <code>ai</code>；把所有步骤合起来取最严的一个 —— 任一步 <code>deny</code> 就是 <code>deny</code>，否则任一步 <code>ask</code> 就是 <code>ask</code>，否则用 Runbook / 策略包自己的声明；一个都没声明时用全局「AI 参与程度」（<code>ai.policy.participation</code>，默认 <code>ask</code>）。脚本卡片上的 AI 标记就是这个合成结果。</li>
-      <li><strong>在哪里生效</strong>：<code>runbook_run</code>（面板、终端 <code>ai</code> 与 MCP 走同一个执行器）以及上面那 59 个会改东西的工具；只读工具（<code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code> / <code>runbook_show</code>、<code>script_list</code>、<code>cluster_list</code> / <code>cluster_monitor</code> / <code>cluster_diff</code>、<code>settings_get</code>、<code>ai_session_list</code>、只读系统 / 容器 / K8s 工具）不受限制。</li>
+      <li><strong>在哪里生效</strong>：<code>runbook_run</code>（面板、终端 <code>ai</code> 与 MCP 走同一个执行器）按「脚本 / 步骤声明优先、没声明才用全局」；上面那 59 个会改东西的工具按全局参与程度闸门；只读工具（<code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code> / <code>runbook_show</code>、<code>script_list</code>、<code>cluster_list</code> / <code>cluster_monitor</code> / <code>cluster_diff</code>、<code>settings_get</code>、<code>ai_session_list</code>、只读系统 / 容器 / K8s 工具）不受限制。</li>
       <li><strong>写死的 deny（任何声明与全局设置都放不开）</strong>：<strong>关键系统服务</strong>的写（ssh / sshd、网络栈、systemd-logind / journald / udevd / timesyncd、dbus、主机防火墙、auditd）；<strong>vault 与密钥材料</strong>（vault 载荷、<code>api_key</code>、口令引用、私钥 —— 没有这样的工具，也不允许添加）；<strong>审计日志与安全策略文件</strong>（审计日志、daemon 策略与审批配置、窗口的命令策略 —— 没有工具可写，也不允许添加）。</li>
       <li><strong>校验</strong>：<code>ai</code> 只接受 <code>allow</code> / <code>ask</code> / <code>deny</code>，写别的值在保存时被拒绝。</li>
     </ul>
@@ -1396,7 +1459,7 @@
       <li><strong>MCP 为什么默认 ask</strong>：<code>hufu-ssh mcp</code> 是不含凭据的薄代理，不打开 vault，读不到加密配置里的 <code>ai.policy.participation</code>，所以默认按 <code>ask</code> 走。</li>
       <li><strong>怎么给 MCP 放开</strong>：在 MCP 服务器配置里给这个进程设环境变量 <code>HUFU_AI_PARTICIPATION=allow|ask|deny</code>（大小写与首尾空白容忍）。空值保持默认 <code>ask</code>；<strong>非法值被忽略并在 stderr 打一行日志</strong>，仍按 <code>ask</code> —— 拼错一个字母不会悄悄放大 AI 的权限。</li>
       <li><strong>「复制 MCP 配置」</strong>：窗口生成并复制的片段已经带上 <code>env.HUFU_AI_PARTICIPATION</code>，值就是当前配置的「AI 参与程度」（vault 还锁着时写 <code>ask</code>）。</li>
-      <li><strong>效果</strong>：外部 MCP 在 <code>ask</code> 下发 <code>hufu_op</code> 的 <code>runbook_run</code> 且 <code>dry_run=false</code> 会被拒绝；<code>allow</code> 下可执行（仍有 <code>RequireApproval</code>）；<code>deny</code> 下连 dry-run 也拒绝。</li>
+      <li><strong>效果</strong>：外部 MCP 在 <code>ask</code> 下发 <code>hufu_op</code> 的 <code>runbook_run</code> 且 <code>dry_run=false</code> 会被拒绝（<strong>脚本自己没有写 <code>ai</code> 声明时</strong>才有这一句——脚本写了 <code>ai: allow</code> 就是声明优先，全局 ask 下也会真跑，照样带人工审批）；<code>allow</code> 下可执行（仍有 <code>RequireApproval</code>）；<code>deny</code> 下连 dry-run 也拒绝。</li>
     </ul>
 
     <h3>记忆</h3>
@@ -1629,7 +1692,7 @@
         <tr><td><code>ai</code>（2）</td><td><code>ai_session_list</code>（只读）、<code>ai_session_delete</code>（删 <code>~/.hufu-ssh/ai-sessions/&lt;id&gt;.json</code> + 重写 index）</td></tr>
       </tbody>
     </table>
-    <p>上面这 108 个里的 65 个（<code>system</code> / <code>firewall</code> / <code>container</code> / <code>image</code> / <code>compose</code> 的 35 个 + <code>script</code> 5 + <code>cluster</code> 6 + <code>host</code> 5 + <code>forward</code> 2 + <code>monitor_purge</code> + <code>file</code> 2 + <code>batch_upload</code> + <code>completer</code> 4 + <code>settings</code> 2 + <code>ai</code> 2）与 AI Copilot 的同名工具是<strong>同一份实现</strong>（<code>internal/opstools</code>）：一套命令（都来自界面确认条用的同一批构建器）、一个闸门（<code>DecideWrite</code> + 「AI 参与程度」：<code>deny</code> 连计划也拒、<code>ask</code> 只允许 dry-run、<code>allow</code> 允许真跑）、一个计划形状（<code>ok</code> / <code>tool</code> / <code>host</code> / <code>dry_run</code> / <code>plan</code> / <code>command</code> / <code>approval_required</code>，真跑再带 <code>approval</code> / <code>exit_code</code> / <code>output</code> / <code>truncated</code> / <code>duration_ms</code>）。<code>ask</code> 下真跑被拒并写明「请由人在界面中执行」。这 65 个按「改什么」分五路：<strong>40 个远端命令</strong>（<code>OpExec</code> / <code>OpUpload</code> / <code>OpMonitorPurge</code>，真跑带 <code>RequireApproval</code>）；<strong>10 个本机文件写</strong>（<code>script_save</code> / <code>script_delete</code> / <code>script_import</code> / <code>script_export</code> 写 <code>~/.hufu-ssh/{runbooks,policies,exports}</code>；<code>completer_abbr_add</code> / <code>completer_abbr_delete</code> / <code>completer_prefs</code> / <code>completer_clear_host</code> 写 <code>~/.hufu-ssh/complete/</code>；<code>settings_set</code> 写 <code>&lt;vault 目录&gt;/gui.json</code>；<code>ai_session_delete</code> 写 <code>~/.hufu-ssh/ai-sessions/</code>——<strong>都不经 daemon：没有审批弹窗、也不写 daemon 审计</strong>，人工同意 = 把参与程度设为 <code>allow</code>）；<strong>9 个连接目录</strong>（<code>host_save</code> / <code>host_delete</code> / <code>group_save</code> / <code>group_delete</code> / <code>host_move_group</code> / <code>forward_save</code> / <code>forward_delete</code> / <code>cluster_save</code> / <code>cluster_delete</code>，走 <code>OpConfigEdit</code>：daemon 审批 + 审计，approval 摘要只含目标名，明文口令只收 <code>env:</code> / <code>file:</code> 引用，连接目录改动由持 vault 主密码的 agent 串行读改写并重新封存）；以及 <strong>6 个只读</strong>（<code>script_list</code>、<code>cluster_list</code> / <code>cluster_monitor</code> / <code>cluster_diff</code>、<code>settings_get</code>、<code>ai_session_list</code>，跳过闸门、不带 confirm）。</p>
+    <p>上面这 108 个里的 65 个（<code>system</code> 12 + <code>firewall</code> 1 + <code>container</code> 里会改主机的 13 + <code>image</code> 8 + <code>compose</code> 的 <code>create</code> 1 = 35 个 + <code>script</code> 5 + <code>cluster</code> 6 + <code>host</code> 5 + <code>forward</code> 2 + <code>monitor_purge</code> + <code>file</code> 2 + <code>batch_upload</code> + <code>completer</code> 4 + <code>settings</code> 2 + <code>ai</code> 2）与 AI Copilot 的同名工具是<strong>同一份实现</strong>（<code>internal/opstools</code>）：一套命令（都来自界面确认条用的同一批构建器）、一个闸门（<code>DecideWrite</code> + 「AI 参与程度」：<code>deny</code> 连计划也拒、<code>ask</code> 只允许 dry-run、<code>allow</code> 允许真跑）、一个计划形状（<code>ok</code> / <code>tool</code> / <code>host</code> / <code>dry_run</code> / <code>plan</code> / <code>command</code> / <code>approval_required</code>，真跑再带 <code>approval</code> / <code>exit_code</code> / <code>output</code> / <code>truncated</code> / <code>duration_ms</code>）。<code>ask</code> 下真跑被拒并写明「请由人在界面中执行」。这 65 个按「改什么」分五路：<strong>40 个远端命令</strong>（<code>OpExec</code> / <code>OpUpload</code> / <code>OpMonitorPurge</code>，真跑带 <code>RequireApproval</code>）；<strong>10 个本机文件写</strong>（<code>script_save</code> / <code>script_delete</code> / <code>script_import</code> / <code>script_export</code> 写 <code>~/.hufu-ssh/{runbooks,policies,exports}</code>；<code>completer_abbr_add</code> / <code>completer_abbr_delete</code> / <code>completer_prefs</code> / <code>completer_clear_host</code> 写 <code>~/.hufu-ssh/complete/</code>；<code>settings_set</code> 写 <code>&lt;vault 目录&gt;/gui.json</code>；<code>ai_session_delete</code> 写 <code>~/.hufu-ssh/ai-sessions/</code>——<strong>都不经 daemon：没有审批弹窗、也不写 daemon 审计</strong>，人工同意 = 把参与程度设为 <code>allow</code>）；<strong>9 个连接目录</strong>（<code>host_save</code> / <code>host_delete</code> / <code>group_save</code> / <code>group_delete</code> / <code>host_move_group</code> / <code>forward_save</code> / <code>forward_delete</code> / <code>cluster_save</code> / <code>cluster_delete</code>，走 <code>OpConfigEdit</code>：daemon 审批 + 审计，approval 摘要只含目标名，明文口令只收 <code>env:</code> / <code>file:</code> 引用，连接目录改动由持 vault 主密码的 agent 串行读改写并重新封存）；以及 <strong>6 个只读</strong>（<code>script_list</code>、<code>cluster_list</code> / <code>cluster_monitor</code> / <code>cluster_diff</code>、<code>settings_get</code>、<code>ai_session_list</code>，跳过闸门、不带 confirm）。</p>
     <ul>
       <li><strong>兼容口</strong>：<code>hufu-ssh mcp --flat-tools</code> 回到旧的平铺工具面（每个操作一个独立工具，<code>ssh_upload</code> / <code>ssh_download</code> 也分开；共 113 个 = 5 个顶层 + 108 个目录操作），给不支持按需展开的宿主；其它行为不变。</li>
       <li><strong>主机地址</strong>：<code>hufu-ssh mcp --expose-addr</code> 会把主机地址也放进 <code>ssh_hosts</code> 的返回里；默认关闭 —— 这些内容会进 AI 的上下文，可能发给第三方模型提供方。</li>
@@ -1710,13 +1773,13 @@
     <h2 id="limits"><span class="sec-num">19.</span> 限制与已知边界</h2>
     <p class="lead">下面这些是当前版本真实做不到、或者有明确边界的地方，写出来是为了让你知道该在哪里停手。</p>
     <ol>
-      <li><strong>监控只在客户端运行时采样</strong>：客户端或会话关掉就没有数据；历史必须显式开启落盘（<code>monitor.save</code> 或 <code>HUFU_MONITOR_SAVE=1</code>）；深度采样默认关；历史缺口不插值、不补零。</li>
+      <li><strong>监控的采样时机</strong>：默认 <code>while_session</code> 只在会话活着时采样；<code>monitor.mode: always</code> 时由服务端常驻 worker 自己按间隔采（窗口不开也有数据、告警照样评估）；<code>off</code> 不采。历史必须显式开启落盘（<code>monitor.save</code> 或 <code>HUFU_MONITOR_SAVE</code>）；深度采样默认关；历史缺口不插值、不补零。</li>
       <li><strong>容器 exec 交互不可行</strong>：没有双向 stdin，容器页只显示这条说明，不放假的「进入容器」按钮。一次性命令请直接在终端敲 <code>docker exec …</code> 或用 <code>ssh_exec</code>。</li>
       <li><strong>Runbook 第一批只认 safe / check / facts 步</strong>：<code>exec</code> 与 <code>skip_if</code> 会被校验拒绝（没有脚本化、没有条件分支），单主机（主机是参数）；<code>Step.Facts</code> 是声明性元数据，不是过滤条件；<code>rollback</code> 只在运行时备份路径被回显时自动回滚，其余报告为人工处理，绝不自动执行。</li>
       <li><strong>终端内建命令的边界</strong>：只识别普通命令行；带 <code>$</code> 或 <code>{}</code> 的会被直接拒绝（不展开）；带引号、前缀命令或 shell 语法的行交给远端 shell 并说明；<code>**</code> 当 <code>*</code>；<code>~user</code> 不展开；xup / xdn 目录递归上限 64 层；mdview 单文件上限 8 MiB、行宽 = 终端宽度 − 1、只用固定 ANSI 词汇。</li>
       <li><strong>补全的边界</strong>：远程会话和本地 shell 标签都生效；有内置常用命令表（本机记录与 shell 历史都为空时仍给出常见命令的候选，排在真实记录之后），且只补命令名（第一个词），带参数的行不整行替换；全屏程序（备用屏）里不弹；粘贴过的行变成「未知」直到下次回车、不弹候选；翻历史、shell 补全、移动光标之后再敲字会从屏幕读回草稿并恢复候选（不猜光标位置，接受时整行替换）；AI 写进终端的输入不算你的历史；同一主机只读一次 shell 自己的历史文件，两个标签几乎同时打开、第一次读还没回来时可能各读一次（多读一次，无害）。</li>
       <li><strong>SSH 服务告警按守护进程族判定</strong>：<code>sshd</code> 与 <code>ssh</code>（含 <code>.service</code> / <code>.socket</code>）是同一族，任一成员 active（含靠 socket 激活）就不告警；主机不认识的名字（<code>unknown</code>）不算证据；只有一个族里既有存在的 unit 报了 inactive/failed、又没有 active 成员时才告警，一族最多一条。</li>
-      <li><strong>告警只在采样时评估</strong>：阈值是百分比（默认 warn 80 / crit 90），冷却默认 5 分钟；只有应用内横幅与可选的桌面通知，没有邮件等外部渠道（服务端可选一个 webhook，默认关，见「服务器形态」）；一次采集失败不会被当成连接断开。</li>
+      <li><strong>告警随采样评估</strong>：阈值是百分比（默认 warn 80 / crit 90），冷却默认 5 分钟；应用内横幅总是显示、<code>health.notify</code> 可选桌面通知，另外服务端可选一个 webhook（<code>notify.webhook</code>，默认关）；没有邮件等其它外部渠道；告警触发 / 恢复会落进告警库（<code>alerts-YYYY-MM-DD.jsonl.gz</code>，协议 op <code>alerts_query</code> 能读，但目前没有 MCP / AI 工具、也没有窗口界面在用它）；一次采集失败不会被当成连接断开。</li>
       <li><strong>没有窗口时首次连接会被信任一次</strong>（AI / MCP / 脚本）：否则无人值守的机器无法工作；这一次信任记入审计（含指纹）并同时钉住指纹，之后的密钥变化永远报错。拥有窗口时首次连接由人核对指纹。</li>
       <li><strong>安全边界</strong>：没有硬件根签名 / TPM / Secure Enclave；运行中的进程与已解锁的 agent 内存仍可能被同用户权限的恶意程序读取；本地文件路径默认不设白名单（除 vault、审计日志和 <code>~/.ssh</code>），需要时配 <code>upload_roots</code> / <code>download_roots</code>。</li>
       <li><strong>命令策略</strong>：在标题栏的「命令策略」页里编辑（内置策略按组勾选 / 「恢复默认」，自定义规则增删，添加规则填命令 / 参数 / 路径选阻止或审阅），也可以照旧用 <code>hufu-ssh config edit</code> 改 <code>defaults.policy</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。<code>defaults.policy.enabled</code> 缺省（没有这个键或写 <code>null</code>）等于默认集，所以老配置升级后 <code>rm -rf /</code>、<code>mkfs*</code>、<code>dd of=/dev/…</code>、<code>wipefs</code> 立刻被全局拦下；显式写 <code>[]</code> 才是全关，写不认识的 id 会被配置校验拒绝。</li>
@@ -1765,9 +1828,9 @@ hufu-ssh mcp [--endpoint ADDR] [--expose-addr] [--flat-tools]  # 在 stdin/stdou
 hufu-ssh mcp --flat-tools                  # 平铺工具面：旧的 113 个独立工具
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
-hufu-ssh config show|edit|import
+hufu-ssh config show|edit|import [--editor EDITOR] [--force] [&lt;file|-&gt;]
 hufu-ssh hosts
-hufu-ssh ping &lt;host&gt;
+hufu-ssh ping &lt;host&gt; [--timeout S]
 hufu-ssh monitor &lt;host&gt;
 hufu-ssh monitor history &lt;host&gt; [--since 6h] [--until 1h] [--step 1m]
                            [--range 1h|24h|7d|all] [--purge]
@@ -1792,18 +1855,20 @@ hufu-ssh container k8s get|logs|describe|scale|rollout restart|delete &lt;host&g
 hufu-ssh container compose ls|ps|logs|up|down|restart &lt;host&gt; [project]
                 [--dir DIR] [--tail N] [--confirm] [--dry-run] [--backend docker|podman]
                 [--endpoint ADDR]   # ls 不给 project；up 必须给 --dir
-hufu-ssh exec &lt;host&gt; [--workdir DIR] [--timeout S] [--sudo] [--pty] -- &lt;command...&gt;
+hufu-ssh exec &lt;host&gt; [--workdir DIR] [--timeout S] [--sudo] [--pty] [--max-bytes N] [--tail N] -- &lt;command...&gt;
 hufu-ssh exec --hosts a,b,c [--concurrency N] [--fail-fast] [--output FILE] -- &lt;command...&gt;
 hufu-ssh exec --tag env=prod [--group NAME] [--keyword TEXT] -- &lt;command...&gt;
+                                            # 批量 flag（--hosts / --tag / --group / --keyword / --concurrency / --fail-fast）只配 --hosts 或 --tag
 hufu-ssh upload &lt;host&gt; &lt;local&gt; &lt;remote&gt; [--mkdir] [--mode 0644] [--verify]
 hufu-ssh download &lt;host&gt; &lt;remote&gt; &lt;local&gt; [--mode 0644] [--verify]
-hufu-ssh serve [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock]
+hufu-ssh serve [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock] [--audit-log PATH]
                [--listen ADDR [--allow-remote]] [--web [--web-addr ADDR] [--allow-remote]]
                                             # 服务端形态：前台常驻（= 旧的 daemon）；--web 起浏览器入口（默认 127.0.0.1:7444）
-hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
-                                            # 内嵌服务端：单机零配置，CLI/MCP 按需拉起
-hufu-ssh daemon [--vault PATH] [--idle-lock 30m]   # 别名（= serve）
-hufu-ssh agent --auto                       # 别名（= server embedded），旧客户端仍按这个名字拉起
+hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock] [--audit-log PATH] [--no-unlock]
+                                            # 内嵌服务端：单机零配置，CLI/MCP 按需拉起；--no-unlock 以锁态启动、不提示口令
+hufu-ssh daemon [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock] [--audit-log PATH]
+                                            # 别名（= serve），但不带 --listen / --web / --allow-remote
+hufu-ssh agent --auto                       # 别名（= server embedded），旧客户端仍按这个名字拉起；--auto 必须带
 hufu-ssh connect &lt;pair-url&gt; [--name NAME] [--data-dir DIR]
 hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent --caps a,b --addr HOST:PORT [--data-dir DIR]
 hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b [--data-dir DIR]
