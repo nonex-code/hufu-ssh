@@ -257,7 +257,8 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
 - **Server page (pairing, switching, unpairing)**: the 服务端 button in the first
   group of the menu row (server icon, **no shortcut**) opens the 服务端 page tab of
   the main window, which **replaces the old Overview page**: the embedded server of
-  this machine and every remote server this device has paired with, one row each
+  this machine (**built in**, always the first row) and every remote server this
+  device has paired with are one list, one row each
   (server name + state word + waiting approvals when this device holds `approve` +
   a 当前 mark on the one in front); a click opens that row's details right under it
   (address — 本机 IPC 端点 for the embedded one — / kind (本机内嵌 or TLS 远端) / server
@@ -266,9 +267,11 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   reconnecting has it) and 解除配对 (paired servers only: the first click turns it
   in place into 确认解除配对 / 取消 and the second one drops that entry from
   `servers.json` — `pairing.RemoveServer`, written atomically and idempotent — while
-  `device.key` stays; unpairing the current server lands the window on what is
-  left), one row open at a time. The header is the title 服务端 plus 添加服务端…, 使用本机内嵌
-  and 重连 (when the current server needs reconnecting): 添加服务端… unfolds the pairing
+  `device.key` stays; unpairing the current server lands the window on the built-in
+  server), one row open at a time. The header is the title 服务端 plus 添加服务端…
+  and 重连 (when the current server needs reconnecting; the built-in server is the
+  list's first row, switched to by choosing that row, so the header carries no
+  separate 使用本机内嵌 button): 添加服务端… unfolds the pairing
   form right under the button row (pairing URL `hufu-pair://…` + an optional device
   name + 配对 / 取消, with failures and success written inside the form). The pairing
   client is the same implementation `hufu-ssh connect` uses (`PairClient` in
@@ -281,10 +284,10 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   state colour + the current server's name + waiting approvals + ▾) whose menu
   reads, top to bottom: two **information rows that cannot be clicked** (本设备权能：…
   and 连接：<state> · N hosts · N waiting approvals) → a separator → one row per
-  server (state word · name, ticked on the current one; a click switches) → a
+  server (state word · name, ticked on the current one; the built-in server is one
+  of these rows, first in the list; a click switches) → a
   separator → 管理服务端… (opens the server page), 添加服务端… (opens the server page
-  with the pairing form unfolded), 重连 (when the current server needs it) and
-  使用本机内嵌 (when the embedded server is not the current one). With no server at
+  with the pairing form unfolded) and 重连 (when the current server needs it). With no server at
   all, the status band's 添加服务端… opens the server page with the pairing form
   unfolded too.
 - **Tearing a tab out**: drag a session tab or a page tab out of the main
