@@ -174,6 +174,31 @@ func startFakeSessionMux(t *testing.T) *fakeSessionMux {
 					doc = `{"ok":true,"count":0,"hosts":{}}`
 				}
 				resp.Data = json.RawMessage(doc)
+				// {"host": "x"} narrows the answer to that host, as the real
+				// op does: keep only the requested host of the seeded document.
+				if host, _ := args["host"].(string); host != "" {
+					var doc struct {
+						OK    bool                       `json:"ok"`
+						Host  string                     `json:"host"`
+						Count int                        `json:"count"`
+						Hosts map[string]json.RawMessage `json:"hosts"`
+					}
+					if json.Unmarshal(resp.Data, &doc) == nil && doc.Hosts != nil {
+						kept := map[string]json.RawMessage{}
+						if raw, ok := doc.Hosts[host]; ok {
+							kept[host] = raw
+						}
+						var n int
+						var list []json.RawMessage
+						if raw, ok := kept[host]; ok && json.Unmarshal(raw, &list) == nil {
+							n = len(list)
+						}
+						out, _ := json.Marshal(map[string]any{
+							"ok": true, "host": host, "count": n, "hosts": kept,
+						})
+						resp.Data = out
+					}
+				}
 			case "completer_import":
 				f.mu.Lock()
 				denied := f.completerDenied

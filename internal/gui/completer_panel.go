@@ -102,6 +102,9 @@ func (a *App) completerTopKeys(c *ui.Context, t *ui.Theme, st completerStore) {
 		ui.Text(c, tr("先打开一个会话，这里显示该主机最常用的命令。")).FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
+	// This host's records are read from the server on demand; the list fills
+	// in (and the page is repainted) when they land.
+	a.ensureCompleterHost(host)
 	keys := st.TopKeys(host, 10)
 	if len(keys) == 0 {
 		ui.Text(c, tr("这台主机还没有记录到命令。在终端里执行命令后回到这里即可看到。")).

@@ -288,7 +288,7 @@ func build() *Doc {
 	b.P(Pl("按过 "), Kb("↑"), Pl("/"), Kb("↓"), Pl("、"), Kb("Tab"), Pl("、"), Kb("Home"), Pl("/"), Kb("End"), Pl(" 或 "), Kb("Ctrl"), Pl("+"), Kb("A"), Pl("/"), Kb("E"), Pl("/"), Kb("K"), Pl("/"), Kb("R"), Pl(" 之后，行跟踪器不再知道这一行；再敲一个字时会从屏幕上把草稿读回来，候选面板继续工作。此时接受候选是"), Bd("整行替换"), Pl("（先发 "), Cd("^A ^K"), Pl(" 清掉原行，再写候选），因为光标位置未知。只移动光标或粘贴不会弹候选面板。"))
 	// 候选来源
 	b.H3(Pl("候选来源"))
-	b.Bullet(Pl("服务端记录："), Cd("completer_records_get"), Pl(" 读到的按主机分开的历史（见下面「存储与隐私」）；窗口里其它主机的记录也会出现，权重更低。"))
+	b.Bullet(Pl("服务端记录："), Cd("completer_records_get"), Pl(" 读到的按主机分开的历史（打开某个主机的会话或补全页看它时，才读那一台的记录；见下面「存储与隐私」）；本次窗口里已经读过的主机记录也会按更低权重出现。"))
 	b.Bullet(Pl("shell 自己的历史文件："), Cd("~/.bash_history"), Pl("、"), Cd("~/.zsh_history"), Pl("、"), Cd("$HISTFILE"), Pl("，以及主目录下文件名带 history 的文件。远端经这个会话自己的 SFTP 通道读，本地 shell 标签直接读本机文件；每台主机只读一次。"))
 	b.Bullet(Pl("shell 历史只作提示：一条命中的权重低于你自己经本会话用过的记录，落盘前同样脱敏（vault 里的字面量密钥 + 凭证样式），并且从不写入服务端记录。"))
 	b.Bullet(Pl("内置常用命令表：一张固定的常见命令表（见上面「怎么用」），没有历史的主机也有候选；永远排在真实记录之后，不进记录、不进 Top K、不写盘。"))
@@ -318,7 +318,7 @@ func build() *Doc {
 	b.Trow(Cell(Pl("清空当前主机历史")), Cell(Pl("只清当前会话主机的那份历史文件；「清空」在同一段里再确认一次（"), Cd("确认清空？"), Pl(" → 确认清空 / 取消），结果写在该段（「已清空 <host>」）。")))
 	// 存储与隐私
 	b.H3(Pl("存储与隐私"))
-	b.Bullet(Pl("历史保存在服务端（"), Cd("completer_state"), Pl(" / "), Cd("completer_records_get"), Pl(" 读取，"), Cd("completer_record_add"), Pl(" 追加）："), Cd("prefs.json"), Pl("（全主机共用一份：缩写、暂停、脱敏、保留天数）和每主机一个记录文件 "), Cd("history/<哈希>.jsonl"), Pl("。窗口只在内存里留一份缓存，不再写本机的 "), Cd("~/.hufu-ssh/complete/"), Pl("；清空一台主机走 "), Cd("completer_clear_host"), Pl("。旧版本留下的本机 "), Cd("~/.hufu-ssh/complete/"), Pl(" 会在服务端还没有数据时一次性导入，导入完改名成 "), Cd("complete.imported"), Pl("。"))
+	b.Bullet(Pl("历史保存在服务端（"), Cd("completer_state"), Pl(" / "), Cd("completer_records_get"), Pl(" 读取，"), Cd("completer_record_add"), Pl(" 追加）："), Cd("prefs.json"), Pl("（全主机共用一份：缩写、暂停、脱敏、保留天数）和每主机一个记录文件 "), Cd("history/<哈希>.jsonl"), Pl("。窗口只在内存里留一份缓存，不再写本机的 "), Cd("~/.hufu-ssh/complete/"), Pl("；记录按主机按需读（"), Cd("completer_records_get"), Pl(" 带 host 参数：打开那台主机的会话或补全页看它时才读，一台读一次）。清空一台主机走 "), Cd("completer_clear_host"), Pl("。旧版本留下的本机 "), Cd("~/.hufu-ssh/complete/"), Pl(" 会在服务端还没有数据时一次性导入，导入完改名成 "), Cd("complete.imported"), Pl("。"))
 	b.Bullet(Pl("落盘前两层脱敏：① vault 里的字面量密钥一律替换成 "), Cd("***"), Pl("（永远生效，关不掉）；② 凭证样式（三种常见 token 形状，以及键名像凭证的 "), Cd("key=value"), Pl("）打码，这一层可用「落盘前脱敏」关掉。"))
 	b.Callout(NoteWarn, func() {
 		b.NT(Pl("限制"))

@@ -30,9 +30,10 @@ func completerServerApp(t *testing.T, f *fakeSessionMux, localDir string) (*App,
 }
 
 // TestCompleterStoreLoadsFromTheServer: the history lives on the server. The
-// window's store reads the preferences (completer_state) and every host's
-// records (completer_records_get) into its temporary cache, and the
-// suggestion engine works off that cache.
+// window's store reads the preferences and which hosts have history
+// (completer_state) at start, and one host's records only when that host is
+// needed (completer_records_get {"host": …}) — a window showing one session
+// never pulls every host's whole history.
 func TestCompleterStoreLoadsFromTheServer(t *testing.T) {
 	now := time.Now().UnixMilli()
 	f := startFakeSessionMux(t)
@@ -55,8 +56,12 @@ func TestCompleterStoreLoadsFromTheServer(t *testing.T) {
 	if _, ok := f.callFor("completer_state"); !ok {
 		t.Fatal("the store did not read completer_state")
 	}
-	if _, ok := f.callFor("completer_records_get"); !ok {
-		t.Fatal("the store did not read completer_records_get")
+	// Nothing else was pulled: no host's records were asked for at start.
+	if c, ok := f.callFor("completer_records_get"); ok {
+		t.Fatalf("the store pulled records it did not need: %+v", c.Args)
+	}
+	if got := st.Complete("prod", "kubectl get p"); len(got) != 0 {
+		t.Fatalf("candidates before the host was read = %+v", got)
 	}
 	// The preferences came from the server (the abbreviation table and the
 	// retention policy are the server's).
@@ -64,13 +69,28 @@ func TestCompleterStoreLoadsFromTheServer(t *testing.T) {
 	if len(p.Abbr) != 1 || p.Abbr[0].K != "kl" || p.Abbr[0].V != "kubectl logs" || p.RetentionDays != 120 {
 		t.Fatalf("prefs = %+v, want the server's abbreviation table and retention", p)
 	}
-	// The records came to the cache and complete.
+
+	// One host is read on demand, with its host in the arguments.
+	if !st.fetchHost("prod") {
+		t.Fatal("fetchHost(prod) failed")
+	}
+	c, ok := f.callFor("completer_records_get")
+	if !ok || c.Args["host"] != "prod" {
+		t.Fatalf("completer_records_get args = %v, want host prod", c.Args)
+	}
 	cands := st.Complete("prod", "kubectl get p")
 	if len(cands) == 0 || cands[0].Text != "kubectl get pods" {
 		t.Fatalf("candidates for prod = %+v, want kubectl get pods", cands)
 	}
 	if keys := st.TopKeys("prod", 5); len(keys) != 1 || keys[0].Key != "kubectl get" || keys[0].Uses != 2 {
 		t.Fatalf("top keys = %+v, want kubectl get x2", keys)
+	}
+	// The other host was NOT pulled along with it; it is its own read.
+	if got := st.Complete("local:bash", "systemctl s"); len(got) != 0 {
+		t.Fatalf("another host's records came along unasked: %+v", got)
+	}
+	if !st.fetchHost("local:bash") {
+		t.Fatal("fetchHost(local:bash) failed")
 	}
 	if got := st.Complete("local:bash", "systemctl s"); len(got) == 0 || got[0].Text != "systemctl status nginx" {
 		t.Fatalf("local:bash candidates = %+v", got)
@@ -80,14 +100,79 @@ func TestCompleterStoreLoadsFromTheServer(t *testing.T) {
 		t.Fatalf("cache dir = %q, want a temp directory of its own", st.Dir())
 	}
 
-	// A panel seeded before the load lands is reseeded from the server's prefs.
+	// A panel seeded before the load lands is reseeded from the server's prefs;
+	// showing a host asks for that host's records.
 	st.a.completerUI.loaded = false
+	st2 := st
+	st2.mu.Lock()
+	delete(st2.hostsRead, "prod") // the panel's own read is what fills it now
+	st2.mu.Unlock()
 	tt := ui.NewTester(completerPanelWithTab(t, st.a, "prod"), 760, 800)
+	waitTrue(t, "the panel's host read", func() bool {
+		tt.Frame()
+		return tt.HasText("kubectl get")
+	})
 	if !tt.HasText("kl → kubectl logs") {
 		t.Fatalf("the panel does not show the server's abbreviation: %v", tt.Texts())
 	}
-	if !tt.HasText("kubectl get") {
-		t.Fatalf("the panel does not show the server's top keys: %v", tt.Texts())
+}
+
+// TestCompleterRecordsAreFetchedPerHostOnDemand: the window's own triggers ask
+// for a host's records — an open tab's host (ensureOpenTabHosts) and the 命令补全
+// page's host — each once, and never for a host nobody looks at.
+func TestCompleterRecordsAreFetchedPerHostOnDemand(t *testing.T) {
+	now := time.Now().UnixMilli()
+	f := startFakeSessionMux(t)
+	recs, _ := json.Marshal(map[string]any{"ok": true, "count": 2, "hosts": map[string]any{
+		"prod":    []completer.Record{{ID: "r1", T: now, Text: "kubectl get pods", K: "kubectl get", H: "prod"}},
+		"staging": []completer.Record{{ID: "r2", T: now, Text: "docker ps", K: "docker ps", H: "staging"}},
+	}})
+	f.completerRecordsJSON = string(recs)
+
+	a, st, _ := completerServerApp(t, f, "")
+	st.load()
+	a.tabs = []*terminalTab{{id: 1, host: "prod", forwardPane: newForwardPane()}}
+	a.activeTab = 0
+	a.ensureOpenTabHosts()
+
+	waitTrue(t, "the tab's host read", func() bool {
+		c, ok := f.callFor("completer_records_get")
+		return ok && c.Args["host"] == "prod"
+	})
+	waitTrue(t, "the tab's host in the cache", func() bool {
+		return len(st.Complete("prod", "kubectl get p")) > 0
+	})
+	// The host nobody looked at was not asked for.
+	if c, ok := f.callFor("completer_records_get"); !ok || c.Args["host"] != "prod" {
+		t.Fatalf("completer_records_get = %v, want only prod", c.Args)
+	}
+	for _, call := range f.calls {
+		if call.Op == "completer_records_get" && call.Args["host"] == "staging" {
+			t.Fatal("staging's records were pulled although nobody looked at that host")
+		}
+	}
+	if got := st.Complete("staging", "docker p"); len(got) != 0 {
+		t.Fatalf("staging candidates = %+v, want none yet", got)
+	}
+	// Asking again for a host already read sends nothing.
+	before := 0
+	for _, call := range f.calls {
+		if call.Op == "completer_records_get" {
+			before++
+		}
+	}
+	st.ensureHost("prod")
+	time.Sleep(50 * time.Millisecond)
+	after := 0
+	f.mu.Lock()
+	for _, call := range f.calls {
+		if call.Op == "completer_records_get" {
+			after++
+		}
+	}
+	f.mu.Unlock()
+	if after != before {
+		t.Fatalf("a host already in the cache was asked for again (%d -> %d)", before, after)
 	}
 }
 
@@ -321,6 +406,9 @@ func TestCompleterImportSkippedWhenServerHasRecords(t *testing.T) {
 	_ = old.Close()
 
 	f := startFakeSessionMux(t)
+	// The server already has history: completer_state names a host with top
+	// keys (that is what says "not empty" — no record is pulled to find out).
+	f.completerStateJSON = `{"ok":true,"prefs":{"paused":false,"sanitize":true,"retentionDays":90,"maxRowsPerHost":100000,"abbr":[],"pinned":[],"hidden":[]},"abbr":[],"hosts":{"prod":[{"key":"server","uses":1,"score":1}]}}`
 	recs, _ := json.Marshal(map[string]any{"ok": true, "count": 1, "hosts": map[string]any{
 		"prod": []completer.Record{{ID: "srv1", T: now, Text: "server has this", K: "server", H: "prod"}},
 	}})
@@ -339,6 +427,10 @@ func TestCompleterImportSkippedWhenServerHasRecords(t *testing.T) {
 	}
 	if _, err := os.Stat(localDir + ".imported"); !os.IsNotExist(err) {
 		t.Fatal("the local directory was renamed although nothing was imported")
+	}
+	// The host's records are the server's (and only read when asked for).
+	if !st.fetchHost("prod") {
+		t.Fatal("fetchHost(prod) failed")
 	}
 	if got := st.Complete("prod", "server has"); len(got) == 0 || got[0].Text != "server has this" {
 		t.Fatalf("candidates = %+v, want the server's", got)
