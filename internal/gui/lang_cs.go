@@ -36,7 +36,7 @@ func init() {
 		"已连接 ":   "Connected ",
 		"使用本机内嵌": "Use the embedded server",
 		"用本机的内嵌服务端（零配置）": "Use the embedded server on this machine (zero configuration)",
-		"在设置里配对一台远端服务端":  "Pair a remote server in the settings",
+		"在服务端页展开配对表单":    "Unfold the pairing form on the servers page",
 
 		// settings_scope.go
 		"本客户端": "This client",

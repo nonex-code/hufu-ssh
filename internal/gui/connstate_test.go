@@ -215,30 +215,34 @@ func TestPageGateDrawsTheStateNotAnEmptyList(t *testing.T) {
 	}
 }
 
-// TestGuidanceCardOpensTheSettingsPage: the no-server band's "添加服务端…"
-// button must really open the settings page's server half. The page gate may
-// not turn it into the guard sentence — otherwise the only way to add a server
-// would be a dead button.
-func TestGuidanceCardOpensTheSettingsPage(t *testing.T) {
+// TestGuidanceCardOpensTheServerPage: the no-server band's "添加服务端…"
+// button must land where a server is actually paired: the 服务端 page, with its
+// pairing form unfolded. The settings page's 本服务端 half is read-only (it has
+// no way to add a server), and the 服务端 page is client-local, so the page
+// gate can never turn the button into a guard sentence.
+func TestGuidanceCardOpensTheServerPage(t *testing.T) {
 	a := readyApp()
 	a.servers = []serverEntry{}
 	tt := ui.NewTester(a.view, 1000, 700)
 	if err := tt.Click("添加服务端…"); err != nil {
 		t.Fatalf("clicking the guidance card's add-server button: %v", err)
 	}
-	if a.activePage != pageSettings {
-		t.Fatalf("activePage = %q, want %q", a.activePage, pageSettings)
+	if a.activePage != pageServer || !a.pageOpen(pageServer) {
+		t.Fatalf("the add-server button landed on %q (pages=%v), want the 服务端 page", a.activePage, a.pages)
 	}
-	if a.settingsScope != scopeServer {
-		t.Fatalf("settingsScope = %q, want %q", a.settingsScope, scopeServer)
+	if !a.srvAdd {
+		t.Fatal("the 服务端 page opened without unfolding its pairing form")
+	}
+	if a.pageOpen(pageSettings) {
+		t.Fatalf("添加服务端… still opened the settings page: pages=%v", a.pages)
 	}
 	tt.Frame()
-	for _, want := range []string{"本客户端", "本服务端"} {
-		if !tt.HasText(want) {
-			t.Fatalf("the settings scope switch is missing %q: %v", want, tt.Texts())
+	for _, want := range []string{"配对", "取消"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("the pairing form is missing %q: %v", want, tt.Texts())
 		}
 	}
-	if tt.HasText("还没有服务端：先添加服务端，或直接用本机内嵌。") {
-		t.Fatalf("the page gate replaced the settings page with the guard: %v", tt.Texts())
+	if tt.HasText("本客户端") {
+		t.Fatal("the settings page was drawn instead of the 服务端 page")
 	}
 }
