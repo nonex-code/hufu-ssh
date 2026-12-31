@@ -385,6 +385,45 @@ func TestServersRowActions(t *testing.T) {
 	}
 }
 
+// 连接 from the manager puts the session it opened in front: the page steps
+// aside the way a click on the session's own tab does (views.go: sessionTab),
+// so the connecting tab — and, when the dial fails, the failure pane that says
+// why — is never hidden behind the page. The page's tab stays on the strip and
+// its filters stay as they were. Both shapes of the manager do the same thing:
+// the wide window's detail pane and the narrow window's row panel.
+func TestServersConnectShowsTheNewSession(t *testing.T) {
+	for _, sz := range []struct {
+		name string
+		w, h int
+	}{{"narrow", 900, 600}, {"wide", 1200, 900}} {
+		t.Run(sz.name, func(t *testing.T) {
+			a := hostAssetsApp()
+			a.openServers()
+			tt := ui.NewTester(a.view, sz.w, sz.h)
+			tt.Frame()
+			if a.activePage != pageServers {
+				t.Fatalf("the manager is not in front: activePage=%q", a.activePage)
+			}
+			// One click on the row: the wide window selects the host for its
+			// pane, the narrow one opens the row's own panel.
+			openRowInTable(t, tt, "web1")
+			if err := tt.Click("连接 web1"); err != nil {
+				t.Fatalf("click 连接 web1: %v", err)
+			}
+			tt.Frame()
+			if len(a.tabs) != 1 || a.tabs[0].host != "web1" {
+				t.Fatalf("连接 did not open a session on web1: %+v", a.tabs)
+			}
+			if a.activePage != "" {
+				t.Errorf("连接 left the manager covering the new session: activePage=%q", a.activePage)
+			}
+			if !a.pageOpen(pageServers) {
+				t.Errorf("连接 closed the manager's tab, it must only step out of it: pages=%v", a.pages)
+			}
+		})
+	}
+}
+
 // The connected pill follows the open tabs: a host with a session on it says
 // 已连接, the other row does not.
 func TestServersRowShowsConnectedState(t *testing.T) {
@@ -418,8 +457,10 @@ func TestServersRowShowsLastConnection(t *testing.T) {
 }
 
 // Search: Enter connects the only match and does nothing while several hosts
-// match; Esc clears an active filter first, and only then steps out of the
-// page — the page's tab stays open (its ✕ closes it).
+// match. Connecting puts the new session in front — the manager steps aside
+// and keeps its tab and its filter for the way back — and Esc clears an active
+// filter first, and only then steps out of the page (the page's tab stays
+// open; its ✕ closes it).
 func TestServersSearchKeyboard(t *testing.T) {
 	a := hostAssetsApp()
 	a.openServers()
@@ -442,19 +483,38 @@ func TestServersSearchKeyboard(t *testing.T) {
 		t.Fatalf("Enter with two matches opened a session: %+v", a.tabs)
 	}
 
-	// One match left: Enter opens it.
+	// One match left: Enter opens it, and the session it opened is what shows:
+	// the manager steps aside, its tab and the search stay for the way back.
 	tt.Type("1")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	if len(a.tabs) != 1 || a.tabs[0].host != "web1" {
 		t.Fatalf("Enter on a single match did not connect web1: %+v", a.tabs)
 	}
+	if a.activePage != "" {
+		t.Fatalf("connecting left the manager covering the new session: activePage=%q", a.activePage)
+	}
+	if !a.pageOpen(pageServers) {
+		t.Fatalf("connecting closed the page tab, it must only step out of it: pages=%v", a.pages)
+	}
+	if a.serverQuery == "" {
+		t.Fatalf("connecting threw the search away: %q", a.serverQuery)
+	}
 
-	// Esc clears the search first; the catalogue is back.
+	// Back on the manager: the search is still there and Esc clears it first;
+	// the catalogue is back and the page stays in front.
+	a.openServers()
+	tt.Frame()
+	if !tt.HasText("筛选中") {
+		t.Fatalf("the search was not kept for the way back: %v", tt.Texts())
+	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if a.serverQuery != "" {
 		t.Fatalf("Esc did not clear the search: %q", a.serverQuery)
+	}
+	if a.activePage != pageServers {
+		t.Fatalf("Esc cleared the search and also left the page: activePage=%q", a.activePage)
 	}
 	if !tt.HasText("db1") {
 		t.Fatalf("the list did not come back after Esc: %v", tt.Texts())

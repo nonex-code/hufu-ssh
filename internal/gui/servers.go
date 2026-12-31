@@ -28,6 +28,22 @@ func (a *App) closeServers() {
 	a.closePage(pageServers)
 }
 
+// serversConnect opens a session on one host of the manager and puts that
+// session in front. The manager steps aside (a.activePage = "") the way a
+// click on the session's own tab does (views.go: sessionTab): a 连接 that left
+// the assets page covering the new session was a hidden change of state — the
+// connecting tab, and the failure pane that says why a dial failed, both
+// stayed behind the page. The page's tab and its filters are untouched, so the
+// way back finds the list exactly as it was left (Esc still clears the filters
+// first once the page is in front again).
+func (a *App) serversConnect(alias string) {
+	if a.activePage == pageServers {
+		a.activePage = ""
+		a.askTerminalFocus()
+	}
+	a.openTerminal(alias)
+}
+
 // The server manager's two columns: from serversSplitMinW DIPs of window width
 // up the list takes the left and the selected host's details and actions the
 // right; a narrower window keeps the one list whose rows expand under
@@ -194,7 +210,7 @@ func (a *App) serverDetailBody(c *ui.Context, t *ui.Theme, h proto.HostInfo, rec
 		ui.Divider(c)
 		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
 			serversActionButton(c, t, "srv:open:"+h.Alias, tr("连接 ")+h.Alias,
-				"terminal", tr("连接"), true, func() { a.openTerminal(h.Alias) })
+				"terminal", tr("连接"), true, func() { a.serversConnect(h.Alias) })
 			serverPanelButton(c, t, "srv:edit:"+h.Alias, tr("编辑"),
 				tr("编辑 ")+h.Alias, ctButtonRow, func() { a.openEditor(h.Alias) })
 			a.groupButton(c, t, h, "srv:")
@@ -453,7 +469,7 @@ func (a *App) hostFilterRow(c *ui.Context, t *ui.Theme) {
 		search.OnSubmit(func() {
 			hosts := a.filterHosts(a.snapshot().hosts, strings.TrimSpace(a.serverQuery))
 			if len(hosts) == 1 {
-				a.openTerminal(hosts[0].Alias)
+				a.serversConnect(hosts[0].Alias)
 			}
 		})
 		ui.TextInput(c.Key("srv:tagfilter"), &a.hostsUI.tagFilter).
@@ -639,7 +655,7 @@ func (a *App) serverRowScoped(c *ui.Context, t *ui.Theme, h proto.HostInfo, rece
 	panelsExpand(c, t, func() {
 		panelsActions(c, func() {
 			serversActionButton(c, t, prefix+"open:"+h.Alias, tr("连接 ")+h.Alias,
-				"terminal", tr("连接"), true, func() { a.openTerminal(h.Alias) })
+				"terminal", tr("连接"), true, func() { a.serversConnect(h.Alias) })
 			serverPanelButton(c, t, prefix+"edit:"+h.Alias, tr("编辑"),
 				tr("编辑 ")+h.Alias, ctButtonRow, func() { a.openEditor(h.Alias) })
 			a.groupButton(c, t, h, prefix)
