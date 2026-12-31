@@ -165,7 +165,11 @@ func settingsServerTestConfig(t *testing.T) *config.Config {
 		"notify": {"webhook": {"enabled": true, "url": "https://hooks.example/x?token=t0p", "min_severity": "warning"}},
 		"mcp": {
 			"servers": [{"name": "fs", "enabled": true, "transport": "stdio", "command": "npx",
-				"headers": {"Authorization": "Bearer s3cr3t"}}],
+				"args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+				"cwd": "/srv/app",
+				"env": ["API_KEY=env-secret", "TOKEN=env:HUFU_TOKEN", "PLAIN=value"],
+				"headers": {"Authorization": "Bearer s3cr3t", "X-Ref": "env:HDR_REF"},
+				"timeout": "45s"}],
 			"permissions": {"fs.read": "allow"}
 		}
 	}`
@@ -216,10 +220,35 @@ func settingsConfigGetDoc(t *testing.T, cfg *config.Config) map[string]any {
 						srv["headers_set"] = set
 					}
 				}
+				if env, ok := srv["env"].([]any); ok {
+					anySet := false
+					for i, raw := range env {
+						str, _ := raw.(string)
+						k, v, found := testCutEnvEntry(str)
+						if !found || v == "" || config.IsSecretRef(v) {
+							continue
+						}
+						env[i] = k + "="
+						anySet = true
+					}
+					if anySet {
+						srv["env_set"] = true
+					}
+				}
 			}
 		}
 	}
 	return doc
+}
+
+// testCutEnvEntry splits "KEY=value" the way an MCP env entry is written.
+func testCutEnvEntry(s string) (key, value string, ok bool) {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '=' {
+			return s[:i], s[i+1:], true
+		}
+	}
+	return s, "", false
 }
 
 func redactTestString(m map[string]any, key string) {
@@ -762,5 +791,148 @@ func TestServerSettingsPatchesNameOnlyChangedKeys(t *testing.T) {
 	health, _ := hp["health"].(map[string]any)
 	if len(hp) != 1 || len(health) != 1 || health["interval"] != "30s" {
 		t.Fatalf("the health patch = %v, want only health.interval=30s", hp)
+	}
+}
+
+// TestServerSettingsMCPSaveSendsTheWholeBlockFromTheSnapshot: mcp_save replaces
+// the whole block, so the payload carries every field of every server exactly
+// as config_get sent it (command, args, cwd, env, headers, timeout, enabled,
+// transport, url) with the redacted secrets as "" / "KEY=" — never a literal
+// secret, and never an omitted field.
+func TestServerSettingsMCPSaveSendsTheWholeBlockFromTheSnapshot(t *testing.T) {
+	cfg := settingsServerTestConfig(t)
+	doc := settingsConfigGetDoc(t, cfg)
+	srv := startFakeSettingsServer(t, doc, allCaps)
+	a := readyApp()
+	attachFakeSettingsServer(t, a, srv)
+	tt := ui.NewTester(a.settingsView, 1200, 2600)
+	tt.Frame()
+
+	a.srvSet.mcpPermissions = "fs.read=deny"
+	tt.Frame()
+	if err := tt.Click("保存 MCP 设置"); err != nil {
+		t.Fatalf("click 保存 MCP 设置: %v", err)
+	}
+	tt.Frame()
+	edit := srv.lastEdit()
+	if edit.Action != proto.ConfigMCPSave {
+		t.Fatalf("action = %q, want %q", edit.Action, proto.ConfigMCPSave)
+	}
+	// No literal secret may ride the wire, redacted or not.
+	for _, secret := range []string{"env-secret", "Bearer s3cr3t"} {
+		if strings.Contains(string(edit.Data), secret) {
+			t.Fatalf("the mcp_save payload carries the literal secret %q: %s", secret, edit.Data)
+		}
+	}
+	data := editData(t, edit)
+	servers, _ := data["servers"].([]any)
+	if len(servers) != 1 {
+		t.Fatalf("the mcp_save payload has %d servers: %v", len(servers), data)
+	}
+	fs, _ := servers[0].(map[string]any)
+	wantStr := map[string]string{
+		"name": "fs", "transport": "stdio", "command": "npx", "cwd": "/srv/app", "timeout": "45s",
+	}
+	for k, want := range wantStr {
+		if got, _ := fs[k].(string); got != want {
+			t.Errorf("the mcp_save payload lost %s: got %q, want %q", k, got, want)
+		}
+	}
+	if en, _ := fs["enabled"].(bool); !en {
+		t.Errorf("the mcp_save payload lost enabled: %v", fs["enabled"])
+	}
+	args, _ := fs["args"].([]any)
+	if len(args) != 3 {
+		t.Errorf("the mcp_save payload lost the args: %v", fs["args"])
+	}
+	env, _ := fs["env"].([]any)
+	wantEnv := []string{"API_KEY=", "TOKEN=env:HUFU_TOKEN", "PLAIN="}
+	if len(env) != len(wantEnv) {
+		t.Fatalf("the mcp_save payload env = %v, want %v", env, wantEnv)
+	}
+	for i, want := range wantEnv {
+		if got, _ := env[i].(string); got != want {
+			t.Errorf("env[%d] = %q, want %q", i, got, want)
+		}
+	}
+	headers, _ := fs["headers"].(map[string]any)
+	if got, _ := headers["Authorization"].(string); got != "" {
+		t.Errorf("the redacted header travelled as %q, want the \"\" sentinel", got)
+	}
+	if got, _ := headers["X-Ref"].(string); got != "env:HDR_REF" {
+		t.Errorf("a reference header was rewritten: %q", got)
+	}
+	// The config_get markers are not part of the vault shape and do not travel.
+	for _, marker := range []string{"headers_set", "env_set"} {
+		if _, ok := fs[marker]; ok {
+			t.Errorf("the mcp_save payload carries the config_get marker %s: %v", marker, fs)
+		}
+	}
+}
+
+// TestServerSettingsMCPSaveKeepsEveryFieldOfTheBlock: against a real server, a
+// permissions change saved through the MCP card leaves every field of every
+// server as it was: command, args, cwd, timeout, enabled, transport, url, the
+// env entries and the headers — the literal secrets restored by the server,
+// the env:/file: references as written.
+func TestServerSettingsMCPSaveKeepsEveryFieldOfTheBlock(t *testing.T) {
+	a, ag := serverSettingsAgentApp(t, func(cfg *config.Config) error {
+		cfg.MCP.Servers = []config.MCPServer{
+			{
+				Name: "fs", Enabled: true, Transport: "stdio", Command: "npx",
+				Args:    []string{"-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
+				Cwd:     "/srv/app",
+				Env:     []string{"API_KEY=env-secret", "TOKEN=env:HUFU_TOKEN", "PLAIN=value"},
+				Headers: map[string]string{"Authorization": "Bearer s3cr3t", "X-Ref": "env:HDR_REF"},
+				Timeout: config.Duration(45 * time.Second),
+			},
+			{
+				Name: "web", Enabled: false, Transport: "http",
+				URL:     "https://mcp.example/rpc",
+				Headers: map[string]string{"X-Api-Key": "k3y"},
+				Timeout: config.Duration(20 * time.Second),
+			},
+		}
+		cfg.MCP.Permissions = map[string]string{"fs.read": "allow"}
+		return nil
+	})
+	tt := ui.NewTester(a.settingsView, 1200, 2600)
+	tt.Frame()
+
+	a.srvSet.mcpPermissions = "fs.read=deny"
+	tt.Frame()
+	if err := tt.Click("保存 MCP 设置"); err != nil {
+		t.Fatalf("click 保存 MCP 设置: %v", err)
+	}
+	tt.Frame()
+	mcp := ag.Config().MCP
+	if got := mcp.Permissions["fs.read"]; got != "deny" {
+		t.Fatalf("permissions after save = %v, want fs.read=deny", mcp.Permissions)
+	}
+	if len(mcp.Servers) != 2 {
+		t.Fatalf("servers after save = %+v", mcp.Servers)
+	}
+	fs := mcp.Servers[0]
+	if fs.Name != "fs" || !fs.Enabled || fs.Transport != "stdio" || fs.Command != "npx" || fs.Cwd != "/srv/app" {
+		t.Fatalf("the stdio server lost a field: %+v", fs)
+	}
+	if got := strings.Join(fs.Args, " "); got != "-y @modelcontextprotocol/server-filesystem /tmp" {
+		t.Fatalf("args after save = %q", got)
+	}
+	if fs.Timeout != config.Duration(45*time.Second) {
+		t.Fatalf("timeout after save = %s, want 45s", time.Duration(fs.Timeout))
+	}
+	if got := strings.Join(fs.Env, "|"); got != "API_KEY=env-secret|TOKEN=env:HUFU_TOKEN|PLAIN=value" {
+		t.Fatalf("env after save = %q", got)
+	}
+	if fs.Headers["Authorization"] != "Bearer s3cr3t" || fs.Headers["X-Ref"] != "env:HDR_REF" {
+		t.Fatalf("headers after save = %v", fs.Headers)
+	}
+	web := mcp.Servers[1]
+	if web.Name != "web" || web.Enabled || web.Transport != "http" || web.URL != "https://mcp.example/rpc" {
+		t.Fatalf("the http server lost a field: %+v", web)
+	}
+	if web.Timeout != config.Duration(20*time.Second) || web.Headers["X-Api-Key"] != "k3y" {
+		t.Fatalf("the http server lost its timeout or header: %+v", web)
 	}
 }
