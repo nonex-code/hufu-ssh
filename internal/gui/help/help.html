@@ -540,7 +540,7 @@
     <table>
       <thead><tr><th>规则</th><th>行为</th></tr></thead>
       <tbody>
-        <tr><td>认什么行</td><td>只认普通命令行：行首命令词精确匹配，没有引号、没有前缀命令（如 <code>sudo</code>）和 shell 语法（管道、重定向、分号等）。</td></tr>
+        <tr><td>认什么行</td><td>只认普通命令行：行首命令词精确匹配，没有引号、没有包装前缀命令（如 <code>sudo</code>）和 shell 语法（管道、重定向、分号等）。会被认作包装前缀的有 13 个：<code>sudo</code>、<code>doas</code>、<code>pkexec</code>、<code>env</code>、<code>nohup</code>、<code>time</code>、<code>nice</code>、<code>ionice</code>、<code>command</code>、<code>exec</code>、<code>xargs</code>、<code>strace</code>、<code>watch</code>；以它们开头的行不当内建命令处理。</td></tr>
         <tr><td>认不了的行</td><td>按普通 shell 命令交给远端，并给出一行说明（告诉你为什么没有本地处理）。</td></tr>
         <tr><td>回车时的核对</td><td>先核对屏幕上是否已出现你输入的这一行（最多约 300 毫秒的安全网）：确认了才拦截，不能确定就交回远端 shell。</td></tr>
         <tr><td>变量与花括号</td><td>行里有 <code>$VAR</code>、<code>${…}</code> 或 <code>{a,b}</code> 时不展开；这些命令会直接拒绝并提示用绝对路径。</td></tr>
@@ -1491,12 +1491,14 @@
     <p class="lead">「服务端」页面标签（菜单行第一组的「服务端」按钮，图标 server，<strong>没有快捷键</strong>）是这台窗口能连的 hufu-ssh 服务端清单：本机内嵌的那一台，加上这台设备配对过的每一台远端；它也是配对与解除配对的<strong>唯一入口</strong>。它<strong>替掉了原来的「总览」页面标签</strong>。</p>
     <ul>
       <li><strong>本设备的页面</strong>：它读写的是这台机器上的 <code>servers.json</code>，所以没有服务端、连不上服务端、服务端 vault 已锁、设备缺 <code>read</code> 权能时都照样能打开——它本来就是进一台服务端的入口。入口有三个：菜单行第一组的「服务端」按钮、服务端选择器下拉里的「管理服务端…」/「添加服务端…」，以及没有服务端时状态带上的「添加服务端…」（它打开本页并展开配对表单）。</li>
-      <li><strong>头部</strong>：左边是标题「服务端」与一句说明（「这台窗口连接的 hufu-ssh 服务端；切换会换掉页面与标签的数据」），右边三个按钮：<strong>添加服务端…</strong>（主按钮）、<strong>使用本机内嵌</strong>（用本机的内嵌服务端，零配置）、<strong>重连</strong>（只在当前服务端需要重连时画）。</li>
+      <li><strong>头部</strong>：左边是标题「服务端」与一句说明（「这台窗口连接的 hufu-ssh 服务端；切换会换掉页面与标签的数据」），右边三个按钮：<strong>添加服务端…</strong>（主按钮）、<strong>使用本机内嵌</strong>（用本机的内嵌服务端，零配置）、<strong>重连</strong>（只在当前服务端需要重连时画：状态是离线 / 未认证 / 版本不匹配才出现，vault 已锁与重连中都不画）。</li>
+      <li><strong>还没有服务端时的空态</strong>：页面写「这台窗口还没有服务端：点上面的「使用本机内嵌」，或「添加服务端…」配对一台。」；「添加服务端…」的 tooltip 是「用配对链接配上这台服务端：写好 device.key 与 servers.json 后切过去」，表单展开后同一个按钮的 tooltip 变成「收起配对表单」。</li>
     </ul>
 
     <h3>添加服务端…：配对表单就在按钮行下面</h3>
     <ul>
-      <li>点「添加服务端…」在头部那条分隔线<strong>正下方</strong>展开表单：一行「配对链接（<code>hufu-pair://…</code>）」输入框（占满余宽）与「设备名（可空）」输入框，下面一排 <strong>配对</strong>（主按钮，正在配对时禁用）/ <strong>取消</strong>（收起表单），以及最后一条结果。</li>
+      <li>点「添加服务端…」在头部那条分隔线<strong>正下方</strong>展开表单：一行「配对链接（<code>hufu-pair://…</code>）」输入框（占满余宽）与「设备名（可空）」输入框，下面一排 <strong>配对</strong>（主按钮，正在配对时禁用）/ <strong>取消</strong>（收起表单），以及最后一条结果（结果与那两个按钮同一排）。在「配对链接」输入框里<strong>按回车就等于点「配对」</strong>，不用先挪到按钮上。</li>
+      <li><strong>失败保持原样、成功清空</strong>：配对失败时表单保持展开、两格输入原样留着，改一改再试；配对成功后表单收起，链接与设备名一并清空。</li>
       <li><strong>错误与成功都写在表单里</strong>（红 / 绿），不写到别处：链接为空时写「先粘贴服务端给的配对链接」，配对中写「正在配对…」，失败时写服务端自己的错误原文。</li>
       <li><strong>配对客户端与 <code>hufu-ssh connect</code> 是同一份实现</strong>（<code>internal/pairing</code> 的 <code>PairClient</code>）：先核对 pin 再兑换配对串，只有服务端接受之后才写 <code>device.key</code> 与 <code>servers.json</code>（0600）。成功后表单收起，写「已配对并切换到 &lt;地址&gt;」，新服务端成为当前服务端。</li>
     </ul>
@@ -1504,9 +1506,11 @@
     <h3>列表：一台服务端一行</h3>
     <ul>
       <li>列表只列条目、<strong>整行可点</strong>、一次只展开一行：服务端名 + 状态词（未选服务端 / 已连接 / 离线 / 未认证 / 重连中 / 版本不匹配 / vault 已锁，颜色与状态点同一个）+ 待审批数（这台设备有 <code>approve</code> 权能且不为零时写「N 待审批」）+ 当前那台的「当前」标记。窗口还没读 <code>servers.json</code> 时只画本机内嵌那一行。</li>
-      <li><strong>点一行在它正下方展开</strong>（再点收起，换开另一行就折起前一行）：地址（本机内嵌写「本机 IPC 端点」）/ 类型（本机内嵌 | TLS 远端）/ 服务端 ID / 设备（设备名 · 设备 id）/ 配对时间 / 本设备权能（本机内嵌是全部权能，配对的远端是它台账上的权能，还没握手时写「权能未知（等服务端握手）」）/ 待审批（数量）；没记录的字段写「未记录」。</li>
+      <li><strong>点一行在它正下方展开</strong>（再点收起，换开另一行就折起前一行）：地址（本机内嵌写「本机 IPC 端点」）/ 类型（本机内嵌 | TLS 远端）/ 服务端 ID / 设备（设备名 · 设备 id）/ 配对时间（本地时间，形如 2026-01-02 15:04）/ 本设备权能（本机内嵌是全部权能，配对的远端是它台账上的权能，还没握手时写「权能未知（等服务端握手）」）/ 待审批（数量）；没记录的字段写「未记录」。「待审批」在详情里<strong>恒显示数字</strong>（含 0，也不看有没有 <code>approve</code> 权能）；只有<strong>行上</strong>那句「N 待审批」才要求本设备有 <code>approve</code> 权能且数量不为零。</li>
       <li>详情面板底部是动作：<strong>设为当前服务端</strong>（主按钮；当前那台是禁用状态）、<strong>重连</strong>（这一行需要重连时就有，不是只有当前行才有）、<strong>解除配对</strong>（只有配对过的远端服务端才有）。</li>
       <li>在「服务端」页上切换当前服务端时，<strong>这一页留在前面</strong>（列表还在，「当前」标记换一行）；从别的页面切换，页面与标签跟着当前服务端走。</li>
+      <li><strong>每个服务端各有一份工作区</strong>：切走之前这一份的页面标签与已展开的行会存起来，切回来原样恢复（当前服务端权能不允许的页面暂时隐藏但不丢）；没访问过的服务端落在它自己的第一个会话标签或首页。</li>
+      <li><strong>断线会自己重连（退避）</strong>：远端服务端拨号失败进离线后，只要它还是当前服务端就会自动重试，间隔 2 秒 → 5 秒 → 15 秒；点「重连」或再切一次当前服务端会把退避重置回 2 秒。切到一个远端服务端时窗口会立刻拨号，不用先点「重连」。<strong>不在前台的配对服务端不会在后台循环拨号</strong>——要连它，切过去（或在服务端选择器里点它）即可。</li>
     </ul>
 
     <h3>解除配对：危险动作，问两次</h3>
@@ -1514,6 +1518,7 @@
       <li><strong>本机内嵌那一行没有「解除配对」</strong>：它是本机自己的服务端，没有配对可解。</li>
       <li><strong>第一次点</strong>「解除配对」（危险色）→ 原地（同一排按钮里）换成「<strong>确认解除配对</strong>」（危险色）与「取消」；<strong>第二次点</strong>「确认解除配对」才真的删。点「取消」、收起这一行或展开别的行都收回。</li>
       <li>删的是 <code>servers.json</code> 里那一条（<code>pairing.RemoveServer</code>：原子写回、幂等，那条已经不在也算成功）；<strong><code>device.key</code> 保留</strong>——一把设备密钥服务这台设备配对的每一台服务端。</li>
+      <li>解除配对会<strong>先关掉那条连接</strong>再改文件：否则旧连接还留着事件流，已经解除的那台服务端推送的审批还会在这个窗口弹出来。所以解除之后立刻就不再收到它的审批提示。</li>
       <li>删掉的是当前服务端时，窗口落到剩下的服务端（通常是本机内嵌）；结果「已解除配对：&lt;名字&gt;」与失败原因都写在页面上。</li>
     </ul>
   </section>
@@ -1544,7 +1549,8 @@
     <table>
       <thead><tr><th>工具</th><th>做什么</th></tr></thead>
       <tbody>
-        <tr><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code></td><td>主机列表、连通性、执行命令（<code>ssh_exec</code> 支持 <code>sudo</code>、PTY、超时和输出截断）。<code>ssh_hosts</code> 只列 AI 被允许操作的主机（<code>ai: "deny"</code> 的不列），点名被关掉的主机一律被 daemon 拒绝。</td></tr>
+        <tr><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code></td><td>主机列表、连通性、执行命令。<code>ssh_exec</code> 的参数是 <code>host</code>、<code>command</code>、<code>workdir</code>、<code>elevate</code>（提权，不是 <code>sudo</code>）、<code>timeout</code>、<code>max_bytes</code>、<code>tail</code> 这几个——没有 PTY 参数；输出超限时留尾。</td></tr>
+        <tr><td><code>ssh_hosts</code> 返回什么</td><td>只列 AI 被允许操作的主机（<code>ai: "deny"</code> 的不列）；每台还带 <code>auth</code>（认证方式）、<code>elevate</code>、<code>workdir</code>、<code>tags</code>、<code>notes</code>、<code>temporary</code>（临时连接）这些字段。点名被关掉的主机一律被 daemon 拒绝。地址默认不返回，要 <code>--expose-addr</code>（见下）。</td></tr>
         <tr><td><code>ssh_transfer</code></td><td>收发文件：<code>{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}</code>；<code>upload</code> 时 <code>local</code> 是本机、<code>remote</code> 是远端，<code>download</code> 反之。原来的 <code>ssh_upload</code> / <code>ssh_download</code> 两个工具合成了它。</td></tr>
         <tr><td><code>hufu_op</code></td><td>一个入口包下 108 个操作，参数 <code>{op, args}</code>，用法见下表。</td></tr>
       </tbody>
@@ -1687,7 +1693,18 @@
   <!-- ─────────────────────────── 20. 附录 ─────────────────────────── -->
   <section>
     <h2 id="cli"><span class="sec-num">20.</span> 附录：命令行与环境变量</h2>
-    <p class="lead">同一个二进制带参数时是 CLI：除 <code>version</code> / <code>help</code> 外，每次输出一个 JSON 对象（诊断信息走 stderr）。</p>
+    <p class="lead">同一个二进制带参数时是 CLI。输出分<strong>两类</strong>：一类是面向脚本与 AI 的命令，每次输出<strong>一个 JSON 对象</strong>（诊断信息走 stderr）；另一类是常驻 / 交互命令，只有文本输出。失败时那一个 JSON 的形状固定为 <code>{ok:false, action, error:{code, message}}</code>（有的错误还带 <code>host</code>）。</p>
+    <p>只输出文本、不输出 JSON 的命令：<code>serve</code>（日志写 stderr 或 <code>HUFU_LOG_FILE</code>）、<code>daemon</code>、<code>server embedded</code> / <code>agent --auto</code>（日志进 <code>~/.hufu-ssh/agent.log</code>）、<code>init</code>（只在 stderr 打下一步提示）、<code>config edit</code>（打开你的编辑器）、<code>config import</code>（stderr 一行）、<code>server web-token</code>（默认打三行人读文本，加 <code>--json</code> 才是 JSON）、<code>server --print-unit</code>（就是那个 unit 文件）、<code>doctor</code>（默认文本，<code>--json</code> 才 JSON）、<code>replay</code>（直接交给 asciinema）、<code>rollback</code>（只打 stderr）、<code>passwd</code>（没有 stdout）。</p>
+
+    <h3>输出契约与参数解析规则</h3>
+    <ul>
+      <li><strong>两条输出路线</strong>：面向脚本的命令（<code>hosts</code> / <code>exec</code> / <code>monitor</code> / <code>check</code> / <code>facts</code> / <code>cluster …</code> / <code>container …</code> / <code>audit query</code> 等）把结果作为一个 JSON 对象打到 stdout；常驻与交互命令（上面列的那一批）只写文本。</li>
+      <li><strong>失败也是 JSON</strong>：命令失败时 stdout 仍是一个对象 <code>{ok:false, action, error:{code, message}}</code>；需要区分主机时还带 <code>host</code>。各错误码对应的退出码见下面的「退出码」表。</li>
+      <li><strong>flag 位置任意</strong>：flag 可以写在位置参数前面也可以写在后面；<code>--flag value</code> 与 <code>--flag=value</code> 两种写法都收；单字母写成 <code>-x</code> 也当 flag。</li>
+      <li><strong><code>--</code> 之后全是位置参数</strong>：<code>hufu-ssh exec host -- rm -rf /tmp/x</code> 里的 <code>rm -rf /tmp/x</code> 不会被当成 hufu-ssh 自己的 flag。</li>
+      <li><strong>未知 flag 是用法错误</strong>（退出码 1），不会默默忽略。</li>
+      <li><strong>布尔 flag 要写成 <code>--web=false</code></strong>：写 <code>--web false</code> 时 <code>false</code> 会被当成位置参数，报 unexpected argument。</li>
+    </ul>
 
     <h3>常用命令</h3>
     <pre><code>hufu-ssh                                   # 打开桌面窗口（同 gui）
@@ -1718,6 +1735,11 @@ hufu-ssh run list
 hufu-ssh run &lt;host&gt; &lt;file|id&gt; [--dry-run] [--report DIR]
 hufu-ssh container ps|logs|images|start|stop|restart|rm &lt;host&gt; ...
 hufu-ssh container k8s get|logs|describe|scale|rollout restart|delete &lt;host&gt; ...
+                [--namespace NS] [--kubeconfig PATH] [--replicas N] [--name NAME]
+                [--container NAME] [--tail N] [--confirm] [--dry-run] [--endpoint ADDR]
+hufu-ssh container compose ls|ps|logs|up|down|restart &lt;host&gt; [project]
+                [--dir DIR] [--tail N] [--confirm] [--dry-run] [--backend docker|podman]
+                [--endpoint ADDR]   # ls 不给 project；up 必须给 --dir
 hufu-ssh exec &lt;host&gt; [--workdir DIR] [--timeout S] [--sudo] [--pty] -- &lt;command...&gt;
 hufu-ssh exec --hosts a,b,c [--concurrency N] [--fail-fast] [--output FILE] -- &lt;command...&gt;
 hufu-ssh exec --tag env=prod [--group NAME] [--keyword TEXT] -- &lt;command...&gt;
@@ -1736,6 +1758,7 @@ hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a
                                             # 服务端侧：为浏览器签发 bearer token（只存 SHA-256；同名设备再签发 = 轮换）
 hufu-ssh server device list | revoke &lt;id&gt; [--data-dir DIR]
 hufu-ssh server backup --out FILE [--data-dir DIR] [--no-ai-sessions] [--no-facts] [--monitor-days N]
+                                            # --monitor-days 默认 30 天，0 = 全部保留，负数报错
 hufu-ssh server restore FILE --data-dir DIR [--force]
 hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint ADDR]
 hufu-ssh doctor [--json]                   # 别名：diag；不解锁 vault
@@ -1753,6 +1776,7 @@ hufu-ssh version</code></pre>
     <p><strong>一套协议，三种连接</strong>：窗口、CLI、MCP 与浏览器都是服务端的客户端，发同一套 wire 帧（hello + NDJSON mux）与同一张 op 表。本地 IPC（unix socket / named pipe）上窗口的 hello 带 <code>client.name=hufu-gui</code>（记成 <code>source=gui</code>），本地端点没人应答时经 <code>onagent.Ensure</code> 按需拉起内嵌服务端；远程 TLS 走同一套 mux 帧；浏览器走 <code>serve --web</code> 的 WebSocket <code>/mux</code>。窗口不持有凭据（凭据只在服务端），锁按钮做的是 <code>vault_lock</code>（只丢密钥、不退进程）；解锁时窗口只把主密码发给服务端一次。</p>
     <ul>
       <li><strong>旧名字保留</strong>：<code>hufu-ssh daemon</code> 等价 <code>serve</code>，<code>hufu-ssh agent --auto</code> 等价 <code>server embedded</code>；<code>HUFU_NO_AUTOSTART</code> 语义不变（只探测、不自动拉起）。</li>
+      <li><strong>serve 启动时在 stderr（或 <code>HUFU_LOG_FILE</code>）打的几行</strong>：<code>vault &lt;路径&gt; unlocked</code>、<code>endpoint &lt;端点&gt;</code>、<code>listening on tls://&lt;地址&gt; (server_id &lt;id&gt;)</code>、<code>remote unlock: enabled|disabled (allow_remote_unlock=…)</code>、<code>web: … (browser entry: static front end + ws /mux; tokens: … server web-token)</code>（那一行给出浏览器入口地址与 <code>/mux</code>，并写明 token 用 <code>hufu-ssh server web-token</code> 签发）；<code>--web-addr</code> 不是回环地址时还会多一行 warning，提醒 bearer token 在 <code>ws://</code> 上是明文、前面要套 TLS。排障先看这几行。</li>
       <li><strong>网络监听（TLS 1.3）</strong>：<code>hufu-ssh serve --listen 127.0.0.1:7443</code> 在本地 IPC 端点之外再开一个 TLS 1.3 监听；不带 <code>--listen</code> 就只服务本地端点。绑非回环地址（含 <code>:7443</code>）必须再加 <code>--allow-remote</code>。配对过的设备用 <code>--endpoint tls://host:port</code> 连它，本地端点同时照常服务；<code>tls://</code> 端点不会自动拉起 agent。</li>
       <li><strong>浏览器入口（<code>serve --web</code>）</strong>：<code>hufu-ssh serve --web [--web-addr 127.0.0.1:7444]</code> 在同一 daemon 里起 HTTP：<code>/</code> 回内嵌的静态页面（<code>internal/webui</code>，<code>make wasm</code> 产出，wasm 45.96 MiB raw / 11.58 MiB gzip，连同 <code>wasm_exec.js</code> 共约 11.59 MiB），<code>/mux</code> 是 WebSocket（<code>internal/webgate</code>）；浏览器用 bearer token 连（<code>Authorization</code> 头或 <code>?access_token=</code>，<code>?token=</code> 也认），令牌由 <code>hufu-ssh server web-token --device NAME --kind desktop|cli|agent|ai|mcp --caps a,b</code> 签发，只把 SHA-256 存在 <code>web-tokens.json</code>（0600）。浏览器连接的 identity 来自台账（kind / caps），永远不是本地 socket 的 <code>kind=local</code>；<code>device revoke</code> 在下一次升级即生效；浏览器不能 <code>unlock</code>（除非 <code>allow_remote_unlock</code>）、不能 <code>create</code>。非回环的 <code>--web-addr</code> 要 <code>--allow-remote</code>（token 在 <code>ws://</code> 上是明文，前面要套 TLS）；只给 <code>--web-addr</code> 不给 <code>--web</code> 会被拒绝。<strong>浏览器里的终端已实现</strong>（<code>internal/vtscreen</code> + <code>termWidget</code> 接缝的 <code>termweb_js.go</code>，桌面仍用 libghostty-vt）；v1 只有渲染 + 键盘 + resize：无选区 / 复制、无鼠标上报、无超链接、无粘贴、无光标闪烁；浏览器端到端仍没有在真浏览器里验证过。Windows 上 <code>serve --web</code> 的看输出办法与主密码输入见第 19 节「Windows 上 CLI 与 <code>serve --web</code>」。细节见 <code>docs/web-frontend.md</code>。</li>
       <li><strong>配对与设备</strong>：服务端机器上 <code>hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent --caps a,b --addr HOST:PORT</code> 打一个 JSON（<code>pair_url</code> / <code>pin</code> / <code>expires_at</code>），配对串 <code>hufu-pair://host:port#…</code> 一次性、10 分钟过期；客户端机器上 <code>hufu-ssh connect &lt;pair-url&gt;</code> 先核对 pin（不符失败，退出码 2），成功才写 <code>device.key</code> 与 <code>servers.json</code>（0600）。<code>hufu-ssh server device list | revoke &lt;id&gt;</code> 看台账 / 吊销——<strong>吊销即时生效</strong>，下一次握手就拒。</li>
@@ -1763,7 +1787,7 @@ hufu-ssh version</code></pre>
       <li><strong>只读查询与并发</strong>：<code>audit_query</code> 读审计（<code>{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}</code>，<code>format</code> 是 <code>json</code> / <code>jsonl</code> / <code>csv</code>，CSV 仍是 19 列）；<code>alerts_query</code> 读告警事件（<code>read</code> 权能，按 <code>host</code> / <code>severity</code> / <code>state</code> / <code>since</code> / <code>until</code> 过滤，默认 200 条、最多 1000）；<code>config_edit</code> 可带 <code>if_rev</code>，目录被改过就回 <code>config_stale</code>（退出码 1，带当前 <code>rev</code>，改动没有生效）；读写响应带 <code>rev</code>，目录一改广播 <code>config_changed</code>。</li>
       <li><strong>监控与告警在服务端</strong>：<code>monitor.mode</code> 为 <code>while_session</code>（默认，有会话才采）/ <code>always</code>（服务端常驻采样）/ <code>off</code>；样本落 <code>~/.hufu-ssh/monitor/</code>，告警的 Fresh / Cleared 各落一行 <code>alerts-YYYY-MM-DD.jsonl.gz</code>，<code>monitor.retain_days</code> 大于 0 时按天裁剪（两者共用）。webhook 默认关：<code>notify.webhook{url, enabled, min_severity}</code>（<code>warning</code> 默认 / <code>critical</code>），4xx 不重试、5xx 重试 3 次后只写一条审计（<code>op=notify</code>、<code>tool=webhook</code>、<code>actor=system</code>）；URL 存 vault，<code>config show</code> 打 <code>***</code>，<code>doctor</code> 不解锁 vault，这一项永远只报 <code>webhook: unknown</code>（并提示去看配置里的 <code>notify.webhook</code>）；webhook 只能由 admin 的 <code>config_edit notify_save</code> 改（过审批门、记审计）；配对的机器类设备（<code>ai</code> / <code>mcp</code>）不持 <code>admin</code>，所以没有任何 AI 写工具能改它。</li>
       <li><strong>服务端调度器</strong>：<code>schedule_list</code> / <code>schedule_save</code> / <code>schedule_delete</code>（列表要 <code>read</code>，存/删要 <code>admin</code>）把定时只读检查放到服务端——目标只有 <code>health</code> 与 <code>runbook</code>（dry-run），所以定时跑不会改主机；节奏是 <code>every</code> 或 <code>at</code>（本地时区 <code>HH:MM</code>）二选一；每条报 <code>state</code>（<code>pending</code> / <code>ok</code> / <code>failed</code> / <code>missed</code>）、<code>job</code>、<code>last_planned_at</code> / <code>last_run_at</code> / <code>next_at</code>；停机期间错过的槽位记 <code>missed</code> 且不补跑；调度表是数据目录的 <code>schedules.json</code>，原子写。</li>
-      <li><strong>备份与恢复</strong>：<code>hufu-ssh server backup --out FILE [--data-dir DIR] [--no-ai-sessions] [--no-facts] [--monitor-days N]</code> 打包服务端数据目录；<code>hufu-ssh server restore FILE --data-dir DIR [--force]</code> 恢复。备份含 vault（密文）、<code>server.json</code>、<code>jobs.json</code>、<code>schedules.json</code>、审计与轮转档、<code>policies/</code>、<code>runbooks/</code>、<code>ops-status.json</code>、<code>scheduler/jobs.json</code>（老数据目录的兼容项）、<code>scheduler/runs/</code>（若存在）、<code>ai-sessions/</code>、<code>facts/</code>、<code>monitor/</code>，<strong>不含</strong> <code>server-state.json</code>。恢复严格：先按 MANIFEST 校 sha256、schema 更新就拒、非空目标要 <code>--force</code>、在用的目录直接拒，解出 0700/0600。<strong><code>server.key</code> 不在备份里</strong>：恢复到没有 <code>server.key</code> 的机器（或空目录）时，新起的 <code>serve</code> 会生成新服务器密钥，已 pin 旧指纹的客户端要重新配对；恢复不会删目标目录里已有的 <code>server.key</code>（原机就地覆盖恢复通常保留原 pin）。restore 输出的 JSON 带一个 <code>server_key</code> 字段说明这一点（MANIFEST 里是 <code>not_carried: ["server.key"]</code>）。</li>
+      <li><strong>备份与恢复</strong>：<code>hufu-ssh server backup --out FILE [--data-dir DIR] [--no-ai-sessions] [--no-facts] [--monitor-days N]</code> 打包服务端数据目录；<code>hufu-ssh server restore FILE --data-dir DIR [--force]</code> 恢复。备份含 vault（密文）、<code>server.json</code>、<code>jobs.json</code>、<code>schedules.json</code>、审计与轮转档、<code>policies/</code>、<code>runbooks/</code>、<code>ops-status.json</code>、<code>scheduler/jobs.json</code>（老数据目录的兼容项）、<code>scheduler/runs/</code>（若存在）、<code>ai-sessions/</code>、<code>facts/</code>、<code>monitor/</code>，<strong>不含</strong> <code>server-state.json</code>。恢复严格：先按 MANIFEST 校 sha256、schema 更新就拒、非空目标要 <code>--force</code>、在用的目录直接拒（目标目录里有 <code>agent.lock</code> 或 <code>agent.sock</code>；命令行还会顺手用 <code>--endpoint</code> 探一次活——默认端点并不在数据目录里，光看目录看不出来）、解出 0700/0600。<strong><code>server.key</code> 不在备份里</strong>：恢复到没有 <code>server.key</code> 的机器（或空目录）时，新起的 <code>serve</code> 会生成新服务器密钥，已 pin 旧指纹的客户端要重新配对；恢复不会删目标目录里已有的 <code>server.key</code>（原机就地覆盖恢复通常保留原 pin）。归档是一份明文 tar.gz（<code>MANIFEST.json</code> 记 <code>schema</code>、<code>server_id</code>、<code>created_at</code>、<code>server_version</code>、<code>monitor_days</code>、<code>ai_sessions</code>、<code>omitted</code>（给了 <code>--no-ai-sessions</code> / <code>--no-facts</code> 时列出被省掉的目录名）、<code>not_carried: ["server.key"]</code>、<code>excluded: ["server-state.json"]</code> 与每个文件的 <code>path / sha256 / bytes</code>）。<strong>归档本身不加密</strong>（明文 tar.gz；归档文件写 0600、解出的目录 0700 / 文件 0600）：它装着 vault 密文与 <code>ai-sessions/</code> 里的会话原文，所以备份文件要自己保管好。<strong>另外两样不在备份里</strong>：<code>web-tokens.json</code>（浏览器 bearer token 的 SHA-256）与 <code>pair-pending.json</code>（还没兑换的配对邀请）。从备份恢复后，之前签发的浏览器 token 全部失效（要重新 <code>hufu-ssh server web-token …</code> 签发），未兑换的配对邀请也要重新 <code>hufu-ssh server pair</code> 打一张。</li>
       <li><strong>会话上的 SFTP（<code>fs_*</code>）</strong>：<code>fs_list</code> / <code>fs_stat</code> / <code>fs_rename</code> / <code>fs_mkdir</code> / <code>fs_rm</code>，都带 <code>session</code>、走该会话的 SFTP 通道（<code>session</code> 权能，human-only）；<code>fs_mkdir</code> 有 <code>all</code>、<code>fs_rm</code> 有 <code>recursive</code>；写类各记一条带 device 的审计；会话不在回 <code>session_gone</code>。</li>
       <li><strong><code>audit query</code> 的输出</strong>：仍是「一次一个 JSON 对象」——<code>{ok, action, audit:{format, entries[] | csv, next_cursor, truncated}, duration_ms}</code>，所以 <code>--format csv</code> 的正文在 <code>audit.csv</code>（<code>jq -r .audit.csv</code>），要裸文件用 <code>--out FILE</code>（0600）。</li>
       <li><strong>AI Copilot 在服务端</strong>：<code>copilot_send</code>（<code>{"text": "…", "conversation_id"?: "…"}</code>）把一轮对话交给服务端——模型调用、工具调用与 transcript 都在服务端，这一轮的结果在同一个应答里整轮回来（<code>copilot{conversation_id, reply, tool_calls[], messages}</code>，不再逐字流式；流式帧 <code>copilot.delta</code> 等是后续版本），这一轮本身记一条审计。MCP 工具审批走服务端审批门，终端的 <code>ai</code> 命令整轮落地，设置页的模型列表用 <code>ai_models</code>（服务端的密钥）。</li>
@@ -1810,6 +1834,12 @@ hufu-ssh version</code></pre>
         <tr><td><code>MYGO_MIRROR</code></td><td><code>make native</code> 的终端库下载镜像前缀</td></tr>
         <tr><td><code>HUFU_LOG_LEVEL</code> / <code>HUFU_LOG_MAX_BYTES</code> / <code>HUFU_LOG_ROTATE_HOURS</code> / <code>HUFU_LOG_RETENTION_DAYS</code></td><td>服务端日志的级别下限（<code>debug</code> / <code>info</code> / <code>warn</code> / <code>error</code>）与轮转 / 保留（默认 16 MiB、24 小时、30 天）</td></tr>
         <tr><td><code>HUFU_UPDATE_SOURCE</code></td><td>自更新的发布源：替换 <code>https</code> 的 GitHub API 基址（默认为 api.github.com/repos/&lt;Repo&gt;），不设就是 GitHub</td></tr>
+        <tr><td><code>HUFU_STATE_DIR</code></td><td>客户端的配对状态目录（<code>servers.json</code> + <code>device.key</code>），默认 <code>~/.hufu-ssh</code></td></tr>
+        <tr><td><code>HUFU_LOG_FILE</code></td><td>服务端日志写到哪个文件；不设就写 stderr。<code>doctor</code> 的日志检查读它</td></tr>
+        <tr><td><code>HUFU_HEADLESS</code></td><td>即使有显示也不开窗口：自动拉起 agent 时走终端的提示链而不是弹窗</td></tr>
+        <tr><td><code>HUFU_SESSION_RECORD</code> / <code>HUFU_RECORD_DIR</code> / <code>HUFU_RECORD_RETENTION_DAYS</code> / <code>HUFU_RECORD_DISK_BYTES</code> / <code>HUFU_RECORD_MAX_BYTES</code></td><td>会话录制的开关与配额（默认关；默认保留 7 天、目录总量 200 MiB、单文件 16 MiB；默认目录为数据目录下的 <code>recordings</code>）</td></tr>
+        <tr><td><code>HUFU_REDACT_TOKENS</code></td><td>守护进程把「看起来像令牌」的串也按秘密脱敏</td></tr>
+        <tr><td><code>HUFU_SSH_CONFIG</code></td><td>覆盖 <code>~/.ssh/config</code> 的路径（「导入 ~/.ssh/config」读的就是它）</td></tr>
       </tbody>
     </table>
 
