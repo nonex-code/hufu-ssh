@@ -983,7 +983,7 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleAISessionOp(req)
 	case proto.OpAIMemorySave:
 		return s.handleAIMemorySave(req)
-	case proto.OpCompleterState, proto.OpCompleterImport:
+	case proto.OpCompleterState, proto.OpCompleterImport, proto.OpCompleterRecordsGet, proto.OpCompleterRecordAdd:
 		return s.handleCompleterOp(req)
 	case proto.OpScriptShow:
 		return s.handleScriptShow(req)

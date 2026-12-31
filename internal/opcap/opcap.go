@@ -228,7 +228,7 @@ func buildTable() map[string]rule {
 		// them is admin, never a machine kind (a paired ai/mcp device never
 		// holds admin).
 		"settings_set", "completer_abbr_add", "completer_abbr_delete", "completer_prefs", "completer_clear_host",
-		"completer_import",
+		"completer_import", "completer_record_add",
 		"ops_status_save", "ai_memory_save",
 	)
 	add(adminHuman(), "unlock", "vault_lock", "vault_passwd", "monitor_purge", "device_list", "device_revoke")
@@ -238,11 +238,12 @@ func buildTable() map[string]rule {
 	// Copilot (that is how two model loops end up talking to each other).
 	// settings_get reads the window's own preferences on the server machine:
 	// a human reader's right, never a machine's. completer_state is the same
-	// kind of read (the stored command history is the user's own), and
+	// kind of read (the stored command history is the user's own), and so is
+	// completer_records_get — the raw history records behind it — while
 	// script_show reads one of the user's own script documents whole.
 	// ai_models spends the server's model key on a listing, so it sits beside
 	// copilot_send: read, human-only.
-	add(readHuman(), "copilot_send", "settings_get", "completer_state", "script_show", "ai_models")
+	add(readHuman(), "copilot_send", "settings_get", "completer_state", "completer_records_get", "script_show", "ai_models")
 
 	return t
 }

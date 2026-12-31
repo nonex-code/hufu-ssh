@@ -85,8 +85,15 @@ const (
 	// OpCompleterState is the whole command-completer store snapshot (prefs,
 	// abbreviation table, every host's top keys); OpCompleterImport replaces
 	// the prefs document in one shot (a migration / full write-back).
-	OpCompleterState  = "completer_state"
-	OpCompleterImport = "completer_import"
+	//
+	// OpCompleterRecordsGet is the history itself: every host's raw records
+	// (what completer_state only aggregates into top keys). OpCompleterRecordAdd
+	// records one or more command lines — the window's completer sends each line
+	// it records here instead of writing a local file.
+	OpCompleterState      = "completer_state"
+	OpCompleterImport     = "completer_import"
+	OpCompleterRecordsGet = "completer_records_get"
+	OpCompleterRecordAdd  = "completer_record_add"
 	// OpScriptShow returns one script-library document (runbook, policy pack
 	// or profile) as JSON — script_list carries counts only and script_export
 	// is a file writer. Read, human-only.
