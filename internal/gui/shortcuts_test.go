@@ -78,6 +78,136 @@ func TestShortcutTabs(t *testing.T) {
 	}
 }
 
+// TestCycleTabReachesPageTabs: Ctrl+Tab walks every tab of the strip in the
+// strip's own order — the start page, the sessions, then the page tabs in the
+// order they were opened — so a page tab (设置, 资产 …) is reachable from the
+// keyboard and not with the mouse only (user, 2027-02). Ctrl+Shift+Tab walks the
+// same order backwards. A page in front is named by activePage alone: landing on
+// a session leaves the page and asks the keyboard back to its terminal.
+func TestCycleTabReachesPageTabs(t *testing.T) {
+	a := readyApp(demoHosts...)
+	a.tabs = []*terminalTab{
+		{id: 1, host: "one", forwardPane: newForwardPane()},
+		{id: 2, host: "two", forwardPane: newForwardPane()},
+	}
+	a.openPage(pageSettings)
+	a.openPage(pageServers) // pages: 设置 then 资产, in the order they were opened
+	a.activeTab = -1
+	a.activePage = ""
+
+	steps := []struct {
+		tab  int
+		page string
+	}{
+		{0, ""},           // the start page -> the first session
+		{1, ""},           // the second session
+		{1, pageSettings}, // the first page tab; the session stays under it
+		{1, pageServers},  // the second page tab
+		{-1, ""},          // and around to the start page
+	}
+	for i, st := range steps {
+		a.refocusTerm = false
+		a.cycleTab(1)
+		if a.activeTab != st.tab || a.activePage != st.page {
+			t.Fatalf("after %d Ctrl+Tab: activeTab=%d activePage=%q, want activeTab=%d activePage=%q",
+				i+1, a.activeTab, a.activePage, st.tab, st.page)
+		}
+		if a.activePage != "" && !a.pageOpen(a.activePage) {
+			t.Fatalf("after %d Ctrl+Tab: the page in front %q is not an open page tab: %v", i+1, a.activePage, a.pages)
+		}
+		// A page in front owns the keyboard; a session in front asks for its
+		// terminal back.
+		if want := st.page == ""; a.refocusTerm != want {
+			t.Fatalf("after %d Ctrl+Tab: refocusTerm=%v, want %v (activePage=%q)", i+1, a.refocusTerm, want, a.activePage)
+		}
+		if len(a.tabs) != 2 || len(a.pages) != 2 {
+			t.Fatalf("after %d Ctrl+Tab: the tabs changed: %d sessions, pages %v", i+1, len(a.tabs), a.pages)
+		}
+	}
+
+	// Backwards from the start page: the last page tab, then the one before it,
+	// then the last session — each page tab left behind the session it covers.
+	// The start page was the tab in front, so the session stays where it was.
+	back := []struct {
+		tab  int
+		page string
+	}{
+		{-1, pageServers},
+		{-1, pageSettings},
+		{1, ""},
+		{0, ""},
+		{-1, ""},
+	}
+	for i, st := range back {
+		a.cycleTab(-1)
+		if a.activeTab != st.tab || a.activePage != st.page {
+			t.Fatalf("after %d Ctrl+Shift+Tab: activeTab=%d activePage=%q, want activeTab=%d activePage=%q",
+				i+1, a.activeTab, a.activePage, st.tab, st.page)
+		}
+	}
+}
+
+// TestCycleTabWithOnlyPagesOpen: a window with no session at all still cycles
+// through its page tabs — the page tab is a tab, so the keyboard must reach it.
+func TestCycleTabWithOnlyPagesOpen(t *testing.T) {
+	a := readyApp(demoHosts...)
+	a.openPage(pageSettings)
+	a.activeTab = -1
+	a.activePage = ""
+	a.cycleTab(1)
+	if a.activePage != pageSettings || a.activeTab != -1 {
+		t.Fatalf("Ctrl+Tab to the only page tab: activeTab=%d activePage=%q", a.activeTab, a.activePage)
+	}
+	a.cycleTab(1)
+	if a.activePage != "" || a.activeTab != -1 {
+		t.Fatalf("Ctrl+Tab wrapped to activeTab=%d activePage=%q, want the start page", a.activeTab, a.activePage)
+	}
+	// Nothing to cycle through at all: Ctrl+Tab is a no-op, not a crash.
+	b := readyApp(demoHosts...)
+	b.cycleTab(1)
+	b.cycleTab(-1)
+	if b.activeTab != -1 || b.activePage != "" || len(b.pages) != 0 {
+		t.Fatalf("Ctrl+Tab on an empty window changed it: activeTab=%d activePage=%q pages=%v", b.activeTab, b.activePage, b.pages)
+	}
+}
+
+// TestShortcutCtrlTabReachesAPageTab: the key the user reported — Ctrl+Tab in a
+// rendered window must bring a page tab (设置) to the front and back to the start
+// page, while Ctrl+Alt+N still counts session tabs only.
+func TestShortcutCtrlTabReachesAPageTab(t *testing.T) {
+	a := readyApp(demoHosts...)
+	a.tabs = []*terminalTab{{id: 1, host: "one", forwardPane: newForwardPane()}}
+	a.activeTab = -1
+	a.openSettings()
+	a.activePage = "" // the page tab is open on the strip, the session side is in front
+	tt := ui.NewTester(a.view, 1200, 760)
+	tt.Frame()
+
+	// home -> the first session -> the 设置 page tab.
+	press(tt, ui.Ctrl, ui.KeyTab)
+	if a.activeTab != 0 || a.activePage != "" {
+		t.Fatalf("Ctrl+Tab from the start page: activeTab=%d activePage=%q, want the session", a.activeTab, a.activePage)
+	}
+	press(tt, ui.Ctrl, ui.KeyTab)
+	if a.activePage != pageSettings {
+		t.Fatalf("Ctrl+Tab did not bring the 设置 page tab to the front: activeTab=%d activePage=%q", a.activeTab, a.activePage)
+	}
+	if !tt.HasText("窗口外观") {
+		t.Fatalf("the page tab in front is not what the window shows: %v", tt.Texts())
+	}
+	// Ctrl+Alt+2 is past the last session tab: it does nothing, and it never
+	// picks a page tab by number (the shortcuts page says 会话标签).
+	press(tt, ui.Ctrl|ui.Alt, ui.Key2)
+	if a.activePage != pageSettings || a.activeTab != 0 {
+		t.Fatalf("Ctrl+Alt+2 with one session: activeTab=%d activePage=%q, want the page still in front", a.activeTab, a.activePage)
+	}
+	// From the last tab of the strip Ctrl+Tab wraps to the start page.
+	press(tt, ui.Ctrl, ui.KeyTab)
+	if a.activePage != "" || a.activeTab != -1 {
+		t.Fatalf("Ctrl+Tab from the page tab: activeTab=%d activePage=%q, want the start page", a.activeTab, a.activePage)
+	}
+}
+
 func TestShortcutPanes(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tb := &terminalTab{id: 1, host: "demo", forwardPane: newForwardPane()}

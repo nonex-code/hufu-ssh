@@ -613,20 +613,32 @@ func TestTabSplitOpensAPageWhileSplit(t *testing.T) {
 	if !tt.HasText("界面语言") && !tt.HasText("窗口外观") {
 		t.Fatalf("the settings page is not what the active pane shows: %v", tt.Texts())
 	}
-	// Ctrl+Tab cycles the sessions in the active pane; the other pane keeps
-	// its tab.
+	// Ctrl+Tab walks the whole strip in the active pane. The settings page tab
+	// is the last tab, so the next one is the start page; the other pane keeps
+	// its tab (prod) meanwhile.
+	tt.Key(ui.Ctrl, ui.KeyTab)
+	tt.Frame()
+	if a.activePage != "" || a.activeTab != -1 {
+		t.Fatalf("Ctrl+Tab did not move the active pane to the start page: activeTab=%d activePage=%q", a.activeTab, a.activePage)
+	}
+	if a.split == nil || a.split.other.tab == nil || a.split.other.tab.host != "prod" {
+		t.Fatalf("Ctrl+Tab disturbed the other pane: %+v", a.split)
+	}
+	// The next one is the first session. prod was the other pane's tab: coming
+	// to the front, the panes trade, so a tab is never shown twice.
 	tt.Key(ui.Ctrl, ui.KeyTab)
 	tt.Frame()
 	if a.activePage != "" || a.activeTab != 0 {
 		t.Fatalf("Ctrl+Tab did not move the active pane to the first session: activeTab=%d activePage=%q", a.activeTab, a.activePage)
 	}
-	// prod was the other pane's tab: coming to the front, the panes trade, so
-	// pane 0 now holds the settings page and pane 1 prod.
-	if a.split == nil || a.split.other.page != pageSettings {
-		t.Fatalf("the panes did not trade when prod came to the front: %+v", a.split)
+	if a.split == nil || !a.split.other.empty() {
+		t.Fatalf("the panes did not trade when prod came to the front: %+v", a.split.other)
 	}
 	if a.split.other.tab == a.tabs[a.activeTab] {
 		t.Fatal("the same tab is in both panes")
+	}
+	if !a.pageOpen(pageSettings) {
+		t.Fatalf("Ctrl+Tab closed the settings page tab: %v", a.pages)
 	}
 }
 
