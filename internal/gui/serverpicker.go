@@ -14,7 +14,9 @@ import (
 // The menu also says what this device holds (its capabilities, the connection
 // and its counts) in two rows that are information, not actions, and carries
 // the way into the 服务端 page: 管理服务端… opens it, 添加服务端… opens it with
-// the pairing form unfolded.
+// the pairing form unfolded. The embedded server is one row of the server list
+// like every paired (remote) one, so there is no separate "use the embedded
+// server" item: switching to it is choosing its row.
 func (a *App) serverPicker(c *ui.Context, t *ui.Theme) {
 	name := tr("未选服务端")
 	st := ConnNoServer
@@ -76,11 +78,6 @@ func (a *App) serverPicker(c *ui.Context, t *ui.Theme) {
 			cur := *a.currentServer()
 			if m.Item(tr("重连")).Chosen() {
 				a.connectRemote(cur)
-			}
-		}
-		if a.serverIndex(localServerID) >= 0 && a.curServerID() != localServerID {
-			if m.Item(tr("使用本机内嵌")).Chosen() {
-				a.useLocalServer()
 			}
 		}
 	})
