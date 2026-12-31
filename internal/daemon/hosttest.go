@@ -16,7 +16,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
@@ -41,26 +40,26 @@ func (s *Server) handleHostTest(ctx context.Context, req proto.Request) proto.Re
 	if alias == "" {
 		alias = "draft"
 	}
-	payload, err := json.Marshal(map[string]any{"hosts": map[string]json.RawMessage{alias: a.Host}})
-	if err != nil {
-		return fail(proto.ErrUsage, "host_test: "+err.Error(), req.Host)
+	// The draft is resolved against the catalogue the server already holds
+	// (config.PrepareHost, the same call a load of the whole catalogue makes
+	// for each host and a temporary connection makes): env:/file: references
+	// and paths are resolved and the defaults filled in exactly as a save
+	// would, and a reference to another catalogue host — a ProxyJump hop — is
+	// not refused just because the draft names only itself. Parsing the draft
+	// as a catalogue of its own used to answer "jump host ... is not
+	// configured" for a host whose saved self dials fine.
+	var h config.Host
+	if err := json.Unmarshal(a.Host, &h); err != nil {
+		return fail(proto.ErrUsage, "host_test: the host spec is not a connection: "+err.Error(), req.Host)
 	}
-	dir := s.config().Dir
-	if dir == "" {
-		dir = filepath.Dir(s.vaultPath)
-	}
-	cfg, err := config.Parse(payload, dir)
-	if err != nil {
-		return fail(proto.ErrUsage, "host_test: "+err.Error(), req.Host)
-	}
-	h := cfg.Hosts[alias]
-	if h == nil {
-		return fail(proto.ErrUsage, "host_test: the host spec has no address", req.Host)
-	}
+	h.Alias = alias
 	if strings.TrimSpace(h.Addr) == "" {
 		return fail(proto.ErrUsage, "host_test: host.addr is required", req.Host)
 	}
-	if err := s.TestHost(ctx, h); err != nil {
+	if _, err := s.config().PrepareHost(&h); err != nil {
+		return fail(proto.ErrUsage, "host_test: "+err.Error(), req.Host)
+	}
+	if err := s.TestHost(ctx, &h); err != nil {
 		code, msg := codeOf(err)
 		if code == "" || code == proto.ErrInternal {
 			code = proto.ErrConnect
