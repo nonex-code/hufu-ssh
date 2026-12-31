@@ -142,6 +142,7 @@ func (a *App) settingsSidebar(c *ui.Context, t *ui.Theme) {
 
 func (a *App) languageSettings(c *ui.Context, t *ui.Theme) {
 	p := a.prefs.normalized()
+	a.prefsPageNote(c, t)
 	section(c, t, tr("界面语言"))
 	keys := []string{"system", "zh", "en"}
 	labels := []string{tr("跟随系统"), tr("中文"), "English"}
@@ -151,16 +152,19 @@ func (a *App) languageSettings(c *ui.Context, t *ui.Theme) {
 			sel = i
 		}
 	}
-	if ui.Segmented(c.Key("settings:language"), &sel, labels...).Changed() {
-		a.prefs.Language = keys[sel]
-		a.savePrefs()
+	if ui.Segmented(c.Key("settings:language"), &sel, labels...).Disabled(!a.prefsEditable()).Changed() {
+		p.Language = keys[sel]
+		a.savePrefsAs(p)
 	}
 	ui.Text(c, tr("语言会立即应用到窗口、菜单和对话框。")).
 		FontSize(fontSmall).TextColor(t.TextMuted)
+	ui.Text(c, tr("偏好保存在服务端（settings_get / settings_set）：换一台设备连同一台服务端，主题与语言跟着走。")).
+		FontSize(fontMicro).TextColor(t.TextMuted)
 }
 
 func (a *App) appearanceSettings(c *ui.Context, t *ui.Theme) {
 	p := a.prefs.normalized()
+	a.prefsPageNote(c, t)
 	section(c, t, tr("窗口外观"))
 	// The gallery: every theme as a card with a preview of its colors (or of
 	// its background picture), its name and a hint; a click applies it at once
@@ -208,7 +212,7 @@ func (a *App) themeCard(c *ui.Context, t *ui.Theme, spec themeSpec, selected boo
 			ui.Text(c, tr(spec.Hint)).FontSize(fontMicro).TextColor(t.TextMuted)
 		})
 	})
-	if !selected && card.Clicked() {
+	if !selected && a.prefsEditable() && card.Clicked() {
 		a.setTheme(spec.Key)
 	}
 }
@@ -240,6 +244,7 @@ func themeSwatch(c *ui.Context, spec themeSpec) {
 
 func (a *App) terminalSettings(c *ui.Context, t *ui.Theme) {
 	p := a.prefs.normalized()
+	a.prefsPageNote(c, t)
 	section(c, t, tr("终端配色"))
 	labels := make([]string, len(terminalPresets))
 	chosen := tr(terminalPresets[0].Label)
@@ -249,7 +254,7 @@ func (a *App) terminalSettings(c *ui.Context, t *ui.Theme) {
 			chosen = labels[i]
 		}
 	}
-	if ui.Select(c.Key("settings:terminal"), &chosen, labels).Changed() {
+	if ui.Select(c.Key("settings:terminal"), &chosen, labels).Disabled(!a.prefsEditable()).Changed() {
 		for _, tp := range terminalPresets {
 			if tr(tp.Label) == chosen {
 				a.setTerminalTheme(tp.Key)
@@ -484,70 +489,41 @@ func themeMenuSwatch(c *ui.Context, spec themeSpec) {
 // --- changing preferences ----------------------------------------------------
 
 func (a *App) setAppearance(key string) {
-	a.prefs.Appearance = key
-	a.prefs.Theme = key
-	a.savePrefs()
+	p := a.prefs.normalized()
+	p.Appearance = key
+	p.Theme = key
+	a.savePrefsAs(p)
 }
 
-// setTheme picks one theme of the gallery. savePrefs normalises the pair, so
-// Appearance follows the theme's light/dark side (or stays system).
+// setTheme picks one theme of the gallery. normalized() keeps Appearance in
+// step with the theme's light/dark side (or system).
 func (a *App) setTheme(key string) {
-	a.prefs.Theme = key
-	a.prefs.Appearance = themeSpecFor(key).appearance()
-	a.savePrefs()
+	p := a.prefs.normalized()
+	p.Theme = key
+	p.Appearance = themeSpecFor(key).appearance()
+	a.savePrefsAs(p)
 }
 
 func (a *App) setTerminalTheme(key string) {
-	a.prefs.Terminal = key
-	a.savePrefs()
+	p := a.prefs.normalized()
+	p.Terminal = key
+	a.savePrefsAs(p)
 }
 
-// savePrefs normalises, applies and persists the choice, then repaints every
-// window. Main thread only.
-func (a *App) savePrefs() {
-	a.prefs = a.prefs.normalized()
-	setLanguage(a.prefs.Language)
-	if a.window() != nil {
-		mygo.Theme.SetSource(mygo.ThemeSource(a.prefs.source()))
+// savePrefs writes the current choice to the server and puts the server's
+// answer into effect (savePrefsAs). Main thread only.
+func (a *App) savePrefs() { a.savePrefsAs(a.prefs) }
+
+// prefsPageNote is the one line the appearance pages carry when the
+// preferences cannot be saved from here (read-only: no admin, or no
+// connection) or when the last save failed.
+func (a *App) prefsPageNote(c *ui.Context, t *ui.Theme) {
+	note := a.prefsMsg
+	if note == "" {
+		note = a.prefsReadOnlyNote()
 	}
-	// The terminal follows both the app theme and the terminal palette
-	// (issue #38): a live terminal repaints on either change.
-	a.refreshTerminalThemes()
-	a.saveGeometry()
-	a.invalidate()
-	a.invalidateSettings()
-	a.invalidatePage(pageServers)
-	a.invalidatePage(pageActivity)
-	a.invalidatePage(pageOps)
-	a.invalidatePage(pageCompleter)
-	a.invalidatePage(pageHelp)
-	// Torn-out windows carry the same theme and repaint with it.
-	a.invalidateDetached()
-	if a.popup != nil {
-		a.popup.Invalidate()
+	if note == "" {
+		return
 	}
-	if a.editor != nil {
-		a.editor.Invalidate()
-	}
-	if a.hostKeyWin != nil {
-		a.hostKeyWin.Invalidate()
-	}
-	if a.confirmWin != nil {
-		a.confirmWin.Invalidate()
-	}
-	if a.groupWin != nil {
-		a.groupWin.Invalidate()
-	}
-	if a.authWin != nil {
-		a.authWin.Invalidate()
-	}
-	if a.mfaWin != nil {
-		a.mfaWin.Invalidate()
-	}
-	if a.pickWin != nil {
-		a.pickWin.Invalidate()
-	}
-	if a.hostsUI.batchWin != nil {
-		a.hostsUI.batchWin.Invalidate()
-	}
+	ui.Text(c, note).FontSize(fontSmall).TextColor(t.Warning).SingleLine()
 }

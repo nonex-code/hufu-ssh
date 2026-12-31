@@ -138,7 +138,7 @@ func TestBundledFontsRegister(t *testing.T) {
 }
 
 func TestSettingsViewAndPrefs(t *testing.T) {
-	a := readyApp(demoHosts...)
+	a, _, _ := prefsTestApp(t, demoHosts...)
 	tt := ui.NewTester(a.settingsView, 840, 600)
 	// The page list and the default appearance page.
 	for _, want := range []string{"外观", "终端", "安全", "关于", "跟随系统", "白", "黑"} {

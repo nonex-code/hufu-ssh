@@ -112,9 +112,11 @@ func TestThemeButtonMenuListsEveryTheme(t *testing.T) {
 }
 
 // TestThemeButtonMenuAppliesEveryTheme: choosing an item applies that theme at
-// once, its light/dark side with it, and the button's label follows.
+// once, its light/dark side with it, and the button's label follows. The
+// preference is the server's now (settings_get / settings_set), so the window
+// is attached to a fake server: the click really goes through settings_set.
 func TestThemeButtonMenuAppliesEveryTheme(t *testing.T) {
-	a := readyApp(demoHosts...)
+	a, _, _ := prefsTestApp(t, demoHosts...)
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 	for _, spec := range themeSpecs {
@@ -138,7 +140,7 @@ func TestThemeButtonMenuAppliesEveryTheme(t *testing.T) {
 // TestThemeButtonMenuNavyDraws: choosing 墨蓝 sets the theme and paints the
 // window in its palette, as the brief of #39 asks.
 func TestThemeButtonMenuNavyDraws(t *testing.T) {
-	a := readyApp(demoHosts...)
+	a, _, _ := prefsTestApp(t, demoHosts...)
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 	openThemeMenu(t, tt)
@@ -166,7 +168,7 @@ func TestThemeButtonMenuNavyDraws(t *testing.T) {
 // TestThemeButtonRightClickOpensSameMenu: the secondary button opens the same
 // menu, without changing the theme by itself.
 func TestThemeButtonRightClickOpensSameMenu(t *testing.T) {
-	a := readyApp(demoHosts...)
+	a, _, _ := prefsTestApp(t, demoHosts...)
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 	if err := tt.RightClick(themeLabel(t, tt)); err != nil {
@@ -212,10 +214,16 @@ func TestThemeButtonMoreSettings(t *testing.T) {
 // Chinese left in the English interface.
 func TestThemeButtonMenuInEnglish(t *testing.T) {
 	t.Cleanup(func() { setLanguage("zh") })
-	a := readyApp(demoHosts...)
+	a, _, _ := prefsTestApp(t, demoHosts...)
 	a.prefs.Language = "en"
 	a.savePrefs()
 	setLanguage("en")
+	// The server's own name is user data (the embedded one is born 本机内嵌,
+	// which the picker shows as it is): give it an English name so this test
+	// keeps checking the window's own wording, not the server's name.
+	for i := range a.servers {
+		a.servers[i].Name = "Embedded"
+	}
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 	label := "Theme: Follow system (click to switch)"

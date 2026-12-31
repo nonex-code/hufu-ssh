@@ -22,7 +22,6 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 
-	"github.com/nonex-code/hufu-ssh/internal/completer"
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
@@ -140,8 +139,17 @@ type App struct {
 	// prefs is the appearance the user chose; main thread only, like the
 	// settings page it edits. The page's own state lives here, not on a tab or
 	// in a window: the pages are tabs of the main window now (pages.go).
-	prefs       themePrefs
-	settingsTab string
+	//
+	// The server is the one source of these preferences (prefs_server.go):
+	// a.prefs is the mirror of the snapshot settings_get answers with, and
+	// changing one writes it back with settings_set before it is put into
+	// effect. prefsMsg is the last answer of that page (why it could not be
+	// saved, or that it is read-only here) and prefsSyncedRC is the connection
+	// a.prefs was last read from, so a switch to another server refreshes it.
+	prefs         themePrefs
+	prefsMsg      string
+	prefsSyncedRC *serverClient
+	settingsTab   string
 	// The server registry and the current server (servers_store.go): the one
 	// place the window says which server it is talking to. The picker in the
 	// menu row and the status band under the tab row read them; pages switch
@@ -228,8 +236,10 @@ type App struct {
 	cmdHandlers []termcmd.Handler
 	// complete is the history store behind the command completer, opened on
 	// first use (completeStore); completerWin and completerUI are its
-	// management window. Main thread only.
-	complete     *completer.FileStore
+	// management window. The history lives on the server now
+	// (completer_server.go): the store the window uses is the server's behind
+	// a temporary cache. Main thread only.
+	complete     completerStore
 	completeOnce sync.Once
 	completerUI  completerUI
 	// pages are the page tabs open beside the sessions, in the order they
@@ -386,7 +396,10 @@ func Run(opts Options) error {
 	}
 
 	state := loadWindowState(statePath(opts.VaultPath))
-	a.prefs = state.themePrefs()
+	// The appearance preferences are the server's (prefs_server.go): the local
+	// gui.json no longer names them, so the window starts from the defaults and
+	// takes the server's snapshot once its connection is up (maybeSyncPrefs).
+	a.prefs = themePrefs{}.normalized()
 	if dir, err := a.env().AppDir(); err == nil {
 		// The conversations live with the server now (ai_session_* ops); the
 		// local directory is only read once to import an older install.
@@ -474,28 +487,19 @@ func (a *App) window() *mygo.Window {
 	return a.win
 }
 
-// saveGeometry remembers the window for the next run.
-func (a *App) saveGeometry() {
-	w := a.window()
-	if w == nil {
-		return
-	}
-	width, height := w.Size()
-	x, y := w.Position()
+// geometryState is what the window writes into gui.json: the state read from
+// the file first — so the keys this window does not own survive, above all the
+// server's preference keys, which live in this very file on this machine's own
+// server — with the geometry and the other local window keys filled in. Main
+// thread only.
+func (a *App) geometryState(st windowState, width, height, x, y int, maximized bool) windowState {
 	if !validPosition(x, y) {
 		// Minimized windows report the (-32000, -32000) sentinel. Keeping
 		// the last good corner beats saving it and starting off screen.
-		prev := loadWindowState(statePath(a.opts.VaultPath))
-		x, y = prev.X, prev.Y
+		x, y = st.X, st.Y
 	}
-	st := windowState{
-		Width:     width,
-		Height:    height,
-		X:         x,
-		Y:         y,
-		Maximized: w.IsMaximized(),
-	}
-	st.setThemePrefs(a.prefs)
+	st.Width, st.Height, st.X, st.Y = width, height, x, y
+	st.Maximized = maximized
 	st.Recent = a.recent
 	st.AutoCheckUpdate = &a.autoCheckUpdate
 	st.AutoInstallUpdate = a.autoInstallUpdate
@@ -508,7 +512,26 @@ func (a *App) saveGeometry() {
 	if st.Height < minHeight {
 		st.Height = defaultHeight
 	}
-	if err := saveWindowState(statePath(a.opts.VaultPath), st); err != nil {
+	return st
+}
+
+// saveGeometry remembers the window for the next run.
+func (a *App) saveGeometry() {
+	w := a.window()
+	if w == nil {
+		return
+	}
+	width, height := w.Size()
+	x, y := w.Position()
+	path := statePath(a.opts.VaultPath)
+	// The window writes only what belongs to this machine. The preference keys
+	// of the file (theme, appearance, terminal_theme, language) belong to the
+	// server's settings ops (prefs_server.go) — and on this machine's own
+	// server that is the very same gui.json — so they are carried over
+	// untouched instead of being rewritten from a.prefs (a second store of the
+	// same choice).
+	st := a.geometryState(loadWindowState(path), width, height, x, y, w.IsMaximized())
+	if err := saveWindowState(path, st); err != nil {
 		// Geometry is a nicety; never block closing on it.
 		_ = err
 	}
@@ -561,6 +584,13 @@ type uiState struct {
 }
 
 func (a *App) snapshot() uiState {
+	// A new connection in front means the server's preferences may be another
+	// server's: pull them into the mirror (prefs_server.go). One background
+	// read per connection; a headless window has nothing to repaint.
+	a.maybeSyncPrefs()
+	// The completer's history lives on the server too: read it once per
+	// connection (completer_server.go).
+	a.maybeLoadCompleter()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var groups []string
