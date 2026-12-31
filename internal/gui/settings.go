@@ -71,8 +71,8 @@ func (a *App) settingsView(c *ui.Context) {
 			})
 			ui.Divider(c)
 			ui.Scroll(c).Grow(1).Padding(24).Gap(gapWide).Children(func() {
-				// The server side is read-only until the server settings API
-				// exists: no form that cannot save (settings_scope.go).
+				// The server side: the server's facts and — connected with admin —
+				// its editable settings (settings_scope.go, settings_server.go).
 				if a.settingsScope == scopeServer {
 					a.serverSettings(c, t)
 					return
