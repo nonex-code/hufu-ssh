@@ -181,6 +181,7 @@ func TestHelpDocCoversEverySection(t *testing.T) {
 		"**",
 		"sshd",
 		"not_running",
+		"ZMODEM",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("help document does not mention %q", want)
@@ -849,6 +850,10 @@ func TestHelpDocStatesTheAuditedFacts(t *testing.T) {
 		"通配符只支持用在最后一段路径上",
 		"所有文件都读失败",
 		"忽略 N 个重复的源",
+		// 3. the terminal's ZMODEM side: a remote sz/rz moves files.
+		"ZMODEM：远端 sz / rz",
+		"正在接收",
+		"brew install lrzsz",
 		// 6. the completer panel.
 		"mdview",
 		// 7. monitoring: the always sampler, retention, the webhook, alerts.
