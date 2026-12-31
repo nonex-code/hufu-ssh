@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -323,16 +324,40 @@ func (rc *serverClient) loadCatalogue(ctx context.Context, a *App) error {
 	rc.cfg, rc.cfgRev = cfg, rev
 	rc.mu.Unlock()
 	if a != nil {
-		// The audit trail is still the local file the window tails (the
-		// catalogue names it); audit_query replaces this in a later batch.
-		if p := strings.TrimSpace(cfg.Defaults.AuditLog); p != "" {
-			a.mu.Lock()
-			a.auditPath = p
-			a.mu.Unlock()
-		}
+		// The audit trail: the path the catalogue names (defaults.audit_log), or
+		// — for this machine's own server — the file beside the data directory,
+		// which is where the daemon puts it when nothing names one
+		// (auditPathFor). It is set every time, empty included: switching to a
+		// server with no trail of its own must not keep showing another's.
+		audit := auditPathFor(cfg, rc.kind)
+		a.mu.Lock()
+		a.auditPath = audit
+		a.mu.Unlock()
 		a.refreshHostList(ctx, rc)
 	}
 	return nil
+}
+
+// auditPathFor is the audit trail the window tails. The catalogue may name one
+// (defaults.audit_log); when it does not, the server on this machine keeps its
+// trail beside the data directory — the same third fallback the daemon takes
+// (internal/daemon/server.go: opts.AuditPath, then defaults.audit_log, then
+// appdir.AuditLogPath), so the window finds the file the server is writing.
+// A paired server's trail lives on that machine, so nothing local is guessed
+// for it.
+func auditPathFor(cfg *config.Config, kind string) string {
+	if cfg != nil {
+		if p := strings.TrimSpace(cfg.Defaults.AuditLog); p != "" {
+			return p
+		}
+	}
+	if kind != "local" {
+		return ""
+	}
+	if p, err := appdir.AuditLogPath(); err == nil {
+		return p
+	}
+	return ""
 }
 
 // parseConfigGet turns the sanitized config_get document into the read model
