@@ -409,6 +409,9 @@ func (s *serverCompleterStore) connLocked(rc *serverClient) bool {
 	}
 	s.hostsRead = map[string]bool{}
 	s.hostsReading = map[string]bool{}
+	// The defaults below mirror internal/completer's defaultPrefs() (unexported,
+	// so they are written out here): Sanitize true, RetentionDays 90,
+	// MaxRowsPerHost 100000 — 与 completer.defaultPrefs() 保持一致（内部默认值未导出）.
 	if err := s.st.SetPrefs(completer.Prefs{
 		Sanitize: true, RetentionDays: 90, MaxRowsPerHost: 100000,
 		Abbr: []completer.Abbr{}, Pinned: []string{}, Hidden: []string{},
