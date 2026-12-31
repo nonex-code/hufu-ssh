@@ -208,7 +208,7 @@ type App struct {
 	// (clusterSts, keyed by registry entry id), and the one-host health read
 	// its monitor goes through — nil means the real client.Call, a test hands
 	// in its own.
-	clusterSts map[string]*clusterState
+	clusterSts   map[string]*clusterState
 	clusterFetch func(ctx context.Context, host string) (health.Snapshot, error)
 	// clusterRun is the 运行 panel's run seam: nil means cluster.Run against
 	// the agent endpoint, a test hands in its own so no daemon is needed.
