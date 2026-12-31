@@ -51,7 +51,10 @@ func init() {
 		"地址":         "Address",
 		"连接状态":       "Connection state",
 		"本设备权能":      "This device's capabilities",
-		"这些设置存在服务端；在这里修改需要服务端 API 与 admin 权能（尚未接入，本页暂为只读）。": "These settings live on the server; changing them here needs the server API and the admin capability (not wired yet — this page is read-only for now).",
+		"这些设置存在服务端。": "These settings live on the server.",
+		"下面这些设置保存在服务端 vault；保存走服务端的配置编辑（admin 权能，过审批门并记审计）。留空的密钥字段保持原值不动。": "These settings are stored in the server's vault; saving goes through the server's config edit (admin capability, approval gate and audit trail). A secret field left empty keeps its stored value.",
+		"本设备未授予 admin 权能：服务端设置只读":                  "This device has not been granted the admin capability: server settings are read-only",
+		"服务端未连接：服务端设置只读（连上后、本设备有 admin 权能时可在这里修改）": "The server is not connected: server settings are read-only (once connected, a device with the admin capability can edit them here)",
 	} {
 		if _, ok := enCatalog[zh]; !ok {
 			enCatalog[zh] = en

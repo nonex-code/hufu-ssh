@@ -194,6 +194,9 @@ type App struct {
 	ops *opsState
 	// The 命令策略 page's form (#962). Main thread only.
 	policyUI policyUIState
+	// The editable 本服务端 half of the settings page: the drafts of its fields
+	// and the last note of each section (settings_server.go). Main thread only.
+	srvSet serverSettingsUI
 	// The 集群 page (cluster M1): its state, and the one-host health read its
 	// monitor goes through — nil means the real client.Call, a test hands in
 	// its own.

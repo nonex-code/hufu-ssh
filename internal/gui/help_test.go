@@ -876,6 +876,10 @@ func TestHelpDocStatesTheAuditedFacts(t *testing.T) {
 		// 15. the server page.
 		"每个服务端各有一份工作区",
 		"2 秒",
+		// 17. settings: the editable 本服务端 half.
+		"保存 AI 设置",
+		"本设备未授予 admin 权能：服务端设置只读",
+		"服务端未连接：服务端设置只读",
 		// 20. the appendix: the output contract and the flags.
 		"输出契约与参数解析规则",
 		"container compose",
@@ -909,6 +913,8 @@ func TestHelpDocStatesTheAuditedFacts(t *testing.T) {
 		"导出后的完整路径显示在面板顶部",
 		// The guide is no longer an embedded HTML document.
 		"go:embed",
+		// The 本服务端 half is editable now (settings_server.go).
+		"在这里修改需要服务端 API 与 admin 权能",
 	} {
 		if strings.Contains(text, gone) {
 			t.Errorf("help document still carries the out-of-date sentence %q", gone)

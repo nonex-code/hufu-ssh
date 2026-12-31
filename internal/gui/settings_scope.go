@@ -8,9 +8,11 @@ import (
 
 // The settings page is split in two by a segmented row at its top: what belongs
 // to this client (gui.json — theme, shortcuts, updates; it never leaves the
-// machine) and what belongs to the current server (AI participation, approval
-// policy, capabilities). Only the client side is editable here for now: the
-// server side is read-only until the server's settings API exists (W4-B).
+// machine) and what belongs to the current server (AI, MCP, notify, monitor,
+// health sampling, approval policy, capabilities). The server half is editable
+// through the server's own config edit op when the connection is up and this
+// device holds the admin capability (settings_server.go); otherwise it stays
+// the read-only facts and says why.
 const (
 	scopeClient = "client"
 	scopeServer = "server"
@@ -70,9 +72,10 @@ func (a *App) settingsScopeButton(c *ui.Context, t *ui.Theme, scope, label strin
 }
 
 // serverSettings is the 本服务端 side: what the window knows about the current
-// server, read-only. The editable server settings (AI participation, approval
-// policy, pairing) arrive when the server API does; until then this pane is
-// the honest answer instead of a form that cannot save.
+// server, and — when the server is connected and this device holds the admin
+// capability — the server's own editable settings (settings_server.go).
+// Without admin, or while the server is not connected, it stays the read-only
+// facts and says why.
 func (a *App) serverSettings(c *ui.Context, t *ui.Theme) {
 	e := a.currentServer()
 	if e == nil {
@@ -100,8 +103,14 @@ func (a *App) serverSettings(c *ui.Context, t *ui.Theme) {
 			a.scopeField(c, t, tr("连接状态"), stateLabel(a.connState()))
 			a.scopeField(c, t, tr("本设备权能"), caps)
 		})
-		ui.Text(c, tr("这些设置存在服务端；在这里修改需要服务端 API 与 admin 权能（尚未接入，本页暂为只读）。")).
-			FontSize(fontSmall).TextColor(t.TextMuted)
+		if a.serverSettingsEditable() {
+			ui.Text(c, tr("下面这些设置保存在服务端 vault；保存走服务端的配置编辑（admin 权能，过审批门并记审计）。留空的密钥字段保持原值不动。")).
+				FontSize(fontSmall).TextColor(t.TextMuted)
+			a.serverSettingsForms(c, t)
+		} else {
+			ui.Text(c, tr("这些设置存在服务端。")).FontSize(fontSmall).TextColor(t.TextMuted)
+			ui.Text(c, a.serverSettingsReadOnlyNote()).FontSize(fontSmall).TextColor(t.TextMuted)
+		}
 		// Locking the server's vault is a plain request a device with admin may
 		// send; the band then shows the locked state (vault_lock, proto 2).
 		if rc, ok := e.conn.(*serverClient); ok && rc.State() == ConnConnected && a.hasCap(capAdmin) {
@@ -114,6 +123,24 @@ func (a *App) serverSettings(c *ui.Context, t *ui.Theme) {
 			ui.Text(c, a.unlockNote).FontSize(fontSmall).TextColor(t.Warning)
 		}
 	})
+}
+
+// serverSettingsEditable reports whether the 本服务端 half draws its editable
+// forms: a live connection whose device holds the admin capability. The forms
+// save through the server's config edit op (OpConfigEdit), which is an admin
+// operation — without admin, or while the server is not connected, the half
+// stays read-only.
+func (a *App) serverSettingsEditable() bool {
+	return a.connState() == ConnConnected && a.hasCap(capAdmin) && a.client() != nil
+}
+
+// serverSettingsReadOnlyNote says in one line why the 本服务端 half is
+// read-only: no admin capability on a connected server, or no connection.
+func (a *App) serverSettingsReadOnlyNote() string {
+	if a.connState() == ConnConnected {
+		return tr("本设备未授予 admin 权能：服务端设置只读")
+	}
+	return tr("服务端未连接：服务端设置只读（连上后、本设备有 admin 权能时可在这里修改）")
 }
 
 // scopeField is one label / value pair of the read-only server pane.
