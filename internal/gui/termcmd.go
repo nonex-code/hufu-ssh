@@ -132,6 +132,13 @@ func (c *shellConn) Resize(cols, rows int) error {
 }
 
 func (c *shellConn) Write(p []byte) (int, error) {
+	if c.zm != nil && c.zm.active() {
+		// A ZMODEM transfer owns the stream: what the keyboard types (and
+		// what the widget reports back unprompted) must not be mixed into the
+		// protocol, or the remote sz/rz would read it as a garbled frame.
+		// Ctrl+C is taken before this, in OnKey: it cancels the transfer.
+		return len(p), nil
+	}
 	if isTerminalReport(p) {
 		// The widget answering a query the remote program made (DA, DSR,
 		// DECRQM, XTVERSION, a colour report): the shell gets its answer, but
