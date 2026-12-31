@@ -11,6 +11,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -223,5 +225,60 @@ func TestExportActivityWithoutAuditLogExplainsWhy(t *testing.T) {
 	}
 	if !strings.Contains(st.exportMsg, tr("没有审计日志可导出。")) {
 		t.Fatalf("export message = %q", st.exportMsg)
+	}
+}
+
+// The audit trail the window tails. The catalogue may name one
+// (defaults.audit_log); when it names none — which is what a fresh vault holds
+// — the server on this machine keeps its trail beside the data directory, and
+// the window has to look there or the 审计 page reads nothing while the daemon
+// writes thousands of rows. A paired server keeps its trail on its own
+// machine, so no local path is guessed for it.
+func TestAuditPathForTheTrailTheWindowTails(t *testing.T) {
+	local := ""
+	if p, err := appdir.AuditLogPath(); err == nil {
+		local = p
+	}
+	if local == "" {
+		t.Skip("no per-user data directory on this machine")
+	}
+
+	// A freshly created vault names no audit path: that is the case the
+	// fallback exists for.
+	plain, err := config.EmptyPayload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := config.Parse(plain, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Defaults.AuditLog != "" {
+		t.Fatalf("a fresh vault names an audit path %q: the fallback would not be needed", fresh.Defaults.AuditLog)
+	}
+	if got := auditPathFor(fresh, "local"); got != local {
+		t.Errorf("fresh vault, local server: auditPathFor = %q, want the daemon's default %q", got, local)
+	}
+
+	for _, c := range []struct {
+		name, path, kind, want string
+	}{
+		{"catalogue names a path", "/var/log/hufu/audit.log", "local", "/var/log/hufu/audit.log"},
+		{"catalogue names a path, paired server", "/var/log/hufu/audit.log", "tls", "/var/log/hufu/audit.log"},
+		{"no path, local server", "", "local", local},
+		{"blank path, local server", "   ", "local", local},
+		{"no path, paired server", "", "tls", ""},
+	} {
+		cfg := &config.Config{}
+		cfg.Defaults.AuditLog = c.path
+		if got := auditPathFor(cfg, c.kind); got != c.want {
+			t.Errorf("%s: auditPathFor = %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := auditPathFor(nil, "local"); got != local {
+		t.Errorf("no catalogue, local server: auditPathFor = %q, want %q", got, local)
+	}
+	if got := auditPathFor(nil, "tls"); got != "" {
+		t.Errorf("no catalogue, paired server: auditPathFor = %q, want empty", got)
 	}
 }
