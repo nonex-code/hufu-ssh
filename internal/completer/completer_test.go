@@ -671,7 +671,13 @@ func TestCompleterLoadShellHistoryRefreshesAnOpenBar(t *testing.T) {
 	f := newCompFixture(t, "prod", 10*time.Millisecond)
 	f.typeText("kub")
 	if got := f.comp.Suggest(); len(got) != 0 {
-		t.Fatalf("candidates before the history was read: %+v", got)
+		// The built-in table (builtins.go) may answer one typed word; the
+		// shell's history has not been read yet, so nothing may come from it.
+		for _, c := range got {
+			if c.Source != SourceBuiltin {
+				t.Fatalf("candidates before the history was read: %+v", got)
+			}
+		}
 	}
 	before := f.changeCount()
 	f.comp.LoadShellHistory(map[string][]byte{".bash_history": []byte("kubectl get pods\n")})

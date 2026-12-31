@@ -24,8 +24,13 @@ func TestCompleteFromShellHistory(t *testing.T) {
 	if got := st.Complete("prod", "d"); len(got) != 1 || got[0].Text != "docker ps" {
 		t.Fatalf("Complete(d) = %+v", got)
 	}
-	if got := st.Complete("staging", "kub"); len(got) != 0 {
-		t.Fatalf("another host saw this host's shell history: %+v", got)
+	// Another host sees nothing of this host's shell history: the built-in
+	// table answers its own command names (builtins.go), never a line of the
+	// shell history that belongs to prod.
+	for _, c := range st.Complete("staging", "kub") {
+		if c.Source != SourceBuiltin {
+			t.Fatalf("another host saw this host's shell history: %+v", c)
+		}
 	}
 }
 
@@ -48,22 +53,30 @@ func TestOwnRecordOutranksShellHistory(t *testing.T) {
 	}
 }
 
-// TestCompleteSubstringMatchesSingleWord: a typed word (3+ runes) that sits
-// inside a command finds it, and accepting replaces the typed word (the
-// insert backs over it) instead of appending to it.
-func TestCompleteSubstringMatchesSingleWord(t *testing.T) {
+// TestCompleteSubstringMatchesTheCommandWord: a typed word (3+ runes) that sits
+// inside a command's command word finds it, and accepting completes the command
+// name alone — backing over what was typed, never pulling a whole remembered
+// command line (arguments and all) onto the prompt.
+func TestCompleteSubstringMatchesTheCommandWord(t *testing.T) {
 	st, now := openTestStore(t)
 	addRec(t, st, "prod", "kubectl get pods", now)
 
-	got := st.Complete("prod", "pods")
+	got := st.Complete("prod", "ectl")
 	if len(got) != 1 || got[0].Text != "kubectl get pods" {
-		t.Fatalf("Complete(pods) = %+v", got)
+		t.Fatalf("Complete(ectl) = %+v", got)
 	}
-	if want := strings.Repeat("\x7f", len("pods")) + "kubectl get pods"; got[0].Insert != want {
+	// "ectl" + four backspaces + "kubectl" leaves the command name on the line.
+	if want := strings.Repeat("\x7f", len("ectl")) + "kubectl"; got[0].Insert != want {
 		t.Fatalf("Insert = %q, want %q", got[0].Insert, want)
 	}
-	// Two runes are too short to guess a command from.
-	if got := st.Complete("prod", "po"); len(got) != 0 {
+	// A word inside the argument list is not a command: it completes nothing,
+	// rather than guessing a whole line from a half-typed argument.
+	if got := st.Complete("prod", "pods"); len(got) != 0 {
+		t.Fatalf("a word in the argument list completed a whole line: %+v", got)
+	}
+	// Two runes are too short to guess a command from (and no builtin starts
+	// with "bc").
+	if got := st.Complete("prod", "bc"); len(got) != 0 {
 		t.Fatalf("a 2-rune substring matched: %+v", got)
 	}
 	// A line with arguments is only completed by prefix: no guessing a whole
@@ -73,27 +86,31 @@ func TestCompleteSubstringMatchesSingleWord(t *testing.T) {
 	}
 }
 
-// TestMatchQualityOrdersTheHits: what the user is typing (a prefix) sorts
-// ahead of a word inside a command, which sorts ahead of a hit inside a word.
+// TestMatchQualityOrdersTheHits: what the user is typing (a prefix) sorts ahead
+// of the typed word sitting inside the command word, which sorts ahead of a
+// one-letter miss of the command word.
 func TestMatchQualityOrdersTheHits(t *testing.T) {
 	st, now := openTestStore(t)
-	addRec(t, st, "prod", "kubectl pods list", now)
-	st.SetShellHistory("prod", []string{"xpods-tool"})
+	addRec(t, st, "prod", "kubectl get pods", now) // the prefix
+	addRec(t, st, "prod", "mykubectl run", now)    // inside the command word
+	addRec(t, st, "prod", "kubctl run", now)       // one edit away
 
-	got := st.Complete("prod", "pods")
-	if len(got) != 2 {
+	got := st.Complete("prod", "kubectl")
+	if len(got) != 3 {
 		t.Fatalf("Complete = %+v", got)
 	}
-	if got[0].Text != "kubectl pods list" || got[1].Text != "xpods-tool" {
+	if got[0].Text != "kubectl get pods" || got[1].Text != "mykubectl run" || got[2].Text != "kubctl run" {
 		t.Fatalf("order = %+v", got)
 	}
-
-	st2, now2 := openTestStore(t)
-	addRec(t, st2, "prod", "checker", now2)           // prefix
-	addRec(t, st2, "prod", "git checkout main", now2) // a word starts with it
-	got = st2.Complete("prod", "check")
-	if len(got) != 2 || got[0].Text != "checker" || got[1].Text != "git checkout main" {
-		t.Fatalf("prefix did not beat a word-start hit: %+v", got)
+	// The prefix hit appends; the two guesses write the command name alone.
+	if got[0].Insert != " get pods" {
+		t.Fatalf("prefix insert = %q", got[0].Insert)
+	}
+	if want := strings.Repeat("\x7f", 7) + "mykubectl"; got[1].Insert != want {
+		t.Fatalf("substring insert = %q, want %q", got[1].Insert, want)
+	}
+	if want := strings.Repeat("\x7f", 7) + "kubctl"; got[2].Insert != want {
+		t.Fatalf("typo insert = %q, want %q", got[2].Insert, want)
 	}
 }
 
@@ -133,8 +150,12 @@ func TestShellHistorySuggestsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st2.Close()
-	if got := st2.Complete("prod", "kub"); len(got) != 0 {
-		t.Fatalf("shell history was persisted: %+v", got)
+	// The built-in table is asked again after the restart (builtins.go); no
+	// line of the shell's history may come back from disk.
+	for _, c := range st2.Complete("prod", "kub") {
+		if c.Source != SourceBuiltin {
+			t.Fatalf("shell history was persisted: %+v", c)
+		}
 	}
 	// Hidden hides a shell line and a record alike.
 	st2.SetShellHistory("prod", []string{"kubectl get pods"})
