@@ -338,14 +338,15 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   characters, is passed straight through; `Tab` stays the shell's own
   completion. Candidates appear from the first character typed (prefix matches
   first; after a space it completes the next argument token; word-start,
-  substring and one-typo matches need 3+ characters): they come from this
-  machine's records (`~/.hufu-ssh/complete/`, per host), the shell's own
+  substring and one-typo matches need 3+ characters): they come from the
+  server's records (`completer_records_get`, per host; every command typed is
+  written back with `completer_record_add`), the shell's own
   history files (`~/.bash_history`, `~/.zsh_history`, `$HISTFILE` — hints only,
-  lower weight, scrubbed the same way, never written to local records), and a
+  lower weight, scrubbed the same way, never written to the server's records), and a
   **built-in table of common commands** (cd / ls / cat / grep / ssh / scp /
   tar / git / docker / kubectl / systemctl / journalctl / curl / sudo /
   python3 and dozens more; it starts at the second character typed and always
-  ranks behind this machine's records and the shell history, is never written
+  ranks behind the server's records and the shell history, is never written
   to disk or to the records), so a host with no history yet can complete too.
   Completion writes **one command only**: a guessed match (word-start,
   substring, one typo) is only looked for in the first word of the line (the
@@ -689,14 +690,17 @@ with an 「打开 AI 设置」 button.
   (`completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` (`paused` /
   `sanitize` / `retention_days` 1..3650, only the fields given) /
   `completer_clear_host` (irreversible; the dry run counts the entries, bytes
-  and the `<hash>.jsonl` file), writing `~/.hufu-ssh/complete/`; while the completion page is open in the window,
-  any switch on it writes the whole prefs.json back and may overwrite an outside
-  change — close that page or reopen the window for it to take effect), settings
+  and the `<hash>.jsonl` file), writing `~/.hufu-ssh/complete/` on the MCP / AI
+  face; the desktop window over mux sends the same ops to the server, where the
+  completion page reads and writes that store (`completer_state` /
+  `completer_records_get` / `completer_record_add`), no longer a local file),
+  settings
   allow-list 2 (`settings_get` read-only; `settings_set` changes only `theme` =
   `system|light|dark|paper|mint|navy|charcoal|forest|night`, `terminal_theme` =
   `window|catppuccin|tokyonight|onedark|solarized`, `language` = `system|zh|en`,
-  keeping every other gui.json key as it was; a running window writes its whole
-  in-memory copy back when it closes, so closing the window first is safest),
+  keeping every other gui.json key as it was; the window itself changes these
+  through the same `settings_set` and re-reads `settings_get`, so a closing
+  window no longer overwrites a change),
   AI sessions 2 (`ai_session_list` read-only, newest `updated` first; `ai_session_delete` deletes one or
   several conversation files and rewrites the index under
   `~/.hufu-ssh/ai-sessions/`) — those 6 writes never reach the daemon either.
@@ -785,12 +789,12 @@ The honest state of the browser front end: **the browser's terminal is implement
 - `temp_host_save` / `temp_host_get` / `temp_host_forget` / `temp_host_set_password` / `temp_host_trust` (the window's temporary connections, which live only in the server's memory), `vault_passwd` and `host_test` (dials a host that has not been saved yet);
 - `ops_status_get` / `ops_status_save` (the ops workbench state), `ai_session_read` / `ai_session_save` / `ai_session_list` / `ai_session_delete` (AI conversations), `ai_memory_save` and `ai_models`;
 - `upload_dir` / `download_dir` / `write_string` / `fs_home` (whole-directory transfers, writing a text file and the session's home on a session — the same session-capability, human-only family as `fs_*`);
-- `script_list` / `script_save` / `script_delete` / `script_import` / `script_export` (the script library, the same shared implementation MCP and the AI use), `script_show` (a daemon-side read op returning one whole script document; read + human-only), `completer_state` / `completer_import` / `completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`, `policy_list` / `policy_save` / `policy_delete`, `device_list` / `device_revoke` and `settings_get` / `settings_set`;
+- `script_list` / `script_save` / `script_delete` / `script_import` / `script_export` (the script library, the same shared implementation MCP and the AI use), `script_show` (a daemon-side read op returning one whole script document; read + human-only), `completer_state` / `completer_import` / `completer_records_get` / `completer_record_add` / `completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` / `completer_clear_host`, `policy_list` / `policy_save` / `policy_delete`, `device_list` / `device_revoke` and `settings_get` / `settings_set`;
 - `copilot_send` (one whole turn, see below).
 
 Save semantics: `ai_save` / `policy_save` / `defaults_save` / `notify_save` / `monitor_save` are **patches** — objects merge key by key recursively, arrays and scalars replace the old value whole, omitted keys keep their value, and `null` or `""` clears (in `config_get` a literal secret comes back as `""` with `<key>_set=true`, so echoing the snapshot back does not wipe it). `mcp_save` replaces the **whole** block: `{}` clears it, `servers[]` and `permissions` are not merged key by key, and the one carry-over is that a header or env value sent as `""` for a server of the same name keeps the live literal — an omitted key deletes.
 
-**State moved to the server, with a one-time migration.** AI conversations (`ai-sessions/`), the ops workbench state (`ops-status.json`) and the script library (`runbooks/`) now live on the server: the first two through `ai_session_*` / `ops_status_*`, the library through `script_*`. On upgrade the old local files are **imported once**: only when the server has none yet and the local ones exist is anything imported, and afterwards the old directory is renamed to `.imported` (`ai-sessions.imported` / `runbooks.imported`) so it never happens twice; `ops-status` is saved into the server once when the server's copy is empty. The window's own preferences (`gui.json`: theme, language, window geometry, update switch) and the command completer's data (`~/.hufu-ssh/complete/`) stay on the client machine — the completer panel says 「仅本机」 (this machine only).
+**State moved to the server, with a one-time migration.** AI conversations (`ai-sessions/`), the ops workbench state (`ops-status.json`), the script library (`runbooks/`), the window's appearance / language preferences (`settings_get` / `settings_set`) and the command completer's records (`completer_records_get` / `completer_record_add`) now live on the server: the first two through `ai_session_*` / `ops_status_*`, the library through `script_*`. On upgrade the old local files are **imported once**: only when the server has none yet and the local ones exist is anything imported, and afterwards the old directory is renamed to `.imported` (`ai-sessions.imported` / `runbooks.imported` / `complete.imported`) so it never happens twice; `ops-status` is saved into the server once when the server's copy is empty. Changing the theme, the terminal palette or the interface language in the window is `settings_set` (an admin operation, re-read with `settings_get` on success); the local `gui.json` keeps only the window geometry, recent connections, update switches and the monitor panel state (the window no longer reads or writes the theme / language keys in it). The completer page reads and writes the server's store (`completer_state` / `completer_records_get` / `completer_record_add` / `completer_clear_host` / `completer_import`); the window keeps only an in-memory cache and no longer writes `~/.hufu-ssh/complete/`. Without admin — or without a connection — those pages are read-only and say so (「本设备未授予 admin 权能：偏好只读」 / the completion history's equivalent).
 
 **`ClientEnv`.** The capabilities that belong to the human's own machine only (file dialogs, local shell, local files, self-update, old-update cleanup, app directory) sit behind the interface in `internal/gui/clientenv.go`: `clientenv_desktop.go` is the desktop implementation (same behaviour as before) and `clientenv_js.go` is the browser one (every method answers an explicit error). What belongs to the server (the vault, the catalogue, sessions, a host's files) is not here — those are mux ops.
 
