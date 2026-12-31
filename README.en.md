@@ -355,8 +355,9 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   completion. Candidates appear from the first character typed (prefix matches
   first; after a space it completes the next argument token; word-start,
   substring and one-typo matches need 3+ characters): they come from the
-  server's records (`completer_records_get`, per host; every command typed is
-  written back with `completer_record_add`), the shell's own
+  server's records (`completer_records_get`, per host, read on demand: a host's
+  records are fetched when a session or the completion page shows that host;
+  every command typed is written back with `completer_record_add`), the shell's own
   history files (`~/.bash_history`, `~/.zsh_history`, `$HISTFILE` — hints only,
   lower weight, scrubbed the same way, never written to the server's records), and a
   **built-in table of common commands** (cd / ls / cat / grep / ssh / scp /

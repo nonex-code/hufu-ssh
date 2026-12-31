@@ -78,6 +78,9 @@ func (a *App) wireCompleter(tb *terminalTab, host *termHost, sess *termcmd.Sessi
 		return nil
 	}
 	key := completerHostKey(tb)
+	// This tab's host is the one whose history is needed now: read it (once)
+	// from the server, off the main thread; candidates fill in when it lands.
+	a.ensureCompleterHost(key)
 	comp := completer.New(completer.Config{
 		Host:     key,
 		Store:    st,

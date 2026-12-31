@@ -49,6 +49,12 @@ type completerStore interface {
 // history, a temporary local FileStore is the cache the suggestion engine
 // reads (it is handed records and preferences from the server's answers, and
 // every write goes back to the server).
+//
+// The store loads lazily and per host: load reads the preferences and the top
+// keys (completer_state), and one host's records are fetched the first time
+// that host is needed — a session tab opening on it, or the 命令补全 page
+// showing it (completer_records_get {"host": …}). The window never pulls every
+// host's whole history just to show one.
 type serverCompleterStore struct {
 	a   *App
 	st  *completer.FileStore
@@ -62,7 +68,11 @@ type serverCompleterStore struct {
 	loaded  bool
 	loading bool
 	closed  bool
-	wg      sync.WaitGroup
+	// hostsRead / hostsReading are the hosts whose records are in the cache /
+	// on their way there, so a host is asked once.
+	hostsRead    map[string]bool
+	hostsReading map[string]bool
+	wg           sync.WaitGroup
 }
 
 // newServerCompleterStore opens the cache in a fresh temporary directory and
@@ -78,7 +88,10 @@ func (a *App) newServerCompleterStore(localDir string) (*serverCompleterStore, e
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	return &serverCompleterStore{a: a, st: st, dir: dir, local: localDir}, nil
+	return &serverCompleterStore{
+		a: a, st: st, dir: dir, local: localDir,
+		hostsRead: map[string]bool{}, hostsReading: map[string]bool{},
+	}, nil
 }
 
 // Dir is the cache directory. It is a temporary directory: the records are the
@@ -278,11 +291,15 @@ func (s *serverCompleterStore) ClearHost(host string) error {
 
 // ── loading the store from the server ─────────────────────────────────────
 
-// load reads the whole store from the server into the cache: the preferences
-// (completer_state) and every host's records (completer_records_get). The
-// first time the server has nothing yet and this machine still carries the
-// pre-mux ~/.hufu-ssh/complete, that directory is imported once and renamed to
-// complete.imported, so an upgrade does not look like a wiped history.
+// load reads what the whole store needs to know: the preferences and which
+// hosts have history (completer_state). One host's records are read later and
+// on demand (ensureHost) — a window showing one session does not pull every
+// host's whole history.
+//
+// The first time the server has nothing yet (no host with history, default
+// preferences) and this machine still carries the pre-mux ~/.hufu-ssh/complete,
+// that directory is imported once and renamed to complete.imported, so an
+// upgrade does not look like a wiped history.
 //
 // Safe to call more than once: the first call does the work, the rest return.
 func (s *serverCompleterStore) load() {
@@ -304,19 +321,16 @@ func (s *serverCompleterStore) load() {
 		s.mu.Unlock()
 	}()
 
-	prefs, ok := s.fetchState(rc)
+	prefs, hostsWithHistory, ok := s.fetchState(rc)
 	if !ok {
 		return
 	}
-	hosts, ok := s.fetchRecords(rc)
-	if !ok {
-		return
-	}
-	if len(hosts) == 0 && completerPrefsAreDefault(prefs) {
+	var seed map[string][]completer.Record
+	if hostsWithHistory == 0 && completerPrefsAreDefault(prefs) {
 		// The server has nothing at all: import an older install's local
 		// directory once, if this machine carries one.
 		if imported, localPrefs, done := s.importLocalDir(rc); done {
-			hosts = imported
+			seed = imported
 			if localPrefs != nil {
 				prefs = *localPrefs
 			}
@@ -326,16 +340,8 @@ func (s *serverCompleterStore) load() {
 	if err := s.st.SetPrefs(prefs); err != nil {
 		log.Printf("hufu-ssh: seed completer preferences: %v", err)
 	}
-	for host, list := range hosts {
-		for _, rec := range list {
-			if rec.H == "" {
-				rec.H = host
-			}
-			if err := s.st.Append(rec); err != nil {
-				log.Printf("hufu-ssh: seed completer record: %v", err)
-				break
-			}
-		}
+	for host, list := range seed {
+		s.seedRecords(host, list)
 	}
 	s.mu.Lock()
 	s.loaded = true
@@ -346,52 +352,149 @@ func (s *serverCompleterStore) load() {
 		s.a.completerUI.loaded = false
 		s.a.invalidatePage(pageCompleter)
 		s.a.refreshCompleters()
+		// A tab opened before the store was ready still wants its host.
+		s.a.ensureOpenTabHosts()
 	})
 }
 
-// fetchState reads the preferences (completer_state). ok is false when the
-// server could not be asked (the load is then retried on a later frame).
-func (s *serverCompleterStore) fetchState(rc *serverClient) (completer.Prefs, bool) {
+// fetchState reads the preferences and the list of hosts that have history
+// (completer_state). ok is false when the server could not be asked (the load
+// is then retried on a later frame).
+func (s *serverCompleterStore) fetchState(rc *serverClient) (prefs completer.Prefs, hosts int, ok bool) {
 	resp, err := rc.DoTimeout(proto.Request{Op: proto.OpCompleterState})
 	if err != nil || resp.Error != nil {
 		if err == nil {
 			err = errors.New(resp.Error.Message)
 		}
 		log.Printf("hufu-ssh: read completer state: %v", err)
-		return completer.Prefs{}, false
+		return completer.Prefs{}, 0, false
 	}
 	var view struct {
-		Prefs completer.Prefs `json:"prefs"`
+		Prefs completer.Prefs            `json:"prefs"`
+		Hosts map[string]json.RawMessage `json:"hosts"`
 	}
 	if len(resp.Data) > 0 {
 		if err := json.Unmarshal(resp.Data, &view); err != nil {
 			log.Printf("hufu-ssh: read completer state: %v", err)
-			return completer.Prefs{}, false
+			return completer.Prefs{}, 0, false
 		}
 	}
-	return view.Prefs, true
+	return view.Prefs, len(view.Hosts), true
 }
 
-// fetchRecords reads every host's records (completer_records_get).
-func (s *serverCompleterStore) fetchRecords(rc *serverClient) (map[string][]completer.Record, bool) {
-	resp, err := rc.DoTimeout(proto.Request{Op: proto.OpCompleterRecordsGet})
+// ensureHost puts one host's records into the cache (completer_records_get
+// with {"host": …}) the first time that host is needed: a session tab opening
+// on it, or the 命令补全 page looking at it. Cheap to call on every frame — a
+// host is asked once, and the read runs off the main thread.
+func (s *serverCompleterStore) ensureHost(host string) {
+	if host == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.hostsRead[host] || s.hostsReading[host] || s.closed {
+		s.mu.Unlock()
+		return
+	}
+	rc := s.a.client()
+	if rc == nil {
+		// No connection yet (or none at all): try again when there is one.
+		s.mu.Unlock()
+		return
+	}
+	s.hostsReading[host] = true
+	s.mu.Unlock()
+	go func() {
+		ok := s.fetchHost(host)
+		s.mu.Lock()
+		delete(s.hostsReading, host)
+		s.mu.Unlock()
+		if ok {
+			s.a.onMain(func() {
+				s.a.invalidatePage(pageCompleter)
+				s.a.refreshCompleters()
+			})
+		}
+	}()
+}
+
+// fetchHost reads one host's records (completer_records_get with its host) and
+// puts them into the cache. It is synchronous: ensureHost runs it on its own
+// goroutine, and a test calls it directly.
+func (s *serverCompleterStore) fetchHost(host string) bool {
+	rc := s.a.client()
+	if rc == nil {
+		return false
+	}
+	args, err := json.Marshal(map[string]any{"host": host})
+	if err != nil {
+		return false
+	}
+	resp, err := rc.DoTimeout(proto.Request{Op: proto.OpCompleterRecordsGet, Args: args})
 	if err != nil || resp.Error != nil {
 		if err == nil {
 			err = errors.New(resp.Error.Message)
 		}
-		log.Printf("hufu-ssh: read completer records: %v", err)
-		return nil, false
+		log.Printf("hufu-ssh: read completer records for %q: %v", host, err)
+		return false
 	}
 	var view struct {
 		Hosts map[string][]completer.Record `json:"hosts"`
 	}
 	if len(resp.Data) > 0 {
 		if err := json.Unmarshal(resp.Data, &view); err != nil {
-			log.Printf("hufu-ssh: read completer records: %v", err)
-			return nil, false
+			log.Printf("hufu-ssh: read completer records for %q: %v", host, err)
+			return false
 		}
 	}
-	return view.Hosts, true
+	for h, list := range view.Hosts {
+		s.seedRecords(h, list)
+	}
+	s.mu.Lock()
+	s.hostsRead[host] = true
+	s.mu.Unlock()
+	return true
+}
+
+// seedRecords hands one host's records to the cache and remembers the host as
+// read (it is not asked for again).
+func (s *serverCompleterStore) seedRecords(host string, list []completer.Record) {
+	for _, rec := range list {
+		if rec.H == "" {
+			rec.H = host
+		}
+		if err := s.st.Append(rec); err != nil {
+			log.Printf("hufu-ssh: seed completer record: %v", err)
+			break
+		}
+	}
+	s.mu.Lock()
+	if s.hostsRead == nil {
+		s.hostsRead = map[string]bool{}
+	}
+	s.hostsRead[host] = true
+	s.mu.Unlock()
+}
+
+// ensureCompleterHost asks the server for one host's completion records the
+// first time that host is needed. A store pinned by a test (a plain
+// FileStore) keeps its own records and is left alone.
+func (a *App) ensureCompleterHost(host string) {
+	if host == "" {
+		return
+	}
+	if s, ok := a.complete.(*serverCompleterStore); ok && s != nil {
+		s.ensureHost(host)
+	}
+}
+
+// ensureOpenTabHosts asks for the records of every session tab's host, so a
+// tab opened before the store was ready catches up. Main thread only.
+func (a *App) ensureOpenTabHosts() {
+	for _, tb := range a.tabs {
+		if tb != nil {
+			a.ensureCompleterHost(completerHostKey(tb))
+		}
+	}
 }
 
 // completerPrefsAreDefault reports whether a preference document says nothing
@@ -510,10 +613,17 @@ func (a *App) maybeLoadCompleter() {
 		return
 	}
 	s.mu.Lock()
+	loaded := s.loaded
 	need := !s.loaded && !s.loading
 	s.mu.Unlock()
 	if need {
 		go s.load()
+		return
+	}
+	if loaded {
+		// The connection may just have come up: a tab opened before then (or
+		// while the vault was locked) still wants its own host's records.
+		a.ensureOpenTabHosts()
 	}
 }
 
