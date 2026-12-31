@@ -66,10 +66,7 @@ func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 				ctButton(c, t, "band:use-local", tr("使用本机内嵌"), ctButtonPrimary,
 					tr("用本机的内嵌服务端（零配置）"), func() { a.useLocalServer() })
 				ctButton(c, t, "band:add-server", tr("添加服务端…"), ctButtonPlain,
-					tr("在设置里配对一台远端服务端"), func() {
-						a.settingsScope = scopeServer
-						a.openSettings()
-					})
+					tr("在服务端页展开配对表单"), func() { a.openServerPairForm() })
 			})
 		} else {
 			// A locked vault can be opened from here only by a device that may

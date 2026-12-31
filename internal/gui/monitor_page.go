@@ -62,3 +62,14 @@ func monitorCell(c *ui.Context, t *ui.Theme, text string, width float32) {
 		el = el.Width(width)
 	}
 }
+
+// localDataNote is the line the data pages show while their numbers still come
+// from the local daemon: the window is on a remote server, and saying nothing
+// would put the local catalogue under a remote server's name (W8 UI-4). The
+// monitor page is its caller.
+func (a *App) localDataNote() string {
+	if a.curServerID() == localServerID {
+		return ""
+	}
+	return tr("这页的数据仍来自本机 daemon（远程服务端的数据接口尚未接入）")
+}

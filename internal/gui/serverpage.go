@@ -70,6 +70,9 @@ func (a *App) serverRows(c *ui.Context, t *ui.Theme) {
 	if entries == nil {
 		entries = []serverEntry{a.localServerEntry()}
 	}
+	// The empty list is a defensive branch: loadServers always ends up with at
+	// least the embedded server (and a nil registry draws the embedded one too),
+	// so only a fixture that empties the registry reaches this sentence.
 	if len(entries) == 0 {
 		ui.Text(c, tr("这台窗口还没有服务端：点上面的「使用本机内嵌」，或「添加服务端…」配对一台。")).
 			FontSize(fontSmall).TextColor(t.TextMuted)
@@ -96,7 +99,7 @@ func (a *App) serverRows(c *ui.Context, t *ui.Theme) {
 				a.srvOpen = e.ID
 			}
 			a.srvUnpair = ""
-			a.invalidate()
+			a.invalidatePage(pageServer)
 		}
 		if !open {
 			continue
@@ -120,10 +123,9 @@ func (a *App) serverRowPanel(c *ui.Context, t *ui.Theme, e serverEntry, current 
 		panelsActions(c, func() {
 			ctButtonOn(c, t, "srv:use:"+e.ID, tr("设为当前服务端"), ctButtonPrimary,
 				tr("页面与标签随当前服务端切换"), !current, func() { a.selectServer(e.ID) })
-			if current && a.canReconnect() {
-				cur := *a.currentServer()
+			if a.canReconnectEntry(e) {
 				ctButton(c, t, "srv:reconnect:"+e.ID, tr("重连"), ctButtonPlain,
-					tr("重新连接这台服务端"), func() { a.connectRemote(cur) })
+					tr("重新连接这台服务端"), func() { a.connectRemote(e) })
 			}
 			// The embedded server is this machine's own: there is no pairing
 			// to undo, so only a paired server offers 解除配对 — and it asks
@@ -135,13 +137,13 @@ func (a *App) serverRowPanel(c *ui.Context, t *ui.Theme, e serverEntry, current 
 					ctButton(c, t, "srv:unpair-cancel:"+e.ID, tr("取消"), ctButtonPlain,
 						tr("保留这条配对"), func() {
 							a.srvUnpair = ""
-							a.invalidate()
+							a.invalidatePage(pageServer)
 						})
 				} else {
 					ctButton(c, t, "srv:unpair:"+e.ID, tr("解除配对"), ctButtonRowDanger,
 						tr("把这台服务端从列表里删掉（会再问一次）"), func() {
 							a.srvUnpair = e.ID
-							a.invalidate()
+							a.invalidatePage(pageServer)
 						})
 				}
 			}
@@ -156,7 +158,7 @@ func (a *App) openServerPairForm() {
 	a.srvNote = ""
 	a.srvNoteErr = false
 	a.openPage(pageServer)
-	a.invalidate()
+	a.invalidatePage(pageServer)
 }
 
 // serverPairForm is the pairing form, under the header row: the pairing URL,
@@ -181,7 +183,7 @@ func (a *App) serverPairForm(c *ui.Context, t *ui.Theme) {
 				tr("收起配对表单"), func() {
 					a.srvAdd = false
 					a.srvNote = ""
-					a.invalidate()
+					a.invalidatePage(pageServer)
 				})
 			if a.srvNote != "" {
 				ui.Text(c, a.srvNote).FontSize(fontSmall).Grow(1).
@@ -205,14 +207,14 @@ func (a *App) startServerPair() {
 	if raw == "" {
 		a.srvNote = tr("先粘贴服务端给的配对链接")
 		a.srvNoteErr = true
-		a.invalidate()
+		a.invalidatePage(pageServer)
 		return
 	}
 	dir, err := appdir.Dir()
 	if err != nil {
 		a.srvNote = err.Error()
 		a.srvNoteErr = true
-		a.invalidate()
+		a.invalidatePage(pageServer)
 		return
 	}
 	pair := a.srvPair
@@ -223,7 +225,7 @@ func (a *App) startServerPair() {
 	a.srvPairing = true
 	a.srvNote = tr("正在配对…")
 	a.srvNoteErr = false
-	a.invalidate()
+	a.invalidatePage(pageServer)
 	go func() {
 		srv, err := pair(dir, raw, name, time.Now())
 		a.onMain(func() {
@@ -231,7 +233,7 @@ func (a *App) startServerPair() {
 			if err != nil {
 				a.srvNote = err.Error()
 				a.srvNoteErr = true
-				a.invalidate()
+				a.invalidatePage(pageServer)
 				return
 			}
 			a.loadServers()
@@ -244,7 +246,7 @@ func (a *App) startServerPair() {
 			a.srvName = ""
 			a.srvNote = tr("已配对并切换到 ") + srv.Addr
 			a.srvNoteErr = false
-			a.invalidate()
+			a.invalidatePage(pageServer)
 		})
 	}()
 }
@@ -253,18 +255,23 @@ func (a *App) startServerPair() {
 // (pairing.RemoveServer) and reads the list again. The device key stays — one
 // key serves every server this device pairs with — and the page says what it
 // did. Removing the server that was in front lands on what is left.
+//
+// The dropped entry's connection is closed before the list is replaced: the
+// old *serverClient would otherwise keep its TLS session and its event reader
+// alive, and approvals pushed from a server that is no longer paired would
+// still ring in this window.
 func (a *App) unpairServer(e serverEntry) {
 	dir, err := appdir.Dir()
 	if err != nil {
 		a.srvNote = err.Error()
 		a.srvNoteErr = true
-		a.invalidate()
+		a.invalidatePage(pageServer)
 		return
 	}
 	if err := pairing.RemoveServer(dir, e.Addr); err != nil {
 		a.srvNote = err.Error()
 		a.srvNoteErr = true
-		a.invalidate()
+		a.invalidatePage(pageServer)
 		return
 	}
 	wasCurrent := e.ID == a.curServerID()
@@ -272,8 +279,8 @@ func (a *App) unpairServer(e serverEntry) {
 	if a.srvOpen == e.ID {
 		a.srvOpen = ""
 	}
-	if a.srvOpenAny() {
-		a.srvOpen = ""
+	if rc, ok := e.conn.(*serverClient); ok {
+		rc.Close()
 	}
 	a.loadServers()
 	if wasCurrent {
@@ -281,15 +288,7 @@ func (a *App) unpairServer(e serverEntry) {
 	}
 	a.srvNote = tr("已解除配对：") + e.Name
 	a.srvNoteErr = false
-	a.invalidate()
-}
-
-// srvOpenAny drops an expanded row that is no longer in the list.
-func (a *App) srvOpenAny() bool {
-	if a.srvOpen == "" {
-		return false
-	}
-	return a.serverIndex(a.srvOpen) < 0
+	a.invalidatePage(pageServer)
 }
 
 // srvNoteColor is the colour of the page's last note: a refusal or failure in
@@ -365,14 +364,4 @@ func serverKindLabel(kind string) string {
 		return tr("TLS 远端")
 	}
 	return kind
-}
-
-// localDataNote is the line the data pages show while their numbers still come
-// from the local daemon: the window is on a remote server, and saying nothing
-// would put the local catalogue under a remote server's name (W8 UI-4).
-func (a *App) localDataNote() string {
-	if a.curServerID() == localServerID {
-		return ""
-	}
-	return tr("这页的数据仍来自本机 daemon（远程服务端的数据接口尚未接入）")
 }

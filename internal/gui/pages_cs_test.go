@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -640,5 +642,186 @@ func TestServerListReadErrorShowsInTheBand(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("the band does not carry the read error (%q missing): %v", want, tt.Texts())
 		}
+	}
+}
+
+// TestReconnectIsNotOfferedForALockedVault: a locked vault is a live
+// connection — the server answers, it only refuses writes — so dialing again
+// would change nothing (connectRemote returns on ConnLocked too). 重连 must not
+// be drawn for it: the band offers 解锁 instead, and a button that does nothing
+// is worse than no button (MEMORY #8).
+func TestReconnectIsNotOfferedForALockedVault(t *testing.T) {
+	a := readyApp(demoHosts...)
+	rc := newRemoteConnFor("srv:x", "a:1")
+	rc.set(ConnLocked, "", capStrings([]serverauth.Cap{capRead, capAdmin}), "0.4.0", false)
+	a.servers = []serverEntry{{ID: "srv:x", Name: "a:1", Addr: "a:1", Kind: "tls", conn: rc}}
+	a.curServer = "srv:x"
+	if a.canReconnect() {
+		t.Fatal("canReconnect() is true for a locked vault: 重连 would be a dead button")
+	}
+	if a.canReconnectEntry(a.servers[0]) {
+		t.Fatal("canReconnectEntry() is true for a locked vault")
+	}
+	a.activePage = pageServer
+	tt := ui.NewTester(a.view, 1100, 800)
+	if _, ok := tt.Find("重连"); ok {
+		t.Fatalf("重连 is drawn for a locked vault: %v", tt.Texts())
+	}
+	// Positive control: an offline server does offer it.
+	rc.set(ConnOffline, "dial tcp a:1: connection refused", capStrings([]serverauth.Cap{capRead}), "0.4.0", false)
+	tt.Frame()
+	if _, ok := tt.Find("重连"); !ok {
+		t.Fatalf("an offline server offers no 重连: %v", tt.Texts())
+	}
+}
+
+// TestServerPageReconnectsANonCurrentRow: the open row of a server that is not
+// in front offers 重连 too (the brief's [设为当前服务端][重连][解除配对]); the
+// click dials that server again through a.connectRemote(e), so a human does not
+// have to switch to it first — which would swap every page and tab — just to
+// retry the dial.
+func TestServerPageReconnectsANonCurrentRow(t *testing.T) {
+	a := readyApp(demoHosts...)
+	local := a.localServerEntry()
+	rc := newRemoteConnFor("tls:127.0.0.1:1", "127.0.0.1:1")
+	rc.set(ConnOffline, "dial failed", capStrings([]serverauth.Cap{capRead}), "0.4.0", false)
+	remote := serverEntry{
+		ID: "tls:127.0.0.1:1", Name: "127.0.0.1:1", Addr: "127.0.0.1:1", Kind: "tls", conn: rc,
+	}
+	a.servers = []serverEntry{local, remote}
+	a.curServer = local.ID
+	a.activePage = pageServer
+	a.srvOpen = remote.ID
+	t.Cleanup(func() { rc.resetRetry(); rc.Close() })
+	tt := ui.NewTester(a.view, 1100, 800)
+
+	if _, ok := tt.Find("重连"); !ok {
+		t.Fatalf("the open row of an offline, non-current server offers no 重连: %v", tt.Texts())
+	}
+	if err := tt.Click("重连"); err != nil {
+		t.Fatalf("clicking 重连: %v", err)
+	}
+	waitUntil(t, "the redial of the row's server to be attempted", func() bool {
+		st, reason := rc.State(), rc.Reason()
+		return st != ConnOffline || reason != "dial failed"
+	})
+	if a.curServer != local.ID {
+		t.Fatalf("重连 in a non-current row switched the current server to %q", a.curServer)
+	}
+}
+
+// TestUnpairingClosesTheDroppedConnection: 解除配对 closes the *serverClient it
+// drops. Left open, the old session and its event reader would stay alive and
+// the unpaired server's approvals would still reach this window.
+func TestUnpairingClosesTheDroppedConnection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir, err := appdir.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := pairing.Server{Addr: "10.0.0.5:7443", Pin: "SHA256:aaa", DeviceID: "d-1", PairedAt: time.Now().UTC()}
+	if err := pairing.UpsertServer(dir, srv); err != nil {
+		t.Fatal(err)
+	}
+	a := readyApp(demoHosts...)
+	a.loadServers()
+	id := serverKey(srv)
+	i := a.serverIndex(id)
+	if i < 0 {
+		t.Fatalf("loadServers did not read the paired server: %v", a.servers)
+	}
+	rc, ok := a.servers[i].conn.(*serverClient)
+	if !ok {
+		t.Fatalf("a paired server's conn = %T, want *serverClient", a.servers[i].conn)
+	}
+	a.curServer = id
+	a.activePage = pageServer
+	a.unpairServer(a.servers[i])
+
+	rc.mu.Lock()
+	closed := rc.closed
+	rc.mu.Unlock()
+	if !closed {
+		t.Fatal("解除配对 dropped the connection without closing it (rc.closed is false)")
+	}
+	if a.serverIndex(id) >= 0 {
+		t.Fatalf("the server is still listed after unpairing: %v", a.servers)
+	}
+}
+
+// TestLoadServersRepairedServerGetsAFreshConnection: a server paired again at
+// the same address (new DeviceID / PairedAt, new device key) does not inherit
+// the old connection — the old session still holds the old device identity.
+// A server whose pairing record did not change keeps its connection, so a
+// reload does not drop the server in front.
+func TestLoadServersRepairedServerGetsAFreshConnection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir, err := appdir.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	srv := pairing.Server{Addr: "10.0.0.5:7443", Pin: "SHA256:aaa", DeviceID: "d-1", PairedAt: t0}
+	if err := pairing.UpsertServer(dir, srv); err != nil {
+		t.Fatal(err)
+	}
+	a := readyApp(demoHosts...)
+	a.loadServers()
+	i := a.serverIndex(serverKey(srv))
+	if i < 0 {
+		t.Fatalf("loadServers did not read the paired server: %v", a.servers)
+	}
+	c1 := a.servers[i].conn
+
+	// The same address, paired again: a new device id and a new pairing time.
+	srv.DeviceID = "d-2"
+	srv.PairedAt = t0.Add(time.Minute)
+	if err := pairing.UpsertServer(dir, srv); err != nil {
+		t.Fatal(err)
+	}
+	a.loadServers()
+	j := a.serverIndex(serverKey(srv))
+	if j < 0 {
+		t.Fatalf("loadServers lost the re-paired server: %v", a.servers)
+	}
+	c2 := a.servers[j].conn
+	if c1 == c2 {
+		t.Fatal("a re-paired server kept the old connection: the old session still holds the old device identity")
+	}
+	// An unchanged record keeps its connection across a reload.
+	a.loadServers()
+	if c3 := a.servers[a.serverIndex(serverKey(srv))].conn; c3 != c2 {
+		t.Fatal("an unchanged server was redialed on reload")
+	}
+}
+
+// TestServerPageLangCoversEveryTrInSource: every tr("...") literal in
+// serverpage.go and serverpicker.go has an English entry, so a new string
+// cannot ship without one.
+func TestServerPageLangCoversEveryTrInSource(t *testing.T) {
+	re := regexp.MustCompile(`tr\("([^"]+)"\)`)
+	total := 0
+	for _, name := range []string{"serverpage.go", "serverpicker.go"} {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		keys := re.FindAllStringSubmatch(string(src), -1)
+		if len(keys) == 0 {
+			t.Fatalf("no tr() literal found in %s; the scan is broken", name)
+		}
+		total += len(keys)
+		for _, m := range keys {
+			if enCatalog[m[1]] == "" {
+				t.Errorf("%s: missing English text for tr(%q)", name, m[1])
+			}
+		}
+	}
+	if total < 30 {
+		t.Fatalf("only %d tr() literals scanned across serverpage.go and serverpicker.go; the scan is broken", total)
 	}
 }

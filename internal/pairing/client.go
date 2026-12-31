@@ -70,9 +70,9 @@ func PairFragment(raw string) string {
 	return ""
 }
 
-// PairPubKeyString is how a device public key is written in a pair request;
+// pairPubKeyString is how a device public key is written in a pair request;
 // it is also what the server stores in server.json's devices[].pubkey.
-func PairPubKeyString(pub ed25519.PublicKey) string {
+func pairPubKeyString(pub ed25519.PublicKey) string {
 	return "ed25519:" + base64.StdEncoding.EncodeToString(pub)
 }
 
@@ -110,7 +110,7 @@ func PairClient(dir, rawURL, deviceName string, now time.Time) (Server, error) {
 
 	req := pairRequest{Op: "pair", Secret: fragment}
 	req.Device.Name = strings.TrimSpace(deviceName)
-	req.Device.PubKey = PairPubKeyString(pub)
+	req.Device.PubKey = pairPubKeyString(pub)
 	line, err := json.Marshal(req)
 	if err != nil {
 		return Server{}, &Error{Code: proto.ErrInternal, Message: err.Error()}

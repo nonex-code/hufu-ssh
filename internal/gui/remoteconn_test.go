@@ -89,7 +89,11 @@ func TestRemoteCapsComeFromHelloAndGatePages(t *testing.T) {
 }
 
 // TestRemoteConnectedHidesTheBandAndLockedShowsIt: a connected remote server
-// draws no band; a locked one does, with the way to dial again.
+// draws no band; a locked one does, and says so — but it offers no 重连: the
+// vault being locked is a live connection (the server answers, it only refuses
+// writes), so dialing again would change nothing and the button would be dead
+// (connectRemote returns on ConnLocked too). The band offers 解锁 for a device
+// with admin, and the sentence above for everybody else.
 func TestRemoteConnectedHidesTheBandAndLockedShowsIt(t *testing.T) {
 	a := readyApp(demoHosts...)
 	rc := newRemoteConn("10.0.0.5:7443")
@@ -105,16 +109,17 @@ func TestRemoteConnectedHidesTheBandAndLockedShowsIt(t *testing.T) {
 	}
 
 	// The server's vault locks (a new hello without unlocked): the band says
-	// so and offers the retry.
+	// so and offers no dead 重连.
 	rc.set(ConnLocked, "", nil, "0.4.0", false)
 	tt.Frame()
-	for _, want := range []string{"vault 已锁", "重连"} {
-		if !tt.HasText(want) {
-			t.Fatalf("the locked band is missing %q: %v", want, tt.Texts())
-		}
+	if !tt.HasText("vault 已锁") {
+		t.Fatalf("the locked band is missing 状态: %v", tt.Texts())
 	}
-	if !a.canReconnect() {
-		t.Fatal("a locked remote server must offer a reconnect")
+	if _, ok := tt.Find("重连"); ok {
+		t.Fatalf("the locked band offered 重连, a button that dials nothing: %v", tt.Texts())
+	}
+	if a.canReconnect() {
+		t.Fatal("a locked vault is a live connection: it must not offer a reconnect")
 	}
 }
 

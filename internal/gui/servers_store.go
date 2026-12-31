@@ -69,7 +69,10 @@ func (a *App) localServerEntry() serverEntry {
 //
 // A reload (after pairing or 解除配对) keeps the connections the entries
 // already had: the server that is in front keeps its live connection instead
-// of being redialed because a second server was added next to it.
+// of being redialed because a second server was added next to it. A server
+// that was paired again (new DeviceID or PairedAt) does not inherit the old
+// connection: the old session still holds the old device identity, so the new
+// device key only takes effect on a fresh dial.
 func (a *App) loadServers() {
 	old := make(map[string]serverEntry, len(a.servers))
 	for _, e := range a.servers {
@@ -77,13 +80,18 @@ func (a *App) loadServers() {
 			old[e.ID] = e
 		}
 	}
-	// sameConn hands back the connection an entry with this id and address
-	// already had, so a reload does not drop it.
-	sameConn := func(id, addr, kind string, fresh serverConn) serverConn {
-		if o, ok := old[id]; ok && o.Addr == addr && o.Kind == kind {
-			return o.conn
+	// sameConn hands back the connection an entry with this id, address and
+	// pairing record already had, so a reload does not drop it.
+	sameConn := func(e serverEntry) serverConn {
+		o, ok := old[e.ID]
+		if !ok || o.Addr != e.Addr || o.Kind != e.Kind {
+			return e.conn
 		}
-		return fresh
+		if o.DeviceID != e.DeviceID || !o.PairedAt.Equal(e.PairedAt) {
+			// Paired again: the old session holds the old device identity.
+			return e.conn
+		}
+		return o.conn
 	}
 	entries := make([]serverEntry, 0, 4)
 	if dir, err := appdir.Dir(); err == nil {
@@ -102,7 +110,7 @@ func (a *App) loadServers() {
 		if err == nil {
 			for _, s := range sf.Servers {
 				id := serverKey(s)
-				entries = append(entries, serverEntry{
+				e := serverEntry{
 					ID:         id,
 					Name:       s.Addr,
 					Addr:       s.Addr,
@@ -112,14 +120,16 @@ func (a *App) loadServers() {
 					DeviceID:   s.DeviceID,
 					DeviceName: s.DeviceName,
 					PairedAt:   s.PairedAt,
-					conn:       sameConn(id, s.Addr, "tls", newRemoteConnFor(id, s.Addr)),
-				})
+					conn:       newRemoteConnFor(id, s.Addr),
+				}
+				e.conn = sameConn(e)
+				entries = append(entries, e)
 			}
 		}
 	}
 	if len(entries) == 0 {
 		local := a.localServerEntry()
-		local.conn = sameConn(local.ID, local.Addr, local.Kind, local.conn)
+		local.conn = sameConn(local)
 		entries = append(entries, local)
 	}
 	a.servers = entries
@@ -272,19 +282,30 @@ func backoffFor(n int) time.Duration {
 	return 15 * time.Second
 }
 
-// canReconnect reports whether the status band should offer a retry: a paired
-// remote server that is not connected can always be dialed again.
+// canReconnect reports whether the status band should offer a retry for the
+// server in front: a paired remote server that is not connected can always be
+// dialed again.
 func (a *App) canReconnect() bool {
 	e := a.currentServer()
 	if e == nil {
 		return false
 	}
+	return a.canReconnectEntry(*e)
+}
+
+// canReconnectEntry is the same question for one entry: what the open row's
+// 重连 in the 服务端 page asks about, which may be a server that is not in
+// front. A locked vault is a live connection — the server answers, it just
+// refuses writes — so dialing again would change nothing (connectRemote
+// returns on ConnLocked too): no 重连 button for it, the band offers 解锁
+// instead.
+func (a *App) canReconnectEntry(e serverEntry) bool {
 	rc, ok := e.conn.(*serverClient)
 	if !ok {
 		return false
 	}
 	switch rc.State() {
-	case ConnConnected, ConnReconnecting:
+	case ConnConnected, ConnReconnecting, ConnLocked:
 		return false
 	}
 	return true
