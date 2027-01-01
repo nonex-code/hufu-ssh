@@ -311,6 +311,8 @@ var writeOpNames = []string{
 	"script_list", "script_save", "script_delete", "script_import", "script_export",
 	// clusters (list/monitor/diff read-only, run changing)
 	"cluster_list", "cluster_monitor", "cluster_diff", "cluster_run",
+	// remaining gaps: monitor history, remote files, batch upload
+	"monitor_purge", "file_mkdir", "file_rename", "batch_upload",
 }
 
 // writeNoExecOps are the shared operations that send no remote command at all
@@ -320,6 +322,7 @@ var writeNoExecOps = map[string]bool{
 	"script_list": true, "script_save": true, "script_delete": true,
 	"script_import": true, "script_export": true,
 	"cluster_list": true, "cluster_monitor": true,
+	"monitor_purge": true,
 }
 
 // writeReadOnlyOps are the shared operations that change nothing at all: they
@@ -411,6 +414,19 @@ func writeDescription(name string) string {
 		return "看一个集群（或显式主机列表）的监控矩阵：对每个成员做一次只读的 OpHealth 读取，返回每台主机的状态（ok/warn/alert/error）、CPU/内存/磁盘/负载与告警数——与窗口的监控矩阵同一份数据。只读（不改任何主机，不发命令）。"
 	case "cluster_diff":
 		return "跨主机对比一个集群（或显式主机列表）的运维事实：每台主机做一次只读的 facts 采集（OpExec of facts.CollectCommand），比较 os.id / os.version_id / os.kernel / os.arch / sshd.version 五个字段，返回每台主机的值与是否一致（same）。只读（不改任何主机）。"
+	case "monitor_purge":
+		return "清空一台主机保存在本机的监控历史（monitor.save 存下的采样，不可恢复）：走 daemon 的 OpMonitorPurge——" +
+			"与窗口的「清理监控历史」同一个 op，它会走自己的审批闸门并写入审计。会删除数据。" +
+			"默认 dry-run：不带 confirm 只返回将删除的对象；真正执行必须 confirm=true 且 dry_run=false（真跑带 RequireApproval）。" + writeParticipationNote
+	case "file_mkdir":
+		return "在一台主机上新建目录（mkdir -p -- <path>，路径按 shell 单引号转义，空格/引号不会变成第二条命令）。会修改主机状态。" +
+			"默认 dry-run：不带 confirm 只返回将执行的命令与计划，不改动主机；真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" + writeParticipationNote
+	case "file_rename":
+		return "在一台主机上重命名（移动）一个路径（mv -- <from> <to>，两个路径都按 shell 单引号转义）。会修改主机状态。" +
+			"默认 dry-run：不带 confirm 只返回将执行的命令与计划，不改动主机；真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" + writeParticipationNote
+	case "batch_upload":
+		return "批量上传：把本机的一个文件上传到多台主机（一个集群或显式主机列表）的同一远端路径——每台主机一次普通的 OpUpload（与 ssh_transfer 的 upload 同一通道：upload_roots 限制、vault 与 ~/.ssh 永远被拒、重试与断点续传），带 RequireApproval。" +
+			"会修改主机状态（在远端写入文件）。默认 dry-run：不带 confirm 只返回目标与计划，不上传任何文件；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
 	case "cluster_run":
 		return "在一个集群（或显式主机列表）的多台主机上执行同一个任务：kind=command 跑一条 shell 命令（每台一次 OpExec），kind=runbook 对每台跑一个 runbook（与窗口的集群运行同一套调度：并发、fail_fast、每台超时）。会修改主机状态。" +
 			"默认 dry-run：kind=command 不带 confirm 只返回目标与计划，不发任何请求；kind=runbook 的 dry-run 在每台主机上跑只读守卫（不改动主机）；" +
@@ -459,6 +475,10 @@ func writeSchema(name string) map[string]any {
 	}
 	if strings.HasPrefix(name, "cluster_") {
 		return clusterSchema(name)
+	}
+	switch name {
+	case "monitor_purge", "file_mkdir", "file_rename", "batch_upload":
+		return miscSchema(name)
 	}
 	if verb, ok := serviceVerbOf(name); ok {
 		props := map[string]any{
@@ -792,6 +812,8 @@ func WriteOp(ctx context.Context, d Deps, name string, args json.RawMessage) Res
 		return scriptOp(ctx, d, name, []byte(raw))
 	case strings.HasPrefix(name, "cluster_"):
 		return clusterOp(ctx, d, name, []byte(raw))
+	case name == "monitor_purge", name == "file_mkdir", name == "file_rename", name == "batch_upload":
+		return miscOp(ctx, d, name, []byte(raw))
 	case name == "ssh_firewall_write":
 		return firewallWrite(ctx, d, name, []byte(raw))
 	case name == "ssh_crontab_write":

@@ -31,7 +31,7 @@ import (
 
 // opGroupOrder is the fixed group vocabulary: list order and the value of
 // args.group. Anything else is refused.
-var opGroupOrder = []string{"health", "monitor", "safe", "ops", "script", "cluster", "system", "firewall", "container", "image", "k8s", "compose"}
+var opGroupOrder = []string{"health", "monitor", "safe", "ops", "script", "cluster", "system", "firewall", "container", "image", "file", "k8s", "compose", "batch"}
 
 // opGroups maps each catalog operation name to its group. Names are the
 // original tool names, never renamed.
@@ -41,6 +41,7 @@ var opGroups = map[string]string{
 	"ssh_sample": "health",
 	// monitor
 	"monitor_history": "monitor",
+	"monitor_purge":   "monitor",
 	// safe wrappers (internal/safeops registry)
 	"ssh_safe_account":    "safe",
 	"ssh_safe_chmod":      "safe",
@@ -129,6 +130,11 @@ var opGroups = map[string]string{
 	"ssh_k8s_scale":           "k8s",
 	"ssh_k8s_rollout_restart": "k8s",
 	"ssh_k8s_delete":          "k8s",
+	// remote files
+	"file_mkdir":  "file",
+	"file_rename": "file",
+	// batch
+	"batch_upload": "batch",
 	// docker-compose
 	"ssh_compose_ls":      "compose",
 	"ssh_compose_ps":      "compose",
