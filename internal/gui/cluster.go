@@ -429,11 +429,8 @@ func (a *App) serverClusterSection(c *ui.Context, t *ui.Theme, e clusterEntry, m
 		Tooltip(tr("展开或收起集群 ")+e.Name).
 		FillWidth().Height(36).Radius(radiusTab).Gap(gapSmall).AlignItems(ui.Center).Padding(0, 4)
 	header.Children(func() {
-		iconName := "chevron-right"
-		if open {
-			iconName = "chevron-down"
-		}
-		ui.Icon(c, icon(iconName)).Size(12, 12).TextColor(t.TextMuted)
+		// The same 22-DIP ▸/▾ marker the tables use, at the head of the section.
+		panelsChevron(c, t, open)
 		ui.Text(c, e.Name).FontSize(fontBody).Bold().TextColor(t.Text).
 			SingleLine().Tooltip(e.Name)
 		ui.Row(c).Padding(1, 7).Radius(5).Background(t.Background).Shrink(0).Children(func() {

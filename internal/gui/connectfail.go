@@ -134,7 +134,7 @@ func (a *App) connectFailureView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			}
 		})
 		if tb.err != "" {
-			ui.Collapsible(c, tr("原始错误"), &tb.errOpen, func() {
+			panelsFold(c, t, "cf:err", tr("原始错误"), &tb.errOpen, func() {
 				ui.Text(c, tb.err).Font(mono).FontSize(fontSmall).TextColor(t.TextMuted)
 			})
 		}

@@ -450,15 +450,13 @@ func (a *App) dirRow(c *ui.Context, t *ui.Theme, tb *terminalTab, s side, e agen
 			ui.Box(c).Width(float32(depth) * 12).Shrink(0)
 		}
 		if e.Dir {
-			ch := "chevron-right"
-			if p.expanded[e.Path] {
-				ch = "chevron-down"
-			}
 			btn := ui.ButtonBase(c.Key(prefix + "expand:" + e.Path)).
 				Label(tr("展开或折叠 ") + e.Name).Tooltip(tr("展开或折叠")).
-				Width(14).Height(14).Radius(3)
+				Width(panelsChevronW).Height(14).Radius(3)
 			btn.Children(func() {
-				ui.Icon(c, icon(ch)).Size(11, 11).TextColor(t.TextMuted)
+				// The same 22-DIP ▸/▾ marker the tables use; the tree's own
+				// disclosure, so a folder opens the way a table row does.
+				panelsChevron(c, t, p.expanded[e.Path])
 			})
 			if btn.Hovered() {
 				btn.Background(t.SurfacePressed)

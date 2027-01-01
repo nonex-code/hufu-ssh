@@ -182,17 +182,21 @@ func TestServerManagerRowPanelsOpenOneAtATime(t *testing.T) {
 			t.Fatalf("a folded row shows %q: %v", gone, tt.Texts())
 		}
 	}
-	if countRowLabels(tt, "▸") == 0 || countRowLabels(tt, "▾") != 0 {
-		t.Fatalf("every row must show a folded chevron: %v", tt.Texts())
+	// Every host row shows the folded marker (▸). The one ▾ on screen is the
+	// group header's own fold control: 生产's rows are listed, so it points
+	// down (a folded group's control points right — see the fold test below).
+	if countRowLabels(tt, "▸") == 0 || countRowLabels(tt, "▾") != 1 {
+		t.Fatalf("every row must show a folded chevron and only the group's own fold control a ▾: %v", tt.Texts())
 	}
 
-	// The group header opens its three actions under itself.
+	// The group header opens its three actions under itself. The two ▾ are
+	// the fold control (rows listed) and the header row's own open panel.
 	if err := tt.Click("生产"); err != nil {
 		t.Fatalf("open the group panel: %v", err)
 	}
 	tt.Frame()
-	if countRowLabels(tt, "▾") != 1 {
-		t.Fatalf("one open row must show one ▾: %v", tt.Texts())
+	if countRowLabels(tt, "▾") != 2 {
+		t.Fatalf("the open group panel must show its own ▾ beside the fold control's: %v", tt.Texts())
 	}
 	header := mustFind(t, tt, "折叠或展开分组 生产")
 	for _, want := range []string{"在 生产 中添加服务器", "重命名分组 生产", "解散分组 生产"} {
@@ -210,7 +214,7 @@ func TestServerManagerRowPanelsOpenOneAtATime(t *testing.T) {
 	if tt.HasText("解散分组 生产") {
 		t.Fatalf("the group panel stayed open under a row: %v", tt.Texts())
 	}
-	if countRowLabels(tt, "▾") != 1 {
+	if countRowLabels(tt, "▾") != 2 {
 		t.Fatalf("two panels are open at once: %v", tt.Texts())
 	}
 	row := mustFind(t, tt, "web1")
@@ -232,8 +236,8 @@ func TestServerManagerRowPanelsOpenOneAtATime(t *testing.T) {
 	if tt.HasText("连接 web1") {
 		t.Fatalf("a second click left the panel open: %v", tt.Texts())
 	}
-	if countRowLabels(tt, "▾") != 0 {
-		t.Fatalf("a folded list still shows ▾: %v", tt.Texts())
+	if countRowLabels(tt, "▾") != 1 {
+		t.Fatalf("a folded list still shows a row panel open: %v", tt.Texts())
 	}
 	if a.editAlias != "" {
 		t.Fatalf("opening a row opened the editor: %q", a.editAlias)

@@ -613,7 +613,7 @@ func (a *App) editorView(c *ui.Context) {
 				})
 			}
 
-			ui.Collapsible(c, tr("高级"), &d.showAdvanced, func() {
+			panelsFold(c, t, "f:fold:advanced", tr("高级"), &d.showAdvanced, func() {
 				a.field(c, t, tr("备注"), func() ui.Element {
 					return ui.TextInput(c.Key("f:notes"), &d.notes).
 						Placeholder(tr("短备注，例如：对外网关，值班同事 A"))
@@ -635,7 +635,7 @@ func (a *App) editorView(c *ui.Context) {
 					FontSize(fontSmall).TextColor(t.TextMuted)
 			})
 
-			ui.Collapsible(c, tr("提权（可选）"), &d.showElevate, func() {
+			panelsFold(c, t, "f:fold:elevate", tr("提权（可选）"), &d.showElevate, func() {
 				ui.Row(c).FillWidth().Gap(gapMid).Children(func() {
 					a.fieldGrow(c, t, tr("方式"), func() ui.Element {
 						return ui.Select(c.Key("f:elev"), &d.elev, []string{"none", "sudo", "su"})
@@ -656,7 +656,7 @@ func (a *App) editorView(c *ui.Context) {
 					FontSize(fontSmall).TextColor(t.TextMuted)
 			})
 
-			ui.Collapsible(c, tr("隧道（可选）"), &d.showTunnels, func() {
+			panelsFold(c, t, "f:fold:tunnels", tr("隧道（可选）"), &d.showTunnels, func() {
 				remove := -1
 				for i := range d.forwards {
 					fw := &d.forwards[i]

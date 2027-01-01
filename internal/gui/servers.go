@@ -158,13 +158,10 @@ func (a *App) serverGroupFold(c *ui.Context, t *ui.Theme, g hostGroup, folded bo
 	}
 	chev := ui.ButtonBase(c.Key("srv:fold:" + g.name)).
 		Label(tr("折叠或展开分组 ") + groupLabel(g.name)).
-		Tooltip(tr("折叠或展开分组 ") + groupLabel(g.name)).Width(22).Height(22).Radius(3)
+		Tooltip(tr("折叠或展开分组 ") + groupLabel(g.name)).Width(panelsChevronW).Height(22).Radius(3)
 	chev.Children(func() {
-		iconName := "chevron-down"
-		if folded {
-			iconName = "chevron-right"
-		}
-		ui.Icon(c, icon(iconName)).Size(12, 12).TextColor(t.TextMuted)
+		// The same 22-DIP ▸/▾ marker the tables use, ▾ while the group is open.
+		panelsChevron(c, t, !folded)
 	})
 	if chev.Hovered() {
 		chev.Background(t.SurfaceHover)

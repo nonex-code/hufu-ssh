@@ -953,8 +953,10 @@ func TestEditorInputsAreAligned(t *testing.T) {
 			continue // the footer and buttons beside fields
 		}
 		w := b.x1 - b.x0
-		// Fields sit at x=21, or x=43 inside a collapsible; the second of a
-		// pair at 277, or 288 inside one.
+		// Fields sit at x=21, or x=37 inside a fold block (panelsExpand: the
+		// 2-DIP accent bar plus the 14-DIP indent); the second of a pair at
+		// 277, or 285 inside one (the block is 6 DIP wider, so the split
+		// lands 8 DIP further right).
 		near := func(v int, allowed ...int) bool {
 			for _, a := range allowed {
 				if v >= a-3 && v <= a+3 {
@@ -965,11 +967,11 @@ func TestEditorInputsAreAligned(t *testing.T) {
 		}
 		switch {
 		case w > 300:
-			if !near(b.x0, 21, 43) {
+			if !near(b.x0, 21, 37) {
 				t.Fatalf("a full-width field at x%d is not on the left edge (y%d)", b.x0, b.y0)
 			}
 		case w >= 200:
-			if !near(b.x0, 21, 43, 277, 288) {
+			if !near(b.x0, 21, 37, 277, 285) {
 				t.Fatalf("a paired field at x%d is outside its column (y%d)", b.x0, b.y0)
 			}
 		}
