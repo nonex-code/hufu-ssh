@@ -222,6 +222,54 @@ func TestAllSevenPagesOpenAsTabs(t *testing.T) {
 	}
 }
 
+// TestOpsPageEscDoesNotCloseItsTab: the script library is one of the seven page
+// tabs and obeys the main window's Esc like the other six — Esc steps back to
+// the session side and the tab stays on the strip; only its ✕ closes it. The
+// library view does not claim Esc of its own any more (a second window-level
+// Esc handler is a loose end even when the first one happens to win).
+func TestOpsPageEscDoesNotCloseItsTab(t *testing.T) {
+	a := readyApp(demoHosts...)
+	a.openOps()
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if a.activePage != pageOps || !tt.HasText("脚本库") {
+		t.Fatalf("the 脚本库 page is not in front: active=%q texts=%v", a.activePage, tt.Texts())
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.activePage != "" {
+		t.Fatalf("Esc did not step out of the 脚本库 page: active=%q", a.activePage)
+	}
+	if !a.pageOpen(pageOps) || len(a.pages) != 1 {
+		t.Fatalf("Esc closed the 脚本库 page tab; only its ✕ does: pages=%v", a.pages)
+	}
+	if _, ok := tt.Find("切换到 脚本库"); !ok {
+		t.Fatalf("Esc took the 脚本库 tab off the strip: %v", tt.Texts())
+	}
+	if a.ops == nil || !a.ops.open {
+		t.Fatalf("Esc cleared the library's own state: %+v", a.ops)
+	}
+
+	// A second Esc, now on the session side, leaves the tab where it is.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.activePage != "" || !a.pageOpen(pageOps) {
+		t.Fatalf("an Esc on the session side touched the page tab: active=%q pages=%v", a.activePage, a.pages)
+	}
+
+	// The tab is still clickable: the page comes back.
+	if r, ok := tt.Find("切换到 脚本库"); !ok {
+		t.Fatalf("the 脚本库 tab is gone: %v", tt.Texts())
+	} else {
+		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	}
+	tt.Frame()
+	if a.activePage != pageOps {
+		t.Fatalf("clicking the 脚本库 tab did not bring the page back: active=%q", a.activePage)
+	}
+}
+
 // TestPageTitlesAndIcons pins the page list itself: every page has a title and
 // an icon, and no two pages share an id.
 func TestPageTitlesAndIcons(t *testing.T) {
