@@ -176,7 +176,9 @@ output it had — not merely a client that stopped waiting.
   tabs and `Ctrl+Alt+digit` picks session n (page tabs are not in the loop; with
   a page in front they leave it, show that session and give the keyboard back
   to the terminal); `Ctrl+Shift+W` closes the tab in front — the page tab when a
-  page is in front, the session tab otherwise. The ✕ closes the page tab; the
+  page is in front, the session tab otherwise; `Ctrl+Shift+T` (home) likewise
+  leaves a page in front and shows the start page, keeping the page tab. The ✕
+  closes the page tab; the
   page's own state stays on the app, so opening it again shows what it showed
   before (closing the last place showing it runs the page's own cleanup, see
   the next bullet).
