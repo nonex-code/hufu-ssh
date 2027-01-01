@@ -234,6 +234,105 @@ func TestTearOffSessionClosesTheOtherSplitPanes(t *testing.T) {
 	}
 }
 
+// TestClosingDetachedPageRunsItsCleanup: the page a torn-out window held runs
+// the same cleanup closing its tab runs — the cluster page cancels the read and
+// the run in flight, the settings page drops the half-typed master password.
+func TestClosingDetachedPageRunsItsCleanup(t *testing.T) {
+	// 集群: the read and the run in flight belong to the page being gone.
+	a := readyApp(demoHosts...)
+	a.newWindowFn = (&windowSpy{}).newWindow
+	a.pages = []string{pageCluster}
+	st := a.ensureCluster()
+	st.open = true
+	st.loading = true
+	st.loadedFor = "alpha"
+	st.runRunning = true
+	st.runTotal = 3
+	cancels := 0
+	st.cancel = func() { cancels++ }
+	st.runCancel = func() { cancels++ }
+	readJob, runJob := st.job, st.runJob
+
+	a.tearOffPage(pageCluster, ui.Point{X: 1200, Y: 100})
+	if cancels != 0 {
+		t.Fatalf("tearing the 集群 page off ran its cleanup early: %d cancels", cancels)
+	}
+	a.closeDetachedWindow(a.detached[0])
+	if cancels != 2 {
+		t.Fatalf("closing the torn-out 集群 window cancelled %d reads/runs, want 2 (one each)", cancels)
+	}
+	if st.open || st.loading {
+		t.Fatalf("the 集群 page is still open/loading after its window closed: open=%v loading=%v", st.open, st.loading)
+	}
+	if st.job != readJob+1 || st.runJob != runJob+1 {
+		t.Fatalf("the in-flight read/run were not invalidated: job %d→%d, runJob %d→%d", readJob, st.job, runJob, st.runJob)
+	}
+	if st.runRunning || st.runCancelling {
+		t.Fatalf("the run is still marked running: running=%v cancelling=%v", st.runRunning, st.runCancelling)
+	}
+	if st.cancel != nil || st.runCancel != nil {
+		t.Fatal("the cancelled read/run kept its cancel func")
+	}
+
+	// 设置: a half-typed master password does not linger after the window closed.
+	b := readyApp(demoHosts...)
+	b.newWindowFn = (&windowSpy{}).newWindow
+	b.pages = []string{pageSettings}
+	b.settingsTab = "security"
+	b.passwdOld, b.passwdNew, b.passwdAgain = "old-secret", "new-secret", "new-secret"
+	b.tearOffPage(pageSettings, ui.Point{X: 1200, Y: 100})
+	if b.passwdOld != "old-secret" {
+		t.Fatalf("tearing the 设置 page off cleared the form: %q", b.passwdOld)
+	}
+	b.closeDetachedWindow(b.detached[0])
+	if b.passwdOld != "" || b.passwdNew != "" || b.passwdAgain != "" {
+		t.Fatalf("closing the torn-out 设置 window left the master password fields: %q %q %q",
+			b.passwdOld, b.passwdNew, b.passwdAgain)
+	}
+	if b.settingsTab != "security" {
+		t.Fatalf("the page's own state (the tab it was on) was lost: %q", b.settingsTab)
+	}
+}
+
+// TestClosingOneViewOfAPageKeepsTheOtherAlive: a page can be in two places at
+// once (torn out, then opened again from the menu). Its cleanup runs when the
+// last of them goes, not when one of them does.
+func TestClosingOneViewOfAPageKeepsTheOtherAlive(t *testing.T) {
+	a := readyApp(demoHosts...)
+	a.newWindowFn = (&windowSpy{}).newWindow
+	a.openSettings()
+	a.tearOffPage(pageSettings, ui.Point{X: 1200, Y: 100})
+	a.openSettings() // the same page again, on the strip: the torn-out window still shows it
+	if !a.pageOpen(pageSettings) || len(a.detached) != 1 {
+		t.Fatalf("the page is not shown in both places: pages=%v detached=%d", a.pages, len(a.detached))
+	}
+	a.passwdOld = "typed"
+	a.closeDetachedWindow(a.detached[0])
+	if a.passwdOld != "typed" {
+		t.Fatal("closing the torn-out window cleared the state of the page the tab still shows")
+	}
+	a.closePage(pageSettings)
+	if a.passwdOld != "" {
+		t.Fatal("closing the page tab (the last view) did not run the page's cleanup")
+	}
+
+	// The other way round: the tab goes first, the torn-out window still shows it.
+	b := readyApp(demoHosts...)
+	b.newWindowFn = (&windowSpy{}).newWindow
+	b.openSettings()
+	b.tearOffPage(pageSettings, ui.Point{X: 1200, Y: 100})
+	b.openSettings()
+	b.passwdOld = "typed"
+	b.closePage(pageSettings)
+	if b.passwdOld != "typed" {
+		t.Fatal("closing the page tab cleared the state while a torn-out window still shows the page")
+	}
+	b.closeDetachedWindow(b.detached[0])
+	if b.passwdOld != "" {
+		t.Fatal("closing the torn-out window (the last view) did not run the page's cleanup")
+	}
+}
+
 // TestDetachedSessionWindowView: a torn-out session's window shows the header
 // with the tab's name and the session's terminal body; its ✕ closes the window
 // and closes the session with it.

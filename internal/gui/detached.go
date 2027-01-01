@@ -272,7 +272,11 @@ func (a *App) closeDetachedWindow(d *detachedWindow) {
 
 // detachedClosed is a torn-out window that is gone: a session closes through
 // the same resource release a main-window tab's close uses, a page is only
-// dropped (its state lives on the App).
+// dropped (its state lives on the App) — and when that window was the last
+// place the page was shown, the page's own cleanup runs, as closing its tab
+// runs it (pageClosed: the cluster page cancels its read and run in flight, the
+// settings page drops the half-typed master password, the help page destroys
+// its web view, …).
 func (a *App) detachedClosed(d *detachedWindow) {
 	if d.done {
 		return
@@ -287,6 +291,9 @@ func (a *App) detachedClosed(d *detachedWindow) {
 	a.detached = kept
 	if d.tab != nil {
 		a.closePaneResources(d.tab)
+	}
+	if d.page != "" && !a.pageShown(d.page) {
+		a.pageClosed(d.page)
 	}
 	a.invalidate()
 }
