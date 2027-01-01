@@ -438,7 +438,7 @@ func TestScriptLibraryFilterAndSearch(t *testing.T) {
 // two entries are 脚本 (the session pane) and 脚本库 (the library window).
 func TestScriptTerminologyHasNoSceneOrOps(t *testing.T) {
 	re := regexp.MustCompile(`tr\("([^"]+)"\)`)
-	for _, file := range []string{"ops.go", "ops_bench.go", "ops_view.go", "ops_fix.go", "ops_trends.go", "script.go", "script_view.go", "script_fix.go", "runbook.go"} {
+	for _, file := range []string{"ops.go", "ops_bench.go", "ops_view.go", "ops_library.go", "ops_fix.go", "ops_trends.go", "script.go", "script_view.go", "script_fix.go", "runbook.go"} {
 		src, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
@@ -481,7 +481,7 @@ func TestScriptTerminologyHasNoSceneOrOps(t *testing.T) {
 // lang file contradicts another.
 func TestOpsLangCoversEveryTrInSource(t *testing.T) {
 	re := regexp.MustCompile(`tr\("([^"]+)"\)`)
-	for _, file := range []string{"ops.go", "ops_bench.go", "ops_view.go", "ops_fix.go", "ops_trends.go", "script.go", "script_view.go", "script_fix.go", "runbook.go"} {
+	for _, file := range []string{"ops.go", "ops_bench.go", "ops_view.go", "ops_library.go", "ops_fix.go", "ops_trends.go", "script.go", "script_view.go", "script_fix.go", "runbook.go"} {
 		src, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
@@ -548,7 +548,7 @@ func TestOpsLangCoversEveryTrInSource(t *testing.T) {
 	// and never contradicts another one: two different English texts for one
 	// key would silently lose to whichever init() ran first.
 	entryRe := regexp.MustCompile(`"((?:[^"\\]|\\.)*)":\s+"((?:[^"\\]|\\.)*)"`)
-	for _, ownFile := range []string{"lang_ops_bench.go", "lang_ops_scenario.go", "lang_script.go"} {
+	for _, ownFile := range []string{"lang_ops_bench.go", "lang_ops_scenario.go", "lang_ops_library.go", "lang_script.go"} {
 		ownSrc, err := os.ReadFile(ownFile)
 		if err != nil {
 			t.Fatalf("read %s: %v", ownFile, err)
