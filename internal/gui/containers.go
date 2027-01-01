@@ -1380,30 +1380,15 @@ func (a *App) containerWriteExec(ctx context.Context, host, command string, requ
 	return resp.Approval, resp.Stdout, nil
 }
 
-// armPendingWrite arms the confirmation for one changing action after
+// armPendingWriteFor arms the confirmation for one changing action after
 // checking that the command builds. A write that cannot even be built (compose
 // up without a directory, pods asked to scale, a name with shell syntax) never
-// arms the strip: the reason shows in the pane's error line and the pending
-// slot stays empty, so a half-filled form cannot leave a stuck confirmation.
-//
-// The page's error line is for a failure that belongs to the whole page (a
-// read that did not answer). A form of its own passes errOut to
-// armPendingWriteFor, so the refusal shows in that form's card.
-func (a *App) armPendingWrite(tb *terminalTab, p *guiPendingWrite) {
-	cp := &tb.containerPane
-	if _, err := guiPendingCommand(cp.backend, p); err != nil {
-		cp.err = err.Error()
-		a.invalidate()
-		return
-	}
-	cp.err = ""
-	cp.setPendingWrite(p)
-	a.invalidate()
-}
-
-// armPendingWriteFor is armPendingWrite with the reason going to errOut, the
-// error line of the form that armed it: the message appears under the field
-// that was refused instead of at the top of the page.
+// arms the strip: the reason goes to errOut, the error line of the form that
+// armed it, so the message appears under the field that was refused instead of
+// at the top of the page, and the pending slot stays empty, so a half-filled
+// form cannot leave a stuck confirmation. The page's error line (cp.err) is
+// kept for a failure that belongs to the whole page: a read that did not
+// answer, or a confirmed write that failed on the host.
 func (a *App) armPendingWriteFor(tb *terminalTab, p *guiPendingWrite, errOut *string) {
 	cp := &tb.containerPane
 	if _, err := guiPendingCommand(cp.backend, p); err != nil {
@@ -1427,7 +1412,7 @@ func (a *App) containerConfirm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	}
 	cmd, err := guiPendingCommand(cp.backend, p)
 	if err != nil {
-		// Defensive: armPendingWrite refuses what cannot be built, so this
+		// Defensive: armPendingWriteFor refuses what cannot be built, so this
 		// only shows if the state changed after arming. 取消 is still offered.
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(10, paddingCard).
 			Radius(radiusCard).Background(t.Surface).Border(1, t.Danger).Children(func() {

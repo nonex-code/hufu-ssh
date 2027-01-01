@@ -70,7 +70,7 @@ func composeCreateDraftOf(st *composeCreateState) composeCreateDraft {
 // composeCreatePending builds the confirmation for one draft: the command is
 // rebuilt from the captured values, so the strip and the write always agree.
 // It refuses a draft whose command cannot be built, exactly like every other
-// armPendingWrite caller. Pure, so a headless test pins it without a window.
+// armPendingWriteFor caller. Pure, so a headless test pins it without a window.
 func composeCreatePending(b container.Backend, d composeCreateDraft) (*guiPendingWrite, error) {
 	if _, err := container.ComposeCreateCommand(b, d.project, d.dir, d.content, d.start); err != nil {
 		return nil, err

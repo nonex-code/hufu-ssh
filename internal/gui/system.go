@@ -300,10 +300,13 @@ func (a *App) systemHeaderCard(c *ui.Context, t *ui.Theme, tb *terminalTab, sp *
 	})
 }
 
-// systemErrorBanner is the page's one error line: a read or a sub view that
-// cannot answer at all. Failures of one card (a crontab that did not read, the
-// journal of one unit) stay inside that card (systemScheduleCrontabCard,
-// systemServicesView) so the same words never appear twice.
+// systemErrorBanner is the page's one error line, and it carries only what
+// belongs to the whole view: a read that did not answer and a confirmed write
+// that failed on the host. The refusal of one card's form, of one row's action
+// or of one unit's detail stays in that card, that row's panel or that detail
+// block (systemScheduleCrontabCard's formErr, the firewall form's formErr,
+// system_services.go's armErr / detailErr), so the same words never appear
+// twice and a refusal is read where it was asked for.
 func systemErrorBanner(c *ui.Context, t *ui.Theme, msg string) {
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(10, paddingCard).
 		Radius(radiusCard).Background(t.Surface).Border(1, t.Danger).Children(func() {
