@@ -317,6 +317,9 @@ const (
 	panelsChevronW float32 = 22
 	// panelsIndent is how far the panel under a row is indented from its bar.
 	panelsIndent float32 = 14
+	// panelsBarW is the accent bar on the left of an open row's panel: it ties
+	// the block to the row above it.
+	panelsBarW float32 = 2
 	// panelsDetailMaxH bounds the on-demand block (a volume's inspect summary)
 	// so a long answer scrolls inside its own box instead of pushing the table
 	// out of the window.
@@ -349,13 +352,19 @@ func panelsRow(c *ui.Context, t *ui.Theme, key string, open bool, cells func()) 
 	return row.Clicked()
 }
 
-// panelsExpand is the panel an open row draws right under itself: a 2 DIP
-// accent bar on the left, the content indented beside it. Only the open row has
-// one, so the panel sits under its own row and above the next.
+// panelsExpand is the block an open row draws right under itself: a ground of
+// its own — the window's background, one step off the card the table sits on —
+// with a hairline above and below, so where a row ends and its panel begins is
+// plain at a glance. The 2 DIP accent bar on the left ties the block to the row
+// above it and the content is indented beside it. Only the open row has one, so
+// the panel sits under its own row and above the next.
 func panelsExpand(c *ui.Context, t *ui.Theme, content func()) {
-	ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
-		ui.Box(c).Width(2).Background(t.Accent)
-		ui.Column(c).Grow(1).Gap(gapSmall).Padding(2, 0, 8, panelsIndent).Children(content)
+	ui.Column(c).FillWidth().Background(t.Background).
+		BorderWidth(1, 0, 1, 0).BorderColor(t.Border).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
+			ui.Box(c).Width(panelsBarW).Shrink(0).Background(t.Accent)
+			ui.Column(c).Grow(1).Gap(gapSmall).Padding(2, 0, 8, panelsIndent).Children(content)
+		})
 	})
 }
 

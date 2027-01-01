@@ -564,7 +564,6 @@ func (a *App) savePrefs() {
 	a.invalidatePage(pageServers)
 	a.invalidatePage(pageActivity)
 	a.invalidatePage(pageOps)
-	a.invalidatePage(pageCluster)
 	a.invalidatePage(pageCompleter)
 	a.invalidatePage(pageHelp)
 	// Torn-out windows carry the same theme and repaint with it.

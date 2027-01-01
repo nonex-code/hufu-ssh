@@ -12,8 +12,11 @@ import (
 
 // openServers shows the server manager page: every saved connection,
 // grouped, with actions to connect, test, edit, delete, and move between
-// groups. It is a tab of the main window (pages.go). Main thread only.
+// groups. The clusters the config defines are sections of the same list
+// (cluster.go: serverClusterSection). It is a tab of the main window
+// (pages.go). Main thread only.
 func (a *App) openServers() {
+	a.ensureCluster().open = true
 	a.openPage(pageServers)
 }
 
@@ -22,15 +25,18 @@ func (a *App) closeServers() {
 }
 
 // serversView is the manager's page: a header (title, groups, 新建分组, 添加服务器),
-// the error banner, the filter row, the selection/bulk row, and the list of
-// group sections. The filters and the bulk actions sit on two rows of their own
-// so neither can push the other out of a narrow window.
+// the error banner, the filter row, the selection/bulk row, and the list: the
+// clusters the config defines first (each a section of its own, servers.go:
+// serverClusterSection), then the group sections. The filters and the bulk
+// actions sit on two rows of their own so neither can push the other out of a
+// narrow window.
 func (a *App) serversView(c *ui.Context) {
 	t := a.applyTheme(c)
 	s := a.snapshot()
 	query := strings.TrimSpace(a.serverQuery)
 	hosts := a.filterHosts(s.hosts, query)
 	sections := groupSections(s.groups, hosts, query == "")
+	clusters := a.clusterSections()
 
 	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
 		a.serversHeader(c, t, hosts, sections)
@@ -41,13 +47,14 @@ func (a *App) serversView(c *ui.Context) {
 		a.hostBulkRow(c, t, s)
 		ui.Divider(c)
 
-		if len(sections) == 0 {
+		if len(sections) == 0 && len(clusters) == 0 {
 			// The empty state fills the space the list would take, so it sits
 			// in the middle of the page and not as a line under the divider.
 			a.serversEmpty(c, t)
 			return
 		}
 		ui.Scroll(c).Grow(1).Padding(gapSmall, gapWide, gapSmall, gapWide).Gap(2).Children(func() {
+			a.serverClusterSections(c, t, clusters, hosts, s.recent)
 			for _, g := range sections {
 				a.serverGroupSection(c, t, g, s.recent)
 			}
@@ -252,17 +259,71 @@ func (a *App) filterHosts(hosts []proto.HostInfo, query string) []proto.HostInfo
 	return out
 }
 
+// serverClusterSections are the configured clusters at the top of the list:
+// each one a section of the manager (cluster.go: serverClusterSection), under a
+// small heading naming what they are. A filter that leaves a cluster without
+// any matching member hides its section — unless it is the open one, whose
+// matrix the operator is looking at.
+func (a *App) serverClusterSections(c *ui.Context, t *ui.Theme, entries []clusterEntry, hosts []proto.HostInfo, recent []recentConn) {
+	if len(entries) == 0 {
+		return
+	}
+	byAlias := make(map[string]proto.HostInfo, len(hosts))
+	for _, h := range hosts {
+		byAlias[h.Alias] = h
+	}
+	filtered := a.serversFilterActive()
+	open := a.ensureCluster().sel
+	type section struct {
+		entry   clusterEntry
+		members []proto.HostInfo
+	}
+	shown := make([]section, 0, len(entries))
+	for _, e := range entries {
+		members := make([]proto.HostInfo, 0, len(e.Members))
+		for _, alias := range e.Members {
+			if h, ok := byAlias[alias]; ok {
+				members = append(members, h)
+			}
+		}
+		if filtered && len(members) == 0 && open != e.Name {
+			continue
+		}
+		shown = append(shown, section{entry: e, members: members})
+	}
+	if len(shown) == 0 {
+		return
+	}
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(6, 0).Children(func() {
+		ui.Icon(c, icon("server")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+		ui.Text(c, tr("集群")).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, tr("成员来自配置的 clusters；展开一个集群看它的监控矩阵与运行")).FontSize(fontMicro).
+			TextColor(t.TextMuted).SingleLine().Shrink(1)
+	})
+	for _, s := range shown {
+		a.serverClusterSection(c, t, s.entry, s.members, recent)
+	}
+}
+
 // serverRow is one connection, in two lines: the alias, its favourite mark, the
 // auth pill and the 已连接 pill above; the user@address, tags, notes and last
 // connection below. Both lines elide with the window and keep the whole text in
-// their tooltip. On the right, 连接 is the one filled button, then 运维…, 编辑,
+// their tooltip. On the right, 连接 is the one filled button, then 编辑,
 // 移到分组 and 删除.
 func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []recentConn) {
+	a.serverRowScoped(c, t, h, recent, "srv:")
+}
+
+// serverRowScoped is serverRow under a key prefix. One host is listed twice:
+// once under its host group and, while its cluster's section is open, once
+// under the cluster too; the two rows act alike and carry different keys, so
+// neither shadows the other.
+func (a *App) serverRowScoped(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []recentConn, prefix string) {
 	row := ui.Row(c).FillWidth().Height(48).Radius(radiusTab).
 		Gap(gapSmall).AlignItems(ui.Center)
 	row.Children(func() {
 		state := a.hostCheckState(h.Alias)
-		cb := a.selectionCheckbox(c, t, "srv:sel:"+h.Alias, fmt.Sprintf(tr("选择 %s"), h.Alias), &state)
+		cb := a.selectionCheckbox(c, t, prefix+"sel:"+h.Alias, fmt.Sprintf(tr("选择 %s"), h.Alias), &state)
 		if cb.Changed() {
 			a.setHostSelected(h.Alias, state == ui.CheckOn)
 			a.invalidateServers()
@@ -283,13 +344,13 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []r
 			at, seen := lastConnected(recent, h.Alias)
 			serverRowNote(c, t, h, at, seen)
 		})
-		serversActionButton(c, t, "srv:open:"+h.Alias, tr("连接 ")+h.Alias,
+		serversActionButton(c, t, prefix+"open:"+h.Alias, tr("连接 ")+h.Alias,
 			"terminal", tr("连接"), true, func() { a.openTerminal(h.Alias) })
-		a.stripButton(c, t, "srv:edit:"+h.Alias, "pencil", tr("编辑 ")+h.Alias, t.TextMuted, func() {
+		a.stripButton(c, t, prefix+"edit:"+h.Alias, "pencil", tr("编辑 ")+h.Alias, t.TextMuted, func() {
 			a.openEditor(h.Alias)
 		})
-		a.groupButton(c, t, h)
-		a.stripButton(c, t, "srv:del:"+h.Alias, "x", tr("删除 ")+h.Alias, t.Danger, func() {
+		a.groupButton(c, t, h, prefix)
+		a.stripButton(c, t, prefix+"del:"+h.Alias, "x", tr("删除 ")+h.Alias, t.Danger, func() {
 			a.confirmDeleteHost(h.Alias)
 		})
 	})
@@ -299,9 +360,9 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []r
 }
 
 // groupButton moves one server between groups without opening its form.
-func (a *App) groupButton(c *ui.Context, t *ui.Theme, h proto.HostInfo) {
+func (a *App) groupButton(c *ui.Context, t *ui.Theme, h proto.HostInfo, prefix string) {
 	label := tr("把 ") + h.Alias + tr(" 移到分组")
-	btn := ui.ButtonBase(c.Key("srv:group:" + h.Alias)).Label(label).Tooltip(label).
+	btn := ui.ButtonBase(c.Key(prefix + "group:" + h.Alias)).Label(label).Tooltip(label).
 		Width(controlH).Height(controlH).Radius(radiusTab)
 	btn.Children(func() {
 		ui.Icon(c, icon("folder")).Size(iconSize, iconSize).TextColor(t.TextMuted)

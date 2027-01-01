@@ -6,7 +6,6 @@ import (
 	"math"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/go-gocel/gocel/model"
@@ -188,7 +187,67 @@ func (m *aiPanelMsg) appendEvent(ev aiPanelEvent) {
 
 // ── Panel view ─────────────────────────────────────────────────────────────
 
-func (a *App) aiPanelView(c *ui.Context, t *ui.Theme) {
+// aiPane is where the assistant panel is being drawn: beside the sessions, as
+// the sidebar (ui.SplitPercent in views.go), or as the body of the AI Copilot
+// page tab — and of the window that tab is torn out into (detached.go).
+//
+// The two forms are one panel: same state (a.aiPanel), same body. Only the
+// controls at the end of the header differ, because the two forms dock
+// differently — the sidebar folds away, the page tab is closed by its ✕.
+type aiPane int
+
+const (
+	aiPaneSidebar aiPane = iota
+	aiPanePage
+)
+
+// aiPanelView is the panel's sidebar form: beside the sessions.
+func (a *App) aiPanelView(c *ui.Context, t *ui.Theme) { a.aiPanelBody(c, t, aiPaneSidebar) }
+
+// openCopilot opens the AI Copilot page tab: the menu row's button and
+// Ctrl+Shift+A both do this, and like every other page the tab is a singleton
+// (a second open only brings it to the front). The panel's other form — the
+// sidebar beside the sessions — is the switch on the page's own header
+// (停靠为侧栏 / 取消侧栏), so one entry never does two different things.
+func (a *App) openCopilot() { a.openPage(pageCopilot) }
+
+// aiPageView is the AI Copilot page's body: the panel itself, or — with no AI
+// engine behind it (the copilot is switched off, or its start failed) — the
+// hint the sidebar has no room for.
+func (a *App) aiPageView(c *ui.Context, t *ui.Theme) {
+	if a.aiEng == nil {
+		a.aiPageEmpty(c, t)
+		return
+	}
+	a.aiPanelBody(c, t, aiPanePage)
+}
+
+// aiPageEmpty is what the AI Copilot page shows when there is no engine: the
+// same thing the sidebar cannot show, because the sidebar is not drawn at all
+// without one.
+func (a *App) aiPageEmpty(c *ui.Context, t *ui.Theme) {
+	ui.Column(c).Grow(1).FillWidth().Center().Gap(gapSmall).Children(func() {
+		ui.Icon(c, icon("log")).Size(36, 36).TextColor(t.TextMuted)
+		ui.Text(c, "AI Copilot").FontSize(fontCard).Bold().TextColor(t.Text)
+		if a.aiErr != "" {
+			ui.Text(c, "❌ "+a.aiErr).FontSize(fontBody).TextColor(t.Danger)
+		} else {
+			ui.Text(c, tr("AI 未启用：在设置里配置 API Key 并开启 Copilot")).
+				FontSize(fontBody).TextColor(t.TextMuted)
+		}
+		if ui.Button(c.Key("ai:page:settings"), tr("打开 AI 设置")).Clicked() {
+			a.settingsTab = "ai"
+			a.openSettings()
+		}
+	})
+}
+
+// aiPanelBody draws the panel itself in the place pane names. It fills the room
+// it is given: the sidebar's share of the split, or the whole content area of
+// the page tab (and of a window the tab was torn out into). Nothing inside is
+// sized for the sidebar — the message column caps its own width, the header
+// takes what it needs.
+func (a *App) aiPanelBody(c *ui.Context, t *ui.Theme, pane aiPane) {
 	p := &a.aiPanel
 	if p.tab == "" {
 		p.tab = "chat"
@@ -234,29 +293,58 @@ func (a *App) aiPanelView(c *ui.Context, t *ui.Theme) {
 			a.stripButton(c, t, "ai-new", "plus", tr("新建会话"), t.TextMuted, func() {
 				a.newAISession()
 			})
-			// Pop-out button.
-			popBtn := ui.ButtonBase(c.Key("aipanel:popout")).Tooltip(tr("弹出独立窗口")).
-				Width(controlH).Height(controlH).Radius(radiusTab)
-			popBtn.Children(func() {
-				ui.Icon(c, icon("popout")).Size(iconSize, iconSize).TextColor(t.TextMuted)
-			})
-			if popBtn.Hovered() {
-				popBtn.Background(t.SurfaceHover)
-			}
-			if popBtn.Clicked() {
-				a.popOutAIPanel()
-			}
-			// Close button.
-			clsBtn := ui.ButtonBase(c.Key("aipanel:close")).Tooltip(tr("折叠面板")).
-				Width(controlH).Height(controlH).Radius(radiusTab)
-			clsBtn.Children(func() {
-				ui.Icon(c, icon("x")).Size(iconSize, iconSize).TextColor(t.TextMuted)
-			})
-			if clsBtn.Hovered() {
-				clsBtn.Background(t.SurfaceHover)
-			}
-			if clsBtn.Clicked() {
-				p.open = false
+			switch pane {
+			case aiPaneSidebar:
+				// The pop-out button moves the panel to the page tab it can
+				// also be (from there the tab drags out into a window of its
+				// own, detached.go): there is one way to a separate window,
+				// not two.
+				popLabel := tr("作为标签页打开")
+				popBtn := ui.ButtonBase(c.Key("aipanel:popout")).Label(popLabel).Tooltip(popLabel).
+					Width(controlH).Height(controlH).Radius(radiusTab)
+				popBtn.Children(func() {
+					ui.Icon(c, icon("newtab")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+				})
+				if popBtn.Hovered() {
+					popBtn.Background(t.SurfaceHover)
+				}
+				if popBtn.Clicked() {
+					a.openCopilot()
+				}
+				// Close button: folds the sidebar away. The page tab, if open,
+				// is its own business — the two forms do not close each other.
+				clsBtn := ui.ButtonBase(c.Key("aipanel:close")).Label(tr("折叠面板")).Tooltip(tr("折叠面板")).
+					Width(controlH).Height(controlH).Radius(radiusTab)
+				clsBtn.Children(func() {
+					ui.Icon(c, icon("x")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+				})
+				if clsBtn.Hovered() {
+					clsBtn.Background(t.SurfaceHover)
+				}
+				if clsBtn.Clicked() {
+					p.open = false
+				}
+			case aiPanePage:
+				// The dock switch: whether the panel is ALSO the sidebar beside
+				// the sessions. Docking goes back to the session side, so the
+				// dock just asked for is the thing on screen.
+				if a.aiPanel.open {
+					label := tr("取消侧栏")
+					a.stripButton(c, t, "ai-undock", "split", label, t.TextMuted, func() {
+						a.aiPanel.open = false
+						a.invalidate()
+					})
+				} else {
+					label := tr("停靠为侧栏")
+					a.stripButton(c, t, "ai-dock", "split", label, t.TextMuted, func() {
+						a.aiPanel.open = true
+						if a.activePage == pageCopilot {
+							a.activePage = ""
+							a.askTerminalFocus()
+						}
+						a.invalidate()
+					})
+				}
 			}
 		})
 
@@ -925,40 +1013,12 @@ func (a *App) hostInfo(alias string) *proto.HostInfo {
 	return nil
 }
 
-// ── Pop-out window ──────────────────────────────────────────────────────
-
-func (a *App) popOutAIPanel() {
-	if a.aiEng == nil {
-		return
-	}
-	// Only allow one pop-out.
-	if !a.aiPanel.open && a.popout != nil {
-		a.popout.Focus()
-		return
-	}
-	a.aiPanel.open = false
-
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:     "AI Copilot",
-		Width:     480,
-		Height:    720,
-		MinWidth:  360,
-		MinHeight: 400,
-		Content: ui.View(func(c *ui.Context) {
-			t := a.applyTheme(c)
-			a.aiPanelView(c, t)
-		}),
-	})
-	setWindowIcon(win)
-	win.Center()
-	win.Focus()
-	a.popout = win
-
-	win.OnClosed(func() {
-		a.popout = nil
-		a.aiPanel.open = true
-	})
-}
+// ── Page tab ────────────────────────────────────────────────────────────
+//
+// The AI Copilot is the page tab an.openCopilot() opens (pages.go): the panel
+// above, drawn in the content area or — dragged out — in a window of its own
+// (detached.go). The old pop-out window is gone: tearing the tab out is the one
+// way to a separate window, so there is one window mechanism.
 
 // truncateRunes bounds a preview without splitting a multi-byte character.
 func truncateRunes(s string, n int) string {

@@ -24,17 +24,20 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
 )
 
-// The 集群 window (cluster M1): the clusters defined in the config — each with
-// its members resolved against the catalogue — and, for the cluster picked in
-// the list, the monitor matrix of those members: one row per member host with
-// the last health reading the agent has for it, or why there is none.
+// The clusters (cluster M1/M2): the clusters defined in the config — each with
+// its members resolved against the catalogue — are sections of the 服务器 page
+// (servers.go), a cluster being a group of servers rather than a page of its
+// own. Each section's header is the cluster's name, its member count and a
+// health summary badge; opened, it shows the monitor matrix of its members (one
+// row per member host with the last health reading the agent has for it, or why
+// there is none), its member hosts as the manager's own server rows, and the
+// 运行 panel (cluster M2). One section is open at a time.
 //
-// It is built like the 脚本库 window (openOps): a window of its own
-// (a.clusterWin), a window-wide state on the App (a.clusterSt) instead of on a
-// tab, Escape closes it, and a headless test renders clusterWindowView
-// directly. The matrix rows keep the row-expansion style the tables use
-// (panelsRow / panelsExpand / panelsDetail): a click on a member row opens its
-// detail under it, one row at a time, and a second click closes it.
+// The state lives on the App (a.clusterSt), as it did when this was a page: the
+// cluster whose section is open, its matrix, the open row, the run in flight.
+// The matrix rows keep the row-expansion style the tables use (panelsRow /
+// panelsExpand / panelsDetail): a click on a member row opens its detail under
+// it, one row at a time, and a second click closes it.
 //
 // The matrix itself is health.ClusterMatrix: the member order of
 // config.ResolveClusterMembers, the status of each row from the reading (ok /
@@ -165,24 +168,10 @@ func (st *clusterState) initRun() {
 	}
 }
 
-// openClusterWindow shows the 集群 page, a tab of the main window (pages.go);
-// another click only brings the open tab to the front.
-func (a *App) openClusterWindow() {
-	st := a.ensureCluster()
-	st.open = true
-	a.openPage(pageCluster)
-}
-
-// closeClusterWindow closes the 集群 page's tab and cancels the read and the
-// run in flight (closePage does the cancelling, in pageClosed).
-func (a *App) closeClusterWindow() {
-	a.closePage(pageCluster)
-}
-
-// cancelRead cancels the read in flight (the window closed, or another cluster
-// was picked): its late answer must not land on the screen. Bumping job is what
-// makes the answer droppable even if it was already on its way to the main
-// thread.
+// cancelRead cancels the read in flight (the section folded, another cluster
+// was opened, or the page closed): its late answer must not land on the screen.
+// Bumping job is what makes the answer droppable even if it was already on its
+// way to the main thread.
 func (st *clusterState) cancelRead() {
 	if st.cancel != nil {
 		st.cancel()
@@ -192,9 +181,9 @@ func (st *clusterState) cancelRead() {
 	st.loading = false
 }
 
-// clusterInvalidate repaints the 集群 page where it is shown.
+// clusterInvalidate repaints the page the cluster sections live on.
 func (a *App) clusterInvalidate() {
-	a.invalidatePage(pageCluster)
+	a.invalidatePage(pageServers)
 }
 
 // clusterCatalogue is the configured clusters in name order, each with its
@@ -235,32 +224,57 @@ func (a *App) clusterEntryFor(name string) *clusterEntry {
 	return nil
 }
 
-// pick keeps the selection pointing at a cluster the config still has: the
-// first one is shown until one is picked, and a cluster that left the config
-// takes its rows and open row with it.
-func (st *clusterState) pick(entries []clusterEntry) *clusterEntry {
-	if len(entries) == 0 {
-		if st.sel != "" {
-			st.sel = ""
-			st.expanded = ""
-			st.rows, st.snaps = nil, nil
-			st.loadedFor, st.loadedAt = "", time.Time{}
-		}
-		return nil
+// toggleClusterSection opens one cluster's section of the 服务器 page — reading
+// its matrix — or folds the one already open. One section is open at a time,
+// as one cluster was picked at a time.
+func (a *App) toggleClusterSection(name string) {
+	st := a.ensureCluster()
+	if st.sel == name {
+		a.collapseClusterSection()
+		return
 	}
-	for i := range entries {
-		if entries[i].Name == st.sel {
-			return &entries[i]
-		}
+	a.selectCluster(name)
+}
+
+// collapseClusterSection folds the open cluster section. What was read for it
+// goes with it, and so do the read and the run in flight: a run belongs to the
+// members of the cluster it was started on.
+func (a *App) collapseClusterSection() {
+	st := a.ensureCluster()
+	if st.sel == "" && st.loadedFor == "" {
+		return
 	}
-	if st.sel != "" {
-		// The picked cluster is gone: what was read for it is not this one's.
-		st.rows, st.snaps = nil, nil
-		st.loadedFor, st.loadedAt = "", time.Time{}
-	}
-	st.sel = entries[0].Name
+	st.cancelRead()
+	st.cancelRun()
+	st.runReport, st.runHas = daemon.BatchReport{}, false
+	st.runExpanded, st.runMsg = "", ""
+	st.sel = ""
 	st.expanded = ""
-	return &entries[0]
+	st.rows, st.snaps = nil, nil
+	st.loadedFor, st.loadedAt = "", time.Time{}
+	st.msg = ""
+	a.clusterInvalidate()
+}
+
+// clusterSections is the config's clusters as the sections of the 服务器 page.
+// A cluster that left the config closes its section with everything read for
+// it, so the page never shows rows of a cluster the config no longer has.
+func (a *App) clusterSections() []clusterEntry {
+	entries := a.clusterCatalogue()
+	st := a.ensureCluster()
+	if st.sel != "" {
+		found := false
+		for _, e := range entries {
+			if e.Name == st.sel {
+				found = true
+				break
+			}
+		}
+		if !found {
+			a.collapseClusterSection()
+		}
+	}
+	return entries
 }
 
 // selectCluster switches the matrix to another cluster: the read in flight is
@@ -398,98 +412,121 @@ func (a *App) clusterHealthFor(ctx context.Context, host string) (health.Snapsho
 
 // ── view ───────────────────────────────────────────────────────────────────
 
-// clusterWindowView is the whole 集群 page: the header, the cluster list and
-// the picked cluster's monitor matrix.
-func (a *App) clusterWindowView(c *ui.Context) {
-	t := a.applyTheme(c)
+// ── the cluster sections of the 服务器 page ────────────────────────────────
+
+// serverClusterSection is one cluster as a section of the 服务器 page: a header
+// (name, member count, health summary badge, fold chevron) and, while it is
+// open, its members as the manager's own server rows (connect / edit / delete,
+// under the section's own key prefix so a member listed in its host group too
+// has no duplicate key), its monitor matrix and the 运行 panel. members is the
+// member hosts the page's filter left.
+func (a *App) serverClusterSection(c *ui.Context, t *ui.Theme, e clusterEntry, members []proto.HostInfo, recent []recentConn) {
 	st := a.ensureCluster()
-	entries := a.clusterCatalogue()
-	sel := st.pick(entries)
-	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
-		a.clusterHeader(c, t, st, sel)
-		ui.Divider(c)
-		ui.Column(c).Grow(1).FillWidth().Padding(gapSmall, gapWide).Gap(gapSmall).Children(func() {
-			if len(entries) == 0 {
-				ctEmptyState(c, t, "server", tr("还没有集群"), tr("在配置里定义 clusters 后这里会列出"))
-				return
-			}
-			a.clusterList(c, t, st, entries, sel)
-			if sel == nil {
-				return
-			}
-			// First frame, 刷新, or a pick that just changed: read the members
-			// whose answer is not on screen yet.
-			if !st.loading && st.loadedFor != sel.Name {
-				a.loadClusterMonitor(sel)
-			}
-			a.clusterMatrixView(c, t, st, sel)
-			if len(sel.Members) > 0 {
-				a.clusterRunView(c, t, st, sel)
-			}
+	open := st.sel == e.Name
+
+	header := ui.ButtonBase(c.Key("srv:clfold:"+e.Name)).
+		Label(tr("展开或收起集群 ")+e.Name).
+		Tooltip(tr("展开或收起集群 ")+e.Name).
+		FillWidth().Height(36).Radius(radiusTab).Gap(gapSmall).AlignItems(ui.Center).Padding(0, 4)
+	header.Children(func() {
+		iconName := "chevron-right"
+		if open {
+			iconName = "chevron-down"
+		}
+		ui.Icon(c, icon(iconName)).Size(12, 12).TextColor(t.TextMuted)
+		ui.Text(c, e.Name).FontSize(fontBody).Bold().TextColor(t.Text).
+			SingleLine().Tooltip(e.Name)
+		ui.Row(c).Padding(1, 7).Radius(5).Background(t.Background).Shrink(0).Children(func() {
+			ui.Textf(c, "%d", len(e.Members)).FontSize(fontMicro).TextColor(t.TextMuted)
 		})
+		ui.Text(c, fmt.Sprintf(tr("%d 个成员"), len(e.Members))).FontSize(fontMicro).
+			TextColor(t.TextMuted).Shrink(0).SingleLine()
+		clusterHealthBadge(c, t, st, e)
+		if roles := clusterRolesSummary(e.Cluster); roles != "" {
+			ui.Text(c, fmt.Sprintf(tr("角色：%s"), roles)).FontSize(fontMicro).
+				TextColor(t.TextMuted).SingleLine().Shrink(1)
+		}
+		if e.Cluster.Notes != "" {
+			ui.Text(c, e.Cluster.Notes).FontSize(fontMicro).TextColor(t.TextMuted).
+				SingleLine().Shrink(1)
+		}
 	})
+	if open || header.Hovered() {
+		header.Background(t.SurfaceHover)
+	}
+	if header.Clicked() {
+		a.toggleClusterSection(e.Name)
+	}
+	if !open {
+		return
+	}
+
+	if len(e.Members) == 0 {
+		ui.Text(c, tr("这个集群还没有成员：在配置里的 members、tags、group 或 keyword 加主机")).
+			FontSize(fontMicro).TextColor(t.TextMuted).Padding(0, 36)
+	}
+	// A section that just opened (or whose read landed nowhere) reads its
+	// members: the answer belongs to the cluster whose section is open.
+	if len(e.Members) > 0 && !st.loading && st.loadedFor != e.Name {
+		a.loadClusterMonitor(&e)
+	}
+	a.clusterMatrixView(c, t, st, &e)
+	// Its members as the manager's own rows: connect, edit, move, delete.
+	for _, h := range members {
+		a.serverRowScoped(c, t, h, recent, "srv:cl:"+e.Name+":")
+	}
+	if len(e.Members) > 0 {
+		a.clusterRunView(c, t, st, &e)
+	}
+	ui.Box(c).Height(gapSmall)
 }
 
-// clusterHeader is the fixed top bar: what the window is, 刷新 and the two
-// exports, with the last read's time (or that a read is going on).
-func (a *App) clusterHeader(c *ui.Context, t *ui.Theme, st *clusterState, sel *clusterEntry) {
-	ui.Row(c).FillWidth().Padding(gapMid, gapWide).Gap(gapMid).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, icon("server")).Size(iconSize, iconSize).TextColor(t.TextMuted)
-		ui.Text(c, tr("集群")).FontSize(fontPage).Bold()
-		ui.Text(c, tr("成员来自配置的 clusters；点一个集群看它的监控矩阵")).FontSize(fontMicro).
-			TextColor(t.TextMuted).SingleLine().Shrink(1)
-		ui.Spacer(c)
-		if st.loading {
-			ui.Text(c, tr("读取中…")).FontSize(fontMicro).TextColor(t.TextMuted)
-		} else if !st.loadedAt.IsZero() {
-			ui.Text(c, tr("上次刷新 ")+st.loadedAt.Format("15:04:05")).FontSize(fontMicro).
-				TextColor(t.TextMuted).SingleLine()
-		}
-		if st.msg != "" {
-			ui.Text(c, st.msg).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-		}
-		opsButton(c, t, "cluster:refresh", tr("刷新"), func() { a.refreshClusterMonitor() })
-		opsButton(c, t, "cluster:export:json", tr("导出 JSON"), func() { a.exportCluster(healthExportJSON) })
-		opsButton(c, t, "cluster:export:csv", tr("导出 CSV"), func() { a.exportCluster(healthExportCSV) })
-	})
-}
-
-// clusterList is the cluster picker: one row per cluster with its name, how
-// many members it resolves to and their roles. The picked row carries the
-// accent colour; the matrix below belongs to it.
-func (a *App) clusterList(c *ui.Context, t *ui.Theme, st *clusterState, entries []clusterEntry, sel *clusterEntry) {
-	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		for _, e := range entries {
-			e := e
-			selected := sel != nil && e.Name == sel.Name
-			row := ui.Row(c.Key("cluster:pick:"+e.Name)).FillWidth().Gap(gapSmall).
-				AlignItems(ui.Center).Padding(4, 0)
-			row.Children(func() {
-				nameColor := t.Text
-				if selected {
-					nameColor = t.Accent
-				}
-				ui.Text(c, e.Name).Font(mono).FontSize(fontSmall).TextColor(nameColor).SingleLine()
-				ui.Text(c, fmt.Sprintf(tr("%d 个成员"), len(e.Members))).FontSize(fontMicro).
-					TextColor(t.TextMuted).SingleLine()
-				if roles := clusterRolesSummary(e.Cluster); roles != "" {
-					ui.Text(c, fmt.Sprintf(tr("角色：%s"), roles)).FontSize(fontMicro).
-						TextColor(t.TextMuted).SingleLine()
-				}
-				if e.Cluster.Notes != "" {
-					ui.Text(c, e.Cluster.Notes).FontSize(fontMicro).TextColor(t.TextMuted).
-						SingleLine().Shrink(1)
-				}
-				ui.Spacer(c)
-			})
-			if selected || row.Hovered() {
-				row.Background(t.SurfaceHover)
-			}
-			if row.Clicked() {
-				a.selectCluster(e.Name)
+// clusterHealthBadge is a cluster section's health summary: how many members
+// the last read of it found healthy, warning, alerting and failing, 未读取
+// before the first read and 读取中… while one is in flight.
+func clusterHealthBadge(c *ui.Context, t *ui.Theme, st *clusterState, e clusterEntry) {
+	text, color := tr("未读取"), t.TextMuted
+	switch {
+	case st.loadedFor == e.Name:
+		var ok, warn, alert, fail int
+		for _, r := range st.rows {
+			switch r.Status {
+			case "ok":
+				ok++
+			case "warn":
+				warn++
+			case "alert":
+				alert++
+			default:
+				fail++
 			}
 		}
-	})
+		var parts []string
+		if ok > 0 {
+			parts = append(parts, fmt.Sprintf(tr("正常 %d"), ok))
+		}
+		if warn > 0 {
+			parts = append(parts, fmt.Sprintf(tr("警告 %d"), warn))
+		}
+		if alert > 0 {
+			parts = append(parts, fmt.Sprintf(tr("告警 %d"), alert))
+		}
+		if fail > 0 {
+			parts = append(parts, fmt.Sprintf(tr("错误 %d"), fail))
+		}
+		text = strings.Join(parts, " · ")
+		switch {
+		case fail > 0 || alert > 0:
+			color = t.Danger
+		case warn > 0:
+			color = t.Warning
+		default:
+			color = t.Success
+		}
+	case st.loading && st.sel == e.Name:
+		text = tr("读取中…")
+	}
+	serversBadge(c, t, text, color)
 }
 
 // clusterRolesSummary is the row's one-line summary of the roles a cluster
@@ -511,20 +548,30 @@ func clusterRolesSummary(cl config.Cluster) string {
 	return strings.Join(pairs, "、")
 }
 
-// clusterMatrixView is the picked cluster's monitor matrix: the title line
-// (with the read in flight, if any), an error line, the columns and the rows.
+// clusterMatrixView is an open cluster's monitor matrix: the title line with
+// 刷新 and the two exports (and when the last read landed or that one is going
+// on), the error line, the columns and the rows. The rows sit in the page's
+// own scroll: the section is part of the 服务器 page's list.
 func (a *App) clusterMatrixView(c *ui.Context, t *ui.Theme, st *clusterState, sel *clusterEntry) {
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tr("监控矩阵 · ")+sel.Name).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
-		ui.Spacer(c)
 		if len(sel.Members) > 0 && !st.loading && st.loadedFor == sel.Name {
 			ui.Text(c, fmt.Sprintf(tr("%d 个成员"), len(sel.Members))).FontSize(fontMicro).
 				TextColor(t.TextMuted).SingleLine()
 		}
+		if !st.loadedAt.IsZero() && st.loadedFor == sel.Name {
+			ui.Text(c, tr("上次刷新 ")+st.loadedAt.Format("15:04:05")).FontSize(fontMicro).
+				TextColor(t.TextMuted).SingleLine()
+		}
+		if st.msg != "" {
+			ui.Text(c, st.msg).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		}
+		ui.Spacer(c)
+		opsButton(c, t, "cluster:refresh", tr("刷新"), func() { a.refreshClusterMonitor() })
+		opsButton(c, t, "cluster:export:json", tr("导出 JSON"), func() { a.exportCluster(healthExportJSON) })
+		opsButton(c, t, "cluster:export:csv", tr("导出 CSV"), func() { a.exportCluster(healthExportCSV) })
 	})
 	if len(sel.Members) == 0 {
-		ui.Text(c, tr("这个集群还没有成员：在配置里的 members、tags、group 或 keyword 加主机")).
-			FontSize(fontMicro).TextColor(t.TextMuted)
 		return
 	}
 	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -538,10 +585,10 @@ func (a *App) clusterMatrixView(c *ui.Context, t *ui.Theme, st *clusterState, se
 		ctColHeader(c, t, "", panelsChevronW, false)
 	})
 	ui.Divider(c)
-	ui.Scroll(c).Grow(1).Children(func() {
+	ui.Column(c).FillWidth().Children(func() {
 		if st.loadedFor != sel.Name {
 			// Nothing read for this cluster yet.
-			if st.loading {
+			if st.loading && st.sel == sel.Name {
 				ui.Text(c, tr("读取中…")).FontSize(fontSmall).TextColor(t.TextMuted)
 			}
 			return
