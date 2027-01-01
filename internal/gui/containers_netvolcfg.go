@@ -71,6 +71,15 @@ type netVolState struct {
 	// list entry only: its buttons live in the panel it opens under itself,
 	// and opening another row closes the one open before it.
 	netOpen, volOpen, cfgOpen string
+
+	// The error line of each create form (a form that refuses its input says
+	// why in its own card, not in the page's error line: cp.err is for a
+	// whole-page read that failed). rowErr is the refusal of the 删除 button of
+	// the open row rowErrFor names ("network/app-net"); switching rows or tabs
+	// or refreshing drops it.
+	netErr, volErr, cfgErr string
+	rowErr                 string
+	rowErrFor              string
 }
 
 // list is the resList of one kind.
@@ -115,10 +124,15 @@ func (a *App) refreshResources(tb *terminalTab) {
 // kind's own err (shown inside the list card), not in the page's error line.
 func (a *App) refreshResource(tb *terminalTab, kind resourceKind) {
 	cp := &tb.containerPane
-	st := cp.netVolState().list(kind)
+	nv := cp.netVolState()
+	st := nv.list(kind)
 	if st.busy {
 		return
 	}
+	// A fresh read starts from clean forms: the lines of a refusal are about
+	// the values that were typed before it.
+	nv.netErr, nv.volErr, nv.cfgErr = "", "", ""
+	nv.rowErr, nv.rowErrFor = "", ""
 	st.err = ""
 	st.note = ""
 	// Nothing to read with: the view says so. The tab is read again when the
@@ -241,52 +255,68 @@ func (a *App) loadVolumeInspect(tb *terminalTab, name string) {
 
 // The arm funcs below put the arm of one changing resource action in one
 // place: the build func is the pure command builder of internal/container, so
-// a name or a path that cannot be acted on never arms the strip —
-// armPendingWrite shows the reason in the page's error line instead. The form
-// values are read once, here, so what the strip shows is what the click found:
-// editing a field afterwards cannot quietly change an armed command. The list
-// re-reads itself after the write because runPendingWrite refreshes the
-// resource tabs for kind "resource".
+// a name or a path that cannot be acted on never arms the strip — the form
+// that asked says why, in its own error line (armPendingWriteFor), instead of
+// the page's. The form values are read once, here, so what the strip shows is
+// what the click found: editing a field afterwards cannot quietly change an
+// armed command. The list re-reads itself after the write because
+// runPendingWrite refreshes the resource tabs for kind "resource".
 func (a *App) armNetworkCreate(tb *terminalTab) {
 	nv := tb.containerPane.netVolState()
 	name := strings.TrimSpace(nv.netName)
 	driver := strings.TrimSpace(nv.netDriver)
 	subnet := strings.TrimSpace(nv.netSubnet)
-	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "create", name: name,
+	a.armPendingWriteFor(tb, &guiPendingWrite{kind: "resource", action: "create", name: name,
 		build: func(b container.Backend) (string, error) {
 			return container.NetworkCreateCommand(b, name, driver, subnet)
-		}})
+		}}, &nv.netErr)
 }
 
 func (a *App) armVolumeCreate(tb *terminalTab) {
 	nv := tb.containerPane.netVolState()
 	name := strings.TrimSpace(nv.volName)
 	driver := strings.TrimSpace(nv.volDriver)
-	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "create", name: name,
+	a.armPendingWriteFor(tb, &guiPendingWrite{kind: "resource", action: "create", name: name,
 		build: func(b container.Backend) (string, error) {
 			return container.VolumeCreateCommand(b, name, driver)
-		}})
+		}}, &nv.volErr)
 }
 
 func (a *App) armVolumePrune(tb *terminalTab) {
-	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "prune",
+	nv := tb.containerPane.netVolState()
+	a.armPendingWriteFor(tb, &guiPendingWrite{kind: "resource", action: "prune",
 		build: func(b container.Backend) (string, error) {
 			return container.VolumePruneCommand(b)
-		}})
+		}}, &nv.volErr)
 }
 
 func (a *App) armConfigCreate(tb *terminalTab) {
 	nv := tb.containerPane.netVolState()
 	name := strings.TrimSpace(nv.cfgName)
 	path := strings.TrimSpace(nv.cfgPath)
-	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "create", name: name,
+	a.armPendingWriteFor(tb, &guiPendingWrite{kind: "resource", action: "create", name: name,
 		build: func(b container.Backend) (string, error) {
 			return container.ConfigCreateCommand(b, name, path)
-		}})
+		}}, &nv.cfgErr)
+}
+
+// resourceRowKey names one open row of the resource tables for its error line,
+// so a refusal follows the row that asked and not the row opened after it.
+func resourceRowKey(kind resourceKind, name string) string {
+	prefix := "network"
+	switch kind {
+	case resVolume:
+		prefix = "volume"
+	case resConfig:
+		prefix = "config"
+	}
+	return prefix + "/" + name
 }
 
 func (a *App) armResourceRemove(tb *terminalTab, kind resourceKind, name string) {
-	a.armPendingWrite(tb, &guiPendingWrite{kind: "resource", action: "rm", name: name,
+	nv := tb.containerPane.netVolState()
+	nv.rowErrFor = resourceRowKey(kind, name)
+	a.armPendingWriteFor(tb, &guiPendingWrite{kind: "resource", action: "rm", name: name,
 		build: func(b container.Backend) (string, error) {
 			switch kind {
 			case resVolume:
@@ -295,7 +325,7 @@ func (a *App) armResourceRemove(tb *terminalTab, kind resourceKind, name string)
 				return container.ConfigRemoveCommand(b, name)
 			}
 			return container.NetworkRemoveCommand(b, name)
-		}})
+		}}, &nv.rowErr)
 }
 
 // --- view ─────────────────────────────────────────────────────────────────
@@ -492,6 +522,10 @@ func (a *App) containerNetworkView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 		})
 		ui.Text(c, tr("驱动留空按运行时默认（docker 是 bridge）；子网留空由运行时挑网段")).
 			FontSize(fontMicro).TextColor(t.TextMuted)
+		if nv.netErr != "" {
+			// The reason the last 创建 was refused: in this form, under it.
+			ui.Text(c, nv.netErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
 	})
 	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
 		resourceTableHead(c, t, tr("网络列表"), nv.net.busy)
@@ -516,11 +550,13 @@ func (a *App) containerNetworkView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 				})
 				if clicked {
 					// One row open at a time: opening this one closes the one
-					// before it.
+					// before it, and the refusal of a 删除 belongs to the row
+					// that asked for it.
 					nv.netOpen = ""
 					if !open {
 						nv.netOpen = n.Name
 					}
+					nv.rowErr, nv.rowErrFor = "", ""
 					open = !open
 					a.invalidate()
 				}
@@ -531,6 +567,9 @@ func (a *App) containerNetworkView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 								a.armResourceRemove(tb, resNetwork, n.Name)
 							})
 						})
+						if nv.rowErr != "" && nv.rowErrFor == resourceRowKey(resNetwork, n.Name) {
+							ui.Text(c, nv.rowErr).FontSize(fontSmall).TextColor(t.Danger)
+						}
 					})
 				}
 				if i < len(rows)-1 {
@@ -568,6 +607,10 @@ func (a *App) containerVolumeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ui.Text(c, tr("清理删除所有没有被容器使用的存储卷；数据卷不会自动备份")).
 				FontSize(fontMicro).TextColor(t.TextMuted)
 		})
+		if nv.volErr != "" {
+			// The reason 创建 or 清理未使用 was refused: in this form, under it.
+			ui.Text(c, nv.volErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
 	})
 	grow := float32(1)
 	if nv.volSel != "" {
@@ -597,7 +640,8 @@ func (a *App) containerVolumeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				})
 				if clicked {
 					// One row open at a time, and the inspect summary belongs to
-					// the row that was open: it goes with it.
+					// the row that was open: it goes with it. The refusal of a
+					// 删除 belongs to the row that asked for it.
 					nv.volOpen = ""
 					if !open {
 						nv.volOpen = v.Name
@@ -605,6 +649,7 @@ func (a *App) containerVolumeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					nv.volSel = ""
 					nv.volDetail = container.VolumeDetail{}
 					nv.volDetailErr = ""
+					nv.rowErr, nv.rowErrFor = "", ""
 					open = !open
 					a.invalidate()
 				}
@@ -633,6 +678,9 @@ func (a *App) containerVolumeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 									a.armResourceRemove(tb, resVolume, v.Name)
 								})
 						})
+						if nv.rowErr != "" && nv.rowErrFor == resourceRowKey(resVolume, v.Name) {
+							ui.Text(c, nv.rowErr).FontSize(fontSmall).TextColor(t.Danger)
+						}
 						if detailOpen {
 							panelsDetail(c, t, tr("卷详情 · ")+v.Name,
 								volumeDetailText(nv.volDetail, nv.volDetailErr))
@@ -694,6 +742,10 @@ func (a *App) containerConfigView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		})
 		ui.Text(c, tr("内容是主机上这个文件的内容：本程序只传路径，不读文件；只在 swarm manager 上可用")).
 			FontSize(fontMicro).TextColor(t.TextMuted)
+		if nv.cfgErr != "" {
+			// The reason the last 创建 was refused: in this form, under it.
+			ui.Text(c, nv.cfgErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
 	})
 	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
 		resourceTableHead(c, t, tr("配置列表"), nv.cfg.busy)
@@ -721,6 +773,7 @@ func (a *App) containerConfigView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					if !open {
 						nv.cfgOpen = cfg.Name
 					}
+					nv.rowErr, nv.rowErrFor = "", ""
 					open = !open
 					a.invalidate()
 				}
@@ -731,6 +784,9 @@ func (a *App) containerConfigView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 								a.armResourceRemove(tb, resConfig, cfg.Name)
 							})
 						})
+						if nv.rowErr != "" && nv.rowErrFor == resourceRowKey(resConfig, cfg.Name) {
+							ui.Text(c, nv.rowErr).FontSize(fontSmall).TextColor(t.Danger)
+						}
 					})
 				}
 				if i < len(rows)-1 {
