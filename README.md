@@ -63,7 +63,7 @@ make vet
 hufu-ssh                      # 打开桌面窗口（同 hufu-ssh gui）
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # 在 stdin/stdout 上说 MCP，无凭据
-hufu-ssh mcp --flat-tools     # 平铺工具面：旧的 83 个独立工具
+hufu-ssh mcp --flat-tools     # 平铺工具面：旧的 105 个独立工具
 hufu-ssh daemon               # 前台常驻 agent
 hufu-ssh agent --auto         # 内部：CLI/MCP 按需拉起
 hufu-ssh init [--vault PATH] [--force]
@@ -79,6 +79,8 @@ hufu-ssh cluster ls [--endpoint ADDR]
 hufu-ssh cluster show <name> [--endpoint ADDR]
 hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
                               # 并发读每台成员的快照，输出集群监控矩阵（JSON）
+hufu-ssh cluster diff <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+                              # 跨主机对比五件事（os.id / os.version_id / os.kernel / os.arch / sshd.version），输出 JSON
 hufu-ssh cluster run <cluster> (--cmd "<命令>" | --runbook <id|文件>) [--dry-run]
                               [--concurrency N] [--fail-fast] [--batch-size N] [--pause S]
                               [--timeout S] [--report-dir DIR] [--endpoint ADDR]
@@ -105,6 +107,8 @@ hufu-ssh version
 CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它询问主密码。
 
 **集群任务（`cluster run`）**：在集群的每台成员上跑一条命令或一个脚本库脚本。`--cmd` 与 `--runbook` 恰好给一个；`--dry-run` 只能配 `--runbook`（配 `--cmd` 是用法错），只跑只读守卫；`--concurrency` 是同时跑几台，默认 5（≤0 取默认，>32 夹到 32）；`--fail-fast` 第一台失败后不再派发新的主机；`--batch-size N` 把成员分批（0 = 不分批，>0 是每批台数），`--pause S` 是批间停顿的秒数（可带小数，如 `0.5`）；`--timeout S` 是**每台**的预算，默认 20 秒（≤0 或 >300 是用法错）；`--report-dir DIR` 存 runbook 每台的报告。输出一个 JSON：`{"cluster", "task_id", …BatchReport}`——`targets`、`results`（每台一行 `host` / `status` / `exit_code` / `stdout` / `stderr` / `error_code` / `error` / `duration_ms`）、`duration_ms`，用了 `--batch-size` 时还有 `batch_size` / `pause_between_ms`；runbook 行的 `stdout` 是短摘要（首行 `结果：ok|failed|blocked`，后面每步一行 `#序号 名称 状态`）。退出码沿用上面的表：没有失败行 0；失败行全是拒绝（审批、策略、路径、提升）为 5；有别的失败为 3（拒绝和真实失败并存也算 3）；未知集群或用法错 1；集群存在但一个成员也没有不是错——不发任何请求，`targets` 与 `results` 是空数组，退出 0。每台发出的是一或多次普通 `OpExec`：命令任务的 `Tool` 是 `cluster_run`，runbook 的步骤是 `runbook_step`、facts 采集是 `runbook_facts`，`SessionID` 是这次任务的 id `cluster-<集群>-<UTC 时间>`（runbook 每台是 `<task_id>-<host>`），所以审计日志里整轮是一条 trace；runbook 的真跑步骤照样弹人工审批（同 `hufu-ssh run`），`--dry-run` 只跑只读守卫。每台的 `--timeout` 同时随请求下发到 daemon（`Request.Timeout`，向上取整到秒），到点由 daemon 中止远端命令并返回超时行（带已有输出），不是只断客户端。
+
+**集群对比（`cluster diff`）**：跨主机对比一个集群的五件事：`os.id`、`os.version_id`、`os.kernel`、`os.arch`、`sshd.version`。每台成员一次只读 facts 采集（`Tool` 是 `cluster_diff_facts`，会话 id `cluster-<集群>-<UTC 时间>-<host>`）；`--concurrency` 默认 5（夹到 32），`--timeout` 每台默认 60 秒（1..300）且随请求发给 daemon；输出 `{ok, cluster, hosts, failed, fields[{name, same, values{host: value}}], started_at, duration_ms}`——`same` 指「报告的台里非空值只剩一个」（没人报 = false，没答的台写空串、不参与投票）；一台失败进 `failed`、`ok` 变 false，但命令仍退出 0；未知集群或用法错退出 1；空集群不发请求：`hosts` 空、五个字段都在、`ok` 为 true。
 
 ## 桌面窗口
 
@@ -165,7 +169,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 - **终端里问 AI**：在远程终端敲 `ai <自然语言>` 回车，回答画在提示符上方；
   对话与面板共用同一段上下文（多轮 = 再敲一次 `ai`；Ctrl+C 中断）。
 - **运维与只读系统工具**：面板与 `ai` 还能调用 `facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`（`dry_run` 默认 true，真跑要 `confirm=true` 且 `dry_run=false`，仍逐步人工审批），以及只读工具 `ssh_crontab`、`ssh_timers`、`ssh_firewall`、`ssh_services`、`ssh_service_show`、`ssh_service_journal`、`ssh_container_image_search`、`ssh_container_networks` / `ssh_container_volumes` / `ssh_container_configs`、`ssh_container_info`、`ssh_k8s_cluster`；都走同一套策略、审批与审计。
-- **AI 写工具（35 个，plan-first）**：服务 6 动词（`ssh_service_start` / `stop` / `restart` / `reload` / `enable` / `disable`，`enable` / `disable` 可带 `now=true`）、timers 5（`ssh_timer_start` / `stop` / `enable` / `disable` / `trigger`）、crontab 整份写回（`ssh_crontab_write`，base64 经 `crontab -`）、firewalld / ufw 端口写（`ssh_firewall_write`，nftables / iptables 拒绝）、镜像 8（`ssh_image_pull` / `build` / `push` / `tag` / `save` / `rm` / `prune` / `builder_prune`）、容器 6（`ssh_container_create` / `import` / `upgrade` / `edit` / `commit` / `export`）、资源 7（`ssh_container_network_create` / `network_rm`、`ssh_container_volume_create` / `volume_rm` / `volume_prune`、`ssh_container_config_create` / `config_rm`）、compose 创建（`ssh_compose_create`）。全部默认 dry-run（只返回精确命令与计划，有的先做只读守卫），`confirm=true` 且 `dry_run=false` 才真跑，且仍要审批（`RequireApproval`）并写审计；命令由界面确认条同一批构建器生成，参数先校验；关键系统服务（sshd、网络栈、logind / journald、dbus、防火墙、auditd）一律拒绝，任何声明与全局设置都放不开。这 35 个写工具同时也是 `hufu_op` 目录里的同名 op（同一份 `internal/opstools` 实现，两边命令、闸门与返回形状一致）。
+- **AI 写工具（57 个同名工具，plan-first）**：服务 6 动词（`ssh_service_start` / `stop` / `restart` / `reload` / `enable` / `disable`，`enable` / `disable` 可带 `now=true`）、timers 5（`ssh_timer_start` / `stop` / `enable` / `disable` / `trigger`）、crontab 整份写回（`ssh_crontab_write`，base64 经 `crontab -`）、firewalld / ufw 端口写（`ssh_firewall_write`，nftables / iptables 拒绝）、镜像 8（`ssh_image_pull` / `build` / `push` / `tag` / `save` / `rm` / `prune` / `builder_prune`）、容器 6（`ssh_container_create` / `import` / `upgrade` / `edit` / `commit` / `export`）、资源 7（`ssh_container_network_create` / `network_rm`、`ssh_container_volume_create` / `volume_rm` / `volume_prune`、`ssh_container_config_create` / `config_rm`）、compose 创建（`ssh_compose_create`）。全部默认 dry-run（只返回精确命令与计划，有的先做只读守卫），`confirm=true` 且 `dry_run=false` 才真跑，且仍要审批（`RequireApproval`）并写审计；命令由界面确认条同一批构建器生成，参数先校验；关键系统服务（sshd、网络栈、logind / journald、dbus、防火墙、auditd）一律拒绝，任何声明与全局设置都放不开。除此之外还有 B 轮补上的 —— 脚本库 5（`script_list` 只读 + `script_save` / `script_delete` / `script_import` / `script_export`，写本机 `~/.hufu-ssh`，不经 daemon、无审批与审计）、集群 6（`cluster_list` / `cluster_monitor` / `cluster_diff` 只读、`cluster_run`、`cluster_save` / `cluster_delete`）、主机与分组 5（`host_save` / `host_delete` / `group_save` / `group_delete` / `host_move_group`）、转发配置 2（`forward_save` / `forward_delete`，只改 `forwards` 配置、不会打开隧道）、监控历史 1（`monitor_purge`，走 `OpMonitorPurge` 带审批）、文件 2（`file_mkdir` / `file_rename`）、批量上传 1（`batch_upload`，每台一次 `OpUpload`）；其中 `host_*` / `group_*` / `forward_*` / `cluster_save` / `cluster_delete` 走 `OpConfigEdit`（daemon 审批 + 审计），其余远端命令类真跑带 `RequireApproval`。这 57 个同名工具同时也是 `hufu_op` 目录里的同名 op（同一份 `internal/opstools` 实现，两边命令、闸门与返回形状一致）。
 - **`ai: allow | ask | deny` 声明**：可写在策略包 / 配置档 / Runbook 的 JSON 顶层 `ai`，也可写在 Runbook 每一步的 `steps[].ai`（步覆盖 Runbook；合并取最严：任一步 `deny` ⇒ `deny`，否则任一步 `ask` ⇒ `ask`，否则用脚本的声明，再否则全局）。`allow` = AI 可发起真跑（仍走审批与审计）；`ask`（默认）= AI 只能 dry-run / 出计划，真跑被拒、由人在界面执行；`deny` = 连 dry-run 也拒。写死的 deny：关键系统服务写、vault / 密钥材料、审计与策略文件。
 - **全局「AI 参与程度」**：设置 → AI 页「执行策略」段的选择器：`ask 只规划`（默认）/ `allow 可执行` / `deny 仅人处理`，存在加密配置的 `ai.policy.participation`；只在脚本 / 步骤未声明 `ai` 时作为缺省口径。
 - **脚本 AI 标记**：脚本卡片与详情多一个 pill：`AI 可执行`（allow）/ `需人确认`（ask）/ `仅人处理`（deny），取该脚本的 `ai` 声明（Runbook 会合并每步）与全局的合成结果，即 `runbook_run` 真正会执行的口径。
@@ -213,12 +217,12 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 - **`ssh_hosts`**、**`ssh_ping`**、**`ssh_exec`**：主机列表、连通性、执行命令（`ssh_exec` 支持 `sudo`、PTY、超时和输出截断）
 - **`ssh_transfer`**：收发文件，`{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}`（`upload` 时 `local` 是本机、`remote` 是远端，`download` 反之；原来 `ssh_upload` / `ssh_download` 两个工具合成了它）
-- **`hufu_op`**：`{op, args}`，一个入口包下 78 个操作：
-  - 不写 `op` 或 `op: "list"`：返回目录 `{count, ops: [{name, group, summary}, …]}`（按 `name` 排序，`summary` 只是原描述的第一句）；`args.group` 可按 `health` / `monitor` / `safe` / `ops` / `system` / `firewall` / `container` / `image` / `k8s` / `compose` 过滤
+- **`hufu_op`**：`{op, args}`，一个入口包下 100 个操作：
+  - 不写 `op` 或 `op: "list"`：返回目录 `{count, ops: [{name, group, summary}, …]}`（按 `name` 排序，`summary` 只是原描述的第一句）；`args.group` 可按 `health` / `monitor` / `safe` / `ops` / `script` / `cluster` / `host` / `forward` / `system` / `firewall` / `container` / `image` / `file` / `k8s` / `compose` / `batch` 过滤
   - `op: "help"` + `args: {"name": "<op>"}`：返回该操作的完整描述与参数 schema（`{name, description, input_schema}`）；名字不认识时明确报错
-  - `op: "<名字>"` + `args`：执行，效果和结果与原来的独立工具完全一样。名字也就是原来的工具名：`ssh_health`、`ssh_sample`、`monitor_history`、`facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`、16 个 `ssh_safe_*` 写操作封装（参数先校验再执行）、7 个 `ssh_container_*`（3 个只读 list / images / logs + 4 个写 start / stop / restart / rm）、`ssh_k8s_*`、6 个 `ssh_compose_*`，以及 35 个会改主机的写操作 —— `ssh_service_*` / `ssh_timer_*` / `ssh_crontab_write`（system 12）、`ssh_firewall_write`（firewall 1）、`ssh_container_create` / `import` / `upgrade` / `edit` / `commit` / `export` 与 `ssh_container_network_*` / `volume_*` / `config_*`（container 13）、`ssh_image_*`（image 8）、`ssh_compose_create`（compose 1）
+  - `op: "<名字>"` + `args`：执行，效果和结果与原来的独立工具完全一样。名字也就是原来的工具名：`ssh_health`、`ssh_sample`、`monitor_history`、`facts_get`、`check_run`、`runbook_list` / `runbook_show` / `runbook_run`、16 个 `ssh_safe_*` 写操作封装（参数先校验再执行）、7 个 `ssh_container_*`（3 个只读 list / images / logs + 4 个写 start / stop / restart / rm）、`ssh_k8s_*`、6 个 `ssh_compose_*`，以及 35 个会改主机的写操作 —— `ssh_service_*` / `ssh_timer_*` / `ssh_crontab_write`（system 12）、`ssh_firewall_write`（firewall 1）、`ssh_container_create` / `import` / `upgrade` / `edit` / `commit` / `export` 与 `ssh_container_network_*` / `volume_*` / `config_*`（container 13）、`ssh_image_*`（image 8）、`ssh_compose_create`（compose 1），以及 B 轮新增的 —— `script_list` / `script_save` / `script_delete` / `script_import` / `script_export`（script 5，`script_list` 只读）、`cluster_list` / `cluster_monitor` / `cluster_diff` / `cluster_run` / `cluster_save` / `cluster_delete`（cluster 6，前三个只读、`cluster_run` 会改主机）、`host_save` / `host_delete` / `group_save` / `group_delete` / `host_move_group`（host 5）、`forward_save` / `forward_delete`（forward 2）、`monitor_purge`（monitor 1）、`file_mkdir` / `file_rename`（file 2）、`batch_upload`（batch 1）
 
-那 35 个写操作与 AI Copilot 的同名工具是**同一份实现**（`internal/opstools`）：一套命令（都来自界面确认条用的同一批构建器）、一个闸门（`DecideWrite` + `AI 参与程度`：`deny` 连计划也拒、`ask` 只允许 dry-run、`allow` 允许真跑）、一个计划形状（`ok` / `tool` / `host` / `dry_run` / `plan` / `command` / `approval_required`，真跑再带 `approval` / `exit_code` / `output` / `truncated` / `duration_ms`）。
+那 57 个同名操作与 AI Copilot 的同名工具是**同一份实现**（`internal/opstools`）：一套命令（都来自界面确认条用的同一批构建器）、一个闸门（`DecideWrite` + `AI 参与程度`：`deny` 连计划也拒、`ask` 只允许 dry-run、`allow` 允许真跑）、一个计划形状（`ok` / `tool` / `host` / `dry_run` / `plan` / `command` / `approval_required`，真跑再带 `approval` / `exit_code` / `output` / `truncated` / `duration_ms`）。这 57 个按「改什么」分四路：40 个远端命令（`OpExec` / `OpUpload` / `OpMonitorPurge`，真跑带 `RequireApproval`）；4 个本机脚本库写（`script_save` / `script_delete` / `script_import` / `script_export`，写 `~/.hufu-ssh/{runbooks,policies,exports}`，**不经 daemon：没有审批弹窗、也不写 daemon 审计**，人工同意 = 设为 `allow`）；9 个连接目录（`host_*` / `group_*` / `forward_*` / `cluster_save` / `cluster_delete`，走 `OpConfigEdit`：daemon 审批 + 审计、approval 摘要只含目标名、明文口令只收 `env:` / `file:` 引用）；以及 4 个只读（`script_list`、`cluster_list` / `cluster_monitor` / `cluster_diff`，跳过闸门）。
 
 运维类操作与面板 / `ai` 是同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认
 true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被拒，用环境变量
@@ -226,7 +230,7 @@ true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被�
 `block`/`review`、`approval` 和可选的路径根限制；MCP 调用方还可通过
 `mcp.permissions` 按 `server` / `server.tool` / `*` 设 `allow` / `approval` / `deny`。
 
-宿主不支持按需展开时，用 `hufu-ssh mcp --flat-tools`：工具面回到旧的平铺模式（每个操作一个独立工具，`ssh_upload` / `ssh_download` 也分开；共 83 个 = 5 个顶层 + 78 个目录操作），其它行为不变。
+宿主不支持按需展开时，用 `hufu-ssh mcp --flat-tools`：工具面回到旧的平铺模式（每个操作一个独立工具，`ssh_upload` / `ssh_download` 也分开；共 105 个 = 5 个顶层 + 100 个目录操作），其它行为不变。
 
 `hufu-ssh mcp --expose-addr` 会把主机地址也放进 `ssh_hosts` 的返回里；默认关闭 —— 这些内容会进
 AI 的上下文，可能发给第三方模型提供方。
@@ -524,6 +528,6 @@ packaging/              Linux desktop/install、macOS Info.plist
 - 体检历史每台主机只留最近 20 次（`ops-status.json` v3，更早的自动滚掉）；只有真正跑的体检才追加，「用上次采集离线复算」不追加（但会更新这台主机的「上次结论」）；v2 的上次结论迁移为 1 条历史，没有计数或没有目标包的老快照不做对比；换了策略包 / 配置档时不做「上次 vs 本次」；「已修复」只算上次 FAIL 且本次 PASS（本次 SKIP / WARN 或包里已无该 id 不算）；
 - AI 参与程度默认 `ask`：写工具与 `runbook_run` 的真跑默认被拒（AI 只能 dry-run / 出计划，由人在界面执行），要放开必须有该脚本 / 步骤的 `ai: allow`，或把全局设为 `allow`（每次改动仍弹审批）；`hufu-ssh mcp` 不读加密配置、默认 `ask`，要用 `HUFU_AI_PARTICIPATION` 显式设，非法值仍按 `ask`；
 - 关键系统服务（sshd、网络栈、systemd 核心、dbus、防火墙、auditd）除服务子页外，AI 的服务 / timer 写工具也一律拒绝（任何 `ai` 声明与全局设置都放不开）——要动请自己在终端敲 `systemctl`；
-- 「AI 参与程度」只加在 35 个 plan-first 写工具与 `runbook_run` 上（AI 与 `hufu_op` 两面同一道闸门）；`ssh_exec` / `ssh_upload` / `ssh_download` / `ssh_safe_*` 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束；vault / 密钥、审计日志、daemon 策略与审批配置、窗口命令策略没有任何 AI 写工具（也不允许添加）；
+- 「AI 参与程度」只加在 53 个 plan-first 写工具与 `runbook_run` 上（AI 与 `hufu_op` 两面同一道闸门）；`ssh_exec` / `ssh_upload` / `ssh_download` / `ssh_safe_*` 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束；vault / 密钥、审计日志、daemon 策略与审批配置、窗口命令策略没有任何 AI 写工具（也不允许添加）；明确没开放的操作：打开 / 停止端口转发（隧道只在窗口里开，AI 只能改 `forwards` 配置）、命令补全缩写、主题 / 语言 / 终端配色、AI 会话的增删、AI / MCP 设置本身（自我扩权，硬禁）、钉主机密钥、临时主机；本机脚本库的写入（`script_save` / `script_delete` / `script_import` / `script_export`）不经 daemon，因此没有审批弹窗、也不进 daemon 审计（已知限制）；
 - 同一主机只读一次 shell 的历史文件；两个会话标签几乎同时打开、第一次读还没回来时可能各读一次（多读一次，无害）；
 - 远端会话只设置 `TERM`，不设置 `LANG` / `LC_ALL`：远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 `?` 或乱码，请在远端 shell 的 profile（如 `~/.bashrc`）里设 `LANG=…UTF-8`。

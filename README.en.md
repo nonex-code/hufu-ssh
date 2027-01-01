@@ -80,7 +80,7 @@ first run (`MYGO_MIRROR=https://ghproxy.net` if GitHub is blocked).
 hufu-ssh                      # open the desktop window (same as hufu-ssh gui)
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # MCP on stdin/stdout, no credentials
-hufu-ssh mcp --flat-tools     # flat tool surface: the old 83 separate tools
+hufu-ssh mcp --flat-tools     # flat tool surface: the old 105 separate tools
 hufu-ssh daemon               # foreground agent
 hufu-ssh agent --auto         # internal: on-demand agent
 hufu-ssh init [--vault PATH] [--force]
@@ -96,6 +96,8 @@ hufu-ssh cluster ls [--endpoint ADDR]
 hufu-ssh cluster show <name> [--endpoint ADDR]
 hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
                               # one snapshot per member concurrently, printed as the cluster monitor matrix (JSON)
+hufu-ssh cluster diff <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+                              # compare five facts across the members (os.id / os.version_id / os.kernel / os.arch / sshd.version), printed as JSON
 hufu-ssh cluster run <cluster> (--cmd "<command>" | --runbook <id|file>) [--dry-run]
                               [--concurrency N] [--fail-fast] [--batch-size N] [--pause S]
                               [--timeout S] [--report-dir DIR] [--endpoint ADDR]
@@ -151,6 +153,20 @@ per-host `--timeout` also travels with the request to the daemon
 (`Request.Timeout`, rounded up to whole seconds), so a command that runs past it
 is aborted on the daemon side and comes back as a timeout row carrying the
 output it had — not merely a client that stopped waiting.
+
+**Cluster diff (`cluster diff`)**: compares five facts across a cluster's
+members: `os.id`, `os.version_id`, `os.kernel`, `os.arch`, `sshd.version`.
+Each member is read with one read-only facts collection (`Tool`
+`cluster_diff_facts`, session id `cluster-<name>-<UTC timestamp>-<host>`);
+`--concurrency` defaults to 5 (clamped to 32), `--timeout` is the per-host
+budget, default 60 seconds (1..300), and travels to the daemon with the
+request. The answer is `{ok, cluster, hosts, failed, fields[{name, same,
+values{host: value}}], started_at, duration_ms}` — `same` means the
+non-empty values reported collapse to one distinct value (nobody reporting
+is false; a host that did not answer writes "" and does not vote). A host
+that failed lands in `failed` and turns `ok` false while the command still
+exits 0; an unknown cluster or a usage error exits 1; an empty cluster
+sends nothing: `hosts` empty, all five fields present, `ok` true.
 
 ## Desktop app
 
@@ -509,7 +525,7 @@ with an 「打开 AI 设置」 button.
   `ssh_container_networks` / `ssh_container_volumes` / `ssh_container_configs`,
   `ssh_container_info` and `ssh_k8s_cluster`; they all go through the same
   policy, approval and audit trail.
-- **AI write tools (35, plan-first)**: six service verbs (`ssh_service_start` /
+- **AI write tools (57 named tools, plan-first)**: six service verbs (`ssh_service_start` /
   `stop` / `restart` / `reload` / `enable` / `disable`; enable / disable take
   `now=true`), five timer tools (`ssh_timer_start` / `stop` / `enable` /
   `disable` / `trigger`), whole-crontab write-back (`ssh_crontab_write`, base64
@@ -527,7 +543,19 @@ with an 「打开 AI 设置」 button.
   builders the window's confirmation strip uses and arguments are validated
   first; critical system services (sshd, the network stack, logind / journald,
   dbus, the firewall, auditd) are refused outright — no declaration and no
-  global setting can lift that. These same 35 write tools are also the
+  global setting can lift that. Beyond those came the B round: script library 5
+  (`script_list` read-only plus `script_save` / `script_delete` / `script_import` /
+  `script_export`, writing local files under `~/.hufu-ssh` with no daemon
+  approval and no audit), clusters 6 (`cluster_list` / `cluster_monitor` /
+  `cluster_diff` read-only, `cluster_run`, `cluster_save` / `cluster_delete`),
+  hosts and groups 5 (`host_save` / `host_delete` / `group_save` / `group_delete` /
+  `host_move_group`), forwards 2 (`forward_save` / `forward_delete` — they change
+  the `forwards` config only and never open a tunnel), monitor history 1
+  (`monitor_purge`, via `OpMonitorPurge` with approval), files 2 (`file_mkdir` /
+  `file_rename`) and batch upload 1 (`batch_upload`, one `OpUpload` per host);
+  `host_*` / `group_*` / `forward_*` / `cluster_save` / `cluster_delete` go
+  through `OpConfigEdit` (daemon approval and audit), the other remote commands
+  carry `RequireApproval`. These same 57 named tools are also the
   identically named ops in the `hufu_op` catalogue (one `internal/opstools`
   implementation, the same gate and the same plan shape on both faces).
 - **The `ai: allow | ask | deny` declaration**: write it at the top level of a
@@ -602,12 +630,13 @@ into the model's context, so dozens of tools are pure overhead):
   with `upload` `local` is this machine and `remote` is the host, and the other
   way round for `download` (it replaces the old `ssh_upload` / `ssh_download`
   pair)
-- **`hufu_op`**: `{op, args}`, one entry for 78 operations:
+- **`hufu_op`**: `{op, args}`, one entry for 100 operations:
   - omit `op`, or `op: "list"`: returns the catalogue
     `{count, ops: [{name, group, summary}, ...]}` (sorted by `name`; `summary`
     is only the first sentence of the original description); `args.group`
-    filters by `health` / `monitor` / `safe` / `ops` / `system` / `firewall` /
-    `container` / `image` / `k8s` / `compose`
+    filters by `health` / `monitor` / `safe` / `ops` / `script` / `cluster` /
+    `host` / `forward` / `system` / `firewall` / `container` / `image` / `file` /
+    `k8s` / `compose` / `batch`
   - `op: "help"` with `args: {"name": "<op>"}`: returns that operation's full
     description and argument schema (`{name, description, input_schema}`); an
     unknown name is a plain error
@@ -622,16 +651,33 @@ into the model's context, so dozens of tools are pure overhead):
     (`system` 12), `ssh_firewall_write` (`firewall` 1), `ssh_container_create` /
     `import` / `upgrade` / `edit` / `commit` / `export` plus
     `ssh_container_network_*` / `volume_*` / `config_*` (`container` 13),
-    `ssh_image_*` (`image` 8) and `ssh_compose_create` (`compose` 1)
+    `ssh_image_*` (`image` 8) and `ssh_compose_create` (`compose` 1), plus the B round's
+    additions — `script_list` / `script_save` / `script_delete` / `script_import` /
+    `script_export` (`script` 5; `script_list` is read-only), `cluster_list` /
+    `cluster_monitor` / `cluster_diff` / `cluster_run` / `cluster_save` /
+    `cluster_delete` (`cluster` 6; the first three read-only, `cluster_run` changes
+    hosts), `host_save` / `host_delete` / `group_save` / `group_delete` /
+    `host_move_group` (`host` 5), `forward_save` / `forward_delete` (`forward` 2),
+    `monitor_purge` (`monitor` 1), `file_mkdir` / `file_rename` (`file` 2) and
+    `batch_upload` (`batch` 1)
 
-Those 35 changing operations are the **same implementation** as the AI
+Those 57 named operations are the **same implementation** as the AI
 copilot's callables of the same name (`internal/opstools`): one set of commands
 (all from the builders the window's confirmation strip uses), one gate
 (`DecideWrite` with AI participation — `deny` refuses even the plan, `ask`
 allows only the dry run, `allow` permits the real run) and one plan shape
 (`ok` / `tool` / `host` / `dry_run` / `plan` / `command` / `approval_required`,
 plus `approval` / `exit_code` / `output` / `truncated` / `duration_ms` on a real
-run).
+run). They fall into four execution paths: 40 remote commands (`OpExec` /
+`OpUpload` / `OpMonitorPurge`, carrying `RequireApproval` on a real run); 4 local
+script-library writes (`script_save` / `script_delete` / `script_import` /
+`script_export`, writing under `~/.hufu-ssh/{runbooks,policies,exports}` — **no
+daemon approval and no daemon audit**, a human agreeing means setting `allow`);
+9 catalogue edits (`host_*` / `group_*` / `forward_*` / `cluster_save` /
+`cluster_delete`, via `OpConfigEdit`: daemon approval and audit, the approval
+summary names the target only, plaintext secrets only as `env:` / `file:`
+references); and 4 read-only ops (`script_list`, `cluster_list` /
+`cluster_monitor` / `cluster_diff`, which skip the gate).
 
 The operations are the same `internal/opstools` implementation the panel and `ai`
 use; `runbook_run`'s `dry_run` defaults to true; the MCP process never opens the
@@ -643,8 +689,8 @@ roots; MCP callers can additionally set `allow` / `approval` / `deny` per
 
 For a host that cannot expand on demand, start with `hufu-ssh mcp --flat-tools`:
 the tool surface goes back to the old flat list (one separate tool per
-operation, `ssh_upload` and `ssh_download` apart again; 83 in all = the 5
-top-level tools + the 78 catalogue operations); nothing else changes.
+operation, `ssh_upload` and `ssh_download` apart again; 105 in all = the 5
+top-level tools + the 100 catalogue operations); nothing else changes.
 
 `hufu-ssh mcp --expose-addr` also puts the host address into `ssh_hosts`'s reply;
 off by default, because that ends up in the AI's context, which may be sent to a
@@ -988,13 +1034,20 @@ packaging/              Linux desktop files, macOS Info.plist
   the firewall, auditd) are refused by the AI's service / timer write tools as
   well as by the 服务 page — no `ai` declaration and no global setting can lift
   that; run `systemctl` yourself in a terminal;
-- “AI participation” applies only to the 35 plan-first write tools (one gate
+- “AI participation” applies only to the 53 plan-first write tools (one gate
   for both the AI and the `hufu_op` face) and to
   `runbook_run`; `ssh_exec` / `ssh_upload` / `ssh_download` / `ssh_safe_*` and
   the existing container / K8s / Compose write tools are still governed only by
   host policy, the approval gate and the audit trail; there is no AI write tool
   for the vault / keys, the audit log, the daemon policy or approval config, or
-  the window's command policy (none may be added);
+  the window's command policy (none may be added); explicitly not exposed:
+  opening / stopping a port forward (tunnels open in the window only; the AI may
+  edit the `forwards` config), command abbreviations, theme / language / terminal
+  palette, adding or removing AI conversations, the AI / MCP settings themselves
+  (self-widening, hard-denied), pinning a host key and temporary hosts; the local
+  script-library writes (`script_save` / `script_delete` / `script_import` /
+  `script_export`) never reach the daemon, so they have no approval prompt and
+  no daemon audit entry (a known limit);
 - the shell's own history files are read once per host; two session tabs opened
   at almost the same moment may each read them once (one extra read, harmless);
 - a remote session sets only `TERM`, not `LANG` / `LC_ALL`: when the remote
