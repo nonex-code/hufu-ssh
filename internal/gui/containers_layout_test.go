@@ -169,9 +169,9 @@ func TestContainerTabBarFitsAtMinWidth(t *testing.T) {
 }
 
 // The container table: the header columns line up with the cells under them,
-// the five row actions fit inside the 操作 column in both languages, and the
-// image column keeps a width of its own at 780 (it used to be pressed to zero,
-// with 更多 cut to 6px beside it).
+// the fold column is the width of its chevron in header and row alike, the
+// image column keeps a width of its own at 780, and the actions a row opens
+// stay inside the page padding at every width.
 func TestContainerTableLineUpAtEveryWidth(t *testing.T) {
 	for _, sz := range []struct {
 		name string
@@ -194,24 +194,35 @@ func TestContainerTableLineUpAtEveryWidth(t *testing.T) {
 				t.Errorf("创建 column: header at %.0f..%.0f, cell at %.0f..%.0f",
 					created.X, created.X+created.W, createdCell.X, createdCell.X+createdCell.W)
 			}
-			actions := mustBox(t, tt, "操作")
-			first := mustBox(t, tt, "启动")
-			if first.X != actions.X {
-				t.Errorf("the row's actions start at %.0f, their column at %.0f", first.X, actions.X)
+			// No 操作 column: the row ends in the fold column, whose chevron
+			// takes the width the header leaves empty for it.
+			if _, ok := tt.Find("操作"); ok {
+				t.Errorf("the table still carries an 操作 column")
 			}
-			for _, label := range []string{"启动", "停止", "重启", "删除", "更多"} {
-				r := mustBox(t, tt, label)
-				if r.W < 20 {
-					t.Errorf("%q is squeezed to %.0fpx wide", label, r.W)
-				}
-				if r.X < actions.X-1 || r.X+r.W > actions.X+actions.W+1 {
-					t.Errorf("%q at %.0f..%.0f is outside the 操作 column %.0f..%.0f",
-						label, r.X, r.X+r.W, actions.X, actions.X+actions.W)
-				}
+			chev := mustBox(t, tt, "▸")
+			if chev.W != ctRowChevW {
+				t.Errorf("the fold column is %.0f wide, want %.0f", chev.W, float32(ctRowChevW))
 			}
 			img := mustBox(t, tt, "redis:7")
 			if img.W < 20 {
 				t.Errorf("the image column collapsed: redis:7 is %.0f wide", img.W)
+			}
+			if img.X+img.W > chev.X {
+				t.Errorf("the image cell runs into the fold column: %.0f vs %.0f", img.X+img.W, chev.X)
+			}
+
+			// The actions live in the panel a click opens under the row, and
+			// they fit the page at this width.
+			ctExpandRow(t, tt, "redis")
+			for _, label := range containerRowLabels {
+				r := mustBox(t, tt, label)
+				if r.W < 20 {
+					t.Errorf("%q is squeezed to %.0fpx wide", label, r.W)
+				}
+				if r.X+r.W > float32(sz.w)-gapWide+1 {
+					t.Errorf("%q ends at %.0f, past the page padding of a %d wide window",
+						label, r.X+r.W, sz.w)
+				}
 			}
 			checkPageInsideWindow(t, tt, sz.w, sz.h)
 		})
@@ -219,8 +230,7 @@ func TestContainerTableLineUpAtEveryWidth(t *testing.T) {
 }
 
 // The same table in English: the labels are wider (Restart, Delete, More), so
-// the 操作 column has to hold five English buttons without pushing 更多 out of
-// the row.
+// the panel's action row has to hold them inside the page.
 func TestContainerTableFitsInEnglish(t *testing.T) {
 	old := currentLanguage()
 	t.Cleanup(func() { setLanguage(old) })
@@ -233,20 +243,24 @@ func TestContainerTableFitsInEnglish(t *testing.T) {
 			setLanguage("en")
 			tt := ui.NewTester(a.view, sz.w, sz.h)
 			tt.Frame()
-			actions := mustBox(t, tt, "Actions")
-			for _, label := range []string{"Start", "Stop", "Restart", "Delete", "More"} {
+			if _, ok := tt.Find("Actions"); ok {
+				t.Errorf("the table still carries an Actions column")
+			}
+			ctExpandRow(t, tt, "redis")
+			for _, label := range []string{"Start", "Stop", "Restart", "Delete", "More", "Logs"} {
 				r := mustBox(t, tt, label)
 				if r.W < 20 {
 					t.Errorf("%q is squeezed to %.0fpx wide", label, r.W)
 				}
-				if r.X < actions.X-1 || r.X+r.W > actions.X+actions.W+1 {
-					t.Errorf("%q at %.0f..%.0f is outside the Actions column %.0f..%.0f",
-						label, r.X, r.X+r.W, actions.X, actions.X+actions.W)
+				if r.X+r.W > float32(sz.w)-gapWide+1 {
+					t.Errorf("%q ends at %.0f, past the page padding of a %d wide window",
+						label, r.X+r.W, sz.w)
 				}
 			}
 			if img := mustBox(t, tt, "redis:7"); img.W < 20 {
 				t.Errorf("the image column collapsed: redis:7 is %.0f wide", img.W)
 			}
+			checkPageInsideWindow(t, tt, sz.w, sz.h)
 		})
 	}
 }
@@ -428,12 +442,16 @@ func TestComposeTabShowsItsProjectsAtShortWindow(t *testing.T) {
 	}
 }
 
-// With a log open at 900x600 the container rows must stay on screen: the log
-// card used to take a fixed 150px and left the table zero (the rows were drawn
-// 0px tall), so another container could not be picked without closing the log.
+// At 900x600 an open row's log is drawn inside the panel under the row, in its
+// own capped box: the log used to be a card at the foot of the page that took a
+// fixed 150px, and the rows must stay on screen either way.
 func TestContainerListKeepsItsRowsWhileTheLogIsOpen(t *testing.T) {
-	a, _ := containersPage(t, containerTabList, "redis")
+	a, _ := containersPage(t, containerTabList, "")
 	tt := ui.NewTester(a.view, 900, 600)
+	ctExpandRow(t, tt, "redis")
+	if err := tt.Click("日志"); err != nil {
+		t.Fatalf("click 日志: %v", err)
+	}
 	tt.Frame()
 	row := mustBox(t, tt, "redis")
 	if row.H < 14 {
@@ -447,8 +465,10 @@ func TestContainerListKeepsItsRowsWhileTheLogIsOpen(t *testing.T) {
 		if r.Y+r.H > 600 {
 			t.Errorf("%q is below the window: %.0f", want, r.Y+r.H)
 		}
+		if r.Y < row.Y+row.H-1 {
+			t.Errorf("%q (y=%.0f) is not under the row it belongs to (y=%.0f..%.0f)", want, r.Y, row.Y, row.Y+row.H)
+		}
 	}
-	checkPageInsideWindow(t, tt, 900, 600)
 }
 
 // The confirmation strip shows the whole command: a kubeconfig path does not

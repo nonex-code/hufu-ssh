@@ -191,17 +191,21 @@ func TestContainersPagePaintsItsButtons(t *testing.T) {
 	t.Run("header, segments and row actions", func(t *testing.T) {
 		a, _ := containersPage(t, containerTabList, "redis")
 		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
 		check(t, tt, []string{
 			"刷新", "重新探测",
 			"容器", "镜像", "Compose", "K8s", "概览", "网络", "存储卷", "配置",
-			"redis", "启动", "停止", "重启", "删除",
+			"redis",
 		})
+		// The row's actions are in the panel a click opens under it.
+		ctExpandRow(t, tt, "redis")
+		check(t, tt, []string{"启动", "停止", "重启", "删除", "更多", "日志"})
 	})
 
 	t.Run("delete is the danger color", func(t *testing.T) {
 		a, _ := containersPage(t, containerTabList, "")
 		tt := ui.NewTester(a.view, 1200, 900)
-		tt.Frame()
+		ctExpandRow(t, tt, "redis")
 		img := tt.Image()
 		del, ok := tt.Find("删除")
 		if !ok {
@@ -291,33 +295,39 @@ func mustFind(t *testing.T, tt *ui.Tester, label string) ui.Rect {
 }
 
 // #29: the note about the missing interactive exec is no longer a line of
-// noise at the top of the page: it lives in the log card at the foot of the
-// page, and it is gone entirely when there is no backend to list with.
+// noise at the top of the page: it lives in the panel a row opens, where the
+// actions are (the log moved there too), and it is gone entirely when there is
+// no backend to list with.
 func TestContainersExecNoteMovedOffThePageTop(t *testing.T) {
 	const note = "容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）"
 	a, _ := containersPage(t, containerTabList, "")
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
+	if tt.HasText(note) {
+		t.Fatalf("the exec note is back above the table: %v", tt.Texts())
+	}
+	tableTop := mustBox(t, tt, "名称")
+
+	// It is stated once the row opens, in that row's own panel.
+	ctExpandRow(t, tt, "redis")
 	noteRect, ok := tt.Find(note)
 	if !ok {
-		t.Fatalf("the exec note is not stated anywhere in the pane: %v", tt.Texts())
-	}
-	tableTop, ok := tt.Find("名称")
-	if !ok {
-		t.Fatal("the table header is missing")
+		t.Fatalf("the exec note is not stated in the open row's panel: %v", tt.Texts())
 	}
 	if noteRect.Y < tableTop.Y {
 		t.Errorf("the exec note is still above the table (y=%.0f, header y=%.0f)", noteRect.Y, tableTop.Y)
 	}
-	logCard, ok := tt.Find("点容器名查看最近日志")
-	if !ok {
-		t.Fatalf("the log card hint is missing: %v", tt.Texts())
+	row := mustBox(t, tt, "redis")
+	if noteRect.Y < row.Y+row.H-1 {
+		t.Errorf("the exec note (y=%.0f) is not under the row it explains (y=%.0f..%.0f)",
+			noteRect.Y, row.Y, row.Y+row.H)
 	}
-	if noteRect.Y < logCard.Y {
-		t.Errorf("the exec note is not part of the log card (y=%.0f, hint y=%.0f)", noteRect.Y, logCard.Y)
+	next := mustBox(t, tt, "db")
+	if noteRect.Y > next.Y {
+		t.Errorf("the exec note (y=%.0f) ran past the next row (y=%.0f)", noteRect.Y, next.Y)
 	}
 
-	// A host with no container tool has no log card at all.
+	// A host with no container tool has no rows to open, and no note.
 	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
 	stubContainerHooks(tb, nothingProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
 		t.Fatalf("no command may run without a backend: %q", cmd)
@@ -674,7 +684,7 @@ func TestContainersPageFitsTheWindow(t *testing.T) {
 			tabName string
 			labels  []string
 		}{
-			{containerTabList, "containers", []string{"刷新", "重新探测", "筛选", "redis", "删除"}},
+			{containerTabList, "containers", []string{"刷新", "重新探测", "筛选", "redis", "▸"}},
 			{containerTabImages, "images", []string{"刷新", "nginx:1.25"}},
 			{containerTabCompose, "compose", []string{"web", "项目目录", "按目录操作"}},
 			{containerTabK8s, "k8s", []string{"pods", "命名空间", "kubeconfig 路径", "web"}},
