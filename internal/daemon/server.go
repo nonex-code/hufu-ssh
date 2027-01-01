@@ -576,7 +576,48 @@ func (s *Server) handleHosts() proto.Response {
 	for _, a := range s.tempAliases() {
 		out = append(out, hostInfoOf(s.tempHost(a), true))
 	}
-	return proto.Response{OK: true, Hosts: out}
+	// Clusters travel with the host list: the catalogue's clusters in name
+	// order, each with its members resolved against the catalogue (explicit
+	// members first, then the hosts the selector matches).
+	return proto.Response{OK: true, Hosts: out, Clusters: clusterInfos(s.config())}
+}
+
+// clusterInfos is the wire view of the configured clusters: name order, the
+// members resolved with config.ResolveClusterMembers (so the client sees the
+// same member list the daemon would act on), and the declaration beside them
+// so a client can tell explicit members from selector matches.
+func clusterInfos(cfg *config.Config) []proto.ClusterInfo {
+	names := cfg.ClusterNames()
+	if len(names) == 0 {
+		return nil
+	}
+	hosts := cfg.HostMetas()
+	out := make([]proto.ClusterInfo, 0, len(names))
+	for _, name := range names {
+		cl := cfg.Clusters[name]
+		members := config.ResolveClusterMembers(cl, hosts)
+		if members == nil {
+			members = []string{}
+		}
+		var roles map[string]string
+		if len(cl.Roles) > 0 {
+			roles = make(map[string]string, len(cl.Roles))
+			for alias, role := range cl.Roles {
+				roles[alias] = role
+			}
+		}
+		out = append(out, proto.ClusterInfo{
+			Name:     name,
+			Members:  members,
+			Declared: append([]string(nil), cl.Members...),
+			Tags:     append([]string(nil), cl.Tags...),
+			Group:    cl.Group,
+			Keyword:  cl.Keyword,
+			Roles:    roles,
+			Notes:    cl.Notes,
+		})
+	}
+	return out
 }
 
 // hostInfoOf is the catalogue entry a front end sees. temporary marks a host

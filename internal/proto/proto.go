@@ -232,6 +232,9 @@ type Response struct {
 
 	Hosts  []HostInfo      `json:"hosts,omitempty"`
 	Health *HealthSnapshot `json:"health,omitempty"`
+	// Clusters is the answer to OpHosts: the configured clusters in name
+	// order, each with its members resolved against the catalogue.
+	Clusters []ClusterInfo `json:"clusters,omitempty"`
 	// Monitor is the answer to OpMonitorHistory and OpMonitorPurge only;
 	// other ops leave it nil.
 	Monitor *MonitorHistory `json:"monitor,omitempty"`
