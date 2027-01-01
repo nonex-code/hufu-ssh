@@ -80,8 +80,9 @@ func TestEngineOffersSSHAndReadOnlyLocalTools(t *testing.T) {
 	want := []string{
 		"batch_upload",
 		"check_run",
-		"cluster_diff", "cluster_list", "cluster_monitor", "cluster_run",
-		"facts_get", "file_mkdir", "file_rename", "find", "grep", "monitor_purge", "read",
+		"cluster_delete", "cluster_diff", "cluster_list", "cluster_monitor", "cluster_run", "cluster_save",
+		"facts_get", "file_mkdir", "file_rename", "find", "forward_delete", "forward_save", "grep",
+		"group_delete", "group_save", "host_delete", "host_move_group", "host_save", "monitor_purge", "read",
 		"runbook_list", "runbook_run", "runbook_show",
 		"script_delete", "script_export", "script_import", "script_list", "script_save",
 		"ssh_compose_create", "ssh_compose_down", "ssh_compose_logs", "ssh_compose_ls",

@@ -44,7 +44,7 @@ func TestWriteOpsInCatalog(t *testing.T) {
 		}
 	}
 
-	for group, want := range map[string]int{"firewall": 1, "image": 8, "script": 5, "cluster": 4} {
+	for group, want := range map[string]int{"firewall": 1, "image": 8, "script": 5, "cluster": 6, "host": 5, "forward": 2} {
 		text, isErr := callOpArgs(t, s, `{"op":"list","args":{"group":"`+group+`"}}`)
 		if isErr {
 			t.Fatalf("list %s failed: %s", group, text)

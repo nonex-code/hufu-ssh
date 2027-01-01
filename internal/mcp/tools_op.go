@@ -31,7 +31,7 @@ import (
 
 // opGroupOrder is the fixed group vocabulary: list order and the value of
 // args.group. Anything else is refused.
-var opGroupOrder = []string{"health", "monitor", "safe", "ops", "script", "cluster", "system", "firewall", "container", "image", "file", "k8s", "compose", "batch"}
+var opGroupOrder = []string{"health", "monitor", "safe", "ops", "script", "cluster", "host", "forward", "system", "firewall", "container", "image", "file", "k8s", "compose", "batch"}
 
 // opGroups maps each catalog operation name to its group. Names are the
 // original tool names, never renamed.
@@ -76,6 +76,17 @@ var opGroups = map[string]string{
 	"cluster_monitor": "cluster",
 	"cluster_diff":    "cluster",
 	"cluster_run":     "cluster",
+	"cluster_save":    "cluster",
+	"cluster_delete":  "cluster",
+	// host catalogue (vault config)
+	"host_save":       "host",
+	"host_delete":     "host",
+	"group_save":      "host",
+	"group_delete":    "host",
+	"host_move_group": "host",
+	// host forwards (vault config lines, not an open tunnel)
+	"forward_save":   "forward",
+	"forward_delete": "forward",
 	// system: services, timers, crontab (internal/opstools write ops)
 	"ssh_service_start":   "system",
 	"ssh_service_stop":    "system",
