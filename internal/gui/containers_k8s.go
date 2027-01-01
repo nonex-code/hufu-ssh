@@ -157,7 +157,13 @@ func parseK8sGet(out string) k8sTable {
 //	k8sDetailFor == rowKey                  this row is open, no view shown
 //	k8sDetailFor == rowKey + " · logs"      this row is open, kubectl logs shown
 //	k8sDetailFor == rowKey + " · describe"  this row is open, kubectl describe shown
+//	k8sDetailFor == rowKey + " · " + k8sScaleView  this row is open with the 扩缩容 form
 //	k8sDetail    == the text of that view.
+
+// k8sScaleView is the pseudo view of an open row showing the 扩缩容 form: the
+// replicas count and its 确定 / 取消 live under the row whose 扩缩容 was
+// pressed, not at the top of the page (#506 P1-1④).
+const k8sScaleView = "scale-form"
 
 // k8sRowKey names one object row: the resource, then the namespace followed by
 // the name. The resource is one of the fixed switch values and names and
@@ -167,11 +173,11 @@ func k8sRowKey(resource, name, namespace string) string {
 	return resource + " · " + strings.TrimSpace(namespace) + "/" + name
 }
 
-// k8sOpenState reads the open row and its on-demand view (logs or describe;
-// empty when the view is closed) out of the tab's state.
+// k8sOpenState reads the open row and its on-demand view (logs, describe or
+// the 扩缩容 form; empty when the view is closed) out of the tab's state.
 func k8sOpenState(ex *containerExtra) (key, view string) {
 	s := ex.k8sDetailFor
-	for _, act := range []string{"logs", "describe"} {
+	for _, act := range []string{"logs", "describe", k8sScaleView} {
 		if strings.HasSuffix(s, " · "+act) {
 			return strings.TrimSuffix(s, " · "+act), act
 		}
@@ -412,14 +418,6 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ui.Text(c, tr("kubeconfig 路径")).FontSize(fontMicro).TextColor(t.TextMuted)
 			ui.TextInput(c.Key("ct:k8s:kubeconfig"), &ex.k8sKubeconfig).
 				Placeholder(tr("留空 = 远端默认")).Grow(1)
-			// The replicas target of 扩缩容 sits with the other two fields of
-			// the form, and only for a kind that can be scaled: a pod has no
-			// replica count to offer (internal/container refuses pods there).
-			if k8sScalable(ex.k8sResource) {
-				ui.Text(c, tr("副本数")).FontSize(fontMicro).TextColor(t.TextMuted)
-				ui.TextInput(c.Key("ct:k8s:replicas"), &ex.k8sReplicas).Placeholder("3").Width(60).
-					Tooltip(tr("点某一行的『扩缩容』按这里的副本数执行"))
-			}
 		})
 		if ex.k8sErr != "" {
 			ui.Text(c, ex.k8sErr).FontSize(fontSmall).TextColor(t.Danger)
@@ -535,6 +533,16 @@ func (a *App) k8sRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ex *containerE
 							return
 						}
 						a.runK8sRead(tb, act.action, name, ns)
+					case "scale":
+						// The replicas count is typed under this row, not at the
+						// top of the page: a second press folds the form again.
+						ex.k8sDetail = ""
+						if shown {
+							ex.k8sDetailFor = key
+						} else {
+							ex.k8sDetailFor = key + " · " + k8sScaleView
+						}
+						a.invalidate()
 					default:
 						a.armPendingWrite(tb, &guiPendingWrite{
 							kind: "k8s", action: act.action, name: name, resource: ex.k8sResource,
@@ -544,10 +552,46 @@ func (a *App) k8sRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ex *containerE
 				})
 			}
 		})
-		if view != "" {
+		switch view {
+		case k8sScaleView:
+			a.k8sScaleForm(c, t, tb, ex, name, ns, ex.k8sResource)
+		case "":
+		default:
 			panelsDetail(c, t, tr("输出 · ")+k8sDetailTitle(ex.k8sResource, name, view),
 				strings.Join(containerTextLines(ex.k8sDetail, containerLogLines), "\n"))
 		}
+	})
+}
+
+// k8sScaleForm is the 扩缩容 input of one row: the replicas count and the two
+// ways out of it, drawn in the open row's panel under its buttons (#506
+// P1-1④). 确定 arms the same k8s scale write the button used to arm, so the
+// confirmation strip still spells the command out before anything runs.
+func (a *App) k8sScaleForm(c *ui.Context, t *ui.Theme, tb *terminalTab, ex *containerExtra, name, ns, resource string) {
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tr("副本数")).FontSize(fontMicro).TextColor(t.TextMuted)
+		ui.TextInput(c.Key("ct:k8s:replicas"), &ex.k8sReplicas).Placeholder("3").Width(60).
+			Tooltip(tr("按这里的副本数扩缩容这一行"))
+		ctButton(c, t, "ct:k8s:"+resource+":"+name+":scale:go", tr("确定"), ctButtonPrimary,
+			tr("按这里的副本数执行扩缩容"), func() {
+				ex.k8sName = name
+				prev := tb.containerPane.pendingWrite()
+				a.armPendingWrite(tb, &guiPendingWrite{
+					kind: "k8s", action: "scale", name: name, resource: resource,
+					ns: ns, kube: ex.k8sKubeconfig, replicas: ex.k8sReplicas,
+				})
+				// A replica count that builds no command keeps the form open:
+				// the builder's reason is in the pane's error line.
+				if p := tb.containerPane.pendingWrite(); p != nil && p != prev {
+					ex.k8sDetailFor = k8sRowKey(resource, name, ns)
+				}
+				a.invalidate()
+			})
+		ctButton(c, t, "ct:k8s:"+resource+":"+name+":scale:cancel", tr("取消"), ctButtonPlain,
+			tr("收起输入框，不执行"), func() {
+				ex.k8sDetailFor = k8sRowKey(resource, name, ns)
+				a.invalidate()
+			})
 	})
 }
 

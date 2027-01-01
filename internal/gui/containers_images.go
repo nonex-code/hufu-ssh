@@ -74,6 +74,11 @@ type imagesState struct {
 	savePath string
 	tagDst   string
 
+	// rowForm is the input the open row is showing under its own actions:
+	// "save" for 导出路径, "tag" for 新标签, "" for none. It sits in the
+	// open row's panel, never at the top of the page (#506 P1-1③).
+	rowForm string
+
 	// 清理 and 删除 options: the -f of rmi and the -a of image prune are
 	// explicit switches, and the confirmation strip spells both out
 	pruneAll bool
@@ -205,6 +210,7 @@ func (a *App) searchImages(tb *terminalTab) {
 		st.searchRows = container.ParseImageSearch(out)
 		// A new answer is a new table: no row of the old one stays open.
 		st.expanded = ""
+		st.rowForm = ""
 		a.invalidate()
 	}
 	work := func() (string, error) {
@@ -356,8 +362,8 @@ func (a *App) containerImagesView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 }
 
 // imageToolCard is the form card: the tool switch and the form of the tool that
-// is on screen. The two targets of the row actions (导出路径, 新标签) sit here
-// too, because a row has no room for two more inputs.
+// is on screen. The targets of the row actions (导出路径, 新标签) are not here:
+// they belong to the row they act on and open under it (imageRowForm).
 func (a *App) imageToolCard(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *containerPane, st *imagesState) {
 	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
 		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
@@ -394,16 +400,6 @@ func (a *App) imageToolCard(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *con
 			a.imageBuildForm(c, t, tb, st)
 		case imagesToolPrune:
 			a.imagePruneForm(c, t, tb, st)
-		}
-		if len(cp.images) > 0 {
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("导出路径")).FontSize(fontMicro).TextColor(t.TextMuted)
-				ui.TextInput(c.Key("ct:img:savepath"), &st.savePath).
-					Placeholder(tr("主机上的文件，例如 /root/nginx.tar")).Grow(1)
-				ui.Text(c, tr("新标签")).FontSize(fontMicro).TextColor(t.TextMuted)
-				ui.TextInput(c.Key("ct:img:tagdst"), &st.tagDst).
-					Placeholder(tr("例如 registry:5000/team/nginx:1.25")).Grow(1)
-			})
 		}
 	})
 }
@@ -529,6 +525,7 @@ func (a *App) imageSearchTable(c *ui.Context, t *ui.Theme, tb *terminalTab, st *
 			st.searchErr = ""
 			st.searchFor = ""
 			st.expanded = ""
+			st.rowForm = ""
 		})
 	})
 	if st.searchErr != "" {
@@ -652,6 +649,7 @@ func (a *App) imageRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *imagesSt
 	})
 	if clicked {
 		st.expanded = ""
+		st.rowForm = ""
 		if !open {
 			st.expanded = key
 		}
@@ -673,15 +671,66 @@ func (a *App) imageRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *imagesSt
 				if act.action == "rmi" {
 					kind = ctButtonRowDanger
 				}
-				if act.action == "save" {
-					// 导出 写的是主机上的文件：the panel cannot show where, so the
-					// hover text says it and the strip shows the exact path.
-					tip = tr("保存在主机上的『导出路径』；文件留在主机，可用文件面板下载")
+				switch act.action {
+				case "save":
+					// 导出 写的是主机上的文件：the input sits in the panel
+					// under this row, and the strip shows the exact command.
+					tip = tr("在行下填写导出路径后点『确定』；文件留在主机，可用文件面板下载")
+				case "tag":
+					tip = tr("在行下填写新标签后点『确定』")
 				}
 				ctButton(c, t, "ct:img:"+ref+":"+act.action, tr(act.label), kind, tip, func() {
+					// 导出 and 标签 need a target of their own: the input opens
+					// in this row's panel, under the button that was pressed.
+					if act.action == "save" || act.action == "tag" {
+						if st.rowForm == act.action {
+							st.rowForm = ""
+						} else {
+							st.rowForm = act.action
+						}
+						a.invalidate()
+						return
+					}
 					a.imageRowWrite(tb, st, ref, act.action)
 				})
 			}
 		})
+		if st.rowForm != "" {
+			a.imageRowForm(c, t, tb, st, ref, st.rowForm)
+		}
+	})
+}
+
+// imageRowForm is the one input 导出 / 标签 need, drawn inside the open row's
+// panel right under the button that opened it (#506 P1-1③): what the human
+// types is read where it is used, and 确定 runs the action the button named
+// through imageRowWrite, so the confirmation strip still shows the command.
+func (a *App) imageRowForm(c *ui.Context, t *ui.Theme, tb *terminalTab, st *imagesState, ref, action string) {
+	label, key, placeholder := tr("导出路径"), "ct:img:savepath", tr("主机上的文件，例如 /root/nginx.tar")
+	target := &st.savePath
+	if action == "tag" {
+		label, key, placeholder = tr("新标签"), "ct:img:tagdst", tr("例如 registry:5000/team/nginx:1.25")
+		target = &st.tagDst
+	}
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).FontSize(fontMicro).TextColor(t.TextMuted)
+		ui.TextInput(c.Key(key), target).Placeholder(placeholder).Grow(1)
+		ctButton(c, t, "ct:img:"+ref+":"+action+":go", tr("确定"), ctButtonPrimary,
+			tr("用这里的输入执行这一条动作"), func() {
+				prev := tb.containerPane.pendingWrite()
+				a.imageRowWrite(tb, st, ref, action)
+				// A target that builds no command leaves the input where it is:
+				// the builder's own reason is in the pane's error line and the
+				// human fills the rest of it in.
+				if p := tb.containerPane.pendingWrite(); p != nil && p != prev {
+					st.rowForm = ""
+				}
+				a.invalidate()
+			})
+		ctButton(c, t, "ct:img:"+ref+":"+action+":cancel", tr("取消"), ctButtonPlain,
+			tr("收起输入框，不执行"), func() {
+				st.rowForm = ""
+				a.invalidate()
+			})
 	})
 }

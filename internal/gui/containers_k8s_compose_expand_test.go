@@ -330,3 +330,80 @@ func TestComposeAndK8sWritesStayPlanFirstFromThePanel(t *testing.T) {
 		t.Fatalf("the confirm strip is missing: %v", tt2.Texts())
 	}
 }
+
+// #506 P1-1④: the 副本数 input of 扩缩容 sat in the form at the top of the page
+// while the 扩缩容 button was in the row's panel. The input now opens under the
+// row that was pressed, one row at a time, and 确定 arms the same scale write.
+func TestK8sScaleInputOpensUnderItsRow(t *testing.T) {
+	a, tb := containersPage(t, containerTabK8s, "")
+	ex := tb.containerPane.extraState()
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+
+	ex.k8sResource = "deployments"
+	a.refreshK8s(tb)
+	tt.Frame()
+
+	// Nothing of 副本数 is on the page while every row is folded.
+	if _, ok := tt.Find("副本数"); ok {
+		t.Fatalf("副本数 is on the page while every row is folded: %v", tt.Texts())
+	}
+	top := mustFind(t, tt, "kubeconfig 路径")
+
+	openRowInTable(t, tt, "web")
+	if err := tt.Click("扩缩容"); err != nil {
+		t.Fatalf("click 扩缩容: %v", err)
+	}
+	tt.Frame()
+	if p := tb.containerPane.pendingWrite(); p != nil {
+		t.Fatalf("扩缩容 armed the strip before 确定: %+v", p)
+	}
+	if ex.k8sDetailFor != "deployments · prod/web · "+k8sScaleView {
+		t.Fatalf("open state = %q, want the scale form under the row", ex.k8sDetailFor)
+	}
+	row := mustFind(t, tt, "web")
+	label := mustFind(t, tt, "副本数")
+	if label.Y <= row.Y {
+		t.Errorf("the 副本数 input (y=%.0f) is not under its row (y=%.0f)", label.Y, row.Y)
+	}
+	if label.Y <= top.Y {
+		t.Errorf("the 副本数 input (y=%.0f) is still up in the page's form (y=%.0f)", label.Y, top.Y)
+	}
+	btns := mustFind(t, tt, "确定")
+	if btns.Y <= row.Y {
+		t.Errorf("确定 (y=%.0f) is not inside the panel under the row (y=%.0f)", btns.Y, row.Y)
+	}
+
+	// 取消 folds the form and keeps the row open, arming nothing.
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if ex.k8sDetailFor != "deployments · prod/web" {
+		t.Fatalf("after 取消: %q, want the row open with the form folded", ex.k8sDetailFor)
+	}
+	if _, ok := tt.Find("副本数"); ok {
+		t.Fatalf("取消 left the input open: %v", tt.Texts())
+	}
+
+	// A second press on 扩缩容 opens it again; 确定 arms the scale command.
+	if err := tt.Click("扩缩容"); err != nil {
+		t.Fatalf("click 扩缩容 again: %v", err)
+	}
+	tt.Frame()
+	ex.k8sReplicas = "3"
+	if err := tt.Click("确定"); err != nil {
+		t.Fatalf("click 确定: %v", err)
+	}
+	tt.Frame()
+	p := tb.containerPane.pendingWrite()
+	if p == nil || p.kind != "k8s" || p.action != "scale" || p.name != "web" || p.replicas != "3" {
+		t.Fatalf("pending = %+v", p)
+	}
+	if !tt.HasText("确认执行：kubectl scale deployments/web --replicas=3") {
+		t.Fatalf("the confirm strip is missing: %v", tt.Texts())
+	}
+	if ex.k8sDetailFor != "deployments · prod/web" {
+		t.Fatalf("after 确定: %q, want the form folded and the row open", ex.k8sDetailFor)
+	}
+}
