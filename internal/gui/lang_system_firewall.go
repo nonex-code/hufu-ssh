@@ -34,7 +34,7 @@ func init() {
 		"没有规则":             "No rules",
 		"编号":               "No.",
 		"动作":               "Action",
-		"来源":               "From",
+		"来源":               "Source",
 
 		// The write form (firewalld / ufw).
 		"修改端口规则":                     "Change a port rule",

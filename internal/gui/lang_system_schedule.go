@@ -54,8 +54,7 @@ func init() {
 		"%d 个 timer":                "%d timers",
 		"systemctl list-timers 失败：": "systemctl list-timers failed: ",
 		"systemctl 失败：":             "systemctl failed: ",
-		"这台主机可能没有 systemd，或 list-timers 不可用；上面的 crontab 管理不受影响。": "This host may not run systemd, or list-timers is unavailable; the crontab section above is unaffected.",
-		"选中的 timer":   "Selected timer",
+		"这台主机可能没有 systemd，或 list-timers 不可用；crontab 条目仍可管理。": "This host may not run systemd, or list-timers is unavailable; the crontab entries can still be managed.",
 		"对应的 service": "Activated service",
 		"立即触发":        "Run now",
 		"现在启动这个 timer 触发的 service": "Start the service this timer activates right now",
@@ -65,6 +64,14 @@ func init() {
 		"禁用这个 timer":               "Disable this timer",
 		"确认条在页面底部：点「确认」才会执行。": "The confirmation strip is at the bottom of the page: the command runs only on Confirm.",
 		"unit 名不合法：": "invalid unit name: ",
+
+		// The one 定时任务 list: the columns and the panels under a row.
+		"计划 / 下次触发": "Schedule / next run",
+		"命令或 unit":  "Command or unit",
+		"可写":        "writable",
+		" · 点击展开操作": " · click to open its actions",
+		"用上面的表单新增一条；修改一条 = 先删除再新增。":                                         "Add one with the form above; to change an entry, delete it and add the new one.",
+		"这一条在用户 crontab 里：删除会把整份 crontab 写回（去掉这一行），注释和 SHELL/PATH 等设置原样保留。": "This entry is in the user crontab: deleting it writes the whole crontab back without this line; comments and SHELL/PATH settings are kept verbatim.",
 		// Not repeated here because another lang file already defines them with the
 		// same English: 将执行：%s (lang_system_firewall.go), 启用 and 禁用
 		// (lang_system_services.go), 执行中… (lang_system_pane.go). A second
