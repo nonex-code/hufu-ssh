@@ -200,8 +200,8 @@ func TestContainerTableLineUpAtEveryWidth(t *testing.T) {
 				t.Errorf("the table still carries an 操作 column")
 			}
 			chev := mustBox(t, tt, "▸")
-			if chev.W != ctRowChevW {
-				t.Errorf("the fold column is %.0f wide, want %.0f", chev.W, float32(ctRowChevW))
+			if chev.W != panelsChevronW {
+				t.Errorf("the fold column is %.0f wide, want %.0f", chev.W, float32(panelsChevronW))
 			}
 			img := mustBox(t, tt, "redis:7")
 			if img.W < 20 {

@@ -81,6 +81,11 @@ type containerPane struct {
 type containerExtra struct {
 	pending *guiPendingWrite
 
+	// logsErr is why the log read of the open row failed: it is shown in that
+	// row's log block, not at the top of the page (cp.err is for a read that
+	// failed for the whole page).
+	logsErr string
+
 	// compose tab
 	composeOut       string
 	composeNote      string
@@ -88,6 +93,9 @@ type containerExtra struct {
 	composeDetail    string
 	composeDetailFor string
 	composeBusy      bool
+	// composeErr is why one project's read or write was refused: it shows in
+	// that project's own panel under its row.
+	composeErr string
 
 	// writeBusy is set while a confirmed write runs, so the page header can
 	// say 执行中… instead of 读取中… over it (cp.busy covers both).
@@ -547,9 +555,11 @@ func (a *App) loadContainerLogs(tb *terminalTab, name string) {
 		}
 		cp.logsBusy = false
 		if err != nil {
-			cp.err = err.Error()
+			// The log block of the row says why it is empty; the page keeps
+			// its own error line for a read that failed for the whole page.
+			cp.extraState().logsErr = err.Error()
 		} else {
-			cp.err = ""
+			cp.extraState().logsErr = ""
 			cp.logs = out
 		}
 		a.invalidate()
@@ -1011,7 +1021,7 @@ func (a *App) containerListCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ctColHeader(c, t, tr("创建"), ctCreatedW, false)
 			// The fold column: empty here, the width a row's chevron takes, so
 			// the columns above still line up with their cells.
-			ui.Box(c).Width(ctRowChevW).Shrink(0)
+			ui.Box(c).Width(panelsChevronW).Shrink(0)
 		})
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).Children(func() {
@@ -1073,6 +1083,9 @@ func (cp *containerPane) closeContainerLog() {
 	cp.logsName = ""
 	cp.logs = ""
 	cp.logsBusy = false
+	if cp.extra != nil {
+		cp.extra.logsErr = ""
+	}
 }
 
 // closeContainerRow folds the open row with its sub views: leaving the tab or
@@ -1100,16 +1113,16 @@ func (cp *containerPane) pruneContainerRow() {
 }
 
 // containerRow is one container in the table: its name, the image, the state
-// pill, the ports, when it was created and the chevron of the fold column. The
-// whole row is the click target — no button, no clickable name, nothing that
-// takes a key the terminal lives on — and what it opens is drawn under it
+// pill, the ports, when it was created and the chevron of the fold column. It
+// is one panelsRow — the row every expandable table of the pane draws: the
+// whole row is the click target, it is highlighted while hovered or open, and
+// the chevron comes from panelsChevron — and what it opens is drawn under it
 // (containerExpandPanel).
 func (a *App) containerRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ct container.Container) {
 	cp := &tb.containerPane
 	open := cp.containerExpanded(ct.ID)
-	row := ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(4, 0)
-	row.Children(func() {
-		// The name is plain text now: the row is the target, and the whole name
+	clicked := panelsRow(c, t, "ct:row:"+ct.ID, open, func() {
+		// The name is plain text: the row is the target, and the whole name
 		// is in its tooltip for a name the column had to cut.
 		ui.Text(c, ct.Name).Width(ctNameW).Font(mono).FontSize(fontSmall).TextColor(t.Text).
 			SingleLine().Tooltip(ct.Name)
@@ -1125,17 +1138,8 @@ func (a *App) containerRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ct conta
 			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Ports)
 		ui.Text(c, containerCreatedShort(ct.Created)).Width(ctCreatedW).Font(mono).FontSize(fontMicro).
 			TextColor(t.TextMuted).SingleLine().Tooltip(ct.Created)
-		chev, chevColor := "▸", t.TextMuted
-		if open {
-			chev, chevColor = "▾", t.Accent
-		}
-		ui.Text(c, chev).Width(ctRowChevW).FontSize(fontSmall).TextColor(chevColor).
-			TextAlign(ui.Center).SingleLine().Tooltip(tr("点击展开操作"))
 	})
-	if open || row.Hovered() {
-		row.Background(t.SurfaceHover)
-	}
-	if row.Clicked() {
+	if clicked {
 		a.toggleContainerRow(tb, ct.ID)
 	}
 }
@@ -1166,7 +1170,7 @@ func (a *App) containerExpandPanel(c *ui.Context, t *ui.Theme, tb *terminalTab, 
 					kind = ctButtonRowDanger
 				}
 				ctButton(c, t, "ct:act:"+ct.ID+":"+act.action, tr(act.label), kind, tr(act.label), func() {
-					a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
+					a.armPendingWriteFor(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name}, &ops.rowErr)
 				})
 			}
 			a.containerRowExtra(c, t, tb, ct)
@@ -1182,6 +1186,11 @@ func (a *App) containerExpandPanel(c *ui.Context, t *ui.Theme, tb *terminalTab, 
 				a.loadContainerLogs(tb, ct.Name)
 			})
 		})
+		if ops.rowErr != "" {
+			// A row action that could not even be built says so here, under
+			// the buttons that asked for it.
+			ui.Text(c, ops.rowErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
 		if ops.forName == ct.Name {
 			a.containerOpsPanel(c, t, tb)
 		}
@@ -1212,6 +1221,10 @@ func (a *App) containerLogPanel(c *ui.Context, t *ui.Theme, cp *containerPane) {
 		switch {
 		case cp.logsBusy:
 			// The title row already says 读取中….
+		case cp.extraState().logsErr != "":
+			// The read failed: the reason belongs to this block, next to the
+			// title of the row whose log was asked for.
+			ui.Text(c, cp.extraState().logsErr).FontSize(fontSmall).TextColor(t.Danger)
 		case strings.TrimSpace(cp.logs) == "":
 			ui.Text(c, tr("没有日志")).FontSize(fontSmall).TextColor(t.TextMuted)
 		default:
@@ -1254,9 +1267,6 @@ const (
 	ctStateW   = 76
 	ctPortsW   = 100
 	ctCreatedW = 84
-	// ctRowChevW is the fold column every row ends with: the chevron that says
-	// whether the row is open. The header leaves the same width empty.
-	ctRowChevW = 22
 )
 
 type containerRowAction struct {
@@ -1340,6 +1350,10 @@ func (a *App) containerWriteExec(ctx context.Context, host, command string, requ
 // up without a directory, pods asked to scale, a name with shell syntax) never
 // arms the strip: the reason shows in the pane's error line and the pending
 // slot stays empty, so a half-filled form cannot leave a stuck confirmation.
+//
+// The page's error line is for a failure that belongs to the whole page (a
+// read that did not answer). A form of its own passes errOut to
+// armPendingWriteFor, so the refusal shows in that form's card.
 func (a *App) armPendingWrite(tb *terminalTab, p *guiPendingWrite) {
 	cp := &tb.containerPane
 	if _, err := guiPendingCommand(cp.backend, p); err != nil {
@@ -1348,6 +1362,21 @@ func (a *App) armPendingWrite(tb *terminalTab, p *guiPendingWrite) {
 		return
 	}
 	cp.err = ""
+	cp.setPendingWrite(p)
+	a.invalidate()
+}
+
+// armPendingWriteFor is armPendingWrite with the reason going to errOut, the
+// error line of the form that armed it: the message appears under the field
+// that was refused instead of at the top of the page.
+func (a *App) armPendingWriteFor(tb *terminalTab, p *guiPendingWrite, errOut *string) {
+	cp := &tb.containerPane
+	if _, err := guiPendingCommand(cp.backend, p); err != nil {
+		*errOut = err.Error()
+		a.invalidate()
+		return
+	}
+	*errOut = ""
 	cp.setPendingWrite(p)
 	a.invalidate()
 }
