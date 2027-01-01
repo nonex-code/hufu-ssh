@@ -116,12 +116,13 @@ func opsEditRestart() []opsChoice {
 }
 
 // containerOpsBar is the operations region above the container list: the two
-// entry points that are not about one existing row (create, import) and, once a
-// row asked for it, that container's own card.
+// entry points that are not about one existing row — 创建容器 (run -d) and
+// 导入容器 (import). The card of one existing container is drawn under that
+// container's own row (containerExpandPanel → containerOpsPanel), not here.
 func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ops := cp.opsState()
-	open := ops.create || ops.importOpen || ops.forName != ""
+	open := ops.create || ops.importOpen
 	card := ctCard(c, t, 0).Gap(gapSmall)
 	if open {
 		// An open form is capped at ctFormMaxPct of the page and scrolls inside
@@ -142,14 +143,6 @@ func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					cp.err = ""
 				})
 			ui.Spacer(c)
-			if ops.forName != "" {
-				ui.Text(c, tr("操作 · ")+ops.forName).FontSize(fontSmall).Bold().SingleLine()
-				ctButton(c, t, "ct:ops:close", tr("关闭"), ctButtonPlain, tr("收起这个容器的操作"), func() {
-					cp.setPendingWrite(nil)
-					ops.forName = ""
-					ops.upgradeOut = ""
-				})
-			}
 		})
 		if !open {
 			return
@@ -161,35 +154,48 @@ func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			if ops.importOpen {
 				a.containerImportForm(c, t, tb)
 			}
-			if ops.forName != "" {
-				a.containerOpsPanel(c, t, tb)
-			}
 		})
 	})
 }
 
+// clearContainerOps drops the per container operations card and everything
+// that belongs to it: the container it was opened for, the armed confirmation,
+// the upgrade answer and the fields typed into it, and the error line. Folding
+// the row — or opening another — takes the card with it, so nothing typed for
+// one container can be sent against another.
+func (cp *containerPane) clearContainerOps() {
+	ops := cp.opsState()
+	cp.setPendingWrite(nil)
+	cp.err = ""
+	ops.forName = ""
+	ops.mode = opsModeEdit
+	ops.upgradeOut = ""
+	ops.upgradeBusy = false
+	ops.editRestart, ops.editCPUs, ops.editMemory, ops.editName = "", "", "", ""
+	ops.commitTag, ops.backupPath = "", ""
+}
+
 // containerRowExtra is the way into the operations that act on one container:
-// one compact button that opens that container's card above the list. The card
-// is too tall for a table row, and its fields must be reachable without
-// scrolling a row sideways, so the row only carries the way in — and it carries
-// it in the panel a click opens under the row (containerExpandPanel in
-// containers.go: the table itself lists entries only). (A row only exists once
-// a backend answered, so there is nothing to guard here.)
+// one compact button in the row's own panel that opens that container's card
+// right under the row (containerExpandPanel draws containerOpsPanel while
+// ops.forName is this container), lit like 日志 while the card is open. The
+// card is too tall for a table row, and its fields must be reachable without
+// scrolling a row sideways. (A row only exists once a backend answered, so
+// there is nothing to guard here.)
 func (a *App) containerRowExtra(c *ui.Context, t *ui.Theme, tb *terminalTab, ct container.Container) {
 	cp := &tb.containerPane
 	ops := cp.opsState()
 	open := ops.forName == ct.Name
-	ctButton(c, t, "ct:ops:more:"+ct.ID, tr("更多"), ctButtonRow,
+	kind := ctButtonRow
+	if open {
+		kind = ctButtonPrimary
+	}
+	ctButton(c, t, "ct:ops:more:"+ct.ID, tr("更多"), kind,
 		tr("编辑 / 升级 / 制作镜像 / 备份"), func() {
-			// The strip belongs to the container that armed it: opening another
-			// card drops it instead of letting 确认 act on the previous one.
-			cp.setPendingWrite(nil)
-			cp.err = ""
-			ops.upgradeOut = ""
-			ops.editRestart, ops.editCPUs, ops.editMemory, ops.editName = "", "", "", ""
-			ops.commitTag, ops.backupPath = "", ""
+			// The strip belongs to the container that armed it: opening the
+			// card starts from an empty one, and closing it drops what it held.
+			cp.clearContainerOps()
 			if open {
-				ops.forName = ""
 				return
 			}
 			ops.forName = ct.Name
@@ -327,11 +333,12 @@ func (a *App) containerImportForm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 }
 
 // containerOpsPanel is one container's card: the four operations as a
-// segmented control and the fields of the chosen one.
+// segmented control and the fields of the chosen one. It is drawn inside the
+// open row's panel, right under that row (containerExpandPanel), and the
+// block's ground and hairlines set it apart from the table.
 func (a *App) containerOpsPanel(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ops := cp.opsState()
-	ui.Divider(c)
 	ctSegmented(c, t, func() {
 		for _, m := range []struct {
 			mode  opsMode

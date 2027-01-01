@@ -292,7 +292,7 @@ func TestContainerRowStateIsTidiedUp(t *testing.T) {
 }
 
 // TestContainerRowPanelHasItsAccentBar: the panel is marked as belonging to the
-// row above by the 2 DIP accent bar on its left, set in by ctExpandIndent.
+// row above by the 2 DIP accent bar on its left edge (panelsExpand).
 func TestContainerRowPanelHasItsAccentBar(t *testing.T) {
 	a, _ := containersPage(t, containerTabList, "")
 	tt := ui.NewTester(a.view, 1200, 900)
@@ -301,7 +301,7 @@ func TestContainerRowPanelHasItsAccentBar(t *testing.T) {
 	acc := themePaletteOf("light").Accent
 	row := mustBox(t, tt, "redis")
 	next := mustBox(t, tt, "db")
-	for x := int(row.X + ctExpandIndent); x < int(row.X+ctExpandIndent+ctExpandBarW); x++ {
+	for x := int(row.X); x < int(row.X+panelsBarW); x++ {
 		run, best := 0, 0
 		for y := int(row.Y+row.H) - 2; y < int(next.Y); y++ {
 			c := img.RGBAAt(x, y)
@@ -318,6 +318,124 @@ func TestContainerRowPanelHasItsAccentBar(t *testing.T) {
 			t.Errorf("no accent bar at x=%d: the longest run of the accent colour is %dpx", x, best)
 		}
 	}
+}
+
+// opsPanelBlock asserts that the panel between a row and the row below it is a
+// block of its own — a hairline above, the window's background (one step off
+// the card the table sits on) between them, a hairline below, and the 2 DIP
+// accent bar on the left edge — and returns the block's top and bottom
+// hairline rows. Every open-row panel of the pane draws through panelsExpand,
+// so this one check covers the container list, the resource tables, the image
+// table, Compose, K8s and the services table.
+func opsPanelBlock(t *testing.T, tt *ui.Tester, where string, row, next ui.Rect) (top, bottom int) {
+	t.Helper()
+	pal := themePaletteOf("light")
+	img := tt.Image()
+	borderPx := func(x, y int) bool {
+		c := img.RGBAAt(x, y)
+		return c.R == pal.Border.R && c.G == pal.Border.G && c.B == pal.Border.B
+	}
+	groundPx := func(x, y int) bool {
+		c := img.RGBAAt(x, y)
+		return c.R == pal.Background.R && c.G == pal.Background.G && c.B == pal.Background.B
+	}
+	// The hairline is a run of the border colour across the panel's width.
+	hairline := func(y int) bool {
+		run := 0
+		for x := int(row.X) + 40; x < int(row.X)+300; x++ {
+			if borderPx(x, y) {
+				run++
+			}
+		}
+		return run >= 250
+	}
+	top, bottom = -1, -1
+	for y := int(row.Y + row.H); y < int(next.Y); y++ {
+		if hairline(y) {
+			if top < 0 {
+				top = y
+			}
+			bottom = y
+		}
+	}
+	if top < 0 {
+		t.Fatalf("%s: no hairline above the panel's ground: the panel is not set apart from the row", where)
+	}
+	if bottom == top {
+		t.Fatalf("%s: the panel has a hairline above (y=%d) but none below it", where, top)
+	}
+	// The ground between the two hairlines is the window's background, not the
+	// card's surface: a column in the panel's left gutter (between the accent
+	// bar and the content) shows it for the whole block.
+	gutter := int(row.X+panelsBarW) + 4
+	ground := 0
+	for y := top + 1; y < bottom; y++ {
+		if groundPx(gutter, y) {
+			ground++
+		}
+	}
+	if ground < 20 {
+		t.Errorf("%s: the panel's ground is not the window background: %d of %d pixels in the gutter at x=%d",
+			where, ground, bottom-top-1, gutter)
+	}
+	// The accent bar sits on the panel's left edge, the full height of the block.
+	acc := pal.Accent
+	run, best := 0, 0
+	for y := top; y <= bottom; y++ {
+		c := img.RGBAAt(int(row.X), y)
+		if c.R == acc.R && c.G == acc.G && c.B == acc.B {
+			run++
+			if run > best {
+				best = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	if best < 20 {
+		t.Errorf("%s: no accent bar at x=%.0f along the block: the longest run of the accent colour is %dpx",
+			where, row.X, best)
+	}
+	return top, bottom
+}
+
+// TestContainerRowPanelIsItsOwnBlock: where the row ends and its panel begins
+// is plain at a glance — the window's background, one step off the card the
+// table sits on, between a hairline above and a hairline below.
+func TestContainerRowPanelIsItsOwnBlock(t *testing.T) {
+	pal := themePaletteOf("light")
+	if pal.Background == pal.Surface || pal.Background == pal.SurfaceHover {
+		t.Fatalf("the panel's ground equals the card's: background=%v surface=%v", pal.Background, pal.SurfaceHover)
+	}
+	a, _ := containersPage(t, containerTabList, "")
+	tt := ui.NewTester(a.view, 1200, 900)
+	ctExpandRow(t, tt, "redis")
+	opsPanelBlock(t, tt, "container row", mustBox(t, tt, "redis"), mustBox(t, tt, "db"))
+}
+
+// TestEveryPanelSharesOneBlock: the panels of the other tables (a K8s object, a
+// network) are the same block, because they all draw through panelsExpand.
+func TestEveryPanelSharesOneBlock(t *testing.T) {
+	t.Run("k8s", func(t *testing.T) {
+		a, _ := containersPage(t, containerTabK8s, "")
+		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
+		openRowInTable(t, tt, "web-1")
+		opsPanelBlock(t, tt, "k8s row", mustBox(t, tt, "web-1"), mustBox(t, tt, "web-2"))
+	})
+	t.Run("network", func(t *testing.T) {
+		run := func(cmd string) (string, error) {
+			if strings.Contains(cmd, " network ls ") {
+				return guiNetworksFixture, nil
+			}
+			return "", nil
+		}
+		a, _ := resourcePage(t, containerTabNetwork, dockerProbe(), run)
+		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
+		openRowInTable(t, tt, "app-net")
+		opsPanelBlock(t, tt, "network row", mustBox(t, tt, "app-net"), mustBox(t, tt, "host-net"))
+	})
 }
 
 // TestContainerRowPanelFitsAShortWindow: at 900x600 the log inside the panel

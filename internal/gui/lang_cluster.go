@@ -8,9 +8,18 @@ package gui
 func init() {
 	catalog := map[string]string{
 		// The window header.
-		"成员来自配置的 clusters；点一个集群看它的监控矩阵": "Members come from the clusters in the config; pick a cluster to see its monitor matrix",
+		"成员来自配置的 clusters；点一个集群看它的监控矩阵":     "Members come from the clusters in the config; pick a cluster to see its monitor matrix",
+		"成员来自配置的 clusters；展开一个集群看它的监控矩阵与运行": "Members come from the clusters in the config; open a cluster to see its monitor matrix and run panel",
 		"上次刷新 ":  "Last read ",
 		"导出集群监控": "Export cluster monitor",
+
+		// The cluster sections of the 服务器 page.
+		"展开或收起集群 ": "Expand or collapse the cluster ",
+		"未读取":      "Not read",
+		"正常 %d":    "%d healthy",
+		"警告 %d":    "%d warning",
+		"告警 %d":    "%d alerting",
+		"错误 %d":    "%d failed",
 
 		// The cluster list and the matrix.
 		"%d 个成员":  "%d members",

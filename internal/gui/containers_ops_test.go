@@ -521,15 +521,22 @@ func TestOpsCardBelongsToItsRow(t *testing.T) {
 	}
 }
 
-// The pane's operations are drawn: the bar, the row's way in, and the four
-// panels of one container.
+// The pane's operations are drawn: the bar above the list (创建容器, 导入容器)
+// and, under a row that pressed 更多, that container's own card — between the
+// row and the one below it, never at the top of the page.
 func TestContainerOpsViewIsDrawn(t *testing.T) {
 	a, tb, _ := opsPage(t, container.BackendDocker, opsInspectRedis)
-	tt := ui.NewTester(a.view, 1200, 900)
+	tt := ui.NewTester(a.view, 1200, 1400)
 	tt.Frame()
 	for _, label := range []string{"创建容器", "导入容器"} {
 		if !tt.HasText(label) {
 			t.Fatalf("%q is missing: %v", label, tt.Texts())
+		}
+	}
+	// No container's card is drawn before its row asked for it.
+	for _, label := range []string{"应用更新", "读取配置并准备重建", "提交镜像", "导出备份"} {
+		if ctShows(tt, label) {
+			t.Fatalf("%q is drawn before 更多 was pressed: %v", label, tt.Texts())
 		}
 	}
 	// 更多 belongs to a row: it is drawn once the row's panel is open.
@@ -541,13 +548,49 @@ func TestContainerOpsViewIsDrawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, label := range []string{"操作 · redis", "编辑", "升级", "制作镜像", "备份"} {
-		if !tt.HasText(label) {
+	ops := tb.containerPane.opsState()
+	if ops.forName != "redis" {
+		t.Fatalf("更多 did not open the container's card: forName = %q", ops.forName)
+	}
+	// The four operations and the panel of the chosen one are drawn under the
+	// redis row and above the db row — not at the top of the page.
+	row := mustBox(t, tt, "redis")
+	next := mustBox(t, tt, "db")
+	for _, label := range []string{"编辑", "升级", "制作镜像", "备份", "应用更新", "改名"} {
+		r, ok := tt.Find(label)
+		if !ok {
 			t.Fatalf("%q is missing from the card: %v", label, tt.Texts())
 		}
+		if r.Y < row.Y+row.H-1 {
+			t.Errorf("%q (y=%.0f) is not under the row it belongs to (y=%.0f..%.0f)", label, r.Y, row.Y, row.Y+row.H)
+		}
+		if r.Y > next.Y {
+			t.Errorf("%q (y=%.0f) ran past the next row (y=%.0f)", label, r.Y, next.Y)
+		}
 	}
+	// 更多 is lit while its card is open, as 日志 is while its log is open: the
+	// accent fill of a primary button (刷新), not the plain fill it has closed.
+	// The pointer is moved off the buttons first so neither is in its hover
+	// shade.
+	tt.Move(2, 2)
 	tt.Frame()
+	pal := themePaletteOf("light")
+	more := mustBox(t, tt, "更多")
+	refresh := mustBox(t, tt, "刷新")
 	img := tt.Image()
+	lit := img.RGBAAt(int(more.X+3), int(more.Y+more.H/2))
+	primary := img.RGBAAt(int(refresh.X+3), int(refresh.Y+refresh.H/2))
+	start := mustBox(t, tt, "启动")
+	plain := img.RGBAAt(int(start.X+3), int(start.Y+start.H/2))
+	if lit.R != primary.R || lit.G != primary.G || lit.B != primary.B ||
+		(lit.R == plain.R && lit.G == plain.G && lit.B == plain.B) {
+		t.Errorf("更多 is not lit while its card is open: it is filled (%d,%d,%d), the accent button is (%d,%d,%d), a plain one (%d,%d,%d)",
+			lit.R, lit.G, lit.B, primary.R, primary.G, primary.B, plain.R, plain.G, plain.B)
+	}
+	if lit.R != pal.Accent.R || lit.G != pal.Accent.G || lit.B != pal.Accent.B {
+		t.Errorf("更多 is filled (%d,%d,%d), want the theme accent (%d,%d,%d)",
+			lit.R, lit.G, lit.B, pal.Accent.R, pal.Accent.G, pal.Accent.B)
+	}
 	for _, label := range []string{"应用更新", "改名", "更多"} {
 		r, ok := tt.Find(label)
 		if !ok || r.W < 4 || r.H < 4 {
@@ -572,16 +615,74 @@ func TestContainerOpsViewIsDrawn(t *testing.T) {
 			t.Fatalf("the %s panel misses %q: %v", tc.segment, tc.label, tt.Texts())
 		}
 	}
-	// 关闭 drops the card and any armed confirmation with it.
-	if err := tt.Click("关闭"); err != nil {
-		t.Fatalf("click 关闭: %v", err)
+	// 更多 again closes the card and drops what it armed.
+	ops.editCPUs = "2"
+	tt.Frame()
+	if err := tt.Click("应用更新"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Frame()
-	if tb.containerPane.opsState().forName != "" {
-		t.Fatalf("the card stayed open: %q", tb.containerPane.opsState().forName)
+	if tb.containerPane.pendingWrite() == nil {
+		t.Fatal("expected an armed update")
 	}
-	if tt.HasText("操作 · redis") {
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("click 更多 again: %v", err)
+	}
+	tt.Frame()
+	if ops.forName != "" || tb.containerPane.pendingWrite() != nil || ops.editCPUs != "" {
+		t.Fatalf("更多 again left the card open: forName=%q pending=%v cpus=%q",
+			ops.forName, tb.containerPane.pendingWrite(), ops.editCPUs)
+	}
+	if tt.HasText("应用更新") {
 		t.Fatalf("the card is still drawn: %v", tt.Texts())
+	}
+}
+
+// TestContainerOpsCardClosesWithItsRow: folding the row takes its operations
+// card with it — the container it was opened for, the fields typed into it and
+// the command it armed all go, so 确认 can never fire for a row that is closed
+// anymore and a reopened card starts empty.
+func TestContainerOpsCardClosesWithItsRow(t *testing.T) {
+	a, tb, _ := opsPage(t, container.BackendDocker, opsInspectRedis)
+	tt := ui.NewTester(a.view, 1200, 1400)
+	ctExpandRow(t, tt, "redis")
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	ops := tb.containerPane.opsState()
+	ops.editCPUs, ops.editName = "2", "web2"
+	ops.commitTag, ops.backupPath, ops.upgradeOut = "img:1", "/tmp/x.tar", "plan"
+	tt.Frame()
+	if err := tt.Click("应用更新"); err != nil {
+		t.Fatalf("click 应用更新: %v", err)
+	}
+	tt.Frame()
+	if tb.containerPane.pendingWrite() == nil {
+		t.Fatal("expected an armed update")
+	}
+
+	// Folding the row clears the card with everything that belonged to it.
+	ctExpandRow(t, tt, "redis")
+	if ops.forName != "" || ops.editCPUs != "" || ops.editName != "" || ops.commitTag != "" ||
+		ops.backupPath != "" || ops.upgradeOut != "" {
+		t.Fatalf("the folded row kept its card: forName=%q cpus=%q name=%q tag=%q path=%q out=%q",
+			ops.forName, ops.editCPUs, ops.editName, ops.commitTag, ops.backupPath, ops.upgradeOut)
+	}
+	if tb.containerPane.pendingWrite() != nil {
+		t.Fatalf("the armed command survived the folded row: %+v", tb.containerPane.pendingWrite())
+	}
+	if tt.HasText("应用更新") || tt.HasText("读取配置并准备重建") {
+		t.Fatalf("the card is still drawn after the row folded: %v", tt.Texts())
+	}
+	// Reopening starts from an empty card.
+	ctExpandRow(t, tt, "redis")
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if ops.forName != "redis" || ops.mode != opsModeEdit || ops.editCPUs != "" {
+		t.Fatalf("the reopened card = forName %q mode %v cpus %q", ops.forName, ops.mode, ops.editCPUs)
 	}
 }
 
