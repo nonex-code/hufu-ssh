@@ -19,7 +19,8 @@ encrypted vault.
 
 ## Features
 
-- **Embedded AI Copilot**: a right-side panel chats with a configurable model,
+- **Embedded AI Copilot**: a page tab of the main window (which can also dock
+  as the sidebar on the right of the sessions) chats with a configurable model,
   feeds it the current session and host state, lists the commands it ran on its
   own tab, and keeps the conversation across turns; everything it may do is
   bounded by host policy and approvals.
@@ -164,8 +165,9 @@ output it had — not merely a client that stopped waiting.
 
 - **Tabs**: several sessions per host; drag to reorder, drop on the left/right
   half of another tab to insert before/after, drop on `+` to move to the end.
-- **Page tabs**: the seven tools — 设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 /
-  帮助 — are page tabs of the main window (icon + title + ✕), after the session
+- **Page tabs**: the eight tools — 设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 /
+  帮助 / AI Copilot (the last one sits on the menu row only when AI is
+  configured) — are page tabs of the main window (icon + title + ✕), after the session
   tabs; they no longer each open a window of their own. A menu-row button or its
   shortcut opens the page, and each page has exactly one tab: a second click
   only brings the open tab to the front. With a page in front the content area
@@ -452,8 +454,19 @@ output it had — not merely a client that stopped waiting.
 
 ### AI Copilot panel
 
-The right side of the window is the built-in AI panel; drag the divider to
-resize, double-click it to return to the default split.
+The AI Copilot comes in two forms over one conversation: a **page tab of the
+main window** (the 「AI Copilot」 button on the menu row or `Ctrl+Shift+A`;
+singleton; it can be torn out into a window of its own) and the **sidebar** on
+the right of the sessions. The switch in the page's header moves between them:
+「停靠为侧栏」 docks the panel as the sidebar and returns to the sessions (the
+page tab stays), 「取消侧栏」 drops the sidebar and stays on the page; the
+sidebar's header carries 「作为标签页打开」 and the ✕ 「折叠面板」 (it folds the sidebar
+only). There is no separate pop-out button any more — tear the page tab out for
+a window of its own. As a sidebar, drag the divider to resize and double-click
+it to return to the default split; as a page (or a torn-out window) the panel
+fills the content area. Without an engine or an API key the menu row shows no AI
+button at all, and an AI Copilot page that is already open says 「AI 未启用：…」
+with an 「打开 AI 设置」 button.
 
 - **Chat**: streamed replies, with the model's thinking folded to one line you
   can expand; the conversation carries over across turns.

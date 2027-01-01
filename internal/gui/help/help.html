@@ -426,7 +426,7 @@
   <!-- ─────────────────────────── 2. 标题栏与窗口 ─────────────────────────── -->
   <section>
     <h2 id="window"><span class="sec-num">2.</span> 标题栏与窗口</h2>
-    <p class="lead">窗口的标题条是自绘的，分两行：上面是<strong>菜单行</strong>（同时兼任标题条），下面是<strong>标签行</strong>。标签再多也只在自己的行里横向滚动，不会挤走菜单。标签行里既有会话标签，也有页面标签（设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 / 帮助）：那七个工具是主窗口里的<strong>页面标签</strong>，不再各开一个窗口；会话标签和页面标签都可以拖出主窗口，拆成独立窗口。</p>
+    <p class="lead">窗口的标题条是自绘的，分两行：上面是<strong>菜单行</strong>（同时兼任标题条），下面是<strong>标签行</strong>。标签再多也只在自己的行里横向滚动，不会挤走菜单。标签行里既有会话标签，也有页面标签（设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 / 帮助 / AI Copilot）：那八个工具是主窗口里的<strong>页面标签</strong>，不再各开一个窗口；会话标签和页面标签都可以拖出主窗口，拆成独立窗口。</p>
 
     <h3>菜单行（第一行）</h3>
     <ul>
@@ -441,7 +441,7 @@
         <tr><td>工具</td><td>命令补全</td><td>补全管理页面标签：Top 命令、缩写表、数据开关（见第 6 节）。全局常驻，没有打开会话也能点。</td></tr>
         <tr><td>工具</td><td>脚本库</td><td>打开<strong>脚本库</strong>页面标签：只维护脚本（内置与自定义的策略包、配置档、Runbook），宽窗左栏是脚本列表、右栏是选中脚本的完整定义与编辑器；没有主机下拉、不连主机、不采集，也<strong>没有任何执行按钮</strong>。它是普通按钮：没有状态点，也没有右键菜单。<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd> 同一入口。执行脚本在会话标签的「脚本」面板里，详见第 9 节。</td></tr>
         <tr><td>工具</td><td>集群</td><td>打开<strong>集群</strong>页面标签：配置里 <code>clusters</code> 定义的集群与成员，点一个集群看它的监控矩阵和下面的「运行」区（见第 7 节）。全局常驻，没有打开会话也能点。</td></tr>
-        <tr><td>工具</td><td>AI Copilot</td><td>显示 / 隐藏右侧 AI 面板；只在 AI 已配置时出现，打开时高亮。</td></tr>
+        <tr><td>工具</td><td>AI Copilot</td><td>打开<strong>AI Copilot</strong> 页面标签（单例；只在 AI 已配置时出现；侧栏开着或该页面在前时按钮高亮）。面板的另一种形态是会话区右侧的侧栏，由页面顶栏的「停靠为侧栏 / 取消侧栏」切换（见第 10 节）。</td></tr>
         <tr><td>集成</td><td>复制 MCP 配置</td><td>把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变为对勾）。</td></tr>
         <tr><td>外观</td><td>主题（太阳 / 月亮）</td><td>点击弹出菜单，一次列出全部 9 个主题（基础 3 项 + 6 个主题，每项带色块预览，当前项打勾）；右键弹出同一个菜单，底部「更多主题设置…」进入 设置 → 外观。</td></tr>
         <tr><td>系统</td><td>设置</td><td>打开<strong>设置</strong>页面标签（见第 16 节）。</td></tr>
@@ -450,13 +450,13 @@
         <tr><td>系统</td><td>锁定</td><td>立即锁定 vault。</td></tr>
       </tbody>
     </table>
-    <p>这七个工具（服务器管理 / 活动日志 / 命令补全 / 脚本库 / 集群 / 设置 / 帮助）都是主窗口标签栏里的<strong>页面标签</strong>，不再各开一个窗口：同一页面只有一个标签，菜单按钮或快捷键再点一次只把它切到前面；页面标签的 <code>✕</code> 关掉它，页面自己的状态留在程序里，再开还是原来那样。</p>
+    <p>这八个工具（服务器管理 / 活动日志 / 命令补全 / 脚本库 / 集群 / 设置 / 帮助 / AI Copilot）都是主窗口标签栏里的<strong>页面标签</strong>，不再各开一个窗口：同一页面只有一个标签，菜单按钮或快捷键再点一次只把它切到前面；页面标签的 <code>✕</code> 关掉它，页面自己的状态留在程序里，再开还是原来那样（AI Copilot 只在 AI 已配置时出现在菜单行上）。</p>
 
     <h3>标签行（第二行）</h3>
     <ul>
       <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）。</li>
       <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开。状态点：灰=连接中，绿=在线，红=失败。</li>
-      <li><strong>页面标签</strong>：设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 / 帮助七个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样（关掉最后一处展示时会跑页面自己的清理，见下条）。</li>
+      <li><strong>页面标签</strong>：设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 / 帮助 / AI Copilot（只在 AI 已配置时出现在菜单行上）八个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样（关掉最后一处展示时会跑页面自己的清理，见下条）。</li>
       <li><strong>Esc 与标签快捷键</strong>：页面标签在前时 <code>Esc</code> 回到会话区（<strong>不关</strong>页面标签；服务器管理页有筛选时先清筛选，再按一次才回会话区）；关页面标签用它标签上的 <code>✕</code> 或 <code>Ctrl</code>+<code>Shift</code>+<code>W</code> —— <code>Ctrl</code>+<code>Shift</code>+<code>W</code> 关的是<strong>当前标签</strong>：页面在前时关页面标签，会话在前时关会话标签。<code>Ctrl</code>+<code>Tab</code> / <code>Ctrl</code>+<code>Shift</code>+<code>Tab</code> 循环的是主页与会话标签（页面标签不在循环里），<code>Ctrl</code>+<code>Alt</code>+数字选中第 n 个会话标签；<strong>页面在前时按它们会离开页面、切回会话区</strong>，显示对应的会话并把键盘焦点交回终端（编号超出会话数时什么也不做）。<code>Ctrl</code>+<code>Shift</code>+<code>T</code>（回首页）也是标签键：页面在前时同样离开页面、切回会话区并显示首页（页面标签保留）。点一个会话标签（或主页标签）同样离开页面，回到会话区并把键盘焦点交给终端。</li>
       <li><strong>拖出成独立窗口</strong>：把会话标签或页面标签拖出主窗口（松手在窗口外）→ 新开一个独立窗口，一窗一标签：会话窗口只显示这一个终端（没有主窗口的分屏、工具栏和 文件 / 转发 / 详情 / 容器 / 系统 / 脚本 面板），页面窗口就是那一个页面本身；主窗口里这条标签同时消失。在窗口内松手只是没拖动，标签留在原处。</li>
       <li><strong>独立窗口的关闭</strong>：窗口顶部一行是标签名字与一个 <code>✕</code>（关闭窗口）；关它，会话走和关标签一样的断开流程。页面窗口关掉时，如果这个页面没有开在别处，会像关页面标签一样跑页面自己的清理（取消在途的快照读取与正在跑的那次运行、清掉设置页已输入一半的主密码表单、销毁帮助页的视图），页面自己的状态（当前页签、筛选、选中的集群或脚本）还在，从菜单再开是一个新标签。<strong>同一个页面可以同时在两处</strong>（拖出成窗口后再从菜单打开，就是一个窗口加一个标签）：关掉其中一处不清任何状态，最后一处关掉才清理。拖出去的标签<strong>不能拖回主窗口</strong>合并；关主窗口时拆出去的窗口一起关。拆出去的会话不算主窗口的标签：<code>Ctrl</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Alt</code>+数字、<code>F5</code>、工具栏和标题同步都看不到它；从会话标签拆出时，新窗口带走这个标签的活动分屏，同一标签里其余分屏跟着关掉；帮助页拆出去时用内置的文本视图（网页视图属于主窗口）。</li>
@@ -1204,18 +1204,19 @@
   <!-- ─────────────────────────── 10. AI ─────────────────────────── -->
   <section>
     <h2 id="ai"><span class="sec-num">10.</span> AI Copilot 与终端 ai</h2>
-    <p class="lead">窗口右侧的 AI 面板，加上终端里的 <code>ai</code> 命令。AI 能发起的操作仍受策略、审批与审计约束。</p>
+    <p class="lead">AI Copilot 是主窗口的页面标签（也能停靠成会话区右侧的侧栏，两种形态共用同一份对话），加上终端里的 <code>ai</code> 命令。AI 能发起的操作仍受策略、审批与审计约束。</p>
 
     <h3>启用与配置（设置 → AI Copilot）</h3>
     <ul>
       <li>字段：<code>endpoint</code>、<code>api_key</code>（支持 <code>env:</code> / <code>file:</code>）、<code>models</code>（可探测并保存模型列表）、<code>active_model</code>、<code>policy.approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>max_concurrent</code>、<code>policy.terminal</code>、<code>context</code>、<code>memory</code>。</li>
-      <li>未启用或没有 API Key 时：标题栏不显示 AI 按钮，终端里的 <code>ai</code> 提示去设置里配置。</li>
+      <li>未启用或没有 API Key 时：标题栏不显示 AI 按钮，终端里的 <code>ai</code> 提示去设置里配置；已经打开的 AI Copilot 页面给一句「AI 未启用：在设置里配置 API Key 并开启 Copilot」（或具体报错）与「打开 AI 设置」按钮。</li>
     </ul>
 
     <h3>面板</h3>
     <ul>
-      <li>打开：标题栏的 AI 按钮或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>；可以弹出为独立窗口。</li>
-      <li>主区与面板的分隔条可拖动，双击回到默认比例。</li>
+      <li><strong>两种形态、同一份对话</strong>：页面标签（菜单行的「AI Copilot」按钮或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> 打开，单例，可拖出成独立窗口，标题 <code>hufu-ssh — AI Copilot</code>）和会话区右侧的侧栏。页面顶栏的开关在两个形态之间切：「停靠为侧栏」把面板停到会话区右侧并回到会话区（页面标签保留），「取消侧栏」撤掉侧栏、留在页面上。</li>
+      <li>侧栏的头上有「作为标签页打开」（回到页面标签）和 <kbd>✕</kbd>「折叠面板」（只折侧栏，不动页面标签）；没有单独的「弹出成窗口」按钮 —— 要独立窗口就把页面标签拖出去。</li>
+      <li>侧栏形态下主区与面板的分隔条可拖动，双击回到默认比例；页面形态（以及拖出的独立窗口）铺满内容区，输入行在窗口底部。</li>
     </ul>
     <table>
       <thead><tr><th>页签</th><th>内容</th></tr></thead>
@@ -1548,7 +1549,7 @@
         <tr><td>活动日志</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></td></tr>
         <tr><td>命令补全</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd></td></tr>
         <tr><td>脚本库（与标题栏菜单的「脚本库」按钮同一入口）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd></td></tr>
-        <tr><td>AI Copilot 面板</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>（仅 AI 已配置时）</td></tr>
+        <tr><td>AI Copilot 页面标签（单例；AI 面板的侧栏形态由页面上的停靠开关控制）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>（仅 AI 已配置时）</td></tr>
         <tr><td rowspan="5">其它</td><td>关闭对话框 / 子窗口；页面标签在前时回到会话区（不关页面标签）；非终端模式回终端</td><td><kbd>Esc</kbd>（终端正处于终端模式时交给 shell）</td></tr>
         <tr><td>刷新当前面板（非终端模式）</td><td><kbd>F5</kbd></td></tr>
         <tr><td>补全候选面板：接受第 n 个候选</td><td><kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd>（只在候选面板显示时；也可以点击候选行接受。Tab / ↑↓ / Esc / 回车仍归 shell）</td></tr>
