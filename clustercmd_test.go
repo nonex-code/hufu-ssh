@@ -2,21 +2,94 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/health"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
+
+// clusterTestSeq disambiguates the cluster tests' fake agent endpoints: the
+// pid and the clock are not enough on Windows, where two listeners built in
+// the same clock tick would ask for the same pipe name and the second Listen
+// fails with "Access is denied".
+var clusterTestSeq atomic.Uint64
+
+// clusterAgent is the stand-in agent of the cluster tests: it records the
+// requests and answers from handler. It is safeCLIDaemon's shape with a more
+// robust endpoint name — a process-wide counter beside the pid and the clock —
+// and it retries a Listen that still fails (a pipe name held by a dying
+// process or by antivirus on Windows), so a busy machine cannot turn a green
+// test red.
+func clusterAgent(t *testing.T, handler func(proto.Request) proto.Response) (ipc.Endpoint, func() []proto.Request) {
+	t.Helper()
+	var (
+		ep  ipc.Endpoint
+		ln  net.Listener
+		err error
+	)
+	for attempt := 0; attempt < 8; attempt++ {
+		unique := fmt.Sprintf("%d-%d-%d", os.Getpid(), time.Now().UnixNano(), clusterTestSeq.Add(1))
+		var addr string
+		if runtime.GOOS == "windows" {
+			addr = `\.\pipe\hufu-ssh-cluster-` + unique
+		} else {
+			addr = filepath.Join(t.TempDir(), "agent-"+unique+".sock")
+		}
+		ep = ipc.FromAddr(addr)
+		if ln, err = ep.Listen(); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var mu sync.Mutex
+	var got []proto.Request
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				var req proto.Request
+				if err := json.NewDecoder(c).Decode(&req); err != nil {
+					return
+				}
+				mu.Lock()
+				got = append(got, req)
+				mu.Unlock()
+				_ = json.NewEncoder(c).Encode(handler(req))
+			}(conn)
+		}
+	}()
+	return ep, func() []proto.Request {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]proto.Request(nil), got...)
+	}
+}
 
 // clusterDaemon is the stand-in agent of the cluster tests: OpHosts answers
 // with clusters, OpHealth answers from a per-host table (a host missing from
 // the table answers with an error).
 func clusterDaemon(t *testing.T, clusters []proto.ClusterInfo, healthOf func(host string) proto.Response) (string, func() []proto.Request) {
 	t.Helper()
-	ep, requests := safeCLIDaemon(t, func(req proto.Request) proto.Response {
+	ep, requests := clusterAgent(t, func(req proto.Request) proto.Response {
 		switch req.Op {
 		case proto.OpHosts:
 			return proto.Response{OK: true, Action: req.Op, Clusters: clusters}
@@ -431,7 +504,7 @@ func TestClusterMonitorConcurrencyLimit(t *testing.T) {
 	clusters := []proto.ClusterInfo{{Name: "web", Members: []string{"a", "b", "c"}}}
 	var mu sync.Mutex
 	inFlight, maxInFlight := 0, 0
-	ep, _ := safeCLIDaemon(t, func(req proto.Request) proto.Response {
+	ep, _ := clusterAgent(t, func(req proto.Request) proto.Response {
 		if req.Op == proto.OpHosts {
 			return proto.Response{OK: true, Action: req.Op, Clusters: clusters}
 		}
