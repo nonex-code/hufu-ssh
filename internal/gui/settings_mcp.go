@@ -45,7 +45,6 @@ func (a *App) mcpSettings(c *ui.Context, t *ui.Theme) {
 		ui.Text(c, a.mcpMsg).FontSize(fontSmall).TextColor(t.TextMuted)
 	}
 
-	toDelete := -1
 	for i := range servers {
 		srv := &servers[i]
 		ui.Column(c).FillWidth().Padding(12).Gap(6).Border(1, t.Border).Radius(8).Children(func() {
@@ -66,7 +65,10 @@ func (a *App) mcpSettings(c *ui.Context, t *ui.Theme) {
 					del.Background(t.SurfaceHover)
 				}
 				if del.Clicked() {
-					toDelete = i
+					// Removing a server is one press away from its config and its
+					// tools: the card asks once more, right here (#510 P2-4).
+					a.mcpDelFor = srv.Name
+					a.invalidate()
 				}
 			})
 
@@ -126,13 +128,32 @@ func (a *App) mcpSettings(c *ui.Context, t *ui.Theme) {
 				srv.Headers = parseHeaderLines(headers)
 				a.saveMCPServers(servers)
 			}
+
+			// What 测试连接 answered is stated in this card, under the button
+			// that asked (#507 P1-2⑦).
+			if a.mcpTestFor == srv.Name && a.mcpTestNote != "" {
+				ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.TextMuted)
+					ui.Text(c, a.mcpTestNote).FontSize(fontSmall).TextColor(t.TextMuted).Grow(1).Shrink(1)
+				})
+			}
+			// The second confirmation of ✕ sits in the same card.
+			if a.mcpDelFor == srv.Name {
+				ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf(tr("确认删除 MCP 服务器 %s？"), srv.Name)).
+						FontSize(fontSmall).Bold().TextColor(t.Warning)
+					if ui.PrimaryButton(c.Key("mcp:del:yes:"+srv.Name), tr("确认删除")).Clicked() {
+						a.mcpDelFor = ""
+						a.deleteMCPServer(srv.Name)
+					}
+					if ui.Button(c.Key("mcp:del:no:"+srv.Name), tr("取消")).Clicked() {
+						a.mcpDelFor = ""
+						a.invalidate()
+					}
+				})
+			}
 		})
 	}
-	if toDelete >= 0 {
-		servers = append(servers[:toDelete], servers[toDelete+1:]...)
-		a.saveMCPServers(servers)
-	}
-
 	section(c, t, "工具权限")
 	perm := permissionLines(cfg.MCP.Permissions)
 	if ui.TextArea(c, &perm).Height(90).Placeholder("server.tool=allow\nserver=deny\n*=approval").Changed() {
@@ -166,6 +187,43 @@ func (a *App) saveMCPPermissions(perms map[string]string) {
 	a.updateAIConfig(func(*AIConfigUpdate) {})
 }
 
+// deleteMCPServer drops one server from the MCP list once its card asked
+// once more (#510 P2-4), and forgets the 测试连接 answer about it.
+func (a *App) deleteMCPServer(name string) {
+	if a.ag == nil {
+		return
+	}
+	cfg := a.ag.Config()
+	out := make([]config.MCPServer, 0, len(cfg.MCP.Servers))
+	for _, s := range cfg.MCP.Servers {
+		if s.Name != name {
+			out = append(out, s)
+		}
+	}
+	a.saveMCPServers(out)
+	if a.mcpTestFor == name {
+		a.mcpTestFor, a.mcpTestNote = "", ""
+	}
+	a.invalidate()
+}
+
+// mcpTestNoteText is what 测试连接 says about one server: the number of tools it
+// offered, or that it could not be reached at all.
+func mcpTestNoteText(name string, tools int) string {
+	if tools == 0 {
+		return fmt.Sprintf(tr("%s：连接失败或没有工具（看终端日志）"), name)
+	}
+	return fmt.Sprintf(tr("%s：%d 个工具"), name, tools)
+}
+
+// mcpTestAnswer records the answer of 测试连接 for the server card it belongs
+// to: a message only its own card draws (#507 P1-2⑦).
+func (a *App) mcpTestAnswer(name string, tools int) {
+	a.mcpTestFor = name
+	a.mcpTestNote = mcpTestNoteText(name, tools)
+	a.invalidate()
+}
+
 func (a *App) testMCPServer(srv config.MCPServer) {
 	srv.Enabled = true
 	m := mcpclient.NewManager(config.MCPConfig{Servers: []config.MCPServer{srv}}, nil, nil)
@@ -174,14 +232,7 @@ func (a *App) testMCPServer(srv config.MCPServer) {
 	m.Start(ctx)
 	tools := m.Tools()
 	_ = m.Close()
-	a.onMain(func() {
-		if len(tools) == 0 {
-			a.mcpMsg = fmt.Sprintf("%s：连接失败或没有工具（看终端日志）", srv.Name)
-		} else {
-			a.mcpMsg = fmt.Sprintf("%s：%d 个工具", srv.Name, len(tools))
-		}
-		a.invalidate()
-	})
+	a.onMain(func() { a.mcpTestAnswer(srv.Name, len(tools)) })
 }
 
 func headerLines(h map[string]string) string {

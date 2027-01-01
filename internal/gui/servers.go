@@ -90,78 +90,133 @@ func (a *App) serversHeader(c *ui.Context, t *ui.Theme, hosts []proto.HostInfo, 
 }
 
 // serverGroupSection is one group header and its rows, foldable. An empty group
-// stays visible: it is how a newly created group is filled. The name, count and
-// folded hint share the free width, so a long group name elides instead of
-// pushing the group actions out of a narrow window.
+// stays visible: it is how a newly created group is filled. The header is a
+// list entry only — the fold control, the name and the count — and the
+// group's own actions (添加服务器 / 重命名分组 / 解散分组) open in the panel
+// under it, like every other row (#533 原则 2). The name, count and folded hint
+// share the free width, so a long group name elides instead of pushing the panel
+// out of a narrow window.
 func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup, recent []recentConn) {
 	folded := a.collapsedGroup(g.name)
 
-	header := ui.Row(c).FillWidth().Height(36).Radius(radiusTab).
-		Gap(gapSmall).AlignItems(ui.Center)
-	header.Children(func() {
-		if len(g.hosts) > 0 {
-			state := a.groupCheckState(g.hosts)
-			cb := a.selectionCheckbox(c, t, "srv:grpsel:"+g.name,
-				fmt.Sprintf(tr("全选分组 %s"), groupLabel(g.name)), &state)
-			if cb.Changed() {
-				a.setGroupSelected(g.hosts, state == ui.CheckOn)
-				a.invalidateServers()
-			}
-		}
-		chev := ui.ButtonBase(c.Key("srv:fold:" + g.name)).
-			Label(tr("折叠或展开分组 ") + groupLabel(g.name)).
-			Tooltip(tr("折叠或展开分组 ") + groupLabel(g.name)).Width(22).Height(22).Radius(3)
-		chev.Children(func() {
-			iconName := "chevron-down"
-			if folded {
-				iconName = "chevron-right"
-			}
-			ui.Icon(c, icon(iconName)).Size(12, 12).TextColor(t.TextMuted)
+	// The unnamed section has no group to act on: it stays a plain header.
+	if g.name == "" {
+		ui.Row(c).FillWidth().Height(36).Radius(radiusTab).
+			Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			a.serverGroupFold(c, t, g, folded)
+			a.serverGroupName(c, t, g, folded)
 		})
-		if chev.Hovered() {
-			chev.Background(t.SurfaceHover)
-		}
-		if chev.Clicked() {
-			a.toggleGroup(g.name)
-		}
+		a.serverGroupRows(c, t, g, folded, recent)
+		return
+	}
 
-		ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
-			color := t.Text
-			if g.name == "" {
-				color = t.TextMuted
-			}
-			ui.Text(c, groupLabel(g.name)).FontSize(fontBody).Bold().TextColor(color).
-				SingleLine().Tooltip(groupLabel(g.name))
-			ui.Row(c).Padding(1, 7).Radius(5).Background(t.Background).Shrink(0).Children(func() {
-				ui.Textf(c, "%d", len(g.hosts)).FontSize(fontMicro).TextColor(t.TextMuted)
+	key := "srv:grphdr:" + g.name
+	open := a.hostsUI.openRow == key
+	clicked := panelsRow(c, t, key, open, func() {
+		a.serverGroupFold(c, t, g, folded)
+		a.serverGroupName(c, t, g, folded)
+	})
+	if clicked {
+		a.toggleServerRow(key, open)
+		open = !open
+	}
+	if open {
+		panelsExpand(c, t, func() {
+			panelsActions(c, func() {
+				serverPanelButton(c, t, "srv:grpadd:"+g.name, tr("添加服务器"),
+					tr("在 ")+g.name+tr(" 中添加服务器"), ctButtonRow, func() { a.openEditorInGroup(g.name) })
+				serverPanelButton(c, t, "srv:grprename:"+g.name, tr("重命名分组"),
+					tr("重命名分组 ")+g.name, ctButtonRow, func() { a.openGroupRename(g.name) })
+				serverPanelButton(c, t, "srv:grpdel:"+g.name, tr("解散分组"),
+					tr("解散分组 ")+g.name, ctButtonRowDanger, func() { a.confirmDeleteGroup(g.name, len(g.hosts)) })
 			})
-			if folded {
-				ui.Text(c, tr("已折叠")).FontSize(fontMicro).TextColor(t.TextMuted).Shrink(0)
-			}
 		})
+	}
+	a.serverGroupRows(c, t, g, folded, recent)
+}
 
-		if g.name != "" {
-			a.stripButton(c, t, "srv:grpadd:"+g.name, "plus",
-				tr("在 ")+g.name+tr(" 中添加服务器"), t.TextMuted, func() { a.openEditorInGroup(g.name) })
-			a.stripButton(c, t, "srv:grprename:"+g.name, "pencil",
-				tr("重命名分组 ")+g.name, t.TextMuted, func() { a.openGroupRename(g.name) })
-			a.stripButton(c, t, "srv:grpdel:"+g.name, "x",
-				tr("解散分组 ")+g.name, t.Danger,
-				func() { a.confirmDeleteGroup(g.name, len(g.hosts)) })
+// toggleServerRow keeps one expanded row per page: opening one folds the other.
+func (a *App) toggleServerRow(key string, open bool) {
+	a.hostsUI.openRow = ""
+	if !open {
+		a.hostsUI.openRow = key
+	}
+	a.invalidateServers()
+}
+
+// serverGroupFold is the group's fold control: it hides and shows the rows of
+// one group. It is the group's own disclosure, not a row action.
+func (a *App) serverGroupFold(c *ui.Context, t *ui.Theme, g hostGroup, folded bool) {
+	if len(g.hosts) > 0 {
+		state := a.groupCheckState(g.hosts)
+		cb := a.selectionCheckbox(c, t, "srv:grpsel:"+g.name,
+			fmt.Sprintf(tr("全选分组 %s"), groupLabel(g.name)), &state)
+		if cb.Changed() {
+			a.setGroupSelected(g.hosts, state == ui.CheckOn)
+			a.invalidateServers()
+		}
+	}
+	chev := ui.ButtonBase(c.Key("srv:fold:" + g.name)).
+		Label(tr("折叠或展开分组 ") + groupLabel(g.name)).
+		Tooltip(tr("折叠或展开分组 ") + groupLabel(g.name)).Width(22).Height(22).Radius(3)
+	chev.Children(func() {
+		iconName := "chevron-down"
+		if folded {
+			iconName = "chevron-right"
+		}
+		ui.Icon(c, icon(iconName)).Size(12, 12).TextColor(t.TextMuted)
+	})
+	if chev.Hovered() {
+		chev.Background(t.SurfaceHover)
+	}
+	if chev.Clicked() {
+		a.toggleGroup(g.name)
+	}
+}
+
+// serverGroupName is the group's name, its count pill and the folded hint.
+func (a *App) serverGroupName(c *ui.Context, t *ui.Theme, g hostGroup, folded bool) {
+	ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+		color := t.Text
+		if g.name == "" {
+			color = t.TextMuted
+		}
+		ui.Text(c, groupLabel(g.name)).FontSize(fontBody).Bold().TextColor(color).
+			SingleLine().Tooltip(groupLabel(g.name))
+		ui.Row(c).Padding(1, 7).Radius(5).Background(t.Background).Shrink(0).Children(func() {
+			ui.Textf(c, "%d", len(g.hosts)).FontSize(fontMicro).TextColor(t.TextMuted)
+		})
+		if folded {
+			ui.Text(c, tr("已折叠")).FontSize(fontMicro).TextColor(t.TextMuted).Shrink(0)
 		}
 	})
+}
+
+// serverGroupRows is what a group lists: its servers, or — for an empty group —
+// a row of its own whose panel holds the one way to fill it.
+func (a *App) serverGroupRows(c *ui.Context, t *ui.Theme, g hostGroup, folded bool, recent []recentConn) {
 	if folded {
 		return
 	}
 	if len(g.hosts) == 0 {
-		ui.Row(c).FillWidth().Height(38).Padding(0, 36).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
+		key := "srv:grpempty:" + g.name
+		open := a.hostsUI.openRow == key
+		clicked := panelsRow(c, t, key, open, func() {
 			ui.Text(c, tr("这个分组还没有服务器。")).
-				FontSize(fontSmall).TextColor(t.TextMuted)
-			ui.Spacer(c)
-			if ui.Button(c.Key("srv:emptyadd:"+g.name), tr("添加服务器")).Clicked() {
-				a.openEditorInGroup(g.name)
-			}
+				FontSize(fontSmall).TextColor(t.TextMuted).Grow(1)
 		})
+		if clicked {
+			a.toggleServerRow(key, open)
+			open = !open
+		}
+		if open {
+			panelsExpand(c, t, func() {
+				panelsActions(c, func() {
+					serverPanelButton(c, t, "srv:emptyadd:"+g.name, tr("添加服务器"),
+						tr("在 ")+g.name+tr(" 中添加服务器"), ctButtonRow, func() { a.openEditorInGroup(g.name) })
+				})
+			})
+		}
 		return
 	}
 	for _, h := range g.hosts {
@@ -305,11 +360,12 @@ func (a *App) serverClusterSections(c *ui.Context, t *ui.Theme, entries []cluste
 	}
 }
 
-// serverRow is one connection, in two lines: the alias, its favourite mark, the
-// auth pill and the 已连接 pill above; the user@address, tags, notes and last
-// connection below. Both lines elide with the window and keep the whole text in
-// their tooltip. On the right, 连接 is the one filled button, then 编辑,
-// 移到分组 and 删除.
+// serverRow is one connection: a list entry only — the alias, its favourite
+// mark, the auth pill and the 已连接 pill above, the user@address, tags, notes
+// and last connection below, and a chevron at the end. A click on the row opens
+// its actions (连接 / 编辑 / 移到分组 / 删除) in a panel right under it, one row
+// at a time (#533 原则 2); both lines elide with the window and keep the whole
+// text in their tooltip.
 func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []recentConn) {
 	a.serverRowScoped(c, t, h, recent, "srv:")
 }
@@ -319,9 +375,9 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []r
 // under the cluster too; the two rows act alike and carry different keys, so
 // neither shadows the other.
 func (a *App) serverRowScoped(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []recentConn, prefix string) {
-	row := ui.Row(c).FillWidth().Height(48).Radius(radiusTab).
-		Gap(gapSmall).AlignItems(ui.Center)
-	row.Children(func() {
+	key := prefix + "row:" + h.Alias
+	open := a.hostsUI.openRow == key
+	clicked := panelsRow(c, t, key, open, func() {
 		state := a.hostCheckState(h.Alias)
 		cb := a.selectionCheckbox(c, t, prefix+"sel:"+h.Alias, fmt.Sprintf(tr("选择 %s"), h.Alias), &state)
 		if cb.Changed() {
@@ -344,19 +400,33 @@ func (a *App) serverRowScoped(c *ui.Context, t *ui.Theme, h proto.HostInfo, rece
 			at, seen := lastConnected(recent, h.Alias)
 			serverRowNote(c, t, h, at, seen)
 		})
-		serversActionButton(c, t, prefix+"open:"+h.Alias, tr("连接 ")+h.Alias,
-			"terminal", tr("连接"), true, func() { a.openTerminal(h.Alias) })
-		a.stripButton(c, t, prefix+"edit:"+h.Alias, "pencil", tr("编辑 ")+h.Alias, t.TextMuted, func() {
-			a.openEditor(h.Alias)
-		})
-		a.groupButton(c, t, h, prefix)
-		a.stripButton(c, t, prefix+"del:"+h.Alias, "x", tr("删除 ")+h.Alias, t.Danger, func() {
-			a.confirmDeleteHost(h.Alias)
+	})
+	if clicked {
+		a.toggleServerRow(key, open)
+		open = !open
+	}
+	if !open {
+		return
+	}
+	panelsExpand(c, t, func() {
+		panelsActions(c, func() {
+			serversActionButton(c, t, prefix+"open:"+h.Alias, tr("连接 ")+h.Alias,
+				"terminal", tr("连接"), true, func() { a.openTerminal(h.Alias) })
+			serverPanelButton(c, t, prefix+"edit:"+h.Alias, tr("编辑"),
+				tr("编辑 ")+h.Alias, ctButtonRow, func() { a.openEditor(h.Alias) })
+			a.groupButton(c, t, h, prefix)
+			serverPanelButton(c, t, prefix+"del:"+h.Alias, tr("删除"),
+				tr("删除 ")+h.Alias, ctButtonRowDanger, func() { a.confirmDeleteHost(h.Alias) })
 		})
 	})
-	if row.Hovered() {
-		row.Background(t.SurfaceHover)
-	}
+}
+
+// serverPanelButton is one row action inside an open row's panel: the compact
+// button, keeping the text, the danger colour and the key it had, with the row's
+// own name as its accessible name — 编辑 prod still says which row it acts on
+// and what a screen reader reads out.
+func serverPanelButton(c *ui.Context, t *ui.Theme, key, text, name string, kind ctButtonKind, on func()) {
+	ctButton(c, t, key, text, kind, name, on).Label(name)
 }
 
 // groupButton moves one server between groups without opening its form.

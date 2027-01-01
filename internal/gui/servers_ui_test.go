@@ -110,23 +110,35 @@ func TestServersViewFitsTheWindow(t *testing.T) {
 			transfer := serversInside(t, tt, "批量传输", sz.w, sz.h, gapWide)
 			serversLeftOf(t, prevName, prev, "批量传输", transfer)
 
-			// Group header: the fold control and the name stay left of the
-			// three group actions.
+			// Group header: the fold control and the name only. The group's
+			// three actions live in the panel the header opens (#533).
 			fold := serversInside(t, tt, "折叠或展开分组 未分组", sz.w, sz.h, 0)
 			label := serversInside(t, tt, "未分组", sz.w, sz.h, 0)
 			serversLeftOf(t, "折叠或展开分组 未分组", fold, "未分组", label)
+			if tt.HasText("重命名分组") || tt.HasText("解散分组") {
+				t.Fatalf("a group header shows its actions inline: %v", tt.Texts())
+			}
 
-			// Row: identity on the left, the five actions on the right.
+			// Row: identity on the left, a chevron at the end — no buttons.
 			alias := serversInside(t, tt, "prod", sz.w, sz.h, 0)
 			auth := serversInside(t, tt, "key", sz.w, sz.h, 0)
 			connected := serversInside(t, tt, "已连接", sz.w, sz.h, 0)
 			serversLeftOf(t, "prod", alias, "key", auth)
 			serversLeftOf(t, "key", auth, "已连接", connected)
 			addr := serversInside(t, tt, "deploy@10.0.0.5:22", sz.w, sz.h, 0)
-			connect := serversInside(t, tt, "连接 prod", sz.w, sz.h, 0)
-			serversLeftOf(t, "已连接", connected, "连接 prod", connect)
-			serversLeftOf(t, "deploy@10.0.0.5:22", addr, "连接 prod", connect)
-			prevName, prev = "连接 prod", connect
+			if tt.HasText("连接 prod") || tt.HasText("删除 prod") {
+				t.Fatalf("a folded row still shows its actions: %v", tt.Texts())
+			}
+
+			// A click opens its actions under it, inside the window.
+			if err := tt.Click("prod"); err != nil {
+				t.Fatalf("open the prod row: %v", err)
+			}
+			tt.Frame()
+			prevName, prev = "连接 prod", serversInside(t, tt, "连接 prod", sz.w, sz.h, 0)
+			if prev.Y <= addr.Y {
+				t.Errorf("连接 prod (y=%.0f) is not under its row (y=%.0f)", prev.Y, addr.Y)
+			}
 			for _, name := range []string{"编辑 prod", "把 prod 移到分组"} {
 				cur := serversInside(t, tt, name, sz.w, sz.h, 0)
 				serversLeftOf(t, prevName, prev, name, cur)
@@ -135,14 +147,96 @@ func TestServersViewFitsTheWindow(t *testing.T) {
 			del := serversInside(t, tt, "删除 prod", sz.w, sz.h, gapWide)
 			serversLeftOf(t, prevName, prev, "删除 prod", del)
 
-			// The second row keeps the same column: its actions line up with
-			// the first row's, and it never collides with them.
-			connect2 := serversInside(t, tt, "连接 staging", sz.w, sz.h, 0)
-			serversLeftOf(t, "ci@10.0.0.9:22", serversInside(t, tt, "ci@10.0.0.9:22", sz.w, sz.h, 0), "连接 staging", connect2)
-			if connect2.Y <= connect.Y {
-				t.Errorf("staging row (y=%.0f) is not below prod row (y=%.0f)", connect2.Y, connect.Y)
+			// The second row lines up with the first and stays below it;
+			// only one row is open at a time.
+			second := serversInside(t, tt, "ci@10.0.0.9:22", sz.w, sz.h, 0)
+			if second.Y <= addr.Y {
+				t.Errorf("staging row (y=%.0f) is not below prod row (y=%.0f)", second.Y, addr.Y)
+			}
+			if tt.HasText("连接 staging") {
+				t.Fatalf("the second row opened with the first: %v", tt.Texts())
+			}
+			openRowInTable(t, tt, "staging")
+			if !tt.HasText("连接 staging") || tt.HasText("连接 prod") {
+				t.Fatalf("one row at a time: %v", tt.Texts())
 			}
 		})
+	}
+}
+
+// #533 P2-6 第2条: the server manager lists entries only. A row is the alias
+// with a chevron; its four actions open in the panel under it, the group's
+// three in the panel the header opens — one row at a time.
+func TestServerManagerRowPanelsOpenOneAtATime(t *testing.T) {
+	a := readyApp(
+		proto.HostInfo{Alias: "web1", User: "u", Addr: "10.0.0.1:22", Auth: "key", Group: "生产"},
+		proto.HostInfo{Alias: "web2", User: "u", Addr: "10.0.0.2:22", Auth: "key", Group: "生产"},
+	)
+	tt := ui.NewTester(a.serversView, 900, 700)
+	tt.Frame()
+
+	// Nothing in the list offers an action while every row is folded.
+	for _, gone := range []string{"连接 web1", "编辑 web1", "把 web1 移到分组", "删除 web1",
+		"重命名分组 生产", "解散分组 生产"} {
+		if tt.HasText(gone) {
+			t.Fatalf("a folded row shows %q: %v", gone, tt.Texts())
+		}
+	}
+	if countRowLabels(tt, "▸") == 0 || countRowLabels(tt, "▾") != 0 {
+		t.Fatalf("every row must show a folded chevron: %v", tt.Texts())
+	}
+
+	// The group header opens its three actions under itself.
+	if err := tt.Click("生产"); err != nil {
+		t.Fatalf("open the group panel: %v", err)
+	}
+	tt.Frame()
+	if countRowLabels(tt, "▾") != 1 {
+		t.Fatalf("one open row must show one ▾: %v", tt.Texts())
+	}
+	header := mustFind(t, tt, "折叠或展开分组 生产")
+	for _, want := range []string{"在 生产 中添加服务器", "重命名分组 生产", "解散分组 生产"} {
+		r, ok := tt.Find(want)
+		if !ok {
+			t.Fatalf("the group panel misses %q: %v", want, tt.Texts())
+		}
+		if r.Y <= header.Y {
+			t.Errorf("%q (y=%.0f) is not under the group header (y=%.0f)", want, r.Y, header.Y)
+		}
+	}
+
+	// A row's panel replaces the group's: one row open at a time.
+	openRowInTable(t, tt, "web1")
+	if tt.HasText("解散分组 生产") {
+		t.Fatalf("the group panel stayed open under a row: %v", tt.Texts())
+	}
+	if countRowLabels(tt, "▾") != 1 {
+		t.Fatalf("two panels are open at once: %v", tt.Texts())
+	}
+	row := mustFind(t, tt, "web1")
+	for _, want := range []string{"连接 web1", "编辑 web1", "把 web1 移到分组", "删除 web1"} {
+		r, ok := tt.Find(want)
+		if !ok {
+			t.Fatalf("the row panel misses %q: %v", want, tt.Texts())
+		}
+		if r.Y <= row.Y {
+			t.Errorf("%q (y=%.0f) is not under its row (y=%.0f)", want, r.Y, row.Y)
+		}
+	}
+	if tt.HasText("连接 web2") {
+		t.Fatalf("the second row opened with the first: %v", tt.Texts())
+	}
+
+	// A second click folds the row again and arms nothing.
+	openRowInTable(t, tt, "web1")
+	if tt.HasText("连接 web1") {
+		t.Fatalf("a second click left the panel open: %v", tt.Texts())
+	}
+	if countRowLabels(tt, "▾") != 0 {
+		t.Fatalf("a folded list still shows ▾: %v", tt.Texts())
+	}
+	if a.editAlias != "" {
+		t.Fatalf("opening a row opened the editor: %q", a.editAlias)
 	}
 }
 
@@ -166,21 +260,19 @@ func TestServersLongTextElidesAndKeepsTooltip(t *testing.T) {
 			tt.Frame()
 
 			alias := serversInside(t, tt, long, sz.w, sz.h, 0)
-			if sz.w <= 600 && alias.W > 300 {
-				t.Errorf("the long alias is not elided in the narrow window: %.0fpx wide", alias.W)
+			if alias.W > float32(sz.w)-60 {
+				t.Errorf("the long alias fills the whole row instead of eliding: %.0fpx of %d", alias.W, sz.w)
 			}
 			if alias.H > 20 {
 				t.Errorf("the long alias wrapped onto %.0fpx instead of eliding", alias.H)
 			}
-			serversLeftOf(t, "alias", alias, "连接 "+long, serversInside(t, tt, "连接 "+long, sz.w, sz.h, 0))
-			serversLeftOf(t, "连接", serversBox(t, tt, "连接 "+long), "编辑 "+long, serversInside(t, tt, "编辑 "+long, sz.w, sz.h, 0))
-			serversLeftOf(t, "编辑", serversBox(t, tt, "编辑 "+long), "移到分组", serversInside(t, tt, "把 "+long+" 移到分组", sz.w, sz.h, 0))
-			serversLeftOf(t, "移到分组", serversBox(t, tt, "把 "+long+" 移到分组"), "删除 "+long, serversInside(t, tt, "删除 "+long, sz.w, sz.h, gapWide))
+			if tt.HasText("连接 " + long) {
+				t.Fatalf("a folded row shows its actions: %v", tt.Texts())
+			}
 
-			// The address line also stays left of the actions, on one line.
+			// The address line stays on one line and elides with the row.
 			for _, name := range []string{"deploy@10.20.30.40:2222", strings.Join(tags, " "), notes} {
 				r := serversInside(t, tt, name, sz.w, sz.h, 0)
-				serversLeftOf(t, name, r, "连接 "+long, serversBox(t, tt, "连接 "+long))
 				if r.H > 20 {
 					t.Errorf("%q wrapped onto %.0fpx instead of eliding", name, r.H)
 				}
@@ -191,19 +283,35 @@ func TestServersLongTextElidesAndKeepsTooltip(t *testing.T) {
 			if !ok || ai.Description != long {
 				t.Errorf("alias tooltip = %q (found=%v), want the whole alias", ai.Description, ok)
 			}
+
+			// Opening the row puts its four actions under it, in the window,
+			// one row of buttons that wraps instead of running off the edge.
+			if err := tt.Click(long); err != nil {
+				t.Fatalf("open the long row: %v", err)
+			}
+			tt.Frame()
 			if ai, ok := tt.Access("连接 " + long); !ok || !strings.Contains(ai.Description, long) {
 				t.Errorf("connect tooltip = %q, want the alias in it", ai.Description)
 			}
+			for _, name := range []string{"连接 " + long, "编辑 " + long, "把 " + long + " 移到分组", "删除 " + long} {
+				serversInside(t, tt, name, sz.w, sz.h, 0)
+			}
 
-			// The group name elides before the group actions.
+			// The group name elides in its header; the group's actions open
+			// in the panel under it.
 			grp := serversInside(t, tt, group, sz.w, sz.h, 0)
 			if grp.H > 20 {
 				t.Errorf("the long group name wrapped onto %.0fpx instead of eliding", grp.H)
 			}
+			if err := tt.Click(group); err != nil {
+				t.Fatalf("open the long group's panel: %v", err)
+			}
+			tt.Frame()
 			grpAdd := serversInside(t, tt, "在 "+group+" 中添加服务器", sz.w, sz.h, 0)
-			serversLeftOf(t, "group name", grp, "group add", grpAdd)
-			if grp.X+grp.W > grpAdd.X {
-				t.Errorf("group name runs into its actions: %.0f > %.0f", grp.X+grp.W, grpAdd.X)
+			serversInside(t, tt, "重命名分组 "+group, sz.w, sz.h, 0)
+			serversInside(t, tt, "解散分组 "+group, sz.w, sz.h, 0)
+			if grpAdd.Y <= grp.Y {
+				t.Errorf("the group's actions (y=%.0f) are not under its header (y=%.0f)", grpAdd.Y, grp.Y)
 			}
 		})
 	}
@@ -252,6 +360,9 @@ func TestServersRowActions(t *testing.T) {
 		}
 	}
 
+	// A row is a list entry: 编辑 and 连接 live in the panel under it, so the
+	// row is clicked first.
+	openRowInTable(t, tt, "prod")
 	if err := tt.Click("编辑 prod"); err != nil {
 		t.Fatalf("click 编辑 prod: %v", err)
 	}
@@ -259,6 +370,7 @@ func TestServersRowActions(t *testing.T) {
 		t.Fatalf("edit alias = %q, want prod", a.editAlias)
 	}
 
+	openRowInTable(t, tt, "staging")
 	if err := tt.Click("连接 staging"); err != nil {
 		t.Fatalf("click 连接 staging: %v", err)
 	}

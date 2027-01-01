@@ -142,7 +142,8 @@ func TestImagesTabPullIsPlanFirst(t *testing.T) {
 }
 
 // A reference that is not an image reference is refused before the strip is
-// armed: the reason is on the page and no command exists to confirm.
+// armed: the reason is stated in the form that asked (not at the top of the
+// page) and no command exists to confirm.
 func TestImagesTabRefusesAHostileReference(t *testing.T) {
 	h := newImageTab(t)
 	h.st().pullRef = "nginx; rm -rf /"
@@ -151,8 +152,19 @@ func TestImagesTabRefusesAHostileReference(t *testing.T) {
 	if h.tb.containerPane.pendingWrite() != nil {
 		t.Fatalf("a refused command must not arm the strip: %+v", h.tb.containerPane.pendingWrite())
 	}
-	if !strings.Contains(h.tb.containerPane.err, "refusing") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(h.st().formErr, "refusing") {
+		t.Fatalf("formErr = %q", h.st().formErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the refusal is still the page-level error: %q", h.tb.containerPane.err)
+	}
+	r, ok := h.tt.Find(h.st().formErr)
+	if !ok {
+		t.Fatalf("the reason is not on screen: %v", h.tt.Texts())
+	}
+	btn := mustFind(t, h.tt, "开始拉取")
+	if r.Y <= btn.Y {
+		t.Errorf("the reason (y=%.0f) is not under the button that asked (y=%.0f)", r.Y, btn.Y)
 	}
 	if h.tt.HasText("确认执行：") {
 		t.Fatalf("no confirm strip may show: %v", h.tt.Texts())
@@ -250,21 +262,24 @@ func TestImagesSearchRowPulls(t *testing.T) {
 }
 
 // Every per image action arms the strip with the exact command: push, update
-// (a pull of the same reference), save, tag and rmi with and without -f.
+// (a pull of the same reference), save, tag and rmi with and without -f. 导出
+// and 标签 type their target in the panel under the row, so they take one more
+// click: 导出/标签 opens the input, 确定 arms the command it holds.
 func TestImagesRowActionsArmTheirCommands(t *testing.T) {
 	cases := []struct {
 		button string
 		setup  func(st *imagesState)
+		inputs bool
 		want   string
 	}{
-		{"推送", nil, "docker push 'nginx:1.25'"},
-		{"更新", nil, "docker pull 'nginx:1.25'"},
-		{"导出", func(st *imagesState) { st.savePath = "/root/nginx.tar" },
+		{"推送", nil, false, "docker push 'nginx:1.25'"},
+		{"更新", nil, false, "docker pull 'nginx:1.25'"},
+		{"导出", func(st *imagesState) { st.savePath = "/root/nginx.tar" }, true,
 			"docker save -o '/root/nginx.tar' 'nginx:1.25'"},
-		{"标签", func(st *imagesState) { st.tagDst = "registry:5000/team/nginx:1.25" },
+		{"标签", func(st *imagesState) { st.tagDst = "registry:5000/team/nginx:1.25" }, true,
 			"docker tag 'nginx:1.25' 'registry:5000/team/nginx:1.25'"},
-		{"删除", nil, "docker rmi 'nginx:1.25'"},
-		{"删除", func(st *imagesState) { st.forceRm = true }, "docker rmi -f 'nginx:1.25'"},
+		{"删除", nil, false, "docker rmi 'nginx:1.25'"},
+		{"删除", func(st *imagesState) { st.forceRm = true }, false, "docker rmi -f 'nginx:1.25'"},
 	}
 	for _, tc := range cases {
 		h := newImageTab(t)
@@ -274,6 +289,13 @@ func TestImagesRowActionsArmTheirCommands(t *testing.T) {
 		h.tt.Frame()
 		h.expand(t, "nginx:1.25")
 		h.click(t, tc.button)
+		if tc.inputs {
+			// The button opened the input under the row; nothing is armed yet.
+			if h.tb.containerPane.pendingWrite() != nil {
+				t.Fatalf("%s: armed the strip before 确定: %+v", tc.button, h.tb.containerPane.pendingWrite())
+			}
+			h.click(t, "确定")
+		}
 		if p := h.tb.containerPane.pendingWrite(); p == nil || p.kind != "image" {
 			t.Fatalf("%s: pending = %+v", tc.button, p)
 		}
@@ -294,7 +316,8 @@ func TestImagesRowActionsArmTheirCommands(t *testing.T) {
 }
 
 // 导出 and 标签 without their target say what is missing instead of arming a
-// command that could only fail on the host.
+// command that could only fail on the host: the input stays where it is and
+// the reason is stated in the row's own panel, under the input.
 func TestImagesRowTargetsAreRequired(t *testing.T) {
 	h := newImageTab(t)
 	st := h.st()
@@ -302,18 +325,42 @@ func TestImagesRowTargetsAreRequired(t *testing.T) {
 	h.tt.Frame()
 	h.expand(t, "nginx:1.25")
 	h.click(t, "导出")
+	h.click(t, "确定")
 	if h.tb.containerPane.pendingWrite() != nil {
 		t.Fatalf("save without a path armed the strip: %+v", h.tb.containerPane.pendingWrite())
 	}
-	if !strings.Contains(h.tb.containerPane.err, "path on the host is required") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(st.rowErr, "path on the host is required") {
+		t.Fatalf("rowErr = %q", st.rowErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the refusal is still the page-level error: %q", h.tb.containerPane.err)
+	}
+	// The reason is drawn in the row's panel, under the input it is about.
+	r, ok := h.tt.Find(st.rowErr)
+	if !ok {
+		t.Fatalf("the reason is not on screen: %v", h.tt.Texts())
+	}
+	label := mustFind(t, h.tt, "导出路径")
+	row := mustFind(t, h.tt, "nginx:1.25")
+	if r.Y <= label.Y {
+		t.Errorf("the reason (y=%.0f) is not under the input (y=%.0f)", r.Y, label.Y)
+	}
+	if r.Y <= row.Y || r.Y >= 900 {
+		t.Errorf("the reason (y=%.0f) is not inside the row's panel (row y=%.0f)", r.Y, row.Y)
+	}
+	if st.rowForm != "save" {
+		t.Fatalf("rowForm = %q, the input closed although nothing was armed", st.rowForm)
 	}
 	h.click(t, "标签")
+	h.click(t, "确定")
 	if h.tb.containerPane.pendingWrite() != nil {
 		t.Fatalf("tag without a target armed the strip: %+v", h.tb.containerPane.pendingWrite())
 	}
-	if !strings.Contains(h.tb.containerPane.err, "image reference is required") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(st.rowErr, "image reference is required") {
+		t.Fatalf("rowErr = %q", st.rowErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the refusal is still the page-level error: %q", h.tb.containerPane.err)
 	}
 	if len(h.writes) != 0 {
 		t.Fatalf("writes = %v", h.writes)
@@ -452,8 +499,20 @@ func TestImagesImportMissingLocalFile(t *testing.T) {
 	st.importLocal = filepath.Join(t.TempDir(), "nope.tar")
 	h.tt.Frame()
 	h.click(t, "上传并导入")
-	if !strings.Contains(h.tb.containerPane.err, "没有找到本地文件") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(st.importErr, "没有找到本地文件") {
+		t.Fatalf("importErr = %q", st.importErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the import error is still the page-level one: %q", h.tb.containerPane.err)
+	}
+	// The reason is stated in the import form itself, not at the top of the page.
+	errRect, ok := h.tt.Find(st.importErr)
+	if !ok {
+		t.Fatalf("the reason is not on screen: %v", h.tt.Texts())
+	}
+	btn := mustFind(t, h.tt, "上传并导入")
+	if errRect.Y <= btn.Y {
+		t.Errorf("the reason (y=%.0f) is not under the button (y=%.0f)", errRect.Y, btn.Y)
 	}
 	if len(h.writes) != 0 {
 		t.Fatalf("writes = %v", h.writes)
@@ -491,8 +550,11 @@ func TestImagesBuildCommand(t *testing.T) {
 	if h.tb.containerPane.pendingWrite() != nil {
 		t.Fatal("a build without a context must not arm the strip")
 	}
-	if !strings.Contains(h.tb.containerPane.err, "path on the host is required") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(st.formErr, "path on the host is required") {
+		t.Fatalf("formErr = %q", st.formErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the refusal is still the page-level error: %q", h.tb.containerPane.err)
 	}
 	if len(h.writes) != 0 {
 		t.Fatalf("writes = %v", h.writes)
@@ -632,6 +694,74 @@ func TestImagesTabFitsWithSearchResults(t *testing.T) {
 	// And the local list's panel fits at 900x600 as well.
 	h.expand(t, "nginx:1.25")
 	checkInside("删除", "推送", "更新", "导出", "标签")
+}
+
+// #506 P1-1③: 导出 and 标签 asked for their target in the tool card at the top
+// of the page while their buttons sat in the row's panel — the input was
+// nowhere near the press. It now opens inside the row's own panel, right under
+// the button, one row at a time.
+func TestImagesRowInputsOpenUnderTheirRow(t *testing.T) {
+	h := newImageTab(t)
+	h.images = "sha256:3f8a1b2c9d0e4f5a6b7c8d9e0f1a2b3c\tnginx:1.25\t187MB\n" +
+		"sha256:4a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d\tredis:7\t120MB\n"
+	h.tb.containerPane.busy = false
+	h.app.refreshContainers(h.tb)
+	h.tt.Frame()
+
+	// While every row is folded the page says nothing about either target.
+	for _, gone := range []string{"导出路径", "新标签"} {
+		if _, ok := h.tt.Find(gone); ok {
+			t.Fatalf("%q is on the page while every row is folded: %v", gone, h.tt.Texts())
+		}
+	}
+
+	h.expand(t, "nginx:1.25")
+	h.click(t, "导出")
+	label := mustFind(t, h.tt, "导出路径")
+	btn := mustFind(t, h.tt, "导出")
+	row := mustFind(t, h.tt, "nginx:1.25")
+	next := mustFind(t, h.tt, "redis:7")
+	head := mustFind(t, h.tt, "本地镜像")
+	if head.Y > row.Y {
+		t.Fatalf("the table heading is not above the row: heading y=%.0f row y=%.0f", head.Y, row.Y)
+	}
+	if label.Y <= btn.Y {
+		t.Errorf("the 导出路径 input (y=%.0f) is not under the 导出 button (y=%.0f)", label.Y, btn.Y)
+	}
+	if label.Y >= next.Y {
+		t.Errorf("the 导出路径 input (y=%.0f) ran past the next row (y=%.0f)", label.Y, next.Y)
+	}
+	if label.Y <= head.Y {
+		t.Errorf("the 导出路径 input (y=%.0f) is still up in the tool card (y=%.0f)", label.Y, head.Y)
+	}
+
+	// 取消 folds the input again and arms nothing.
+	h.click(t, "取消")
+	if _, ok := h.tt.Find("导出路径"); ok {
+		t.Fatalf("取消 left the input open: %v", h.tt.Texts())
+	}
+	if p := h.tb.containerPane.pendingWrite(); p != nil {
+		t.Fatalf("取消 armed the strip: %+v", p)
+	}
+
+	// 标签 opens its own input in the same place.
+	h.click(t, "标签")
+	tag := mustFind(t, h.tt, "新标签")
+	row = mustFind(t, h.tt, "nginx:1.25")
+	next = mustFind(t, h.tt, "redis:7")
+	if !(row.Y < tag.Y && tag.Y < next.Y) {
+		t.Errorf("the 新标签 input (y=%.0f) is not inside its row's panel (row y=%.0f, next y=%.0f)",
+			tag.Y, row.Y, next.Y)
+	}
+
+	// One row at a time: opening the other row closes this one and its input.
+	h.expand(t, "redis:7")
+	if _, ok := h.tt.Find("新标签"); ok {
+		t.Fatalf("the first row's input stayed open after the second row opened: %v", h.tt.Texts())
+	}
+	if h.st().rowForm != "" {
+		t.Fatalf("rowForm = %q after another row opened", h.st().rowForm)
+	}
 }
 
 // Every label of the tab's menus and its tool switch has an English text: the
