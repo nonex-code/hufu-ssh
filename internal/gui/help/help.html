@@ -705,7 +705,7 @@
     <h3>管理页面（菜单行「命令补全」）</h3>
     <ul>
       <li>最常用命令：当前主机 Top 10，带使用次数（没有打开会话时提示先打开会话）。</li>
-      <li>缩写表：增、删。</li>
+      <li>缩写表：增、删；「删除」在那一行里再确认一次（<code>确认删除？</code> → 确认删除 / 取消），添加与删除的结果与拒绝原因（「已添加缩写」/「已删除缩写」/「缩写键不能为空或含空格，右边也不能为空」）写在这张表里。</li>
       <li>数据开关与清理：见下表。</li>
     </ul>
     <table>
@@ -714,7 +714,7 @@
         <tr><td>暂停记录</td><td>新命令不再写入磁盘。</td></tr>
         <tr><td>落盘前脱敏</td><td>打码凭证样式（见下）；默认开。</td></tr>
         <tr><td>保留天数</td><td>默认 90 天，可设 1–3650；超过的在下次整理时删除。</td></tr>
-        <tr><td>清空当前主机历史</td><td>只清当前会话主机的那份历史文件。</td></tr>
+        <tr><td>清空当前主机历史</td><td>只清当前会话主机的那份历史文件；「清空」在同一段里再确认一次（<code>确认清空？</code> → 确认清空 / 取消），结果写在该段（「已清空 &lt;host&gt;」）。</td></tr>
       </tbody>
     </table>
 
@@ -922,6 +922,7 @@
       <li><strong>清理</strong>：「清理构建缓存」= <code>builder prune -f</code>；「清理镜像」= <code>image prune -f</code>，勾「含全部未使用镜像（-a）」再加 <code>-a</code>。</li>
       <li>本地镜像点开一行后，展开区里五个操作：<strong>推送</strong>（<code>push</code>）、<strong>更新</strong>（对同一个引用再 <code>pull</code> 一次）、<strong>导出</strong>（<code>save</code> 到表单里的「导出路径」，文件留在主机，可用文件面板下载）、<strong>标签</strong>（<code>tag</code> 到「新标签」）、<strong>删除</strong>（<code>rmi</code>；勾「删除时加 -f（强制）」才带 <code>-f</code>，确认条显示实际的 rmi 命令）。</li>
       <li><code>&lt;none&gt;:&lt;none&gt;</code> 这种没有引用的镜像行展开后只提供「删除」（按 ID 删）。</li>
+      <li><strong>输入与错误都在按下按钮的地方</strong>：导出路径、新标签两个输入框开在那一行的展开区里（按钮下面，带「确定」/「取消」），被拒时输入保持打开、原因就写在同一块；工具卡上的表单（拉取 / 导入 / 构建 / 两个清理）把拒绝原因写在自己表单的下一行（导入的「先填本地文件路径」等也在表单里）；推送 / 更新 / 导出 / 标签 / 删除与搜索结果「拉取镜像」的拒绝写在那一行的展开区（按钮下方）；换一行、收起或换工具卡会清掉这些行，页顶不再有它们的位置。</li>
     </ul>
 
     <h3>Compose 子页</h3>
@@ -939,6 +940,7 @@
       <li>只读：资源列表（pods / deployments / services / statefulsets / daemonsets）、日志、<code>describe</code>。</li>
       <li>写操作：<code>scale</code> / <code>rollout restart</code> / <code>delete</code>；资源与名字走允许列表 + DNS-1123 校验。</li>
       <li>表格只列条目（每种资源只给该有的列，最后是行尾的折叠标记 <code>▸</code>/<code>▾</code>，表头没有「操作」列）；整行可点，点一下在这行<strong>正下方</strong>展开该对象的操作面板，再点收起，一次只展开一条。展开区里的按钮按资源类型：pods 是 日志 / describe / 删除；services 是 describe / 删除；daemonsets 是 日志 / describe / 滚动重启 / 删除；deployments 与 statefulsets 是 日志 / describe / 扩缩容 / 滚动重启 / 删除（删除为危险样式）。点 日志 或 describe 才在展开区里显示「输出 · …」（限高、内部滚动），再点一下收起（行仍展开）；单元格被截断时 hover 显示完整值。</li>
+      <li><strong>输入与错误都在行下</strong>：「扩缩容」的副本数输入开在该行的展开区里（带「确定」/「取消」），数量不合法就在同一块里写原因；行内写动作（滚动重启 / 删除）被拒的原因在该行展开区；日志 / describe 读取失败写在该行自己的输出块里。页顶不再有这些位置。</li>
       <li>K8s 边界：<code>secrets</code> / <code>configmaps</code> 不在可操作或可 describe 的范围内。</li>
       <li>kubeconfig 只是一个<strong>远端路径字符串</strong>，从不被读取或保存内容。</li>
     </ul>
@@ -1031,11 +1033,11 @@
     </ul>
 
     <h3>会话「脚本」面板：执行与结果</h3>
-    <p>面板顶部的选择器「脚本：&lt;名字&gt;」列着全部脚本（内置与自定义，按分类分组，可筛分类、可搜索），每一项写着名字、分类 / 来源 / AI 状态 pill、条数或步数，以及它在这台主机上的上次运行；选中后按钮就改成那个脚本自己的名字。旁边的「直接做」不选预置脚本，直接挑任意检查包 / 配置档，或一个安全动作（<code>ssh_safe_*</code>，按用途分组列出 文件与配置 / 服务与系统 / 账号与安全 / 其它，中文名加包装名小字）执行。选中只加载流程，不发任何东西。</p>
+    <p>面板最上面（随内容一起滚动）的选择器「脚本：&lt;名字&gt;」列着全部脚本（内置与自定义，按分类分组，可筛分类、可搜索），每一项写着名字、分类 / 来源 / AI 状态 pill、条数或步数，以及它在这台主机上的上次运行；选中后按钮就改成那个脚本自己的名字。旁边的「直接做」不选预置脚本，直接挑任意检查包 / 配置档，或一个安全动作（<code>ssh_safe_*</code>，按用途分组列出 文件与配置 / 服务与系统 / 账号与安全 / 其它，中文名加包装名小字）执行。选中只加载流程，不发任何东西。</p>
     <table>
       <thead><tr><th>选什么</th><th>怎么走</th></tr></thead>
       <tbody>
-        <tr><td>评估类：检查包 / 配置档</td><td>「运行脚本」= 只读采集事实 + 评估（没选时用默认包 <code>ssh-baseline</code>，没装时第一个内置包）；「用上次采集离线复算」不连主机，只拿已有 / 缓存的事实重新评估，并标「基于缓存事实」。结果同屏：① 结论横幅（正常 / 需注意 / 有风险 + <code>通过 N · 失败 N · 警告 N · 跳过 N</code> + 体检时间）；② 计数卡上的筛选 全部 / 只看失败 / 只看警告 / 只看跳过 与「折叠通过的」开关（默认开）；③「上次 vs 本次」卡；④ 检查项列表，按 失败 → 警告 → 跳过 → 通过 排序，每行是结果色块（<code>PASS</code> / <code>FAIL</code> / <code>WARN</code> / <code>SKIP</code>）+ 中文标题 + 检查项 id + 人话证据，「查看详情」展开原条件串（「原条件：…」）；只有失败 / 警告且能映射到动作或流程的行才有「一键整改」（选中对应动作或流程）。</td></tr>
+        <tr><td>评估类：检查包 / 配置档</td><td>「运行脚本」= 只读采集事实 + 评估（没选时用默认包 <code>ssh-baseline</code>，没装时第一个内置包）；「用上次采集离线复算」不连主机，只拿已有 / 缓存的事实重新评估，并标「基于缓存事实」。结果同屏：① 结论横幅（正常 / 需注意 / 有风险 + <code>通过 N · 失败 N · 警告 N · 跳过 N</code> + 体检时间）；② 计数卡上的筛选 全部 / 只看失败 / 只看警告 / 只看跳过 与「折叠通过的」开关（默认开）；③「上次 vs 本次」卡；④ 检查项列表，按 失败 → 警告 → 跳过 → 通过 排序，每行是结果色块（<code>PASS</code> / <code>FAIL</code> / <code>WARN</code> / <code>SKIP</code>）+ 中文标题 + 检查项 id + 人话证据，「查看详情」展开原条件串（「原条件：…」）；只有失败 / 警告且能映射到动作或流程的行才有「一键整改」：点它就在这行<strong>正下方</strong>展开对应安全动作的表单 / 计划或 Runbook 的预览（选中对应动作或流程，一次只展开一条，检查列表留在原处），再点收起。</td></tr>
         <tr><td>流程类：Runbook</td><td>阶段条 ① 预览 → ② 试运行 → ③ 确认 → ④ 真实运行 → ⑤ 报告（当前阶段高亮，走过打 ✓）。预览先列步骤（中文名 + 步数 + 只读 / 会改主机标记 + id + 一句说明）；「查看完整定义 / 收起完整定义」展开的是与脚本库页面同一个定义视图。「试运行（dry-run）」只跑只读 guard，不改主机；「真实运行」先把确认布防到底部确认条（「确认真实运行：名称」→「确认执行」），之后才跑。</td></tr>
         <tr><td>直接做：一个安全动作</td><td>阶段条 ① 计划 → ② 只读预检 → ③ 确认 → ④ 执行 → ⑤ 复检。表单用中文字段名、必填带「*」、中文提示与中文报错 →「计划（Plan）」给出三句中文（会改什么 / 影响 / 怎么回滚，原始计划行收在「技术细节」）→「只读预检（guard）」卡（结论在最前，原始输出收在「原始输出」）→ 底部确认条 →「执行结果」卡（结论、审批结果与输出，先 12 行，可「展开全部」）→「体检一次」用同一个检查包重新采集并复检，列出「检查项：旧结果 → 新结果」，没有变化也写明。</td></tr>
       </tbody>
@@ -1044,13 +1046,13 @@
       <li><strong>底部确认条固定不动</strong>：不随页面滚动，所以始终看得见即将执行的是什么。安全动作显示「确认对 host（地址）执行「…」？」（知道地址时带地址），Runbook 显示「确认真实运行：名称」，按钮是「确认执行」与「取消」。</li>
       <li><strong>改表单作废旧计划</strong>：表单变了，之前的计划与只读预检作废，要重新点「计划（Plan）」（「参数已改，请重新生成计划（Plan）」）。</li>
       <li><strong>同一条路</strong>：每个会改主机的动作仍带 <code>RequireApproval</code>，审计里记 <code>Source=gui</code>；<strong>没有「整本一次批准」</strong>——Runbook 里每个会改主机的步骤仍是一次独立审批。</li>
-      <li><strong>报错与重选</strong>：采集失败、预检不通过、流程没跑起来，都用红色一行写在面板顶部；换一个脚本或重新选择会清掉上一次的结果，不会串着显示。</li>
+      <li><strong>报错就近、按块归属</strong>：采集失败、预检不通过、流程没跑起来都用红色一行写出来，但写在产生它的那一块——选择器没选脚本写在两个按钮下方，评估流程的写在评估块里，安全动作的写在表单 / 计划卡片里，Runbook 的写在预览按钮下，「只读采集事实」与导出的反馈写在结果区；换一个脚本或重新选择会清掉上一次的结果，不会串着显示。</li>
     </ul>
 
     <h3>结果区：导出、趋势、历史与事实</h3>
-    <p>结果区与流程在同一屏：一排「导出报告…」「导出快照」（有快照时才有）、「查看事实 / 收起事实」、「只读采集事实」，下面是「体检趋势」卡；点开「查看事实」后是这台主机的事实快照。</p>
+    <p>结果区与流程在同一屏：一排「导出报告…」「导出快照」（有快照时才有）、「查看事实 / 收起事实」、「只读采集事实」，下面是「体检趋势」卡；点开「查看事实」，这台主机的事实快照就在这排按钮<strong>正下方</strong>展开（不在滚动区最底）。</p>
     <ul>
-      <li><strong>导出</strong>：报告 <code>~/.hufu-ssh/exports/ops-report-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.md</code>；事实快照 <code>~/.hufu-ssh/exports/ops-facts-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.json</code>；体检历史报告 <code>~/.hufu-ssh/exports/ops-history-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.md</code>。导出后的完整路径显示在面板顶部；文件名里字母、数字、点、横线、下划线以外的字符换成 <code>_</code>。报告包含主机与地址、体检时间、结论与计数、策略、每条失败 / 警告（带原证据）与最近 3 条做过的动作。</li>
+      <li><strong>导出</strong>：报告 <code>~/.hufu-ssh/exports/ops-report-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.md</code>；事实快照 <code>~/.hufu-ssh/exports/ops-facts-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.json</code>；体检历史报告 <code>~/.hufu-ssh/exports/ops-history-&lt;host&gt;-&lt;YYYYMMDD-HHMMSS&gt;.md</code>。导出后的完整路径写在这排按钮下面（结果区）；文件名里字母、数字、点、横线、下划线以外的字符换成 <code>_</code>。报告包含主机与地址、体检时间、结论与计数、策略、每条失败 / 警告（带原证据）与最近 3 条做过的动作。</li>
       <li><strong>查看事实</strong>：这台主机的事实快照按五张分组卡（系统 / SSH / 账号 / 网络与服务 / 审计与时钟）列出，见下面的「事实 facts」小节；顶部写采集时间与「来自缓存」（读的是缓存时），右上「重新采集」；没有快照时给空态与下一步。「只读采集事实」只采集：不审批、不用 <code>sudo</code>，结果缓存到 <code>~/.hufu-ssh/facts/&lt;host&gt;.json</code>。</li>
       <li><strong>体检趋势</strong>：见下面的「体检历史、上次 vs 本次与趋势」。</li>
     </ul>
@@ -1352,7 +1354,7 @@
       <li>类型以三张卡片选择：<code>-L</code> 本地转发（本机监听 → 服务器 → 目标）、<code>-R</code> 远程转发（服务器监听 → 本机 → 目标）、<code>-D</code> 动态（SOCKS5，本机监听 → 经服务器出站）；每张带一句说明、流向示意与例子，表单字段随所选类型变化（<code>-R</code> 填服务器监听地址，<code>-D</code> 只需填本机监听地址），都校验 <code>host:port</code>。</li>
       <li>面板顶部横幅显示探测到的服务器转发策略（连上后向 sshd 询问 <code>AllowTcpForwarding</code>）：允许 / 仅本地转发（<code>-L</code>、<code>-D</code> 可用）/ 仅远程转发（<code>-R</code> 可用）/ 禁止 / 未能读取；被禁用的类型不能选，随时可点「重新检测」。</li>
       <li>失败原因翻译成一句话（服务器禁止或拒绝了端口转发、本机或服务器端口已被占用、端口需要特权、目标不可达），点「显示原文」可展开原始错误。</li>
-      <li>已打开的隧道每条一行：类型徽标、监听与目标、状态；来自主机配置的标「来自配置」，正在运行的带「停止」。<kbd>F5</kbd> 刷新。</li>
+      <li>已打开的隧道每条一行（类型徽标、监听与目标、状态；来自主机配置的标「来自配置」），整行可点：在行正下方展开面板，里面是危险色的「停止」（能停的隧道）或「这条转发来自这台主机的配置，不在这里停止」，一次只展开一条。<kbd>F5</kbd> 刷新。</li>
       <li>主机配置里的 <code>forwards</code> 会在会话建立时自动打开。</li>
       <li>隧道绑在会话（本地 agent 的会话）上，用它自己的 SSH 连接；本地 shell 会话没有这一页。</li>
     </ul>
@@ -1420,9 +1422,10 @@
 
     <h3>分组与主机行</h3>
     <ul>
-      <li>分组标题行：本组全选复选框、折叠箭头、组名 + 数量；折叠时写明「已折叠」；右侧「+」（在本组添加服务器）、重命名分组、解散分组（解散前会确认）。空分组保留并写「这个分组还没有服务器。」带「添加服务器」。</li>
-      <li>每台主机是两行：第一行 别名（收藏带 ★）+ 认证方式小标签 +「已连接」标记（这台主机有打开的会话时）；第二行 <code>user@addr</code> + 标签 + 备注 +「上次连接 X」。长文字按列宽省略，完整文字在 tooltip 里。</li>
-      <li>行内动作分级：<strong>「连接」是唯一的实心主按钮</strong>，然后依次是编辑、移到分组（菜单：移出分组、各分组、新建分组…）、删除。</li>
+      <li>列表只列条目、行下展开（与容器 / 服务 / 定时任务同一套样式），一次只展开一行。</li>
+      <li>分组标题行：本组全选复选框、折叠箭头（折叠 / 展开本组）、组名 + 数量（折叠时写明「已折叠」）；点标题行其余部分在它<strong>正下方</strong>展开面板：添加服务器（在本组）、重命名分组、解散分组（危险色，解散前会确认）。未分组段（没有组名）是普通标题，没有面板。</li>
+      <li>每台主机是两行：第一行 别名（收藏带 ★）+ 认证方式小标签 +「已连接」标记（这台主机有打开的会话时）；第二行 <code>user@addr</code> + 标签 + 备注 +「上次连接 X」；行尾是折叠标记 <code>▸</code>/<code>▾</code>。长文字按列宽省略，完整文字在 tooltip 里。</li>
+      <li>点一行在它<strong>正下方</strong>展开动作面板：<strong>「连接」是唯一的实心主按钮</strong>，再是编辑、移到分组（菜单：移出分组、各分组、新建分组…）、删除（危险色）；再点收起。空分组保留并写「这个分组还没有服务器。」，点那一行在下面展开「添加服务器」。</li>
     </ul>
     <div class="callout note">
       <div class="callout-title">注意</div>
@@ -1433,7 +1436,7 @@
       <li>空态分两种：还没有服务器时给图标、一句说明和「添加第一台服务器」「新建分组」两个下一步；筛选 / 搜索没有结果时给「没有匹配的服务器。」与「清空筛选」。</li>
       <li>批量执行与批量传输：结果以矩阵显示，可以导出报告；可中途取消，取消后仍能查看已完成的部分。</li>
       <li>分组顺序存在 <code>defaults.groups</code>；空分组也保留，方便之后往里放主机。</li>
-      <li><strong>集群就在这里</strong>：配置里 <code>clusters</code> 定的集群是列表最上面的<strong>集群段</strong>（在分组段之前，只读配置）：段头整行可点，一次只展开一个；展开后是监控矩阵、这个集群的成员主机（与分组里同一套行：连接 / 编辑 / 移到分组 / 删除 / 勾选）与「运行」区（见第 7 节）。筛选生效时，没有匹配成员的集群段会藏起来（当前展开的那个除外）；配置里没有 <code>clusters</code> 就没有集群段。</li>
+      <li><strong>集群就在这里</strong>：配置里 <code>clusters</code> 定的集群是列表最上面的<strong>集群段</strong>（在分组段之前，只读配置）：段头整行可点，一次只展开一个；展开后是监控矩阵、这个集群的成员主机（与分组里同一套行：点一行在行下展开 连接 / 编辑 / 移到分组 / 删除，勾选框在行上）与「运行」区（见第 7 节）。筛选生效时，没有匹配成员的集群段会藏起来（当前展开的那个除外）；配置里没有 <code>clusters</code> 就没有集群段。</li>
       <li>锁定 vault 时会清掉服务器管理页面里的临时选择状态。</li>
     </ul>
   </section>
@@ -1501,7 +1504,7 @@
       <li><strong>写操作计划先行</strong>：容器 / Compose / K8s / 安全封装 / runbook 以及这 35 个 system / firewall / container / image / compose 写操作在 <code>confirm=true</code> 且 <code>dry_run=false</code> 时才真正执行；真执行都带 <code>RequireApproval</code>，由审批窗口里的人确认，并进审计。</li>
       <li><strong>AI 参与程度</strong>：<code>hufu-ssh mcp</code> 不读加密配置、默认 <code>ask</code>；复制出来的配置已带上 <code>env.HUFU_AI_PARTICIPATION</code>，值取窗口当前配置的「AI 参与程度」（vault 锁着时是 <code>ask</code>）。自己手写配置时用 <code>HUFU_AI_PARTICIPATION=allow|ask|deny</code> 显式指定；非法值被忽略并打日志、仍按 <code>ask</code>。默认 <code>ask</code> 下外部 MCP 调 <code>hufu_op</code> 的 <code>runbook_run</code> 只能 dry-run（见第 10 节）。</li>
       <li>所有动作仍受主机的 <code>policy</code>（<code>block</code> / <code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
-      <li><strong>外部工具服务器</strong>：设置 → MCP 管理 AI 可用的外部 MCP 服务器，可逐个测试启动、导入 / 导出常见的 <code>{"mcpServers":{...}}</code> JSON。</li>
+      <li><strong>外部工具服务器</strong>：设置 → MCP 管理 AI 可用的外部 MCP 服务器，可逐个测试启动、导入 / 导出常见的 <code>{"mcpServers":{...}}</code> JSON；测试的回答写在该服务器自己的卡片里（「&lt;名字&gt;：N 个工具」或「连接失败或没有工具（看终端日志）」），删除也要在那张卡片里再确认一次。</li>
       <li>权限 <code>mcp.permissions</code>：键可以是 <code>server</code>、<code>server.tool</code> 或 <code>*</code>，值是 <code>allow</code> / <code>approval</code> / <code>deny</code>。</li>
     </ul>
   </section>
@@ -1519,8 +1522,8 @@
         <tr><td>快捷键</td><td>当前全部窗口级快捷键的一览（分组列出），与按钮 tooltip 上显示的键名一致。</td></tr>
         <tr><td>命令策略</td><td>只读展示阻止列表与审阅列表，以及「未列出的命令直接放行」。窗口里<strong>不能编辑</strong>：用 <code>hufu-ssh config edit</code> 在 <code>defaults</code> 下改 <code>policy.block</code> / <code>policy.review</code>，保存后 vault 重新加密。</td></tr>
         <tr><td>安全</td><td>用当前密码重新加密 vault（主密码只进入本机 agent）。</td></tr>
-        <tr><td>AI Copilot</td><td>LLM 连接与策略（端点、密钥、模型、审批口径、终端策略（<code>fill</code> / <code>execute</code> / <code>off</code>）、<strong>AI 参与程度</strong>（<code>ask 只规划</code> / <code>allow 可执行</code> / <code>deny 仅人处理</code>）、上下文、记忆）。</td></tr>
-        <tr><td>MCP</td><td>外部 MCP 服务器列表：增删、测试、导入 / 导出。</td></tr>
+        <tr><td>AI Copilot</td><td>LLM 连接与策略（端点、密钥、模型、审批口径、终端策略（<code>fill</code> / <code>execute</code> / <code>off</code>）、<strong>AI 参与程度</strong>（<code>ask 只规划</code> / <code>allow 可执行</code> / <code>deny 仅人处理</code>）、上下文、记忆）；删模型在该模型卡片里二次确认（「确认删除模型 &lt;id&gt;？」）。</td></tr>
+        <tr><td>MCP</td><td>外部 MCP 服务器列表：增删、测试、导入 / 导出；测试的回答与删除的二次确认都在那张服务器卡片里。</td></tr>
         <tr><td>关于</td><td>版本、检查更新（默认启动时每天检查一次，可关）、自动检查 / 自动下载安装开关、更新状态与「下载并安装」「重启并应用更新」、开源项目列表。</td></tr>
       </tbody>
     </table>
