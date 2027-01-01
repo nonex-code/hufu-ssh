@@ -194,10 +194,12 @@ const (
 // ── the 脚本库 window ──────────────────────────────────────────────────────
 
 // opsWindowView is the 脚本库 window's whole content: the fixed header and one
-// page, the script library.
+// page, the script library. Esc is not claimed here: the main window owns it
+// (it goes back to the session area and leaves pages open), and a window-level
+// shortcut is not deduplicated, so claiming it here would both go back and
+// close this window.
 func (a *App) opsWindowView(c *ui.Context) {
 	t := a.applyTheme(c)
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeOps() })
 	op := a.ensureOps()
 	op.load()
 	ui.Column(c).Fill().Background(t.Background).Children(func() {
