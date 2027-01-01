@@ -442,8 +442,11 @@ func (p *Policy) validate() error {
 type Config struct {
 	Defaults Defaults         `json:"defaults"`
 	Hosts    map[string]*Host `json:"hosts"`
-	AI       *AIConfig        `json:"ai,omitempty"`
-	MCP      MCPConfig        `json:"mcp,omitempty"`
+	// Clusters are named sets of hosts (explicit members plus a selector),
+	// normalized in prepare() — see config/cluster.go.
+	Clusters map[string]Cluster `json:"clusters,omitempty"`
+	AI       *AIConfig          `json:"ai,omitempty"`
+	MCP      MCPConfig          `json:"mcp,omitempty"`
 
 	// Derived, never marshalled.
 	Dir     string `json:"-"`
@@ -698,6 +701,11 @@ func (c *Config) prepare() error {
 	}
 	sort.Strings(derived)
 	c.Defaults.Groups = append(c.Defaults.Groups, normalizeGroupNames(derived)...)
+
+	// Clusters are normalized last: members are trimmed and deduped, tags go
+	// through the same normalization host tags get, and an empty cluster is
+	// dropped (see config/cluster.go for the exact choices).
+	c.Clusters = normalizeClusters(c.Clusters)
 	return nil
 }
 
