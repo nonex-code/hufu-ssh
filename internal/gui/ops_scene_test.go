@@ -355,7 +355,7 @@ func TestPackCopyBuiltinCreatesFreshID(t *testing.T) {
 	a.opsSceneToggle("ssh-baseline")
 	tt := ui.NewTester(a.opsWindowView, 1200, 7000)
 	tt.Frame()
-	if err := tt.Click("复制为自定义：OpenSSH 与基础主机基线"); err != nil {
+	if err := tt.Click("复制为自定义"); err != nil {
 		t.Fatalf("click 复制为自定义: %v", err)
 	}
 	tt.Frame()

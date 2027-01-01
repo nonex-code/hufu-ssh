@@ -85,11 +85,11 @@ func TestOpsControlsAreDrawn(t *testing.T) {
 		tt := ui.NewTester(a.opsWindowView, 1200, 5200)
 		opsInk(t, tt, "library", []string{
 			"全部", "合规", "搜索脚本", "新建自定义流程", "新建自定义策略包", "导入 JSON",
-			"OpenSSH 与基础主机基线", "查看完整定义", "复制为自定义",
+			"OpenSSH 与基础主机基线", "还没有选中脚本",
 		})
 		a.opsSceneToggle("ssh-baseline")
 		tt.Frame()
-		opsInk(t, tt, "library detail", []string{"导出 JSON", "原始 JSON"})
+		opsInk(t, tt, "library detail", []string{"导出 JSON", "复制为自定义", "原始 JSON"})
 	})
 
 	t.Run("assessment", func(t *testing.T) {
