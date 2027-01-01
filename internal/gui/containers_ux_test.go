@@ -191,17 +191,21 @@ func TestContainersPagePaintsItsButtons(t *testing.T) {
 	t.Run("header, segments and row actions", func(t *testing.T) {
 		a, _ := containersPage(t, containerTabList, "redis")
 		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
 		check(t, tt, []string{
 			"刷新", "重新探测",
 			"容器", "镜像", "Compose", "K8s", "概览", "网络", "存储卷", "配置",
-			"redis", "启动", "停止", "重启", "删除",
+			"redis",
 		})
+		// The row's actions are in the panel a click opens under it.
+		ctExpandRow(t, tt, "redis")
+		check(t, tt, []string{"启动", "停止", "重启", "删除", "更多", "日志"})
 	})
 
 	t.Run("delete is the danger color", func(t *testing.T) {
 		a, _ := containersPage(t, containerTabList, "")
 		tt := ui.NewTester(a.view, 1200, 900)
-		tt.Frame()
+		ctExpandRow(t, tt, "redis")
 		img := tt.Image()
 		del, ok := tt.Find("删除")
 		if !ok {
@@ -229,6 +233,9 @@ func TestContainersPagePaintsItsButtons(t *testing.T) {
 	t.Run("compose row actions", func(t *testing.T) {
 		a, _ := containersPage(t, containerTabCompose, "")
 		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
+		// The buttons live in the panel under the project's row now.
+		openRowInTable(t, tt, "web")
 		check(t, tt, []string{"ps", "日志", "up -d", "down", "重启"})
 	})
 
@@ -237,6 +244,8 @@ func TestContainersPagePaintsItsButtons(t *testing.T) {
 		tb.containerPane.extraState().k8sResource = "deployments"
 		a.refreshK8s(tb)
 		tt := ui.NewTester(a.view, 1200, 900)
+		tt.Frame()
+		openRowInTable(t, tt, "web")
 		check(t, tt, []string{"pods", "deployments", "日志", "describe", "扩缩容", "滚动重启", "删除"})
 	})
 }
@@ -286,33 +295,39 @@ func mustFind(t *testing.T, tt *ui.Tester, label string) ui.Rect {
 }
 
 // #29: the note about the missing interactive exec is no longer a line of
-// noise at the top of the page: it lives in the log card at the foot of the
-// page, and it is gone entirely when there is no backend to list with.
+// noise at the top of the page: it lives in the panel a row opens, where the
+// actions are (the log moved there too), and it is gone entirely when there is
+// no backend to list with.
 func TestContainersExecNoteMovedOffThePageTop(t *testing.T) {
 	const note = "容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）"
 	a, _ := containersPage(t, containerTabList, "")
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
+	if tt.HasText(note) {
+		t.Fatalf("the exec note is back above the table: %v", tt.Texts())
+	}
+	tableTop := mustBox(t, tt, "名称")
+
+	// It is stated once the row opens, in that row's own panel.
+	ctExpandRow(t, tt, "redis")
 	noteRect, ok := tt.Find(note)
 	if !ok {
-		t.Fatalf("the exec note is not stated anywhere in the pane: %v", tt.Texts())
-	}
-	tableTop, ok := tt.Find("名称")
-	if !ok {
-		t.Fatal("the table header is missing")
+		t.Fatalf("the exec note is not stated in the open row's panel: %v", tt.Texts())
 	}
 	if noteRect.Y < tableTop.Y {
 		t.Errorf("the exec note is still above the table (y=%.0f, header y=%.0f)", noteRect.Y, tableTop.Y)
 	}
-	logCard, ok := tt.Find("点容器名查看最近日志")
-	if !ok {
-		t.Fatalf("the log card hint is missing: %v", tt.Texts())
+	row := mustBox(t, tt, "redis")
+	if noteRect.Y < row.Y+row.H-1 {
+		t.Errorf("the exec note (y=%.0f) is not under the row it explains (y=%.0f..%.0f)",
+			noteRect.Y, row.Y, row.Y+row.H)
 	}
-	if noteRect.Y < logCard.Y {
-		t.Errorf("the exec note is not part of the log card (y=%.0f, hint y=%.0f)", noteRect.Y, logCard.Y)
+	next := mustBox(t, tt, "db")
+	if noteRect.Y > next.Y {
+		t.Errorf("the exec note (y=%.0f) ran past the next row (y=%.0f)", noteRect.Y, next.Y)
 	}
 
-	// A host with no container tool has no log card at all.
+	// A host with no container tool has no rows to open, and no note.
 	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
 	stubContainerHooks(tb, nothingProbe(), func(cmd string, tail bool, maxBytes int64) (string, error) {
 		t.Fatalf("no command may run without a backend: %q", cmd)
@@ -513,21 +528,31 @@ func TestK8sRowActionsPerResource(t *testing.T) {
 
 // #29: pressing a row's button acts on that row — the second pod's 删除 asks to
 // delete the second pod, not the first one and not a name from a global form.
+// The button lives in the panel the row opens under itself.
 func TestK8sRowButtonsActOnTheirOwnRow(t *testing.T) {
 	a, tb := containersPage(t, containerTabK8s, "")
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
-	second, ok := tt.Find("web-2")
+	if _, ok := tt.Find("删除"); ok {
+		t.Fatalf("a collapsed row must not show 删除: %v", tt.Texts())
+	}
+	// Open the second pod's row: its panel is the only open one, so its 删除
+	// is the only 删除 in the tree.
+	openRowInTable(t, tt, "web-2")
+	row, ok := tt.Find("web-2")
 	if !ok {
 		t.Fatalf("the second pod row is missing: %v", tt.Texts())
 	}
 	del, ok := tt.Find("删除")
 	if !ok {
-		t.Fatal("the row's 删除 button is missing")
+		t.Fatal("the open row's 删除 button is missing")
 	}
-	// The buttons line up in one column, so the second row's sits at the same
-	// x as the first row's and at the second row's height.
-	tt.ClickAt(del.X+del.W/2, second.Y+second.H/2)
+	if del.Y <= row.Y {
+		t.Fatalf("the panel is not under its row: row y=%.0f 删除 y=%.0f", row.Y, del.Y)
+	}
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("click 删除: %v", err)
+	}
 	tt.Frame()
 	p := tb.containerPane.pendingWrite()
 	if p == nil {
@@ -659,10 +684,10 @@ func TestContainersPageFitsTheWindow(t *testing.T) {
 			tabName string
 			labels  []string
 		}{
-			{containerTabList, "containers", []string{"刷新", "重新探测", "筛选", "redis", "删除"}},
+			{containerTabList, "containers", []string{"刷新", "重新探测", "筛选", "redis", "▸"}},
 			{containerTabImages, "images", []string{"刷新", "nginx:1.25"}},
-			{containerTabCompose, "compose", []string{"ps", "up -d", "项目目录", "按目录操作"}},
-			{containerTabK8s, "k8s", []string{"pods", "命名空间", "kubeconfig 路径", "describe", "删除"}},
+			{containerTabCompose, "compose", []string{"web", "项目目录", "按目录操作"}},
+			{containerTabK8s, "k8s", []string{"pods", "命名空间", "kubeconfig 路径", "web"}},
 		} {
 			t.Run(sz.name+"/"+tc.tabName, func(t *testing.T) {
 				a, tb := containersPage(t, tc.tab, "")
@@ -672,25 +697,38 @@ func TestContainersPageFitsTheWindow(t *testing.T) {
 				}
 				tt := ui.NewTester(a.view, sz.w, sz.h)
 				tt.Frame()
-				for _, label := range tc.labels {
-					r, ok := tt.Find(label)
-					if !ok {
-						t.Errorf("%q is not in the tree: %v", label, tt.Texts())
-						continue
+				inside := func(labels ...string) {
+					for _, label := range labels {
+						r, ok := tt.Find(label)
+						if !ok {
+							t.Errorf("%q is not in the tree: %v", label, tt.Texts())
+							continue
+						}
+						if r.W < 4 || r.H < 4 {
+							t.Errorf("%q has no visible box at %s: %.0fx%.0f", label, sz.name, r.W, r.H)
+							continue
+						}
+						if r.X < 0 || r.Y < 0 || r.X+r.W > float32(sz.w) || r.Y+r.H > float32(sz.h) {
+							t.Errorf("%q runs out of the %s window: at (%.0f,%.0f) %.0fx%.0f",
+								label, sz.name, r.X, r.Y, r.W, r.H)
+						}
+						// The page keeps gapWide of padding on both sides.
+						if r.X+r.W > float32(sz.w)-gapWide+1 {
+							t.Errorf("%q overflows the page padding: right edge %.0f in a %d wide window",
+								label, r.X+r.W, sz.w)
+						}
 					}
-					if r.W < 4 || r.H < 4 {
-						t.Errorf("%q has no visible box at %s: %.0fx%.0f", label, sz.name, r.W, r.H)
-						continue
-					}
-					if r.X < 0 || r.Y < 0 || r.X+r.W > float32(sz.w) || r.Y+r.H > float32(sz.h) {
-						t.Errorf("%q runs out of the %s window: at (%.0f,%.0f) %.0fx%.0f",
-							label, sz.name, r.X, r.Y, r.W, r.H)
-					}
-					// The page keeps gapWide of padding on both sides.
-					if r.X+r.W > float32(sz.w)-gapWide+1 {
-						t.Errorf("%q overflows the page padding: right edge %.0f in a %d wide window",
-							label, r.X+r.W, sz.w)
-					}
+				}
+				inside(tc.labels...)
+				// The row actions live in the panel under the row: open it and
+				// check them in the window too.
+				switch tc.tab {
+				case containerTabCompose:
+					openRowInTable(t, tt, "web")
+					inside("ps", "日志", "up -d", "down", "重启")
+				case containerTabK8s:
+					openRowInTable(t, tt, "web")
+					inside("日志", "describe", "扩缩容", "滚动重启", "删除")
 				}
 			})
 		}

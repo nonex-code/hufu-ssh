@@ -10,8 +10,10 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/container"
 )
 
-// The 网络 / 存储卷 / 配置 tabs: for each resource kind a list, a create form and a
-// 删除 per row (存储卷 also gets 清理未使用 and an inspect summary per volume).
+// The 网络 / 存储卷 / 配置 tabs: for each resource kind a list, a create form and
+// a panel per row — a row is a list entry only, and clicking it opens what acts
+// on that entry (and, for a volume, its inspect summary on 详情) right under the
+// row, one row at a time (存储卷 also gets 清理未使用 in its form).
 // Every read goes over hooks.run; every changing action is plan-first — it
 // only arms the shared confirmation strip (armPendingWrite with its own build
 // func) and is sent, with RequireApproval, when the human presses 确认.
@@ -59,10 +61,16 @@ type netVolState struct {
 	cfgName, cfgPath              string
 
 	// volSel is the volume whose inspect summary is open; volDetail is that
-	// summary (or volDetailErr why there is none).
+	// summary (or volDetailErr why there is none). Only the open row's panel
+	// asks for it, and closing the row closes it.
 	volSel       string
 	volDetail    container.VolumeDetail
 	volDetailErr string
+
+	// The one row open in each table (the row's name; "" for none). A row is a
+	// list entry only: its buttons live in the panel it opens under itself,
+	// and opening another row closes the one open before it.
+	netOpen, volOpen, cfgOpen string
 }
 
 // list is the resList of one kind.
@@ -299,8 +307,77 @@ const (
 	ctResDriverW  = 100
 	ctResSubnetW  = 140
 	ctResCreatedW = 170
-	ctResActionsW = 80
 )
+
+// The measures of the tables' open-row panels, shared by the resource tables
+// here and the image tables (containers_images.go).
+const (
+	// panelsChevronW is the width of the chevron column at the end of a row
+	// (the header keeps an empty cell of the same width so the columns line up).
+	panelsChevronW float32 = 22
+	// panelsIndent is how far the panel under a row is indented from its bar.
+	panelsIndent float32 = 14
+	// panelsDetailMaxH bounds the on-demand block (a volume's inspect summary)
+	// so a long answer scrolls inside its own box instead of pushing the table
+	// out of the window.
+	panelsDetailMaxH float32 = 200
+)
+
+// panelsChevron is the fold marker at the end of a row: ▸ while its panel is
+// closed, ▾ (in the accent colour) while it is open.
+func panelsChevron(c *ui.Context, t *ui.Theme, open bool) {
+	glyph, color := "▸", t.TextMuted
+	if open {
+		glyph, color = "▾", t.Accent
+	}
+	ui.Text(c, glyph).Width(panelsChevronW).FontSize(fontSmall).TextColor(color).SingleLine()
+}
+
+// panelsRow is one list row: a list entry only — the whole row is the click
+// target and the buttons live in the panel under it — highlighted while it is
+// hovered or open, with the chevron at its end. cells draws the columns before
+// the chevron; clicked reports the click so the caller toggles the open row.
+func panelsRow(c *ui.Context, t *ui.Theme, key string, open bool, cells func()) (clicked bool) {
+	row := ui.Row(c.Key(key)).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Padding(4, 0)
+	row.Children(func() {
+		cells()
+		panelsChevron(c, t, open)
+	})
+	if open || row.Hovered() {
+		row.Background(t.SurfaceHover)
+	}
+	return row.Clicked()
+}
+
+// panelsExpand is the panel an open row draws right under itself: a 2 DIP
+// accent bar on the left, the content indented beside it. Only the open row has
+// one, so the panel sits under its own row and above the next.
+func panelsExpand(c *ui.Context, t *ui.Theme, content func()) {
+	ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
+		ui.Box(c).Width(2).Background(t.Accent)
+		ui.Column(c).Grow(1).Gap(gapSmall).Padding(2, 0, 8, panelsIndent).Children(content)
+	})
+}
+
+// panelsActions is the row of buttons in an open row's panel: it wraps, so the
+// buttons never run past a narrow window.
+func panelsActions(c *ui.Context, fn func()) {
+	ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(fn)
+}
+
+// panelsDetail is the read-only block an open row shows on demand (a volume's
+// inspect summary): a title and the text in a bounded scroll.
+func panelsDetail(c *ui.Context, t *ui.Theme, title, text string) {
+	ui.Column(c).FillWidth().Gap(4).Padding(8, 10).Radius(radiusTab).
+		Background(t.Surface).Border(1, t.Border).Children(func() {
+		ui.Text(c, title).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
+		ui.Scroll(c).MaxHeight(panelsDetailMaxH).Children(func() {
+			for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+				ui.Text(c, line).Font(mono).FontSize(fontSmall).SingleLine()
+			}
+		})
+	})
+}
 
 // resourceNoteCard is what a resource tab shows instead of its controls: the
 // runtime cannot offer this resource here (no backend at all, or a swarm
@@ -417,21 +494,36 @@ func (a *App) containerNetworkView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ctColHeader(c, t, tr("名称"), 0, true)
 			ctColHeader(c, t, tr("驱动"), ctResDriverW, false)
-			ctColHeader(c, t, tr("操作"), ctResActionsW, false)
+			ctColHeader(c, t, "", panelsChevronW, false)
 		})
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).Children(func() {
 			for i, n := range rows {
-				ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				open := nv.netOpen == n.Name
+				clicked := panelsRow(c, t, "ct:res:net:row:"+n.Name, open, func() {
 					ui.Text(c, n.Name).Grow(1).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(n.Name)
 					ui.Text(c, n.Driver).Width(ctResDriverW).Font(mono).FontSize(fontMicro).
 						TextColor(t.TextMuted).SingleLine().Tooltip(n.Driver)
-					ui.Row(c).Width(ctResActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
-						ctButton(c, t, "ct:res:net:rm:"+n.Name, tr("删除"), ctButtonRowDanger, tr("删除"), func() {
-							a.armResourceRemove(tb, resNetwork, n.Name)
+				})
+				if clicked {
+					// One row open at a time: opening this one closes the one
+					// before it.
+					nv.netOpen = ""
+					if !open {
+						nv.netOpen = n.Name
+					}
+					open = !open
+					a.invalidate()
+				}
+				if open {
+					panelsExpand(c, t, func() {
+						panelsActions(c, func() {
+							ctButton(c, t, "ct:res:net:rm:"+n.Name, tr("删除"), ctButtonRowDanger, tr("删除"), func() {
+								a.armResourceRemove(tb, resNetwork, n.Name)
+							})
 						})
 					})
-				})
+				}
 				if i < len(rows)-1 {
 					ui.Divider(c)
 				}
@@ -482,46 +574,68 @@ func (a *App) containerVolumeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ctColHeader(c, t, tr("名称"), 0, true)
 			ctColHeader(c, t, tr("驱动"), ctResDriverW, false)
-			ctColHeader(c, t, tr("操作"), ctResActionsW, false)
+			ctColHeader(c, t, "", panelsChevronW, false)
 		})
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).Children(func() {
 			for i, v := range rows {
-				ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-					// The name is the inspect click target: a flat button, so
-					// the row does not turn into a wall of boxes.
-					ui.Row(c).Grow(1).AlignItems(ui.Center).Children(func() {
-						el := ui.ButtonBase(c.Key("ct:res:vol:open:"+v.Name)).Label(v.Name).
-							Tooltip(v.Name+tr(" · 点击查看 inspect 摘要")).FillWidth().
-							Height(controlH-4).Padding(0, 4).Radius(radiusTab).Justify(ui.Start)
-						el.Children(func() {
-							ui.Text(c, v.Name).Font(mono).FontSize(fontSmall).TextColor(t.Text).SingleLine()
-						})
-						if el.Hovered() {
-							el.Background(t.SurfaceHover)
-						}
-						if el.Clicked() {
-							a.loadVolumeInspect(tb, v.Name)
-						}
-					})
+				open := nv.volOpen == v.Name
+				clicked := panelsRow(c, t, "ct:res:vol:row:"+v.Name, open, func() {
+					ui.Text(c, v.Name).Grow(1).Font(mono).FontSize(fontSmall).SingleLine().
+						Tooltip(v.Name + tr(" · 点击展开操作和详情"))
 					ui.Text(c, v.Driver).Width(ctResDriverW).Font(mono).FontSize(fontMicro).
 						TextColor(t.TextMuted).SingleLine().Tooltip(v.Driver)
-					ui.Row(c).Width(ctResActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
-						ctButton(c, t, "ct:res:vol:rm:"+v.Name, tr("删除"), ctButtonRowDanger,
-							tr("删除这个存储卷（正在被使用的会被运行时拒绝）"), func() {
-								a.armResourceRemove(tb, resVolume, v.Name)
-							})
-					})
 				})
+				if clicked {
+					// One row open at a time, and the inspect summary belongs to
+					// the row that was open: it goes with it.
+					nv.volOpen = ""
+					if !open {
+						nv.volOpen = v.Name
+					}
+					nv.volSel = ""
+					nv.volDetail = container.VolumeDetail{}
+					nv.volDetailErr = ""
+					open = !open
+					a.invalidate()
+				}
+				if open {
+					detailOpen := nv.volSel == v.Name
+					panelsExpand(c, t, func() {
+						panelsActions(c, func() {
+							// 查看详情 and not 详情: the window's toolbar has a
+							// 详情 button of its own (the monitor mode), and two
+							// of the same name in one window is ambiguous to
+							// screen readers and to tests.
+							ctButton(c, t, "ct:res:vol:detail:"+v.Name, tr("查看详情"), ctButtonRow,
+								tr("查看这个存储卷的 inspect 摘要"), func() {
+									if detailOpen {
+										// A second press closes the summary, keeping the panel.
+										nv.volSel = ""
+										nv.volDetail = container.VolumeDetail{}
+										nv.volDetailErr = ""
+										a.invalidate()
+										return
+									}
+									a.loadVolumeInspect(tb, v.Name)
+								})
+							ctButton(c, t, "ct:res:vol:rm:"+v.Name, tr("删除"), ctButtonRowDanger,
+								tr("删除这个存储卷（正在被使用的会被运行时拒绝）"), func() {
+									a.armResourceRemove(tb, resVolume, v.Name)
+								})
+						})
+						if detailOpen {
+							panelsDetail(c, t, tr("卷详情 · ")+v.Name,
+								volumeDetailText(nv.volDetail, nv.volDetailErr))
+						}
+					})
+				}
 				if i < len(rows)-1 {
 					ui.Divider(c)
 				}
 			}
 		})
 	})
-	if nv.volSel != "" {
-		ctOutputCard(c, t, tr("卷详情 · ")+nv.volSel, volumeDetailText(nv.volDetail, nv.volDetailErr))
-	}
 }
 
 // volumeDetailText is the summary card of one volume: the fields inspect
@@ -582,21 +696,34 @@ func (a *App) containerConfigView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ctColHeader(c, t, tr("名称"), 0, true)
 			ctColHeader(c, t, tr("创建于"), ctResCreatedW, false)
-			ctColHeader(c, t, tr("操作"), ctResActionsW, false)
+			ctColHeader(c, t, "", panelsChevronW, false)
 		})
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).Children(func() {
 			for i, cfg := range rows {
-				ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				open := nv.cfgOpen == cfg.Name
+				clicked := panelsRow(c, t, "ct:res:cfg:row:"+cfg.Name, open, func() {
 					ui.Text(c, cfg.Name).Grow(1).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(cfg.Name)
 					ui.Text(c, cfg.CreatedAt).Width(ctResCreatedW).Font(mono).FontSize(fontMicro).
 						TextColor(t.TextMuted).SingleLine().Tooltip(cfg.CreatedAt)
-					ui.Row(c).Width(ctResActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
-						ctButton(c, t, "ct:res:cfg:rm:"+cfg.Name, tr("删除"), ctButtonRowDanger, tr("删除"), func() {
-							a.armResourceRemove(tb, resConfig, cfg.Name)
+				})
+				if clicked {
+					nv.cfgOpen = ""
+					if !open {
+						nv.cfgOpen = cfg.Name
+					}
+					open = !open
+					a.invalidate()
+				}
+				if open {
+					panelsExpand(c, t, func() {
+						panelsActions(c, func() {
+							ctButton(c, t, "ct:res:cfg:rm:"+cfg.Name, tr("删除"), ctButtonRowDanger, tr("删除"), func() {
+								a.armResourceRemove(tb, resConfig, cfg.Name)
+							})
 						})
 					})
-				})
+				}
 				if i < len(rows)-1 {
 					ui.Divider(c)
 				}

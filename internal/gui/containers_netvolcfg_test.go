@@ -113,16 +113,29 @@ func TestNetworkDeleteIsPlanFirst(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 
-	// Press 删除 on the second row (host-net), not on the first one.
-	del, ok := tt.Find("删除")
-	if !ok {
-		t.Fatalf("no 删除 button on the network rows: %v", tt.Texts())
+	// A row is a list entry only: nothing to press until the row is open.
+	if _, ok := tt.Find("删除"); ok {
+		t.Fatalf("a collapsed network row offered 删除: %v", tt.Texts())
 	}
+	// Open the second row (host-net), not the first one, and press its 删除.
+	if err := tt.Click("host-net"); err != nil {
+		t.Fatalf("click the second network row: %v", err)
+	}
+	tt.Frame()
 	row, ok := tt.Find("host-net")
 	if !ok {
 		t.Fatalf("the second network row is missing: %v", tt.Texts())
 	}
-	tt.ClickAt(del.X+del.W/2, row.Y+row.H/2)
+	del, ok := tt.Find("删除")
+	if !ok {
+		t.Fatalf("no 删除 button in the open row's panel: %v", tt.Texts())
+	}
+	if del.Y < row.Y+row.H-0.5 {
+		t.Fatalf("the panel's 删除 %+v is not under its row %+v", del, row)
+	}
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("click 删除: %v", err)
+	}
 	tt.Frame()
 	p := tb.containerPane.pendingWrite()
 	if p == nil || p.kind != "resource" || p.action != "rm" || p.name != "host-net" {
@@ -144,7 +157,9 @@ func TestNetworkDeleteIsPlanFirst(t *testing.T) {
 	}
 
 	// 删除 again, then 确认 sends exactly that one command.
-	tt.ClickAt(del.X+del.W/2, row.Y+row.H/2)
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("click 删除 again: %v", err)
+	}
 	tt.Frame()
 	if err := tt.Click("确认"); err != nil {
 		t.Fatalf("click 确认: %v", err)
@@ -255,14 +270,26 @@ func TestVolumeInspectPruneAndDelete(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 
-	// The volume name is the inspect target.
-	name, ok := tt.Find("app-data")
-	if !ok {
-		t.Fatalf("the volume row is missing: %v", tt.Texts())
-	}
-	tt.ClickAt(name.X+name.W/2, name.Y+name.H/2)
-	tt.Frame()
+	// Nothing is open at first: a row is a list entry only.
 	nv := tb.containerPane.netVolState()
+	for _, label := range []string{"删除", "查看详情"} {
+		if _, ok := tt.Find(label); ok {
+			t.Fatalf("a collapsed volume row offered %q: %v", label, tt.Texts())
+		}
+	}
+	if tt.HasText("卷详情 · ") {
+		t.Fatalf("a collapsed row showed the inspect summary: %v", tt.Texts())
+	}
+
+	// The row opens its own panel; 查看详情 brings the inspect summary into it.
+	if err := tt.Click("app-data"); err != nil {
+		t.Fatalf("click the app-data row: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("查看详情"); err != nil {
+		t.Fatalf("click 查看详情: %v", err)
+	}
+	tt.Frame()
 	if nv.volSel != "app-data" {
 		t.Fatalf("volSel = %q", nv.volSel)
 	}
@@ -272,6 +299,28 @@ func TestVolumeInspectPruneAndDelete(t *testing.T) {
 	}
 	if len(wrote) != 0 {
 		t.Fatalf("an inspect must not write: %v", wrote)
+	}
+	// The summary sits under its own row and above the next one.
+	row, ok := tt.Find("app-data")
+	title, ok2 := tt.Find("卷详情 · app-data")
+	next, ok3 := tt.Find("pgdata")
+	if !ok || !ok2 || !ok3 {
+		t.Fatalf("the row, the summary or the next row is missing: %v", tt.Texts())
+	}
+	if !(title.Y > row.Y && title.Y < next.Y) {
+		t.Fatalf("the summary (y=%.1f) is not between its row (y=%.1f) and the next row (y=%.1f)",
+			title.Y, row.Y, next.Y)
+	}
+	// A second press on 查看详情 closes the summary and keeps the panel.
+	if err := tt.Click("查看详情"); err != nil {
+		t.Fatalf("click 查看详情 again: %v", err)
+	}
+	tt.Frame()
+	if nv.volSel != "" || tt.HasText("卷详情 · ") {
+		t.Fatalf("the summary stayed after 查看详情 was pressed again: volSel=%q %v", nv.volSel, tt.Texts())
+	}
+	if _, ok := tt.Find("删除"); !ok {
+		t.Fatalf("closing the summary closed the panel too: %v", tt.Texts())
 	}
 
 	// 清理未使用 arms `volume prune -f` behind the strip.
@@ -294,16 +343,25 @@ func TestVolumeInspectPruneAndDelete(t *testing.T) {
 	}
 	tt.Frame()
 
-	// A row's 删除 names that row's volume.
-	del, ok := tt.Find("删除")
-	if !ok {
-		t.Fatalf("no 删除 button on the volume rows: %v", tt.Texts())
+	// Opening the other row closes the first (and its summary), and 删除 in the
+	// open panel names that row's volume.
+	if err := tt.Click("查看详情"); err != nil {
+		t.Fatalf("click 查看详情 again (reopen the summary): %v", err)
 	}
-	second, ok := tt.Find("pgdata")
-	if !ok {
-		t.Fatalf("the second volume row is missing: %v", tt.Texts())
+	tt.Frame()
+	if nv.volSel != "app-data" {
+		t.Fatalf("volSel = %q after reopening the summary", nv.volSel)
 	}
-	tt.ClickAt(del.X+del.W/2, second.Y+second.H/2)
+	if err := tt.Click("pgdata"); err != nil {
+		t.Fatalf("click the pgdata row: %v", err)
+	}
+	tt.Frame()
+	if nv.volSel != "" || tt.HasText("卷详情 · ") {
+		t.Fatalf("opening another row kept the summary: volSel=%q %v", nv.volSel, tt.Texts())
+	}
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("click 删除: %v", err)
+	}
 	tt.Frame()
 	p = tb.containerPane.pendingWrite()
 	if p == nil || p.action != "rm" || p.name != "pgdata" {
@@ -398,6 +456,14 @@ func TestConfigTabOnSwarmManager(t *testing.T) {
 	}
 	if err := tt.Click("取消"); err != nil {
 		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	// The config row is a list entry only: open it to get its 删除.
+	if _, ok := tt.Find("删除"); ok {
+		t.Fatalf("a collapsed config row offered 删除: %v", tt.Texts())
+	}
+	if err := tt.Click("app-config"); err != nil {
+		t.Fatalf("click the config row: %v", err)
 	}
 	tt.Frame()
 	if err := tt.Click("删除"); err != nil {
@@ -575,5 +641,188 @@ func TestVolumeInspectDropsALateAnswer(t *testing.T) {
 	}
 	if nv.volDetail.Name != "" || nv.volDetailErr != "" {
 		t.Fatalf("a late answer for app-data landed under pgdata: %+v / %q", nv.volDetail, nv.volDetailErr)
+	}
+}
+
+// countLabel counts the labels showing exactly s. A button's label shows twice
+// (the button's own and the text inside it), so one button counts two.
+func countExactLabel(tt *ui.Tester, s string) int {
+	n := 0
+	for _, text := range tt.Texts() {
+		if text == s {
+			n++
+		}
+	}
+	return n
+}
+
+// TestResourceRowsExpandOneAtATime: the network table lists entries only — no
+// 操作 column, no buttons in a row. A row opens its 删除 panel right under it,
+// one row at a time, and clicking it again closes it.
+func TestResourceRowsExpandOneAtATime(t *testing.T) {
+	run := func(cmd string) (string, error) {
+		if strings.Contains(cmd, " network ls ") {
+			return guiNetworksFixture, nil
+		}
+		return "", nil
+	}
+	a, tb := resourcePage(t, containerTabNetwork, dockerProbe(), run)
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+
+	// Default: collapsed, so no row offers a button.
+	if _, ok := tt.Find("删除"); ok {
+		t.Fatalf("a collapsed network row offered 删除: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("操作"); ok {
+		t.Fatalf("the table still offers an 操作 column: %v", tt.Texts())
+	}
+	if n := countExactLabel(tt, "▸"); n != 2 {
+		t.Fatalf("collapsed rows show %d ▸, want 2: %v", n, tt.Texts())
+	}
+	if _, ok := tt.Find("▾"); ok {
+		t.Fatalf("a collapsed row shows ▾: %v", tt.Texts())
+	}
+
+	// Open host-net: its 删除 appears right under it, inside the window.
+	if err := tt.Click("host-net"); err != nil {
+		t.Fatalf("click host-net: %v", err)
+	}
+	tt.Frame()
+	row, ok := tt.Find("host-net")
+	if !ok {
+		t.Fatalf("the host-net row is missing: %v", tt.Texts())
+	}
+	del, ok := tt.Find("删除")
+	if !ok {
+		t.Fatalf("the open row offered no 删除: %v", tt.Texts())
+	}
+	if del.Y < row.Y+row.H-0.5 {
+		t.Fatalf("the 删除 button %+v is not under its row %+v", del, row)
+	}
+	if del.X < 0 || del.Y < 0 || del.X+del.W > 1200 || del.Y+del.H > 900 {
+		t.Fatalf("the panel's 删除 runs out of the window: %+v", del)
+	}
+	if _, ok := tt.Find("▾"); !ok {
+		t.Fatalf("the open row does not show ▾: %v", tt.Texts())
+	}
+
+	// Opening the other row closes this one: one panel, under app-net and
+	// above host-net.
+	if err := tt.Click("app-net"); err != nil {
+		t.Fatalf("click app-net: %v", err)
+	}
+	tt.Frame()
+	appRow, ok := tt.Find("app-net")
+	if !ok {
+		t.Fatalf("the app-net row is missing: %v", tt.Texts())
+	}
+	hostRow, ok := tt.Find("host-net")
+	if !ok {
+		t.Fatalf("the host-net row is missing: %v", tt.Texts())
+	}
+	if n := countExactLabel(tt, "删除"); n != 2 {
+		t.Fatalf("two rows are open at once (%d 删除 labels, want 2): %v", n, tt.Texts())
+	}
+	del, ok = tt.Find("删除")
+	if !ok {
+		t.Fatalf("the second row's panel is missing: %v", tt.Texts())
+	}
+	if del.Y < appRow.Y+appRow.H-0.5 || del.Y >= hostRow.Y {
+		t.Fatalf("the panel %+v is not between app-net (%+v) and host-net (%+v)", del, appRow, hostRow)
+	}
+	if n := countExactLabel(tt, "▾"); n != 1 {
+		t.Fatalf("two chevrons point down: %v", tt.Texts())
+	}
+
+	// Clicking the open row again closes it.
+	if err := tt.Click("app-net"); err != nil {
+		t.Fatalf("click app-net again: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("删除"); ok {
+		t.Fatalf("the panel stayed open after its row was clicked again: %v", tt.Texts())
+	}
+	if n := countExactLabel(tt, "▸"); n != 2 {
+		t.Fatalf("the closed rows show %d ▸, want 2: %v", n, tt.Texts())
+	}
+	if tb.containerPane.netVolState().netOpen != "" {
+		t.Fatalf("netOpen = %q after closing", tb.containerPane.netVolState().netOpen)
+	}
+}
+
+// TestConfigRowExpands: the config table lists entries only and a row opens its
+// 删除 under itself, the same way.
+func TestConfigRowExpands(t *testing.T) {
+	run := func(cmd string) (string, error) {
+		if strings.Contains(cmd, " config ls ") {
+			return guiConfigsFixture, nil
+		}
+		return "", nil
+	}
+	a, tb := resourcePage(t, containerTabConfig, dockerProbe(), run)
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if _, ok := tt.Find("删除"); ok {
+		t.Fatalf("a collapsed config row offered 删除: %v", tt.Texts())
+	}
+	row, ok := tt.Find("app-config")
+	if !ok {
+		t.Fatalf("the config row is missing: %v", tt.Texts())
+	}
+	if err := tt.Click("app-config"); err != nil {
+		t.Fatalf("click app-config: %v", err)
+	}
+	tt.Frame()
+	del, ok := tt.Find("删除")
+	if !ok {
+		t.Fatalf("the open config row offered no 删除: %v", tt.Texts())
+	}
+	if del.Y < row.Y+row.H-0.5 || del.X+del.W > 1200 || del.Y+del.H > 900 {
+		t.Fatalf("the panel's 删除 %+v is not under its row %+v inside the window", del, row)
+	}
+	if err := tt.Click("app-config"); err != nil {
+		t.Fatalf("click app-config again: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("删除"); ok {
+		t.Fatalf("the panel stayed open: %v", tt.Texts())
+	}
+	if tb.containerPane.netVolState().cfgOpen != "" {
+		t.Fatalf("cfgOpen = %q after closing", tb.containerPane.netVolState().cfgOpen)
+	}
+}
+
+// TestVolumePanelFitsAt900x600: with a row open and its inspect summary shown
+// the panel stays inside a 900x600 window (the summary scrolls in its own box).
+func TestVolumePanelFitsAt900x600(t *testing.T) {
+	run := func(cmd string) (string, error) {
+		switch {
+		case strings.Contains(cmd, " volume inspect "):
+			return guiVolumeInspect, nil
+		case strings.Contains(cmd, " volume ls "):
+			return guiVolumesFixture, nil
+		}
+		return "", nil
+	}
+	a, _ := resourcePage(t, containerTabVolume, dockerProbe(), run)
+	tt := ui.NewTester(a.view, 900, 600)
+	tt.Frame()
+	if err := tt.Click("app-data"); err != nil {
+		t.Fatalf("click app-data: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("查看详情"); err != nil {
+		t.Fatalf("click 查看详情: %v", err)
+	}
+	tt.Frame()
+	for _, label := range []string{"app-data", "查看详情", "删除", "卷详情 · app-data", "卷详情 · app-data"} {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("%q is not in the tree: %v", label, tt.Texts())
+		}
+		if r.X < 0 || r.Y < 0 || r.X+r.W > 900 || r.Y+r.H > 600 {
+			t.Fatalf("%q runs out of a 900x600 window: %+v", label, r)
+		}
 	}
 }

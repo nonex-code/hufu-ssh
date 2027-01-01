@@ -73,6 +73,25 @@ func (h *imageTab) click(t *testing.T, label string) {
 	h.tt.Frame()
 }
 
+// expand opens a row by clicking its label, the way a user does: a row is a
+// list entry only, and its buttons live in the panel it opens under itself.
+func (h *imageTab) expand(t *testing.T, label string) {
+	t.Helper()
+	h.click(t, label)
+}
+
+// countTexts counts the labels showing exactly s: "only one row is open" is
+// checked with it (one 删除 label per open row).
+func (h *imageTab) countTexts(s string) int {
+	n := 0
+	for _, text := range h.tt.Texts() {
+		if text == s {
+			n++
+		}
+	}
+	return n
+}
+
 // imageTabCount counts the image list reads: a write has to re-read the list
 // it changed.
 func (h *imageTab) imageListReads() int {
@@ -215,6 +234,12 @@ func TestImagesSearchRowPulls(t *testing.T) {
 	h.st().searchTerm = "app"
 	h.tt.Frame()
 	h.click(t, "开始搜索")
+	// A row is a list entry only: its 拉取镜像 button is in the panel the row
+	// opens under itself.
+	if _, ok := h.tt.Find("拉取镜像"); ok {
+		t.Fatalf("a collapsed search row offered its action: %v", h.tt.Texts())
+	}
+	h.expand(t, "registry.local:5000/team/app")
 	h.click(t, "拉取镜像")
 	if !h.tt.HasText("确认执行：docker pull 'registry.local:5000/team/app'") {
 		t.Fatalf("the strip does not show the row's pull: %v", h.tt.Texts())
@@ -247,6 +272,7 @@ func TestImagesRowActionsArmTheirCommands(t *testing.T) {
 			tc.setup(h.st())
 		}
 		h.tt.Frame()
+		h.expand(t, "nginx:1.25")
 		h.click(t, tc.button)
 		if p := h.tb.containerPane.pendingWrite(); p == nil || p.kind != "image" {
 			t.Fatalf("%s: pending = %+v", tc.button, p)
@@ -274,6 +300,7 @@ func TestImagesRowTargetsAreRequired(t *testing.T) {
 	st := h.st()
 	st.savePath = ""
 	h.tt.Frame()
+	h.expand(t, "nginx:1.25")
 	h.click(t, "导出")
 	if h.tb.containerPane.pendingWrite() != nil {
 		t.Fatalf("save without a path armed the strip: %+v", h.tb.containerPane.pendingWrite())
@@ -301,6 +328,11 @@ func TestImagesDanglingRowOnlyDeletes(t *testing.T) {
 	h.tb.containerPane.busy = false
 	h.app.refreshContainers(h.tb)
 	h.tt.Frame()
+	// Default: nothing is open, so no row offers an action at all.
+	if _, ok := h.tt.Find("删除"); ok {
+		t.Fatalf("a collapsed image row offered an action: %v", h.tt.Texts())
+	}
+	h.expand(t, "<none>:<none>")
 	if h.tt.HasText("推送") {
 		t.Fatalf("a dangling image must not offer 推送: %v", h.tt.Texts())
 	}
@@ -585,9 +617,21 @@ func TestImagesTabFitsWithSearchResults(t *testing.T) {
 			}
 		}
 	}
+	// A search row opens its own panel too, and the panel stays in the window.
+	h.expand(t, "alpine")
+	checkInside("拉取镜像")
+	h.click(t, "拉取镜像")
+	if !h.tt.HasText("确认执行：docker pull 'alpine'") {
+		t.Fatalf("the search row's pull is missing: %v", h.tt.Texts())
+	}
+	h.click(t, "取消")
+
 	checkInside("alpine", "清空结果", "刷新")
 	h.click(t, "清空结果")
-	checkInside("本地镜像", "nginx:1.25", "删除")
+	checkInside("本地镜像", "nginx:1.25")
+	// And the local list's panel fits at 900x600 as well.
+	h.expand(t, "nginx:1.25")
+	checkInside("删除", "推送", "更新", "导出", "标签")
 }
 
 // Every label of the tab's menus and its tool switch has an English text: the
@@ -699,5 +743,137 @@ func TestImagesSearchIgnoresAClickWhileBusy(t *testing.T) {
 	}
 	if len(st.searchRows) != 1 {
 		t.Fatalf("searchRows = %+v", st.searchRows)
+	}
+}
+
+// TestImagesRowExpandsOneAtATime: a row is a list entry only. Clicking it opens
+// its actions in a panel right under it, clicking it again closes it, and
+// opening another row closes the one before it.
+func TestImagesRowExpandsOneAtATime(t *testing.T) {
+	h := newImageTab(t)
+	h.images = "sha256:3f8a1b2c9d0e4f5a6b7c8d9e0f1a2b3c\tnginx:1.25\t187MB\n" +
+		"sha256:4a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d\tredis:7\t52MB\n"
+	h.tb.containerPane.busy = false
+	h.app.refreshContainers(h.tb)
+	h.tt.Frame()
+
+	// Default: nothing is open, so no row offers a button.
+	for _, label := range []string{"推送", "更新", "导出", "标签", "删除"} {
+		if _, ok := h.tt.Find(label); ok {
+			t.Fatalf("a collapsed row offered %q: %v", label, h.tt.Texts())
+		}
+	}
+	if h.countTexts("▸") != 2 || h.countTexts("▾") != 0 {
+		t.Fatalf("the collapsed rows do not show ▸: %v", h.tt.Texts())
+	}
+
+	// Open the first row: its actions appear under it, inside the window.
+	h.expand(t, "nginx:1.25")
+	if h.countTexts("▸") != 1 || h.countTexts("▾") != 1 {
+		t.Fatalf("the open row does not show ▾: %v", h.tt.Texts())
+	}
+	row, ok := h.tt.Find("nginx:1.25")
+	if !ok {
+		t.Fatalf("the first row is missing: %v", h.tt.Texts())
+	}
+	for _, label := range []string{"推送", "更新", "导出", "标签", "删除"} {
+		b, ok := h.tt.Find(label)
+		if !ok {
+			t.Fatalf("the open row offered no %q: %v", label, h.tt.Texts())
+		}
+		if b.Y < row.Y+row.H-0.5 {
+			t.Fatalf("%q is not under its row: button %+v, row %+v", label, b, row)
+		}
+		if b.X < 0 || b.Y < 0 || b.X+b.W > 1200 || b.Y+b.H > 900 {
+			t.Fatalf("%q runs out of the window: %+v", label, b)
+		}
+	}
+
+	// Opening the other row closes the first: one set of buttons, under the
+	// second row.
+	h.expand(t, "redis:7")
+	// A button's label shows twice (the button and the text inside it), so
+	// one open row counts two.
+	if n := h.countTexts("删除"); n != 2 {
+		t.Fatalf("not exactly one row is open (%d 删除 labels, want 2): %v", n, h.tt.Texts())
+	}
+	second, ok := h.tt.Find("redis:7")
+	if !ok {
+		t.Fatalf("the second row is missing: %v", h.tt.Texts())
+	}
+	del, ok := h.tt.Find("删除")
+	if !ok {
+		t.Fatalf("the second row's panel is missing: %v", h.tt.Texts())
+	}
+	if del.Y < second.Y+second.H-0.5 {
+		t.Fatalf("the open panel %+v is not under the second row %+v", del, second)
+	}
+	if push, ok := h.tt.Find("推送"); !ok || push.Y < second.Y {
+		t.Fatalf("the first row's panel is still open: %+v", push)
+	}
+
+	// Clicking the open row again closes it.
+	h.expand(t, "redis:7")
+	if _, ok := h.tt.Find("删除"); ok {
+		t.Fatalf("the panel stayed open after its row was clicked again: %v", h.tt.Texts())
+	}
+	if h.countTexts("▸") != 2 || h.countTexts("▾") != 0 {
+		t.Fatalf("the closed rows do not show ▸: %v", h.tt.Texts())
+	}
+}
+
+// TestImagesSearchRowExpands: the search table works the same way: a row is a
+// list entry, and its 拉取镜像 button is in the panel the row opens.
+func TestImagesSearchRowExpands(t *testing.T) {
+	h := newImageTab(t)
+	h.search = "nginx\tOfficial build of Nginx.\t20137\ttrue\n" +
+		"bitnami/nginx\tBitnami container image for NGINX Open Source.\t78\tfalse\n"
+	st := h.st()
+	st.tool = imagesToolSearch
+	st.searchTerm = "nginx"
+	h.tt.Frame()
+	h.click(t, "开始搜索")
+
+	if _, ok := h.tt.Find("拉取镜像"); ok {
+		t.Fatalf("a collapsed search row offered 拉取镜像: %v", h.tt.Texts())
+	}
+	h.expand(t, "bitnami/nginx")
+	// Two labels per button: the button's own and the text inside it.
+	if n := h.countTexts("拉取镜像"); n != 2 {
+		t.Fatalf("the open search row shows %d 拉取镜像 labels, want 2: %v", n, h.tt.Texts())
+	}
+	row, ok := h.tt.Find("bitnami/nginx")
+	if !ok {
+		t.Fatalf("the second search row is missing: %v", h.tt.Texts())
+	}
+	pull, ok := h.tt.Find("拉取镜像")
+	if !ok {
+		t.Fatalf("the search row's panel is missing: %v", h.tt.Texts())
+	}
+	if pull.Y < row.Y+row.H-0.5 {
+		t.Fatalf("the panel %+v is not under its search row %+v", pull, row)
+	}
+	// Opening the other row closes this one.
+	h.expand(t, "nginx")
+	if n := h.countTexts("拉取镜像"); n != 2 {
+		t.Fatalf("two search rows are open at once (%d labels, want 2): %v", n, h.tt.Texts())
+	}
+	first, _ := h.tt.Find("nginx")
+	pull, _ = h.tt.Find("拉取镜像")
+	if pull.Y < first.Y+first.H-0.5 {
+		t.Fatalf("the panel %+v is not under the first search row %+v", pull, first)
+	}
+	// A second click collapses it, and a new search closes whatever was open.
+	h.expand(t, "nginx")
+	if _, ok := h.tt.Find("拉取镜像"); ok {
+		t.Fatalf("the search panel stayed open after its row was clicked again: %v", h.tt.Texts())
+	}
+	h.expand(t, "nginx")
+	h.click(t, "开始搜索")
+	if _, ok := h.tt.Find("拉取镜像"); ok {
+		t.Fatalf("a new search left a row open: %v", h.tt.Texts())
+	}
+	if st.expanded != "" {
+		t.Fatalf("a new search left expanded = %q", st.expanded)
 	}
 }

@@ -28,6 +28,29 @@ func dockerProbe() container.ProbeResult {
 
 const guiComposeLSFixture = "NAME   STATUS      CONFIG FILES\nweb    running(2)  /srv/web/compose.yaml\nblog   exited(1)   /srv/blog/docker-compose.yml\n"
 
+// openRowInTable opens a list row by clicking its label, the way a user does:
+// a row is a list entry only, and its buttons live in the panel it opens under
+// itself.
+func openRowInTable(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if err := tt.Click(label); err != nil {
+		t.Fatalf("open row %q: %v (texts: %v)", label, err, tt.Texts())
+	}
+	tt.Frame()
+}
+
+// countRowLabels counts the labels showing exactly s: one open row means one
+// copy of its action labels.
+func countRowLabels(tt *ui.Tester, s string) int {
+	n := 0
+	for _, text := range tt.Texts() {
+		if text == s {
+			n++
+		}
+	}
+	return n
+}
+
 // The confirmation strip's command is a pure function, so the exact argv for
 // every kind can be pinned without a window or a daemon.
 func TestGuiPendingCommand(t *testing.T) {
@@ -157,6 +180,8 @@ func TestComposeTabReadsAndWrites(t *testing.T) {
 	a.showContainer(tb)
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
+	// The project list is a list of entries: the buttons live in the panel under
+	// the project's own row, so the row is opened first.
 	if err := tt.Click("Compose"); err != nil {
 		t.Fatalf("click Compose: %v", err)
 	}
@@ -165,11 +190,15 @@ func TestComposeTabReadsAndWrites(t *testing.T) {
 	if len(container.ParseComposeProjects(ex.composeOut)) != 2 {
 		t.Fatalf("compose ls output = %q", ex.composeOut)
 	}
+	if _, ok := tt.Find("ps"); ok {
+		t.Fatalf("a collapsed compose row must not show its actions: %v", tt.Texts())
+	}
 
 	// A project's own directory is set before up is armed.
 	ex.composeDir = "/srv/web"
+	openRowInTable(t, tt, "web")
 
-	// ps is read-only: the output lands in the detail area, no write.
+	// ps is read-only: the output lands in the panel under the row, no write.
 	if err := tt.Click("ps"); err != nil {
 		t.Fatalf("click ps: %v", err)
 	}
@@ -277,6 +306,7 @@ func TestComposeUpWithoutDirIsRefused(t *testing.T) {
 	tt.Frame()
 	tb.containerPane.extraState().composeDir = ""
 	tt.Frame()
+	openRowInTable(t, tt, "web")
 	if err := tt.Click("up -d"); err != nil {
 		t.Fatalf("click up -d: %v", err)
 	}
@@ -406,9 +436,9 @@ func TestK8sTabListsReadsAndWrites(t *testing.T) {
 		t.Fatalf("run commands = %v", runCmds)
 	}
 
-	// describe is read-only and needs the object name.
-	ex.k8sName = "web-1"
-	tt.Frame()
+	// describe is read-only and needs the object name: the row opens first,
+	// and its panel carries the action for that row's own object.
+	openRowInTable(t, tt, "web-1")
 	if err := tt.Click("describe"); err != nil {
 		t.Fatalf("click describe: %v", err)
 	}
@@ -444,10 +474,10 @@ func TestK8sTabListsReadsAndWrites(t *testing.T) {
 	}
 
 	// scale arms the strip with the replicas input; 确认 sends it with
-	// RequireApproval.
-	ex.k8sName = "web"
+	// RequireApproval. The deployments row opens first, as every row does.
 	ex.k8sReplicas = "3"
 	tt.Frame()
+	openRowInTable(t, tt, "web")
 	if err := tt.Click("扩缩容"); err != nil {
 		t.Fatalf("click 扩缩容: %v", err)
 	}
@@ -557,7 +587,7 @@ func TestTabSwitchClearsPending(t *testing.T) {
 	a := containerTabApp(tb)
 	a.showContainer(tb)
 	tt := ui.NewTester(a.view, 1000, 700)
-	tt.Frame()
+	ctExpandRow(t, tt, "web-app")
 	if err := tt.Click("重启"); err != nil {
 		t.Fatalf("click 重启: %v", err)
 	}

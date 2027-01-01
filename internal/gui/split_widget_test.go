@@ -376,7 +376,8 @@ func TestSplitShortcutsDoNotCollide(t *testing.T) {
 }
 
 // TestAIContextAndTerminalInputTargetTheActivePane: the AI's context (host,
-// screen) and terminal_input follow the active pane of a split (issue #26).
+// screen) and its terminal tools (terminal_fill / terminal_exec) follow the
+// active pane of a split (issue #26).
 func TestAIContextAndTerminalInputTargetTheActivePane(t *testing.T) {
 	if _, err := terminal.LibraryPath(); err != nil {
 		t.Skipf("terminal library unavailable: %v", err)
@@ -398,7 +399,7 @@ func TestAIContextAndTerminalInputTargetTheActivePane(t *testing.T) {
 	if host := a.completerPanelHost(); host != "staging" {
 		t.Fatalf("completerPanelHost = %q, want staging", host)
 	}
-	// terminal_input writes to the active pane's shell only.
+	// terminal_fill / terminal_exec write to the active pane's shell only.
 	tgt.host.Send([]byte("z"))
 	if got := sh2.writtenString(); got != "z" {
 		t.Fatalf("the active pane's shell got %q", got)
