@@ -35,36 +35,17 @@ func opsCard(c *ui.Context, t *ui.Theme, title string, fn func()) {
 // opsTint is a pale wash of one role colour: the badge backgrounds.
 func opsTint(col ui.Color, t *ui.Theme) ui.Color { return col.Mix(t.Background, 0.84) }
 
-// opsButton is one text button of the library and the 脚本 pane. ButtonBase
-// paints only its children and .Label() is the accessible name, so the label
-// has to be a Text child through buttonText (issue #30: without it every
-// button here was an empty box).
+// opsButton is one text button of the library and the 脚本 pane: the window's
+// plain button kind (ctButtonPlain). It is a wrapper so the library's call sites
+// keep their shape; the look comes from ctButton.
 func opsButton(c *ui.Context, t *ui.Theme, key, label string, on func()) {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
-		Height(controlH).Padding(12, 4).Radius(radiusTab).
-		Background(t.Surface).Border(1, t.Border)
-	buttonText(c, el, label, t.Text)
-	if el.Hovered() {
-		el.Background(t.SurfacePressed)
-	}
-	if el.Clicked() {
-		on()
-	}
+	ctButton(c, t, key, label, ctButtonPlain, label, on)
 }
 
 // opsPrimary is opsButton for the action a screen exists for (运行脚本,
-// 确认执行): the accent background makes it the one thing the eye finds first.
+// 确认执行): ctButtonPrimary, the accent fill.
 func opsPrimary(c *ui.Context, t *ui.Theme, key, label string, on func()) {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
-		Height(controlH).Padding(12, 4).Radius(radiusTab).
-		Background(t.Accent)
-	buttonText(c, el, label, t.AccentText)
-	if el.Hovered() {
-		el.Background(t.AccentHover)
-	}
-	if el.Clicked() {
-		on()
-	}
+	ctButton(c, t, key, label, ctButtonPrimary, label, on)
 }
 
 // opsChip is a selectable label (a filter, a boolean, an enum value): the
@@ -109,17 +90,10 @@ func opsPickChip(c *ui.Context, t *ui.Theme, key, title, id string, active bool,
 
 // opsRowAction is the small right-hand button of one row (查看详情, 一键整改).
 // Its visible text is a short word; its accessible name says which row it
-// belongs to, so a screen reader (and a test) can name the exact row.
+// belongs to, so a screen reader (and a test) can name the exact row. It is
+// the window's compact row button (ctButtonRow).
 func opsRowAction(c *ui.Context, t *ui.Theme, key, text, aria string, on func()) {
-	el := ui.ButtonBase(c.Key(key)).Label(aria).Tooltip(aria).
-		Height(24).Padding(10, 2).Radius(radiusTab).Background(t.SurfacePressed)
-	buttonText(c, el, text, t.Accent)
-	if el.Hovered() {
-		el.Background(t.SurfaceHover)
-	}
-	if el.Clicked() {
-		on()
-	}
+	ctButtonAt(c, t, key, aria, text, "", ctButtonRow, aria, true, on)
 }
 
 // opsBadge is the coloured verdict pill of one finding: the word on a wash of

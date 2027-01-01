@@ -360,23 +360,8 @@ func systemConfirmStrip(c *ui.Context, t *ui.Theme, key string, bar systemConfir
 }
 
 // systemDangerButton is the full-height destructive button of the confirmation
-// strip: ctButton has no danger kind at that size (ctButtonRowDanger is the
-// compact row button), so the same danger edge and label colour are drawn
-// here, with the tint the row button uses for its hover.
+// strip: the window's one danger look (ctButtonDanger), so an action that
+// destroys state looks the same here as in a table row.
 func systemDangerButton(c *ui.Context, t *ui.Theme, key, label, tooltip string, on func()) ui.Element {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Height(controlH).Padding(0, 12).
-		Radius(radiusTab).Border(1, t.Danger).Background(t.Danger.Alpha(0.10))
-	if tooltip != "" {
-		el = el.Tooltip(tooltip)
-	}
-	el.Children(func() {
-		ui.Text(c, label).FontSize(fontSmall).TextColor(t.Danger).SingleLine()
-	})
-	if el.Hovered() {
-		el.Background(t.Danger.Alpha(0.20))
-	}
-	if el.Clicked() && on != nil {
-		on()
-	}
-	return el
+	return ctButton(c, t, key, label, ctButtonDanger, tooltip, on)
 }

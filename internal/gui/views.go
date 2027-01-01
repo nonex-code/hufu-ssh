@@ -608,6 +608,11 @@ func (a *App) stripGroup(c *ui.Context, t *ui.Theme, build func()) {
 // stripButton is a flat icon control: no plate, no border, just the glyph.
 // The label carries the meaning for assistive technology and tests; the tooltip
 // adds the key when the action has a shortcut.
+//
+// It is the menu row's icon control — a flat glyph on the title bar, not an
+// inline text button of a panel: the four button states of ctButton (plain,
+// primary, row, row danger) are for the actions inside panels, so this one
+// keeps its own shape (audit P2-3 boundary).
 func (a *App) stripButton(c *ui.Context, t *ui.Theme, id, name, label string, color ui.Color, on func()) {
 	el := ui.ButtonBase(c.Key("strip:" + id)).Label(label).Tooltip(withShortcut(label, "strip:"+id)).
 		Width(controlH).Height(controlH).Radius(radiusTab)

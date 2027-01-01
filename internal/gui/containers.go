@@ -600,7 +600,11 @@ func ctCard(c *ui.Context, t *ui.Theme, grow float32) ui.Element {
 	return el
 }
 
-// ctButtonKind is the look of a button in the pane.
+// ctButtonKind is the look of a button — the four states every panel's buttons
+// share (audit P2-3), plus the full-height danger one the confirmation strips
+// need. There is one button constructor, ctButtonAt, and every panel's own
+// helper (opsButton, serversActionButton, systemDangerButton, …) is a thin
+// wrapper over it.
 type ctButtonKind uint8
 
 const (
@@ -614,14 +618,33 @@ const (
 	// padding of a table row.
 	ctButtonRow
 	// ctButtonRowDanger is a row action that changes or destroys state
-	// (删除): the danger edge and label colour.
+	// (删除).
 	ctButtonRowDanger
+	// ctButtonDanger is the same danger look at the full height: the one
+	// destructive button of a confirmation strip (ctButtonRowDanger is its
+	// compact form — one danger look, two sizes).
+	ctButtonDanger
 )
 
 // ctButton draws a real button: a border, a fill, a hover state and a visible
 // label (buttonText, #22 — a bare ButtonBase with a .Label paints nothing).
 // on runs on a click inside this frame.
 func ctButton(c *ui.Context, t *ui.Theme, key, label string, kind ctButtonKind, tooltip string, on func()) ui.Element {
+	return ctButtonAt(c, t, key, label, label, "", kind, tooltip, true, on)
+}
+
+// ctButtonOn is ctButton with the disabled state the selection rows need
+// (批量执行 / 批量传输 while nothing is selected): the same pill, faded, with
+// no hover and no click.
+func ctButtonOn(c *ui.Context, t *ui.Theme, key, label string, kind ctButtonKind, tooltip string, enabled bool, on func()) ui.Element {
+	return ctButtonAt(c, t, key, label, label, "", kind, tooltip, enabled, on)
+}
+
+// ctButtonAt is the one button of the window. label is the accessible name,
+// text the visible word (they differ where the name says which row the action
+// belongs to: 编辑 prod / 编辑), iconName an optional glyph before the word,
+// tooltip may be empty.
+func ctButtonAt(c *ui.Context, t *ui.Theme, key, label, text, iconName string, kind ctButtonKind, tooltip string, enabled bool, on func()) ui.Element {
 	h := controlH
 	padY, padX := float32(0), float32(12)
 	size := fontSmall
@@ -634,22 +657,34 @@ func ctButton(c *ui.Context, t *ui.Theme, key, label string, kind ctButtonKind, 
 	if tooltip != "" {
 		el = el.Tooltip(tooltip)
 	}
+	if iconName != "" {
+		el = el.Gap(gapTight)
+	}
 	color, hover := t.Text, t.SurfaceHover
 	switch kind {
 	case ctButtonPrimary:
 		color, hover = t.AccentText, t.AccentHover
 		el = el.Background(t.Accent).BorderColor(t.Accent)
-	case ctButtonRowDanger:
-		color, hover = t.Danger, t.Danger.Alpha(0.10)
-		el = el.BorderColor(t.Danger)
+	case ctButtonRowDanger, ctButtonDanger:
+		// One danger look for both sizes: the danger edge, the danger label
+		// and the same tinted ground, lightened on hover.
+		color, hover = t.Danger, t.Danger.Alpha(0.20)
+		el = el.BorderColor(t.Danger).Background(t.Danger.Alpha(0.10))
+	}
+	if !enabled {
+		color = t.TextMuted.Alpha(0.6)
+		el = el.BorderColor(t.Border.Alpha(0.5)).Disabled(true)
 	}
 	el.Children(func() {
-		ui.Text(c, label).FontSize(size).TextColor(color).SingleLine()
+		if iconName != "" {
+			ui.Icon(c, icon(iconName)).Size(iconSize-2, iconSize-2).TextColor(color)
+		}
+		ui.Text(c, text).FontSize(size).TextColor(color).SingleLine()
 	})
-	if el.Hovered() {
+	if enabled && el.Hovered() {
 		el.Background(hover)
 	}
-	if el.Clicked() && on != nil {
+	if enabled && el.Clicked() && on != nil {
 		on()
 	}
 	return el
