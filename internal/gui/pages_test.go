@@ -222,6 +222,89 @@ func TestAllSevenPagesOpenAsTabs(t *testing.T) {
 	}
 }
 
+// TestCycleTabFromAPageShowsTheSession: Ctrl+Tab and Ctrl+Alt+N are the
+// keyboard's tab switches, so while a page is in front they leave it and show
+// the session they name — the switch is never a change of state nobody can see.
+// Ctrl+Shift+W closes the tab in front, which is the page tab then.
+func TestCycleTabFromAPageShowsTheSession(t *testing.T) {
+	a := readyApp(demoHosts...)
+	a.tabs = []*terminalTab{{id: 1, host: "prod"}, {id: 2, host: "staging"}}
+	a.groups = []*tabGroup{newGroup(a.tabs[0]), newGroup(a.tabs[1])}
+	a.activeTab = -1
+	a.openSettings()
+	tt := ui.NewTester(a.view, 1200, 760)
+	tt.Frame()
+
+	// Ctrl+Tab from the page: the session it moves to comes to the front.
+	tt.Key(ui.Ctrl, ui.KeyTab)
+	tt.Frame()
+	if a.activePage != "" {
+		t.Fatalf("Ctrl+Tab left the page in front: active=%q", a.activePage)
+	}
+	if a.activeTab != 0 {
+		t.Fatalf("Ctrl+Tab went to activeTab=%d, want 0 (the start page is before it)", a.activeTab)
+	}
+	if tt.HasText("窗口外观") {
+		t.Fatalf("the page is still what the window shows after Ctrl+Tab: %v", tt.Texts())
+	}
+	if !a.pageOpen(pageSettings) {
+		t.Fatalf("Ctrl+Tab closed the page tab: %v", a.pages)
+	}
+
+	// The next Ctrl+Tab cycles the sessions only: pages are not in the loop.
+	tt.Key(ui.Ctrl, ui.KeyTab)
+	tt.Frame()
+	if a.activeTab != 1 || a.activePage != "" {
+		t.Fatalf("Ctrl+Tab cycled to activeTab=%d activePage=%q, want the second session", a.activeTab, a.activePage)
+	}
+	tt.Key(ui.Ctrl, ui.KeyTab)
+	tt.Frame()
+	if a.activeTab != -1 || a.activePage != "" {
+		t.Fatalf("Ctrl+Tab did not wrap to the start page: activeTab=%d activePage=%q", a.activeTab, a.activePage)
+	}
+
+	// Ctrl+Alt+2 with the page in front: that session shows.
+	a.activeTab = 0
+	a.activePage = pageSettings
+	tt.Frame()
+	tt.Key(ui.Ctrl|ui.Alt, ui.Key2)
+	tt.Frame()
+	if a.activePage != "" || a.activeTab != 1 {
+		t.Fatalf("Ctrl+Alt+2 with a page in front: active=%q activeTab=%d, want the second session", a.activePage, a.activeTab)
+	}
+
+	// Ctrl+Alt+1 when the session it names is already the activeTab behind the
+	// page: it still comes back, it is not swallowed as "already there".
+	a.activeTab = 0
+	a.activePage = pageSettings
+	tt.Frame()
+	tt.Key(ui.Ctrl|ui.Alt, ui.Key1)
+	tt.Frame()
+	if a.activePage != "" {
+		t.Fatalf("Ctrl+Alt+1 with a page in front was swallowed: active=%q", a.activePage)
+	}
+
+	// Ctrl+Shift+W is "关闭当前标签": with a page in front that is the page.
+	a.activeTab = 0
+	a.activePage = pageSettings
+	tt.Frame()
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyW)
+	tt.Frame()
+	if a.activePage != "" || a.pageOpen(pageSettings) {
+		t.Fatalf("Ctrl+Shift+W with a page in front did not close the page: active=%q pages=%v", a.activePage, a.pages)
+	}
+	if len(a.tabs) != 2 {
+		t.Fatalf("Ctrl+Shift+W closed the session behind the page: %v", a.tabs)
+	}
+
+	// With the session in front again, Ctrl+Shift+W is the session tab it was.
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyW)
+	tt.Frame()
+	if len(a.tabs) != 1 || a.tabs[0].host != "staging" {
+		t.Fatalf("Ctrl+Shift+W with a session in front closed %v, want just prod gone", a.tabs)
+	}
+}
+
 // TestOpsPageEscDoesNotCloseItsTab: the script library is one of the seven page
 // tabs and obeys the main window's Esc like the other six — Esc steps back to
 // the session side and the tab stays on the strip; only its ✕ closes it. The

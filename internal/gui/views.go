@@ -135,6 +135,9 @@ func (a *App) shortcuts(c *ui.Context) {
 }
 
 // cycleTab moves through the start page and the sessions, wrapping around.
+// Ctrl+Tab is the keyboard's tab switch, so it also leaves a page in front: the
+// session it moves to is the one that shows (a switch to a tab nobody can see
+// would be a hidden change of state).
 func (a *App) cycleTab(step int) {
 	n := len(a.tabs) + 1 // the start page sits at -1
 	if n <= 1 {
@@ -145,6 +148,7 @@ func (a *App) cycleTab(step int) {
 		cur += n
 	}
 	a.activeTab = cur - 1
+	a.activePage = ""
 	a.askTerminalFocus()
 	a.invalidate()
 }
