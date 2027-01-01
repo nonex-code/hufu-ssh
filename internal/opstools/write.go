@@ -307,6 +307,36 @@ var writeOpNames = []string{
 	"ssh_container_config_create", "ssh_container_config_rm",
 	// compose
 	"ssh_compose_create",
+	// script library (local files: runbooks, policy packs, exports)
+	"script_list", "script_save", "script_delete", "script_import", "script_export",
+}
+
+// writeLocalOps are the shared operations that only touch this machine
+// (runbooks, policy packs, exports). They never send a remote command, so the
+// AI callables give them the write effect only.
+var writeLocalOps = map[string]bool{
+	"script_list": true, "script_save": true, "script_delete": true,
+	"script_import": true, "script_export": true,
+}
+
+// writeReadOnlyOps are the shared operations that change nothing at all: they
+// skip the participation gate and carry no confirm/dry_run arguments.
+var writeReadOnlyOps = map[string]bool{
+	"script_list": true,
+}
+
+// WriteChanges reports whether the named shared operation changes anything
+// (and so goes through the participation gate and plan-first). Read-only
+// operations (script_list, …) do not.
+func WriteChanges(name string) bool { return !writeReadOnlyOps[name] }
+
+// WriteExec reports whether the named shared operation runs a remote command
+// (EffectExec on the AI callable). Local-config operations do not.
+func WriteExec(name string) bool {
+	if writeLocalOps[name] || writeReadOnlyOps[name] {
+		return false
+	}
+	return true
 }
 
 // WriteNames returns every changing operation name, sorted.
@@ -358,6 +388,24 @@ func writeDescription(name string) string {
 			"默认 dry-run：不带 confirm 只返回计划并在远端做一次只读的 compose ls 检查（项目是否已存在），不改动主机；" +
 			"真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" +
 			"目录必须已存在；project 只接受小写字母、数字、- 和 _。" + writeParticipationNote
+	case "script_list":
+		return "列出本机的脚本库：自定义与内置的流程（runbook）、策略包（pack）与策略包组合（profile），带来源层级（embedded / project / user）和是否可自定义（custom，只有 ~/.hufu-ssh 下的自定义流程与策略包能改）。只读，可选 kind=runbook|pack|profile 过滤。"
+	case "script_save":
+		return "新建或编辑一个自定义流程（kind=runbook）或自定义策略包（kind=pack）：document 是整份 JSON 文档（或把 JSON 文本放在 content 里），" +
+			"按窗口编辑器同一套校验（runbook.Validate / checks.SavePack）校验后写入用户目录 ~/.hufu-ssh/runbooks 或 ~/.hufu-ssh/policies（覆盖同名自定义项；内置与项目级不会被改）。" +
+			"会写入本机文件（不是远端主机）。默认 dry-run：不带 confirm 只返回将写入的路径与摘要，不写任何文件；" +
+			"真正执行必须 confirm=true 且 dry_run=false。本机文件的写入没有 daemon 审批弹窗，人工同意就是 AI 参与程度设为 allow；写入不进入 daemon 审计（未向 daemon 发请求）。" + writeParticipationNote
+	case "script_delete":
+		return "删除一个自定义流程（kind=runbook）或自定义策略包（kind=pack）：只删 ~/.hufu-ssh/runbooks 或 ~/.hufu-ssh/policies 里的用户文件；" +
+			"内置的、项目级（./.hufu/…）的、或目录形态的策略包一律拒绝（与窗口一致）。会删除本机文件且不可恢复。默认 dry-run：不带 confirm 只返回将删除的路径；" +
+			"真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "script_import":
+		return "导入一个 JSON 文档到脚本库：带 \"steps\" 的当流程（runbook），否则当策略包（pack）——与窗口的「导入 JSON」同一判定；" +
+			"校验后写入用户目录 ~/.hufu-ssh/runbooks 或 ~/.hufu-ssh/policies。会写入本机文件。默认 dry-run：只返回判定结果、路径与摘要，不写任何文件；" +
+			"真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "script_export":
+		return "导出一个脚本（kind=runbook|pack|profile，缺省按 id 判断）的 JSON 文档到 ~/.hufu-ssh/exports/script-<id>-<UTC时间>.json（与窗口的「导出 JSON」同一目录）。" +
+			"会写入本机文件。默认 dry-run：返回文档本身与将写入的路径，不写文件；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
 	}
 	if verb, ok := serviceVerbOf(name); ok {
 		base := serviceWriteWhat(verb) + "（会修改主机状态，属于写操作）。"
@@ -397,6 +445,9 @@ func writeDescription(name string) string {
 
 // writeSchema is the one input schema of each changing operation.
 func writeSchema(name string) map[string]any {
+	if strings.HasPrefix(name, "script_") {
+		return scriptSchema(name)
+	}
 	if verb, ok := serviceVerbOf(name); ok {
 		props := map[string]any{
 			"host":    map[string]any{"type": "string", "description": "主机别名"},
@@ -725,6 +776,8 @@ func WriteOp(ctx context.Context, d Deps, name string, args json.RawMessage) Res
 		return Usage("invalid arguments: not a JSON object")
 	}
 	switch {
+	case strings.HasPrefix(name, "script_"):
+		return scriptOp(ctx, d, name, []byte(raw))
 	case name == "ssh_firewall_write":
 		return firewallWrite(ctx, d, name, []byte(raw))
 	case name == "ssh_crontab_write":

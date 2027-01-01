@@ -203,13 +203,13 @@ func TestToolsList(t *testing.T) {
 	}
 }
 
-// --flat-tools advertises the legacy flat list: 83 tools, ssh_upload and
-// ssh_download separate and the other 78 top-level instead of hufu_op.
+// --flat-tools advertises the legacy flat list: 88 tools, ssh_upload and
+// ssh_download separate and the other 83 top-level instead of hufu_op.
 func TestToolsListFlat(t *testing.T) {
 	lines := run(t, mcp.Config{FlatTools: true}, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")
 	tools := lines[0]["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 83 {
-		t.Fatalf("flat tools/list returned %d tools, want 83", len(tools))
+	if len(tools) != 88 {
+		t.Fatalf("flat tools/list returned %d tools, want 88", len(tools))
 	}
 	names := map[string]bool{}
 	for _, raw := range tools {

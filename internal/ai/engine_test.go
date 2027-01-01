@@ -80,6 +80,7 @@ func TestEngineOffersSSHAndReadOnlyLocalTools(t *testing.T) {
 	want := []string{
 		"check_run", "facts_get", "find", "grep", "read",
 		"runbook_list", "runbook_run", "runbook_show",
+		"script_delete", "script_export", "script_import", "script_list", "script_save",
 		"ssh_compose_create", "ssh_compose_down", "ssh_compose_logs", "ssh_compose_ls",
 		"ssh_compose_ps", "ssh_compose_restart", "ssh_compose_up",
 		"ssh_container_commit", "ssh_container_config_create", "ssh_container_config_rm",

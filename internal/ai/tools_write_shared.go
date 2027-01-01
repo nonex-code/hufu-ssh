@@ -50,8 +50,18 @@ func (c *writeOpCallable) Description() string {
 }
 
 func (c *writeOpCallable) Meta() extension.ToolMeta {
-	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,
-		Effects: []admission.Effect{admission.EffectExec, admission.EffectWrite}}
+	// A read-only shared operation (script_list, …) is a read; a local-config
+	// write never runs a command, so it carries the write effect only; the
+	// remote ones run a command and change the host.
+	if !opstools.WriteChanges(c.name) {
+		return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo,
+			Effects: []admission.Effect{admission.EffectRead}}
+	}
+	effects := []admission.Effect{admission.EffectWrite}
+	if opstools.WriteExec(c.name) {
+		effects = append([]admission.Effect{admission.EffectExec}, effects...)
+	}
+	return extension.ToolMeta{Kind: extension.ToolKindFunction, Source: extension.HostGo, Effects: effects}
 }
 
 func (c *writeOpCallable) Schema() map[string]any {

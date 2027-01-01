@@ -31,7 +31,7 @@ import (
 
 // opGroupOrder is the fixed group vocabulary: list order and the value of
 // args.group. Anything else is refused.
-var opGroupOrder = []string{"health", "monitor", "safe", "ops", "system", "firewall", "container", "image", "k8s", "compose"}
+var opGroupOrder = []string{"health", "monitor", "safe", "ops", "script", "system", "firewall", "container", "image", "k8s", "compose"}
 
 // opGroups maps each catalog operation name to its group. Names are the
 // original tool names, never renamed.
@@ -64,6 +64,12 @@ var opGroups = map[string]string{
 	"runbook_list": "ops",
 	"runbook_show": "ops",
 	"runbook_run":  "ops",
+	// script library (local files: runbooks, policy packs, exports)
+	"script_list":   "script",
+	"script_save":   "script",
+	"script_delete": "script",
+	"script_import": "script",
+	"script_export": "script",
 	// system: services, timers, crontab (internal/opstools write ops)
 	"ssh_service_start":   "system",
 	"ssh_service_stop":    "system",
