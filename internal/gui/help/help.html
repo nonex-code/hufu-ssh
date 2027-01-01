@@ -831,6 +831,11 @@
       <li><strong>点一行</strong>：在行正下方展开这台主机的详情（状态、最严重级别、告警数、读取时间、读不到时的错误信息，以及告警清单；没有告警写「没有告警」），一次只展开一条，再点收起。</li>
       <li><strong>怎么读</strong>：打开窗口 / 点选集群 / 点「刷新」时，对选中集群的每台成员并发各读一次健康快照（同时最多 5 台、整次 20 秒超时；一台读不到不会拖住别的行）；读取中写「读取中…」，读完写「上次刷新 HH:MM:SS」；切到另一个集群会取消上一份还在读的请求（晚到的答案不会画到当前矩阵上）。</li>
       <li><strong>导出</strong>：「导出 JSON」（<code>{cluster, rows}</code>）与「导出 CSV」（每台成员一行）弹保存对话框，默认文件名 <code>cluster-&lt;集群&gt;-&lt;时间&gt;.json|csv</code>，导出后写「已导出到 …」；还没读到矩阵时写「还没有可导出的行」。</li>
+      <li><strong>运行区</strong>（选中的集群有成员时，在监控矩阵下面）：标题行 <code>运行 · &lt;集群&gt;</code>；任务二选一——<strong>命令行</strong>（单行输入框）或<strong>脚本库脚本</strong>（从脚本库里选，显示标题与 id，空库里没有脚本时写「脚本库里还没有可用的脚本」）；脚本库模式下多一个 <code>dry-run（只跑只读守卫）</code> 复选，<strong>默认勾上</strong>；「并发上限」1..32（默认 5）、失败策略 <code>继续 | 立刻停</code>（默认继续）与主按钮「运行」（任务为空、集群一个成员也没有、或正在跑时禁用）。没有集群，或选中的集群没有成员时，窗口里没有「运行」按钮。</li>
+      <li><strong>跑的时候</strong>：标题行写「运行中 n/m…」（n 是已派发的主机数，不是实时输出流）并出现「取消」（点下后变「正在取消…」）。取消只停掉本次任务的等待：已经发出的请求由每台 20 秒的 <code>Request.Timeout</code> 在 daemon 侧到点中止（不承诺立刻杀掉远端进程），未开始和还在飞的台记「已取消」（不是失败），已完成的台留在屏幕上；切换集群或关窗口也会取消并清掉这次运行的结果。</li>
+      <li><strong>结果矩阵</strong>：列是 主机 / 状态 / 退出码 / 摘要，状态徽章是 成功（绿）/ 失败（红）/ 跳过、已取消（灰），没有退出码的行显示 <code>—</code>；点一行在它正下方展开这台主机的 stdout、stderr、错误码、错误与耗时，一次只展开一条，再点收起。上面一行是汇总「N 台：x 成功，y 失败」（有跳过或已取消时再写「，z 跳过」），以及「重试失败的」（只重跑真正失败的台，跳过与已取消的不算失败、不重跑；沿用屏幕上这次运行的任务与设置并重新生成任务 id，重试结果按主机就地并回原位置，主机顺序不变）、「导出结果 JSON」（报告本体）与「导出结果 CSV」（八列 <code>host,status,exit_code,error_code,error,duration_ms,stdout,stderr</code>），文件名 <code>cluster-run-&lt;集群&gt;-&lt;时间&gt;.json|csv</code>。</li>
+      <li><strong>审计与审批</strong>：运行走的是和 CLI、终端一样的 <code>OpExec</code> 路径：命令任务的 <code>Tool</code> 是 <code>cluster_run</code>，runbook 的步骤是 <code>runbook_step</code>、facts 采集是 <code>runbook_facts</code>，来源记 <code>gui</code>，任务 id 是 <code>cluster-&lt;集群&gt;-&lt;时间&gt;</code>（runbook 每台是 <code>&lt;task_id&gt;-&lt;host&gt;</code>），审计日志里整轮是一条 trace；runbook 的真跑步骤照样弹人工审批，dry-run 只跑只读守卫。窗口默认 980×780（最小高度 560）。</li>
+      <li><strong>命令行</strong>：<code>hufu-ssh cluster run &lt;cluster&gt; (--cmd "&lt;命令&gt;" | --runbook &lt;id|文件&gt;)</code>（完整选项见第 19 节）。<code>--cmd</code> 与 <code>--runbook</code> 恰好给一个；<code>--dry-run</code> 只能配 <code>--runbook</code>（配 <code>--cmd</code> 是用法错）；<code>--concurrency</code> 默认 5（≤0 取默认，>32 夹到 32）；<code>--fail-fast</code> 第一台失败后不再派发新主机；<code>--batch-size N</code> 分批（0 = 不分批，>0 是每批台数）与 <code>--pause S</code> 批间停顿秒数（可小数）；<code>--timeout S</code> 是每台预算，默认 20 秒（≤0 或 >300 用法错，同时随请求下发给 daemon，到点由 daemon 中止远端命令并返回带已有输出的超时行）；<code>--report-dir DIR</code> 存 runbook 每台的报告。输出是展平的 <code>cluster</code> / <code>task_id</code> 加批量报告（<code>targets</code>、<code>results</code> 每行 <code>host/status/exit_code/stdout/stderr/error_code/error/duration_ms</code>、<code>duration_ms</code>，用了分批时还有 <code>batch_size</code> / <code>pause_between_ms</code>）。退出码：无失败 0；失败全是拒绝（审批/策略/路径/提升） 5；其它失败 3；未知集群或用法错 1；没有成员的集群不是错，空数组 + 0。</li>
     </ul>
 
     <div class="callout warn">
@@ -1594,6 +1599,10 @@ hufu-ssh monitor history &lt;host&gt; [--since 6h] [--until 1h] [--step 1m]
 hufu-ssh cluster ls [--endpoint ADDR]
 hufu-ssh cluster show &lt;name&gt; [--endpoint ADDR]
 hufu-ssh cluster monitor &lt;name&gt; [--concurrency N] [--timeout S] [--endpoint ADDR]
+hufu-ssh cluster run &lt;cluster&gt; (--cmd "&lt;命令&gt;" | --runbook &lt;id|文件&gt;) [--dry-run]
+                      [--concurrency N] [--fail-fast] [--batch-size N] [--pause S]
+                      [--timeout S] [--report-dir DIR] [--endpoint ADDR]
+                      # 在每台成员上跑一条命令或一个脚本库脚本，输出批量矩阵（JSON）
 hufu-ssh facts &lt;host&gt; [--refresh|--last]
 hufu-ssh check &lt;host&gt; --pack NAME | --profile NAME [--facts FILE]
 hufu-ssh safe list

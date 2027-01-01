@@ -79,6 +79,10 @@ hufu-ssh cluster ls [--endpoint ADDR]
 hufu-ssh cluster show <name> [--endpoint ADDR]
 hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
                               # 并发读每台成员的快照，输出集群监控矩阵（JSON）
+hufu-ssh cluster run <cluster> (--cmd "<命令>" | --runbook <id|文件>) [--dry-run]
+                              [--concurrency N] [--fail-fast] [--batch-size N] [--pause S]
+                              [--timeout S] [--report-dir DIR] [--endpoint ADDR]
+                              # 在集群的每台成员上跑一条命令或一个脚本库脚本，输出批量矩阵（JSON）
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]
@@ -99,6 +103,8 @@ hufu-ssh version
 | 124 | 超时 |
 
 CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它询问主密码。
+
+**集群任务（`cluster run`）**：在集群的每台成员上跑一条命令或一个脚本库脚本。`--cmd` 与 `--runbook` 恰好给一个；`--dry-run` 只能配 `--runbook`（配 `--cmd` 是用法错），只跑只读守卫；`--concurrency` 是同时跑几台，默认 5（≤0 取默认，>32 夹到 32）；`--fail-fast` 第一台失败后不再派发新的主机；`--batch-size N` 把成员分批（0 = 不分批，>0 是每批台数），`--pause S` 是批间停顿的秒数（可带小数，如 `0.5`）；`--timeout S` 是**每台**的预算，默认 20 秒（≤0 或 >300 是用法错）；`--report-dir DIR` 存 runbook 每台的报告。输出一个 JSON：`{"cluster", "task_id", …BatchReport}`——`targets`、`results`（每台一行 `host` / `status` / `exit_code` / `stdout` / `stderr` / `error_code` / `error` / `duration_ms`）、`duration_ms`，用了 `--batch-size` 时还有 `batch_size` / `pause_between_ms`；runbook 行的 `stdout` 是短摘要（首行 `结果：ok|failed|blocked`，后面每步一行 `#序号 名称 状态`）。退出码沿用上面的表：没有失败行 0；失败行全是拒绝（审批、策略、路径、提升）为 5；有别的失败为 3（拒绝和真实失败并存也算 3）；未知集群或用法错 1；集群存在但一个成员也没有不是错——不发任何请求，`targets` 与 `results` 是空数组，退出 0。每台发出的是一或多次普通 `OpExec`：命令任务的 `Tool` 是 `cluster_run`，runbook 的步骤是 `runbook_step`、facts 采集是 `runbook_facts`，`SessionID` 是这次任务的 id `cluster-<集群>-<UTC 时间>`（runbook 每台是 `<task_id>-<host>`），所以审计日志里整轮是一条 trace；runbook 的真跑步骤照样弹人工审批（同 `hufu-ssh run`），`--dry-run` 只跑只读守卫。每台的 `--timeout` 同时随请求下发到 daemon（`Request.Timeout`，向上取整到秒），到点由 daemon 中止远端命令并返回超时行（带已有输出），不是只断客户端。
 
 ## 桌面窗口
 
@@ -126,7 +132,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **系统**：会话工具栏的「系统」按钮（本地 shell 标签没有）在当前标签里读这台主机，三张子页：定时任务（`crontab -l` 读取，新增 / 删除一条都以整份 crontab 的 base64 写回，先显示将写入的内容与精确命令；另列 `systemctl list-timers` 并可启动 / 停止 / 启用 / 禁用 / 立即触发）、防火墙（只读探测 firewalld / ufw / nftables / iptables 并查看规则；只有 firewalld 与 ufw 有打开 / 关闭端口表单，nftables / iptables 只读）、服务（`systemctl list-units` 列表与筛选、`systemctl show` 详情、`journalctl` 最近 200 行；列表只列条目、行尾是折叠标记（折叠 ▸ / 展开 ▾），点一行在它正下方展开操作面板（启动 / 停止 / 重启 / 重载 / 启用 / 禁用 与「查看详情」「日志」按钮，外加「同时立即生效（--now）」开关，只对启用 / 禁用生效），再点收起，一次只展开一条；「查看详情」「日志」点一下才显示十一项属性与日志；关键系统服务没有任何写操作 —— 名单 ssh/sshd、network/networking/NetworkManager/systemd-networkd/systemd-resolved、systemd-logind/journald/udevd/timesyncd、dbus/dbus-broker、firewalld/ufw/nftables/iptables、auditd，展开后的操作面板不画这些写按钮、也不画「--now」勾选框，只写「关键系统服务不在此处操作，请在终端自行处理」（「查看详情」「日志」两个只读按钮还在），连拼命令的函数也拒绝）。写操作同样是「先显示精确命令 → 确认 → 审批 → 执行」。页头有一行统一摘要（定时任务 `crontab N 条 · timers M 个`、防火墙 `当前生效的：…`、服务 `共 N 个服务 · 失败 M 个`），内容整页单层滚动，三个子页的确认条统一固定在页下方（切换子页不串页），危险动作（写整份 crontab、停止 / 禁用 timer、改防火墙规则、停止 / 禁用服务）用红色分级，确认中按钮禁用并显示「执行中…」，成功后给「写入结果」/「执行结果」/「已执行：命令」反馈；读取时页头写「读取中…」；长主机名与长 unit 名省略并在 tooltip 显示全文。细节见 `internal/gui/help/help.html` 的「运维脚本」一节。
 - **服务器管理**：分组显示；每台主机两行（别名 + ★ + 认证方式 +「已连接」／`user@addr` + 标签 + 备注 +「上次连接 X」），行内动作分级（「连接」是实心主按钮，再是编辑、移到分组、删除）；筛选与选择各占一行（搜索框占余宽，回车在只剩一台时直接连接；`Esc` 先清筛选再关窗；0 选中时批量执行 / 批量传输不可点）；
   错误横幅可「关闭提示」，空态带下一步引导，折叠的分组写明「已折叠」；分组可以重命名、解散，空分组会保留。分组顺序存在 `defaults.groups`。
-- **集群与集群监控**：标题栏菜单行的「集群」按钮打开独立的集群窗口（全局常驻，没开会话也能点）。集群来自 vault 的 `clusters`（显式成员 + `tags` / `group` / `keyword` 选择器，见下文配置一节）；上面列出集群（名字 · N 个成员 · 角色 · 备注），点一个集群，下面就是它的监控矩阵：主机 / 状态（正常 / 警告 / 告警 / 错误）/ CPU% / 内存% / 磁盘% / load1 / 告警数——每台成员并发读一次健康快照（同时最多 5 台、整次 20 秒超时；读不到的那行状态是「错误」并带原因，不拖住别的行）。点一行在它正下方展开这台主机的详情（状态、最严重级别、告警数与告警清单、读取时间），再点收起，一次只展开一条。窗口顶部有「刷新」「导出 JSON」「导出 CSV」（写成 `cluster-<集群>-<时间>.json|csv` 的 `{cluster, rows}` / 每台一行的 CSV）与「上次刷新 HH:MM:SS」；切换集群或关窗口会取消还在读的请求。命令行入口：`hufu-ssh cluster ls|show|monitor`。
+- **集群与集群监控**：标题栏菜单行的「集群」按钮打开独立的集群窗口（全局常驻，没开会话也能点）。集群来自 vault 的 `clusters`（显式成员 + `tags` / `group` / `keyword` 选择器，见下文配置一节）；上面列出集群（名字 · N 个成员 · 角色 · 备注），点一个集群，下面就是它的监控矩阵：主机 / 状态（正常 / 警告 / 告警 / 错误）/ CPU% / 内存% / 磁盘% / load1 / 告警数——每台成员并发读一次健康快照（同时最多 5 台、整次 20 秒超时；读不到的那行状态是「错误」并带原因，不拖住别的行）。点一行在它正下方展开这台主机的详情（状态、最严重级别、告警数与告警清单、读取时间），再点收起，一次只展开一条。窗口顶部有「刷新」「导出 JSON」「导出 CSV」（写成 `cluster-<集群>-<时间>.json|csv` 的 `{cluster, rows}` / 每台一行的 CSV）与「上次刷新 HH:MM:SS」；切换集群或关窗口会取消还在读的请求。选中一个有成员的集群后，监控矩阵下面还有「运行 · <集群>」区：任务二选一——**命令行**（单行输入）或**脚本库脚本**（从脚本库里选，显示标题与 id，空库时写「脚本库里还没有可用的脚本」），脚本库模式下多一个 `dry-run（只跑只读守卫）` 复选，**默认勾上**；「并发上限」1..32（默认 5）、失败策略「继续 | 立刻停」（默认继续）与「运行」按钮（任务为空、集群没成员或正在跑时禁用）。跑的时候写「运行中 n/m…」（n 是已派发的主机数，不是实时输出流）并给「取消」：取消只停掉本次任务的等待，已经发出的请求由每台 20 秒的 `Request.Timeout` 在 daemon 侧到点中止，未开始和还在飞的台记「已取消」（不算失败），已完成的台留在矩阵里；切换集群或关窗口也会取消。跑完是结果矩阵：主机 / 状态（成功 / 失败 / 跳过 / 已取消，绿 / 红 / 灰）/ 退出码 / 摘要，点一行在行下展开 stdout、stderr、错误与耗时（一次一条）；上面一行是汇总「N 台：x 成功，y 失败」（有跳过或已取消时再写「，z 跳过」）与「重试失败的」（只重跑真正失败的台，跳过与已取消的不在内，重试结果按原位置并回同一张表）、「导出结果 JSON」（`BatchReport` 本体）与「导出结果 CSV」（八列 host,status,exit_code,error_code,error,duration_ms,stdout,stderr），文件名是 `cluster-run-<集群>-<时间>.json|csv`。运行和 CLI 走同一套 `OpExec`、审批与审计（来源记 `gui`），所以 runbook 的真跑步骤同样弹人工审批。窗口默认 980×780（最小高度 560）。命令行入口：`hufu-ssh cluster ls|show|monitor|run`。
 - **文件**：SFTP 双栏，上传下载、目录创建、重命名、删除、权限/大小显示；传输有队列。
 - **转发**：本地/远程/动态隧道，连接时自动建立，面板里显示状态和错误。
 - **详情**：采样负载、内存、磁盘、进程、登录用户，80%/90% 变色告警。

@@ -93,6 +93,10 @@ hufu-ssh cluster ls [--endpoint ADDR]
 hufu-ssh cluster show <name> [--endpoint ADDR]
 hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
                               # one snapshot per member concurrently, printed as the cluster monitor matrix (JSON)
+hufu-ssh cluster run <cluster> (--cmd "<command>" | --runbook <id|file>) [--dry-run]
+                              [--concurrency N] [--fail-fast] [--batch-size N] [--pause S]
+                              [--timeout S] [--report-dir DIR] [--endpoint ADDR]
+                              # run one shell command or one library runbook on every member, printed as the batch matrix (JSON)
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]
@@ -112,6 +116,38 @@ diagnostics go to stderr.
 | 5 | blocked by policy |
 | 6 | daemon unavailable |
 | 124 | timeout |
+
+**Cluster tasks (`cluster run`)**: runs one shell command or one library runbook
+on every member of a cluster. Give exactly one of `--cmd` and `--runbook`;
+`--dry-run` applies to `--runbook` only (with `--cmd` it is a usage error) and
+runs the read-only guards only; `--concurrency` is how many hosts run at once,
+default 5 (0 or less means the default, more than 32 is clamped to 32);
+`--fail-fast` stops dispatching new hosts after the first failure;
+`--batch-size N` splits the members into waves (0 = one wave, more than 0 = hosts
+per wave) and `--pause S` waits that many seconds between waves (a fraction is
+allowed, such as `0.5`); `--timeout S` is a **per-host** budget, 20 seconds by
+default (0 or less, or more than 300, is a usage error); `--report-dir DIR`
+saves the per-host runbook reports. The answer is one JSON object:
+`{"cluster", "task_id", …BatchReport}` — `targets`, `results` (one row per host
+with `host` / `status` / `exit_code` / `stdout` / `stderr` / `error_code` /
+`error` / `duration_ms`), `duration_ms`, plus `batch_size` / `pause_between_ms`
+when `--batch-size` was used; a runbook row's `stdout` is a short summary (first
+line `结果：ok|failed|blocked`, then one line per step, `#index name state`). The
+exit code follows the table above: 0 when no row failed; 5 when every failed row
+was a denial (approval, policy, path, elevation); 3 for any other failure (a
+denial beside a real failure also counts as 3); 1 for an unknown cluster or a
+usage error. A cluster that exists but has no members is not an error — nothing
+is sent, `targets` and `results` are empty arrays and the exit code is 0. Each
+host gets one or more ordinary `OpExec` requests: a command task carries `Tool`
+`cluster_run`, runbook steps `runbook_step` and the facts collection
+`runbook_facts`, and `SessionID` is the task id `cluster-<name>-<UTC timestamp>`
+(for a runbook, per host `<task_id>-<host>`), so an audit reader sees the whole
+round as one trace; a runbook's real step still asks for human approval (the
+same as `hufu-ssh run`), while `--dry-run` runs only the read-only guards. The
+per-host `--timeout` also travels with the request to the daemon
+(`Request.Timeout`, rounded up to whole seconds), so a command that runs past it
+is aborted on the daemon side and comes back as a timeout row carrying the
+output it had — not merely a client that stopped waiting.
 
 ## Desktop app
 
@@ -221,7 +257,31 @@ diagnostics go to stderr.
   folds it. The window header carries 刷新, 导出 JSON / 导出 CSV (written as
   `cluster-<name>-<time>.json|csv`: `{cluster, rows}` or one CSV line per host)
   and 上次刷新 HH:MM:SS; picking another cluster or closing the window cancels
-  the read in flight. On the command line: `hufu-ssh cluster ls|show|monitor`.
+  the read in flight. Once a cluster with members is picked, a 运行 · <cluster>
+  panel sits under the monitor matrix: the task is either 命令行 (a single-line
+  input) or 脚本库脚本 (picked from the runbook library, title and id shown);
+  runbook mode adds a `dry-run（只跑只读守卫）` checkbox, checked by default;
+  并发上限 goes 1..32 (default 5), 失败策略 is 继续 | 立刻停 (default 继续), and
+  运行 stays disabled while the task is empty, the cluster has no members or a
+  run is in flight. A run in flight shows 运行中 n/m… — n counts the hosts
+  dispatched so far, there is no live output stream — and 取消: cancelling stops
+  waiting for this run only, the requests already sent are aborted on the daemon
+  side by each host's 20-second `Request.Timeout`, and the hosts that never
+  started or were still in flight come back as 已取消 (cancelled, not failed)
+  while finished rows stay on screen; switching clusters or closing the window
+  cancels too. The result matrix has host / status (成功 / 失败 / 跳过 / 已取消,
+  green / red / grey) / exit code / summary; a click opens stdout, stderr, the
+  error and the duration under that row, one row at a time. Above the rows sit
+  the summary line N 台：x 成功，y 失败 (plus ，z 跳过 when anything was skipped
+  or cancelled), 重试失败的 (re-runs only the hosts that really failed — skipped
+  and cancelled rows are left out — and merges the retry rows back in place),
+  导出结果 JSON (the `BatchReport` itself) and 导出结果 CSV (eight columns:
+  host,status,exit_code,error_code,error,duration_ms,stdout,stderr), written as
+  `cluster-run-<name>-<time>.json|csv`. A run goes through the same `OpExec`
+  path, approval gate and audit trail as the CLI (source `gui`), so a runbook's
+  real step asks for human approval here too. The window opens at 980×780
+  (minimum height 560). On the command line:
+  `hufu-ssh cluster ls|show|monitor|run`.
 - **Files**: dual-pane SFTP with upload/download, mkdir, rename, delete,
   permissions and a transfer queue.
 - **Forwarding**: local/remote/dynamic tunnels, started with a session and
