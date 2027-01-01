@@ -202,15 +202,14 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			a.stripButton(c, t, "cluster", "server", tr("集群"), t.TextMuted, func() { a.openClusterWindow() })
 			if a.aiEng != nil {
 				clr := t.TextMuted
-				if a.aiPanel.open {
+				if a.aiPanel.open || a.activePage == pageCopilot {
 					clr = t.Accent
 				}
-				a.stripButton(c, t, "copilot", "log", tr("AI Copilot"), clr, func() {
-					a.aiPanel.open = !a.aiPanel.open
-					if !a.aiPanel.open {
-						a.askTerminalFocus()
-					}
-				})
+				// The button opens the AI Copilot page tab, like every other page
+				// button on this row (singleton). The panel's other form — the
+				// sidebar beside the sessions — is the page's own 停靠为侧栏
+				// switch, so this button has one meaning, not two.
+				a.stripButton(c, t, "copilot", "log", tr("AI Copilot"), clr, func() { a.openCopilot() })
 			}
 		})
 		a.stripGroup(c, t, func() {
