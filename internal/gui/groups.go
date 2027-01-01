@@ -97,6 +97,9 @@ func (a *App) toggleGroup(name string) {
 		a.collapsedGroups = map[string]bool{}
 	}
 	a.collapsedGroups[name] = !a.collapsedGroups[name]
+	// Folding the group takes the confirmation armed in its header with it
+	// (#513), as folding a row does.
+	a.hostsUI.delGroup = ""
 }
 
 // --- group operations --------------------------------------------------------
@@ -160,20 +163,22 @@ func (a *App) deleteGroup(name string) {
 	}()
 }
 
-// confirmDeleteGroup asks before dissolving a group: the servers stay, which is
-// easy to misunderstand if a dialog only said "delete".
+// confirmDeleteGroup arms the confirmation of dissolving a group: the strip is
+// drawn in that group header's own panel (serverGroupSection) and 确认 runs the
+// dissolve (#513). The note says the servers stay, which is easy to
+// misunderstand if a confirmation only said "delete".
 func (a *App) confirmDeleteGroup(name string, count int) {
+	a.hostsUI.delGroup = name
+	a.invalidateServers()
+}
+
+// groupDissolveNote is what 解散分组 means for a group of count servers.
+func groupDissolveNote(count int) string {
 	message := tr("这个分组还没有服务器，解散后分组名会消失。")
 	if count > 0 {
 		message = fmt.Sprintf(tr("分组里的 %d 台服务器会移到「未分组」，连接本身不会被删除。"), count)
 	}
-	a.askConfirm(confirmRequest{
-		title:        tr("解散分组 ") + name,
-		message:      message,
-		detail:       tr("分组只是一个显示标签；认证、提权和隧道配置都不会变。"),
-		confirmLabel: tr("解散"),
-		onConfirm:    func() { a.deleteGroup(name) },
-	})
+	return message + tr("分组只是一个显示标签；认证、提权和隧道配置都不会变。")
 }
 
 // openEditorInGroup starts the new-connection form with the group already

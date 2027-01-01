@@ -48,6 +48,10 @@ type editorDraft struct {
 	showAdvanced bool
 	showElevate  bool
 	showTunnels  bool
+
+	// delAsk is 删除连接 pressed once: the second click, made on the
+	// confirmation strip drawn in this form, deletes the connection (#513).
+	delAsk bool
 }
 
 // openEditor shows the connection form: a new host when alias is empty,
@@ -457,20 +461,23 @@ func (a *App) saveEditor() {
 	}()
 }
 
-// confirmDeleteFromEditor asks in the app's window before deleting the
-// connection the form is editing.
+// confirmDeleteFromEditor arms the deletion of the connection the form is
+// editing: the confirmation strip is drawn inside this form, above its buttons
+// (#513), and 确认 runs deleteHost.
 func (a *App) confirmDeleteFromEditor() {
-	alias := a.editAlias
-	if alias == "" {
+	if a.editAlias == "" {
 		return
 	}
-	a.askConfirm(confirmRequest{
-		title:        tr("删除连接 ") + alias,
-		message:      tr("删除后它的认证、提权口令和隧道配置会一起消失，不能撤销。"),
-		detail:       tr("正在运行的会话不会被断开。"),
-		confirmLabel: tr("删除"),
-		onConfirm:    func() { a.deleteHost() },
-	})
+	a.draft.delAsk = true
+	a.redrawEditor()
+}
+
+// redrawEditor repaints the connection form, whichever window shows it.
+func (a *App) redrawEditor() {
+	if a.editor != nil {
+		a.editor.Invalidate()
+	}
+	a.invalidate()
 }
 
 func (a *App) deleteHost() {
@@ -705,6 +712,23 @@ func (a *App) editorView(c *ui.Context) {
 			})
 		}
 		ui.Divider(c)
+		// 删除连接 asks once more inside this form, above its buttons (#513).
+		if a.draft.delAsk && a.editAlias != "" {
+			ui.Row(c).Padding(20, 8).Children(func() {
+				inlineConfirmBar(c, t, "delete",
+					tr("删除连接 ")+a.editAlias,
+					tr("删除后它的认证、提权口令和隧道配置会一起消失，不能撤销；正在运行的会话不会被断开。"),
+					tr("确认删除"),
+					func() {
+						a.draft.delAsk = false
+						a.deleteHost()
+					},
+					func() {
+						a.draft.delAsk = false
+						a.redrawEditor()
+					})
+			})
+		}
 		ui.Row(c).Padding(20, 12).Gap(gapMid).Children(func() {
 			if ui.PrimaryButton(c.Key("save"), tr("保存")).Disabled(a.saving || a.testing).Clicked() {
 				a.saveEditor()

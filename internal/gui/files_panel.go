@@ -270,6 +270,20 @@ func (a *App) paneToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab, s side) {
 			a.paneDelete(tb, s)
 		})
 	})
+	// 删除 asks once more under this pane's toolbar (#513), not in a window.
+	if p.delAsk {
+		if targets := p.selected(); len(targets) > 0 {
+			inlineConfirmBar(c, t, prefix+"delete",
+				tr("删除 ")+paneDeleteNote(targets),
+				tr("目录会连同内容一起删除，不能撤销。"),
+				tr("确认删除"),
+				func() { a.paneDeleteNow(tb, s) },
+				func() {
+					p.delAsk = false
+					a.invalidate()
+				})
+		}
+	}
 }
 
 // dirHeader is the table's column header: name, size, permissions, modified.
@@ -670,6 +684,8 @@ func (a *App) selectAllIn(tb *terminalTab, s side) {
 	for _, e := range vis {
 		p.sel[e.Path] = true
 	}
+	// A new selection drops the delete confirmation armed on the old one (#513).
+	p.delAsk = false
 	if p.focus == "" {
 		p.focus = vis[0].Path
 	}
@@ -731,6 +747,8 @@ func (p *dirPane) rangeTo(path string) {
 	for i := from; i <= to; i++ {
 		p.sel[vis[i].Path] = true
 	}
+	// A new selection drops the delete confirmation armed on the old one (#513).
+	p.delAsk = false
 }
 
 // focusedEntry is the entry a keyboard action applies to: the last clicked

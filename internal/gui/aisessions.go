@@ -358,28 +358,24 @@ func (a *App) selectedAISessions() []string {
 	return ids
 }
 
+// confirmDeleteAISession arms the deletion of one conversation: the
+// confirmation strip is drawn under that very row in the history list (#513)
+// and 确认 runs deleteAISessions.
 func (a *App) confirmDeleteAISession(id, title string) {
-	a.askConfirm(confirmRequest{
-		title:        tr("删除会话"),
-		message:      fmt.Sprintf(tr("确定删除会话「%s」吗？"), title),
-		detail:       tr("删除后无法恢复。"),
-		confirmLabel: tr("删除"),
-		onConfirm:    func() { a.deleteAISessions([]string{id}) },
-	})
+	a.aiPanel.delAsk = id
+	a.aiPanel.delAskBulk = false
+	a.invalidate()
 }
 
+// confirmDeleteSelectedAISessions arms the deletion of the ticked
+// conversations: the strip is drawn under the selection row (#513).
 func (a *App) confirmDeleteSelectedAISessions() {
-	ids := a.selectedAISessions()
-	if len(ids) == 0 {
+	if len(a.selectedAISessions()) == 0 {
 		return
 	}
-	a.askConfirm(confirmRequest{
-		title:        tr("批量删除会话"),
-		message:      fmt.Sprintf(tr("确定删除选中的 %d 个会话吗？"), len(ids)),
-		detail:       tr("删除后无法恢复。"),
-		confirmLabel: tr("删除"),
-		onConfirm:    func() { a.deleteAISessions(ids) },
-	})
+	a.aiPanel.delAskBulk = true
+	a.aiPanel.delAsk = ""
+	a.invalidate()
 }
 
 // deleteAISessions removes the files and, when the current chat is among them,

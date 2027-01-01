@@ -50,6 +50,11 @@ type aiPanelState struct {
 	sessionsErr    string
 	selecting      bool
 	selected       map[string]bool
+	// delAsk is the one conversation whose 删除会话 was pressed once, and
+	// delAskBulk says 删除所选 was: the confirmation strip is drawn in the
+	// history list, under the row that asked (#513), and 确认 deletes.
+	delAsk     string
+	delAskBulk bool
 
 	// Markdown options for streaming.
 	mdOpts markdown.Options
@@ -277,18 +282,17 @@ func (a *App) aiPanelBody(c *ui.Context, t *ui.Theme, pane aiPane) {
 		// line, so the panel spends no extra height on chrome.
 		ui.Row(c).Height(44).Padding(0, 6).Gap(3).AlignItems(ui.Center).
 			Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			a.modeButton(c, t, "chat", tr("对话"), "aipanel:tab:chat", p.tab == "chat", func() {
-				p.tab = "chat"
-			})
-			a.modeButton(c, t, "history", tr("历史"), "aipanel:tab:history", p.tab == "history", func() {
-				p.tab = "history"
-			})
-			a.modeButton(c, t, "terminal", tr("命令"), "aipanel:tab:commands", p.tab == "commands", func() {
-				p.tab = "commands"
-			})
-			a.modeButton(c, t, "context", tr("上下文"), "aipanel:tab:context", p.tab == "context", func() {
-				p.tab = "context"
-			})
+			// Leaving the history tab drops any armed delete: its strip lives there.
+			switchTab := func(tab string) func() {
+				return func() {
+					p.tab = tab
+					p.delAsk, p.delAskBulk = "", false
+				}
+			}
+			a.modeButton(c, t, "chat", tr("对话"), "aipanel:tab:chat", p.tab == "chat", switchTab("chat"))
+			a.modeButton(c, t, "history", tr("历史"), "aipanel:tab:history", p.tab == "history", switchTab("history"))
+			a.modeButton(c, t, "terminal", tr("命令"), "aipanel:tab:commands", p.tab == "commands", switchTab("commands"))
+			a.modeButton(c, t, "context", tr("上下文"), "aipanel:tab:context", p.tab == "context", switchTab("context"))
 			ui.Spacer(c)
 			a.stripButton(c, t, "ai-new", "plus", tr("新建会话"), t.TextMuted, func() {
 				a.newAISession()
@@ -838,6 +842,22 @@ func (a *App) aiHistoryTab(c *ui.Context, t *ui.Theme) {
 					a.confirmDeleteSelectedAISessions()
 				}
 			})
+			// 删除所选 asks once more right here, under the selection row (#513).
+			if p.delAskBulk {
+				ids := a.selectedAISessions()
+				inlineConfirmBar(c, t, "ai:delete-selected",
+					fmt.Sprintf(tr("删除选中的 %d 个会话"), len(ids)),
+					tr("删除后无法恢复。"),
+					tr("确认删除"),
+					func() {
+						p.delAskBulk = false
+						a.deleteAISessions(ids)
+					},
+					func() {
+						p.delAskBulk = false
+						a.invalidate()
+					})
+			}
 		}
 		if p.sessionsErr != "" {
 			ui.Text(c, p.sessionsErr).FontSize(fontMicro).TextColor(t.Danger)
@@ -912,6 +932,22 @@ func (a *App) aiHistoryTab(c *ui.Context, t *ui.Theme) {
 					}
 				}
 			})
+			// 删除会话 asks once more under its own row (#513), not in a window.
+			if p.delAsk == s.ID {
+				id, title := s.ID, s.Title
+				inlineConfirmBar(c, t, "ai:del:"+id,
+					fmt.Sprintf(tr("删除会话「%s」"), title),
+					tr("删除后无法恢复。"),
+					tr("确认删除"),
+					func() {
+						p.delAsk = ""
+						a.deleteAISessions([]string{id})
+					},
+					func() {
+						p.delAsk = ""
+						a.invalidate()
+					})
+			}
 		}
 	})
 }

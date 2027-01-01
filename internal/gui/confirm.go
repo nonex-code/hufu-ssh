@@ -7,6 +7,16 @@ import (
 
 // confirmRequest is one in-app confirmation, in the app's own window rather
 // than a system message box (which looks foreign and blocks differently).
+//
+// DEPRECATED (no callers left, #513): every ordinary confirmation is now drawn
+// in place — the strip of the pane that asked (systemConfirmStrip,
+// inlineConfirmBar), next to the row or the form it belongs to. askConfirm and
+// confirmView are kept for the tests that still render them; what used to be a
+// window lives in the pane (servers.go, groups.go, editor.go, aipanel.go,
+// files_panel.go). The security approvals (approval.go, hostkey, auth) and the
+// two model-initiated gates (ai_mcp.go: approveMCPTool, ai_terminal.go:
+// approveTerminalWrite) keep their own windows: they block a tool goroutine
+// the human may never look at from the page in front.
 type confirmRequest struct {
 	title        string
 	message      string
@@ -16,6 +26,8 @@ type confirmRequest struct {
 }
 
 func (a *App) askConfirm(req confirmRequest) {
+	// No caller any more (#513): a confirmation belongs in the pane, next to
+	// the button that asked. See confirmRequest for where each one went.
 	if req.confirmLabel == "" {
 		req.confirmLabel = tr("确定")
 	}

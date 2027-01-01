@@ -130,14 +130,30 @@ func (a *App) serverGroupSection(c *ui.Context, t *ui.Theme, g hostGroup, recent
 				serverPanelButton(c, t, "srv:grpdel:"+g.name, tr("解散分组"),
 					tr("解散分组 ")+g.name, ctButtonRowDanger, func() { a.confirmDeleteGroup(g.name, len(g.hosts)) })
 			})
+			// 解散分组 asks once more in this panel (#513), not in a window.
+			if a.hostsUI.delGroup == g.name {
+				inlineConfirmBar(c, t, "srv:grpdel:"+g.name,
+					tr("解散分组 ")+g.name, groupDissolveNote(len(g.hosts)), tr("确认解散"),
+					func() {
+						a.hostsUI.delGroup = ""
+						a.deleteGroup(g.name)
+					},
+					func() {
+						a.hostsUI.delGroup = ""
+						a.invalidateServers()
+					})
+			}
 		})
 	}
 	a.serverGroupRows(c, t, g, folded, recent)
 }
 
-// toggleServerRow keeps one expanded row per page: opening one folds the other.
+// toggleServerRow keeps one expanded row per page: opening one folds the other,
+// and a row that folds takes its armed confirmation with it.
 func (a *App) toggleServerRow(key string, open bool) {
 	a.hostsUI.openRow = ""
+	a.hostsUI.delAlias = ""
+	a.hostsUI.delGroup = ""
 	if !open {
 		a.hostsUI.openRow = key
 	}
@@ -415,6 +431,21 @@ func (a *App) serverRowScoped(c *ui.Context, t *ui.Theme, h proto.HostInfo, rece
 			serverPanelButton(c, t, prefix+"del:"+h.Alias, tr("删除"),
 				tr("删除 ")+h.Alias, ctButtonRowDanger, func() { a.confirmDeleteHost(h.Alias) })
 		})
+		// 删除 asks once more in this panel (#513), not in a window.
+		if a.hostsUI.delAlias == h.Alias {
+			inlineConfirmBar(c, t, prefix+"del:"+h.Alias,
+				tr("删除连接 ")+h.Alias,
+				tr("认证、提权口令和隧道配置会一起消失，不能撤销；正在运行的会话不会被断开。"),
+				tr("确认删除"),
+				func() {
+					a.hostsUI.delAlias = ""
+					a.deleteHostByAlias(h.Alias)
+				},
+				func() {
+					a.hostsUI.delAlias = ""
+					a.invalidateServers()
+				})
+		}
 	})
 }
 
@@ -460,15 +491,12 @@ func (a *App) groupButton(c *ui.Context, t *ui.Theme, h proto.HostInfo, prefix s
 	})
 }
 
-// confirmDeleteHost asks before removing a connection, in the app's own window.
+// confirmDeleteHost arms the confirmation of one connection's deletion: the
+// strip is drawn in that row's own panel (serverRowScoped) and 确认 runs the
+// delete (#513).
 func (a *App) confirmDeleteHost(alias string) {
-	a.askConfirm(confirmRequest{
-		title:        tr("删除连接 ") + alias,
-		message:      tr("删除后它的认证、提权口令和隧道配置会一起消失，不能撤销。"),
-		detail:       tr("正在运行的会话不会被断开，只是配置里不再有这台服务器。"),
-		confirmLabel: tr("删除"),
-		onConfirm:    func() { a.deleteHostByAlias(alias) },
-	})
+	a.hostsUI.delAlias = alias
+	a.invalidateServers()
 }
 
 // deleteHostByAlias removes one connection. The read-modify-write is
