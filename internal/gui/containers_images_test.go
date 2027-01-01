@@ -468,8 +468,20 @@ func TestImagesImportMissingLocalFile(t *testing.T) {
 	st.importLocal = filepath.Join(t.TempDir(), "nope.tar")
 	h.tt.Frame()
 	h.click(t, "上传并导入")
-	if !strings.Contains(h.tb.containerPane.err, "没有找到本地文件") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(st.importErr, "没有找到本地文件") {
+		t.Fatalf("importErr = %q", st.importErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the import error is still the page-level one: %q", h.tb.containerPane.err)
+	}
+	// The reason is stated in the import form itself, not at the top of the page.
+	errRect, ok := h.tt.Find(st.importErr)
+	if !ok {
+		t.Fatalf("the reason is not on screen: %v", h.tt.Texts())
+	}
+	btn := mustFind(t, h.tt, "上传并导入")
+	if errRect.Y <= btn.Y {
+		t.Errorf("the reason (y=%.0f) is not under the button (y=%.0f)", errRect.Y, btn.Y)
 	}
 	if len(h.writes) != 0 {
 		t.Fatalf("writes = %v", h.writes)

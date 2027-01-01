@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -405,5 +407,37 @@ func TestK8sScaleInputOpensUnderItsRow(t *testing.T) {
 	}
 	if ex.k8sDetailFor != "deployments · prod/web" {
 		t.Fatalf("after 确定: %q, want the form folded and the row open", ex.k8sDetailFor)
+	}
+}
+
+// #516 P1-5⑯: a 日志 / describe read that failed said so in one line at the top of
+// the page. It is stated in the row's own output block now, where the output
+// would have gone.
+func TestK8sReadFailureStaysInItsRow(t *testing.T) {
+	a, tb := containersPage(t, containerTabK8s, "")
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	tb.containerPane.hooks.run = func(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error) {
+		return "", errors.New("exit 1: forbidden")
+	}
+
+	openRowInTable(t, tt, "web-1")
+	if err := tt.Click("日志"); err != nil {
+		t.Fatalf("click 日志: %v", err)
+	}
+	tt.Frame()
+	if got := tb.containerPane.err; got != "" {
+		t.Fatalf("the read failure is still the page-level error: %q", got)
+	}
+	const want = "读取失败：exit 1: forbidden"
+	if !tt.HasText(want) {
+		t.Fatalf("the failure is not on screen: %v", tt.Texts())
+	}
+	errRect := mustFind(t, tt, want)
+	row := mustFind(t, tt, "web-1")
+	next := mustFind(t, tt, "web-2")
+	if !(row.Y < errRect.Y && errRect.Y < next.Y) {
+		t.Errorf("the failure (y=%.0f) is not inside its own row's panel (row y=%.0f, next y=%.0f)",
+			errRect.Y, row.Y, next.Y)
 	}
 }

@@ -215,7 +215,9 @@ func (a *App) runK8sRead(tb *terminalTab, action, name, namespace string) {
 		cmd, err = container.K8sDescribeCommand(ex.k8sResource, name, namespace, ex.k8sKubeconfig)
 	}
 	if err != nil {
-		cp.err = err.Error()
+		// A read that cannot even be built says so in the row's own output
+		// block (k8sRowReadFailed), not in a line at the top of the page.
+		k8sRowReadFailed(ex, name, namespace, action, err)
 		a.invalidate()
 		return
 	}
@@ -233,7 +235,7 @@ func (a *App) runK8sRead(tb *terminalTab, action, name, namespace string) {
 	a.invalidate()
 	apply := func(out string, err error) {
 		if err != nil {
-			cp.err = err.Error()
+			k8sRowReadFailed(ex, name, namespace, action, err)
 			a.invalidate()
 			return
 		}
@@ -252,6 +254,14 @@ func (a *App) runK8sRead(tb *terminalTab, action, name, namespace string) {
 		out, err := work()
 		a.onMain(func() { apply(out, err) })
 	}()
+}
+
+// k8sRowReadFailed states a failed 日志 / describe read of one object in that
+// row's own output block: the block the output would have gone to, with the
+// runtime's reason in it (#516 P1-5⑯).
+func k8sRowReadFailed(ex *containerExtra, name, namespace, action string, err error) {
+	ex.k8sDetail = tr("读取失败：") + err.Error()
+	ex.k8sDetailFor = k8sRowKey(ex.k8sResource, name, namespace) + " · " + action
 }
 
 // k8sWriteActions is the changing menu on the K8s tab.

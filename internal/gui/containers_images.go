@@ -74,6 +74,11 @@ type imagesState struct {
 	savePath string
 	tagDst   string
 
+	// importErr is the import form's own error line (#516 P1-5⑯): what 开始导入
+	// / 上传并导入 refused is stated in the form card, not at the top of the
+	// page.
+	importErr string
+
 	// rowForm is the input the open row is showing under its own actions:
 	// "save" for 导出路径, "tag" for 新标签, "" for none. It sits in the
 	// open row's panel, never at the top of the page (#506 P1-1③).
@@ -184,8 +189,12 @@ func (a *App) searchImages(tb *terminalTab) {
 	term := strings.TrimSpace(st.searchTerm)
 	cmd, err := container.SearchImageCommand(cp.backend, term)
 	if err != nil {
-		cp.err = err.Error()
-		st.searchErr = ""
+		// A search that cannot even be built is stated where the answer would
+		// be (imageSearchTable), like a search that failed on the host.
+		st.searched = true
+		st.searchFor = term
+		st.searchRows = nil
+		st.searchErr = err.Error()
 		a.invalidate()
 		return
 	}
@@ -260,23 +269,23 @@ func (a *App) importLocalImage(tb *terminalTab) {
 	st := cp.imagesState()
 	local := strings.TrimSpace(st.importLocal)
 	if local == "" {
-		cp.err = tr("先填本地文件路径")
+		st.importErr = tr("先填本地文件路径")
 		a.invalidate()
 		return
 	}
 	if fi, err := os.Stat(local); err != nil {
-		cp.err = tr("没有找到本地文件：") + local
+		st.importErr = tr("没有找到本地文件：") + local
 		a.invalidate()
 		return
 	} else if fi.IsDir() {
-		cp.err = tr("这是一个目录，需要选择 tar 文件：") + local
+		st.importErr = tr("这是一个目录，需要选择 tar 文件：") + local
 		a.invalidate()
 		return
 	}
 	remote := imageUploadTarget(local, st.importHost)
 	cmd, err := container.LoadImageCommand(cp.backend, remote)
 	if err != nil {
-		cp.err = err.Error()
+		st.importErr = err.Error()
 		a.invalidate()
 		return
 	}
@@ -285,7 +294,7 @@ func (a *App) importLocalImage(tb *terminalTab) {
 	}
 	st.uploadBusy = true
 	st.uploadNote = ""
-	cp.err = ""
+	st.importErr = ""
 	host := tb.host
 	hooks := a.containerHooks(tb)
 	a.invalidate()
@@ -305,17 +314,17 @@ func (a *App) importLocalImage(tb *terminalTab) {
 		st.uploadBusy = false
 		if res.uploadErr != nil {
 			st.uploadNote = ""
-			cp.err = res.uploadErr.Error()
+			st.importErr = res.uploadErr.Error()
 			a.invalidate()
 			return
 		}
 		st.uploadNote = fmt.Sprintf(tr("已上传 %d 字节到 %s"), res.bytes, remote)
 		if res.loadErr != nil {
-			cp.err = res.loadErr.Error()
+			st.importErr = res.loadErr.Error()
 			a.invalidate()
 			return
 		}
-		cp.err = ""
+		st.importErr = ""
 		a.refreshContainers(tb)
 		a.invalidate()
 	}
@@ -378,6 +387,7 @@ func (a *App) imageToolCard(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *con
 						cp.setPendingWrite(nil)
 						st.tool = ch.tool
 						cp.err = ""
+						st.importErr = ""
 					}
 				}
 			})
@@ -462,6 +472,13 @@ func (a *App) imageImportForm(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *c
 	}
 	if st.uploadNote != "" {
 		ui.Text(c, st.uploadNote).FontSize(fontMicro).TextColor(t.Success).SingleLine()
+	}
+	// A refused import says why inside this form, under its two buttons.
+	if st.importErr != "" {
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.Danger)
+			ui.Text(c, st.importErr).FontSize(fontSmall).TextColor(t.Danger).Grow(1).Shrink(1)
+		})
 	}
 }
 
