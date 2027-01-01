@@ -382,6 +382,12 @@ func WriteSpec(name string) (description string, schema map[string]any, ok bool)
 	return writeDescription(name), writeSchema(name), true
 }
 
+// completerCaveat is the honest note every completer_* description carries:
+// the window keeps its own copy of the completer preferences in memory and
+// writes the whole prefs.json back when a switch in its page is flipped, so a
+// change made from outside can be overwritten while that page is open.
+const completerCaveat = "注意：窗口的命令补全页在内存里持有一份偏好，在页内点任何开关都会把整份 prefs.json 写回 —— 窗口此刻开着该页时，外部改动可能被它覆盖（关掉该页或重开窗口后生效）。"
+
 // writeDescription is the one description of each changing operation.
 func writeDescription(name string) string {
 	switch name {
@@ -473,17 +479,17 @@ func writeDescription(name string) string {
 	case "completer_abbr_add":
 		return "在命令补全页的缩写表里添加一条缩写（key 在词首或空白后敲空格时展开成 value；同一个 key 已存在时替换它的 value，不产生重复行）。" +
 			"会写入本机文件 ~/.hufu-ssh/complete/prefs.json 的缩写表（与补全页的「添加」同一张表）。默认 dry-run：不带 confirm 只返回计划，不写文件；" +
-			"真正执行必须 confirm=true 且 dry_run=false。本机文件没有 daemon 审批弹窗、也不进 daemon 审计，人工同意就是 AI 参与程度设为 allow。" + writeParticipationNote
+			"真正执行必须 confirm=true 且 dry_run=false。本机文件没有 daemon 审批弹窗、也不进 daemon 审计，人工同意就是 AI 参与程度设为 allow。" + completerCaveat + writeParticipationNote
 	case "completer_abbr_delete":
 		return "删除命令补全缩写表里的一条缩写（key 必须存在，否则报错）。" +
-			"会写入本机文件 ~/.hufu-ssh/complete/prefs.json 的缩写表（与补全页的「删除」同一张表）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+			"会写入本机文件 ~/.hufu-ssh/complete/prefs.json 的缩写表（与补全页的「删除」同一张表）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + completerCaveat + writeParticipationNote
 	case "completer_prefs":
 		return "改命令补全的数据开关与保留策略：paused（暂停记录：新命令不再写入磁盘）、sanitize（落盘前脱敏 token、password= 之类的样式）、retention_days（1..3650，超过天数的记录在下次整理时删除）。" +
 			"只改本次给出的项，缩写表与 pinned/hidden 列表不动。会写入本机文件 ~/.hufu-ssh/complete/prefs.json（与补全页「数据」段同一份偏好）。" +
-			"默认 dry-run 只返回计划（逐项写清旧值 → 新值）；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+			"默认 dry-run 只返回计划（逐项写清旧值 → 新值）；真正执行必须 confirm=true 且 dry_run=false。" + completerCaveat + writeParticipationNote
 	case "completer_clear_host":
 		return "清空一台主机在本机记录的补全历史（不可恢复；其它主机的记录不受影响）。dry-run 会数清将清掉多少条记录、多少字节、哪个文件（~/.hufu-ssh/complete/history/<hash>.jsonl）。" +
-			"会删除本机数据。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+			"会删除本机数据。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + completerCaveat + writeParticipationNote
 	case "settings_get":
 		return "读窗口自己的外观与语言偏好（~/.hufu-ssh/gui.json，随 vault 路径所在目录）：主题名 theme、派生的 appearance、终端配色预设 terminal_theme 与界面语言 language（文件里没有时给默认值 system / window / system）。只读。" +
 			"注意：AI 与 MCP 的设置（ai.* / mcp.*）在 vault 配置里，不经这里读、更不经任何工具改。"

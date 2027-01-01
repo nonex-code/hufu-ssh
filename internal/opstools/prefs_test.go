@@ -131,6 +131,15 @@ func TestCompleterOps(t *testing.T) {
 	if res := WriteOp(ctx, d, "completer_prefs", json.RawMessage(`{"paused":false}`)); !res.IsError || !strings.Contains(res.ErrText, "deny") {
 		t.Fatalf("deny refusal = %+v", res)
 	}
+
+	// Every completer_* description tells the caller that an open page in the
+	// window may write its in-memory copy back over this change.
+	for _, op := range []string{"completer_abbr_add", "completer_abbr_delete", "completer_prefs", "completer_clear_host"} {
+		desc, _, ok := WriteSpec(op)
+		if !ok || !strings.Contains(desc, "写回") || !strings.Contains(desc, "覆盖") {
+			t.Errorf("%s description does not warn about the open window writing prefs.json back: %s", op, desc)
+		}
+	}
 }
 
 // The settings whitelist reads and writes only theme / terminal_theme /
@@ -238,14 +247,19 @@ func TestAISessionOps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	index := `{"sessions":[{"id":"1001","title":"chat 1001","messages":1},{"id":"1002","title":"chat 1002","messages":1},{"id":"1003","title":"chat 1003","messages":1}]}`
+	index := `{"sessions":[{"id":"1001","title":"chat 1001","updated":"2027-01-01T10:00:00Z","messages":1},{"id":"1002","title":"chat 1002","updated":"2027-01-02T10:00:00Z","messages":1},{"id":"1003","title":"chat 1003","updated":"2027-01-01T12:00:00Z","messages":1}]}`
 	if err := os.WriteFile(filepath.Join(sessDir, "index.json"), []byte(index), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
+	// The list comes back newest first — the window's own history order.
 	v := writeValue(t, WriteOp(ctx, d, "ai_session_list", json.RawMessage(`{}`)))
 	if v["count"] != 3 {
 		t.Fatalf("ai_session_list = %v", v)
+	}
+	sessions := v["sessions"].([]aiSessionSummary)
+	if sessions[0].ID != "1002" || sessions[1].ID != "1003" || sessions[2].ID != "1001" {
+		t.Fatalf("ai_session_list order = %v, want newest first (1002, 1003, 1001)", sessions)
 	}
 
 	// Bad ids are refused; deleting needs the gate.

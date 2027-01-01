@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/completer"
@@ -611,13 +613,16 @@ func validAISessionID(id string) bool {
 
 // readAISessionIndex reads the saved conversations: the index first (the
 // window's own source), else the session files themselves — the same fallback
-// the window uses.
+// the window uses. The list comes back newest first, exactly the order the
+// window's history page shows (sortSessions by Updated, stable on ties).
 func readAISessionIndex(dir string) ([]aiSessionSummary, error) {
+	var out []aiSessionSummary
 	if data, err := os.ReadFile(filepath.Join(dir, "index.json")); err == nil {
 		var idx struct {
 			Sessions []aiSessionSummary `json:"sessions"`
 		}
 		if json.Unmarshal(data, &idx) == nil {
+			sortSessions(idx.Sessions)
 			return idx.Sessions, nil
 		}
 	}
@@ -628,7 +633,6 @@ func readAISessionIndex(dir string) ([]aiSessionSummary, error) {
 		}
 		return nil, err
 	}
-	var out []aiSessionSummary
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || e.Name() == "index.json" {
 			continue
@@ -648,7 +652,27 @@ func readAISessionIndex(dir string) ([]aiSessionSummary, error) {
 		}
 		out = append(out, aiSessionSummary{ID: f.ID, Title: f.Title, Updated: f.Updated, Messages: len(f.Messages)})
 	}
+	sortSessions(out)
 	return out, nil
+}
+
+// sessionTime parses one stored "updated" timestamp; an unparsable value
+// sorts as zero so it falls to the end instead of breaking the order.
+func sessionTime(s string) time.Time {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+// sortSessions orders sessions newest first, keeping the incoming order on
+// ties — the window's own sortSessions.
+func sortSessions(list []aiSessionSummary) {
+	sort.SliceStable(list, func(i, j int) bool {
+		return sessionTime(list[i].Updated).After(sessionTime(list[j].Updated))
+	})
 }
 
 // aiSessionList answers ai_session_list: the AI panel's saved conversations.
