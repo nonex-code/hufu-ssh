@@ -25,10 +25,16 @@ func (a *App) refreshCompose(tb *terminalTab) {
 	}
 	if cp.backend == "" {
 		ex.composeOut = ""
+		ex.composeDetail = ""
+		ex.composeDetailFor = ""
 		ex.composeNote = tr("这台主机上没有 docker / podman / nerdctl：无法管理 compose 项目")
 		a.invalidate()
 		return
 	}
+	// A refresh re-reads the project list: the ps / logs view under an open row
+	// belongs to the list read before, so it closes here (the row itself stays
+	// open if the project is still there).
+	composeCloseView(ex)
 	cmd, err := container.ComposeLSCommand(cp.backend)
 	if err != nil {
 		ex.composeNote = err.Error()
@@ -47,6 +53,8 @@ func (a *App) refreshCompose(tb *terminalTab) {
 			// The compose plugin and the standalone binary both failed: on a
 			// host without docker-compose that is the normal answer.
 			ex.composeOut = ""
+			ex.composeDetail = ""
+			ex.composeDetailFor = ""
 			ex.composeNote = tr("没有发现 docker compose（docker-compose）：无法管理 compose 项目") + " — " + err.Error()
 			a.invalidate()
 			return
@@ -68,8 +76,44 @@ func (a *App) refreshCompose(tb *terminalTab) {
 	}()
 }
 
+// --- the open row -----------------------------------------------------------------
+//
+// The Compose table lists projects only: a click on a row opens its panel right
+// under it (ps / logs on demand and the three changing verbs), a second click
+// closes it, and one row at a time is open. That state lives in the existing
+// containerExtra fields (containerExtra is defined in containers.go, shared
+// with the other container tabs, so this table adds no field to it):
+//
+//	composeDetailFor == ""               every row is collapsed
+//	composeDetailFor == project          this row is open, no view shown
+//	composeDetailFor == project + " · ps"     this row is open, compose ps shown
+//	composeDetailFor == project + " · logs"   this row is open, compose logs shown
+//	composeDetail == the text of that view.
+
+// composeOpenState reads the open project row and its on-demand view (ps or
+// logs; empty when the view is closed) out of the tab's state. Project names
+// are validated (lower case letters, digits, '-' and '_'), so they never hold
+// " · " and the suffix cannot be mistaken for a name.
+func composeOpenState(ex *containerExtra) (project, view string) {
+	s := ex.composeDetailFor
+	for _, act := range []string{"ps", "logs"} {
+		if strings.HasSuffix(s, " · "+act) {
+			return strings.TrimSuffix(s, " · "+act), act
+		}
+	}
+	return s, ""
+}
+
+// composeCloseView hides the on-demand view under the open row and drops its
+// text; the open row stays open.
+func composeCloseView(ex *containerExtra) {
+	project, _ := composeOpenState(ex)
+	ex.composeDetail = ""
+	ex.composeDetailFor = project
+}
+
 // runComposeRead runs ps or logs for one project and shows the output in the
-// detail area. Read-only: never asks for approval.
+// panel under that project's open row. Read-only: never asks for approval.
 func (a *App) runComposeRead(tb *terminalTab, action, project string) {
 	cp := &tb.containerPane
 	ex := cp.extraState()
@@ -197,9 +241,9 @@ func composeStateLabel(status string) string {
 	return s
 }
 
-// containerComposeView renders the Compose tab: the project table with its
-// per-row actions, and below it the 按目录操作 card where the project
-// directory for `up -d` is typed.
+// containerComposeView renders the Compose tab: the create bar above and the
+// project table below it. A project row opens its own panel under itself, which
+// is where ps / logs and the changing verbs live.
 func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ex := cp.extraState()
@@ -215,11 +259,7 @@ func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 	if composeCreateTakesPage(c, cp) {
 		return
 	}
-	grow := float32(1)
-	if ex.composeDetailFor != "" {
-		grow = 3
-	}
-	ctCard(c, t, grow).Gap(gapSmall).Children(func() {
+	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("Compose 项目")).FontSize(fontSmall).Bold().TextColor(t.TextMuted)
 			ui.Spacer(c)
@@ -236,7 +276,7 @@ func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 			ctColHeader(c, t, tr("项目"), ctNameW, false)
 			ctColHeader(c, t, tr("状态"), ctComposeStateW, false)
 			ctColHeader(c, t, tr("配置目录"), ctConfigW, true)
-			ctColHeader(c, t, tr("操作"), ctComposeActionsW, false)
+			ctColHeader(c, t, "", panelsChevronW, false)
 		})
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).Children(func() {
@@ -248,12 +288,6 @@ func (a *App) containerComposeView(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 			}
 		})
 	})
-	// 按目录操作 and the directory field live in the create bar above: one card
-	// of controls above the table instead of two, so a 600 tall window still
-	// shows the project rows.
-	if ex.composeDetailFor != "" {
-		ctOutputCard(c, t, tr("输出 · ")+ex.composeDetailFor, ex.composeDetail)
-	}
 }
 
 // composeCreateTakesPage reports whether the open 新建编排 form is the page for
@@ -269,18 +303,22 @@ func composeCreateTakesPage(c *ui.Context, cp *containerPane) bool {
 }
 
 // Column widths of the compose table. The config directory takes what is left
-// and the action cell is one fixed width, so the header lines up with the rows.
+// and the last column is the 22 DIP chevron that opens a row's panel, so the
+// header lines up with the rows.
 const (
-	ctComposeStateW   = 110
-	ctConfigW         = 200
-	ctComposeActionsW = 240
+	ctComposeStateW = 110
+	ctConfigW       = 200
 )
 
-// composeRow is one project: its name, the state pill, the config directory
-// and the five row actions. The name and the directory carry the whole of what
-// they cut on hover, as the container table's cells do.
+// composeRow is one project of the table: its name, the state pill, the config
+// directory and the chevron that opens the row's panel. The panel under it
+// carries ps / logs (the output appears on demand, a second press closes it)
+// and up -d / down / restart. The name and the directory carry the whole of
+// what they cut on hover, as the container table's cells do.
 func (a *App) composeRow(c *ui.Context, t *ui.Theme, tb *terminalTab, pr composeProject, ex *containerExtra) {
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+	openKey, view := composeOpenState(ex)
+	open := openKey == pr.Name
+	clicked := panelsRow(c, t, "ct:compose:row:"+pr.Name, open, func() {
 		ui.Text(c, pr.Name).Width(ctNameW).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(pr.Name)
 		ui.Row(c).Width(ctComposeStateW).AlignItems(ui.Center).Children(func() {
 			ctBadge(c, t, composeStateLabel(pr.Status), composeStatusColor(pr.Status, t), ctComposeStateW)
@@ -291,24 +329,54 @@ func (a *App) composeRow(c *ui.Context, t *ui.Theme, tb *terminalTab, pr compose
 		}
 		ui.Text(c, cfg).Grow(1).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine().
 			Tooltip(pr.Config)
-		ui.Row(c).Width(ctComposeActionsW).Gap(4).AlignItems(ui.Center).Children(func() {
+	})
+	if clicked {
+		// One row open at a time: opening this one closes the row before it
+		// and its ps / logs view.
+		ex.composeDetail = ""
+		if open {
+			ex.composeDetailFor = ""
+		} else {
+			ex.composeDetailFor = pr.Name
+		}
+		open = !open
+		view = ""
+		a.invalidate()
+	}
+	if !open {
+		return
+	}
+	panelsExpand(c, t, func() {
+		panelsActions(c, func() {
 			for _, act := range composeRowActions() {
 				act := act
 				kind := ctButtonRow
 				if act.action == "down" {
 					kind = ctButtonRowDanger
 				}
+				shown := view == act.action
 				ctButton(c, t, "ct:compose:"+pr.Name+":"+act.action, tr(act.label), kind, tr(act.label), func() {
 					if composeWriteAction(act.action) {
 						a.armPendingWrite(tb, &guiPendingWrite{
 							kind: "compose", action: act.action, name: pr.Name, dir: ex.composeDir,
 						})
-					} else {
-						a.runComposeRead(tb, act.action, pr.Name)
+						return
 					}
+					if shown {
+						// A second press closes the view; the row stays open.
+						ex.composeDetail = ""
+						ex.composeDetailFor = pr.Name
+						a.invalidate()
+						return
+					}
+					a.runComposeRead(tb, act.action, pr.Name)
 				})
 			}
 		})
+		if view != "" {
+			panelsDetail(c, t, tr("输出 · ")+pr.Name+" · "+view,
+				strings.Join(containerTextLines(ex.composeDetail, containerLogLines), "\n"))
+		}
 	})
 }
 

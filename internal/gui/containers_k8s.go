@@ -45,9 +45,14 @@ func (a *App) refreshK8s(tb *terminalTab) {
 	if ex.k8sResource == "" {
 		ex.k8sResource = k8sResourceChoices[0]
 	}
+	// A refresh re-reads the list: the logs / describe view under an open row
+	// belongs to the list that was read before, so it closes here (the row
+	// itself stays open if it is still in the answer).
+	k8sCloseView(ex)
 	if !k8sAvailable(cp) {
 		ex.k8sOut = ""
 		ex.k8sErr = ""
+		ex.k8sDetailFor = ""
 		ex.k8sNote = tr("没有发现 kubectl：无法读取集群（安装后点『重新探测』）")
 		a.invalidate()
 		return
@@ -140,8 +145,56 @@ func parseK8sGet(out string) k8sTable {
 	return t
 }
 
+// --- the open row -----------------------------------------------------------------
+//
+// The K8s table lists objects only: a click on a row opens its panel right under
+// it (the actions of that object, and logs / describe on demand), a second click
+// closes it, and one row at a time is open. The tab keeps that state in the two
+// existing containerExtra fields (containerExtra lives in containers.go, shared
+// with the other container tabs, so this table adds no field to it):
+//
+//	k8sDetailFor == ""                      every row is collapsed
+//	k8sDetailFor == rowKey                  this row is open, no view shown
+//	k8sDetailFor == rowKey + " · logs"      this row is open, kubectl logs shown
+//	k8sDetailFor == rowKey + " · describe"  this row is open, kubectl describe shown
+//	k8sDetail    == the text of that view.
+
+// k8sRowKey names one object row: the resource, then the namespace followed by
+// the name. The resource is one of the fixed switch values and names and
+// namespaces are DNS-1123 labels, so neither part holds " · " or "/": the row
+// key and the " · <action>" suffix cannot blur into each other.
+func k8sRowKey(resource, name, namespace string) string {
+	return resource + " · " + strings.TrimSpace(namespace) + "/" + name
+}
+
+// k8sOpenState reads the open row and its on-demand view (logs or describe;
+// empty when the view is closed) out of the tab's state.
+func k8sOpenState(ex *containerExtra) (key, view string) {
+	s := ex.k8sDetailFor
+	for _, act := range []string{"logs", "describe"} {
+		if strings.HasSuffix(s, " · "+act) {
+			return strings.TrimSuffix(s, " · "+act), act
+		}
+	}
+	return s, ""
+}
+
+// k8sCloseView hides the on-demand view under the open row and drops its text;
+// the open row itself stays open. A refresh runs it, so an old log cannot sit
+// under a list that was just re-read.
+func k8sCloseView(ex *containerExtra) {
+	key, _ := k8sOpenState(ex)
+	ex.k8sDetail = ""
+	ex.k8sDetailFor = key
+}
+
+// k8sDetailTitle is the heading of the on-demand view under an open row.
+func k8sDetailTitle(resource, name, action string) string {
+	return resource + " · " + name + " · " + action
+}
+
 // runK8sRead runs kubectl logs or describe for one object of the table and
-// shows the output in the detail card. Read-only.
+// shows the output in the panel under that object's open row. Read-only.
 func (a *App) runK8sRead(tb *terminalTab, action, name, namespace string) {
 	cp := &tb.containerPane
 	ex := cp.extraState()
@@ -161,7 +214,9 @@ func (a *App) runK8sRead(tb *terminalTab, action, name, namespace string) {
 		return
 	}
 	ex.k8sDetail = ""
-	ex.k8sDetailFor = ex.k8sResource + " · " + name + " · " + action
+	// The view belongs to its open row: the row key plus the action, so the row
+	// stays open while the view under it can close and open again.
+	ex.k8sDetailFor = k8sRowKey(ex.k8sResource, name, namespace) + " · " + action
 	host := tb.host
 	hooks := a.containerHooks(tb)
 	tail := action == "logs"
@@ -243,36 +298,17 @@ type k8sColumn struct {
 	badge  bool
 }
 
-// Column widths of the object table. The fixed columns plus the five gaps (40)
-// come to 512..656px by kind, so at the 780 minimum the name column still gets
-// 52px on the widest kind (deployments) and 196px on pods — it used to collapse
-// to zero and take the object names off the screen. The 操作 column is as wide
-// as the action cluster of the kind (k8sActionsW), which is what buys the room.
+// Column widths of the object table. The fixed columns plus the gaps come to
+// 344..488px by kind, so at the 780 minimum the name column still gets plenty
+// of room (it used to collapse to zero and take the object names off the
+// screen). The last column is the 22 DIP chevron that opens a row's panel.
 const (
-	ctNsW         = 84
-	ctReadyW      = 56
-	ctK8sStateW   = 124
-	ctIPW         = 92
-	ctAgeW        = 40
-	ctK8sActionsW = 168
+	ctNsW       = 84
+	ctReadyW    = 56
+	ctK8sStateW = 124
+	ctIPW       = 92
+	ctAgeW      = 40
 )
-
-// k8sActionsW is the width of a row's action cell for one resource kind: a pod
-// carries three verbs, a deployment five, and the cell is as wide as the widest
-// language needs (中文 147px against English 150px for a pod; 265 against 311 for
-// a deployment), so no button is pushed out of the row and the 操作 header lines
-// up with the buttons under it.
-func k8sActionsW(resource string) float32 {
-	switch resource {
-	case "pods":
-		return ctK8sActionsW
-	case "services":
-		return 136
-	case "daemonsets":
-		return 264
-	}
-	return 312
-}
 
 // k8sColumns is the table layout for one resource: only the columns that mean
 // something for that kind, so a pod does not show a service's columns and a
@@ -348,11 +384,7 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		})
 		return
 	}
-	grow := float32(1)
-	if ex.k8sDetailFor != "" {
-		grow = 3
-	}
-	ctCard(c, t, grow).Gap(gapSmall).Children(func() {
+	ctCard(c, t, 1).Gap(gapSmall).Children(func() {
 		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
 			ctSegmented(c, t, func() {
 				for _, res := range k8sResourceChoices {
@@ -361,6 +393,9 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 					el := ctSegment(c, t, "ct:k8s:res:"+res, res, active)
 					if el.Clicked() && !active {
 						ex.k8sResource = res
+						// Another kind: no row of the old table is open any more.
+						ex.k8sDetailFor = ""
+						ex.k8sDetail = ""
 						a.refreshK8s(tb)
 					}
 				}
@@ -401,7 +436,7 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			for _, col := range cols {
 				ctColHeader(c, t, col.header, col.width, col.grow)
 			}
-			ctColHeader(c, t, tr("操作"), k8sActionsW(ex.k8sResource), false)
+			ctColHeader(c, t, "", panelsChevronW, false)
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
 			for i, row := range tab.Rows {
@@ -412,18 +447,20 @@ func (a *App) containerK8sView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			}
 		})
 	})
-	if ex.k8sDetailFor != "" {
-		ctOutputCard(c, t, tr("输出 · ")+ex.k8sDetailFor, ex.k8sDetail)
-	}
 }
 
-// k8sRow is one object: the table's cells and the actions of that object. The
-// writes carry the row's own name and namespace, so a write always acts on the
-// row it was pressed on.
+// k8sRow is one object of the table: its cells and the chevron that opens the
+// row's panel. While the row is open, the panel under it carries the object's
+// own actions (日志 / describe / the changing verbs the kind allows) and, once
+// 日志 or describe was pressed, its output. The writes carry the row's own name
+// and namespace, so a write always acts on the row it was pressed on.
 func (a *App) k8sRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ex *containerExtra, cols []k8sColumn, row map[string]string) {
 	name := row["NAME"]
 	ns := k8sRowNamespace(row, ex.k8sNamespace)
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+	key := k8sRowKey(ex.k8sResource, name, ns)
+	openKey, view := k8sOpenState(ex)
+	open := openKey == key
+	clicked := panelsRow(c, t, "ct:k8s:row:"+key, open, func() {
 		for _, col := range cols {
 			val := row[col.field]
 			if col.badge {
@@ -460,17 +497,43 @@ func (a *App) k8sRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ex *containerE
 				el = el.Width(col.width)
 			}
 		}
-		ui.Row(c).Width(k8sActionsW(ex.k8sResource)).Gap(4).AlignItems(ui.Center).Children(func() {
+	})
+	if clicked {
+		// One row open at a time: opening this one closes the row before it
+		// and its logs / describe view.
+		ex.k8sDetail = ""
+		if open {
+			ex.k8sDetailFor = ""
+		} else {
+			ex.k8sDetailFor = key
+		}
+		open = !open
+		view = ""
+		a.invalidate()
+	}
+	if !open {
+		return
+	}
+	panelsExpand(c, t, func() {
+		panelsActions(c, func() {
 			for _, act := range k8sRowActions(ex.k8sResource) {
 				act := act
 				kind := ctButtonRow
 				if act.action == "delete" {
 					kind = ctButtonRowDanger
 				}
+				shown := view == act.action
 				ctButton(c, t, "ct:k8s:"+ex.k8sResource+":"+name+":"+act.action, tr(act.label), kind, tr(act.label), func() {
 					ex.k8sName = name
 					switch act.action {
 					case "logs", "describe":
+						if shown {
+							// A second press closes the view; the row stays open.
+							ex.k8sDetail = ""
+							ex.k8sDetailFor = key
+							a.invalidate()
+							return
+						}
 						a.runK8sRead(tb, act.action, name, ns)
 					default:
 						a.armPendingWrite(tb, &guiPendingWrite{
@@ -481,6 +544,10 @@ func (a *App) k8sRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ex *containerE
 				})
 			}
 		})
+		if view != "" {
+			panelsDetail(c, t, tr("输出 · ")+k8sDetailTitle(ex.k8sResource, name, view),
+				strings.Join(containerTextLines(ex.k8sDetail, containerLogLines), "\n"))
+		}
 	})
 }
 
