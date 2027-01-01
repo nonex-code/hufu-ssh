@@ -33,7 +33,7 @@ func init() {
 		"创建并启动":         "Create and start",
 		"创建并后台启动：先出确认条": "Create and start in the background: the confirmation strip comes first",
 		"收起这个表单":        "Hide this form",
-		"端口 / 环境变量 / 挂载每行一条；任何一项不合法都不会生成命令，原因显示在页面顶部": "Ports / environment / mounts: one per line; an invalid entry builds no command and the reason shows at the top of the page",
+		"端口 / 环境变量 / 挂载每行一条；任何一项不合法都不会生成命令，原因显示在这个表单里": "Ports / environment / mounts: one per line; an invalid entry builds no command and the reason shows in this form",
 		"导入容器（import）":              "Import a container (import)",
 		"主机上的 tar 路径":               "tar path on the host",
 		"例如 /srv/backup/rootfs.tar": "for example /srv/backup/rootfs.tar",

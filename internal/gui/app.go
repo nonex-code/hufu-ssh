@@ -253,7 +253,6 @@ type App struct {
 	aiMemoryMsg    string
 	mcpMsg         string
 	mcpTesting     bool
-	popout         *mygo.Window // AI panel pop-out, at most one
 	cancel         context.CancelFunc
 
 	// Transfers run one at a time, across tabs.
