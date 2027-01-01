@@ -202,6 +202,44 @@ func TestClusterNamesAndAbsentField(t *testing.T) {
 	}
 }
 
+// Two keys that trim to the same name collide: the exact key wins over a
+// padded one whichever order the map hands them over, and two padded keys are
+// resolved by sorted key order — never by map iteration order. A cluster with
+// a name but no members at all is kept (it may get a selector later, and it is
+// still a valid empty cluster to list).
+func TestClusterNameCollisionsAreDeterministic(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		c, err := Parse([]byte(`{
+		  "hosts": {},
+		  "clusters": {
+		    " web ": {"members": ["padded"]},
+		    "web":   {"members": ["exact"]},
+		    " api ": {"members": ["a"]},
+		    "api ":  {"members": ["b"]},
+		    "empty": {}
+		  }
+		}`), t.TempDir())
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if len(c.Clusters) != 3 {
+			t.Fatalf("run %d: clusters = %v, want web/api/empty", i, c.Clusters)
+		}
+		if got := c.Clusters["web"].Members; !slices.Equal(got, []string{"exact"}) {
+			t.Fatalf("run %d: the exact key must win, members = %v", i, got)
+		}
+		// " api " sorts before "api ", so the first padded key in sorted order
+		// stays either way.
+		if got := c.Clusters["api"].Members; !slices.Equal(got, []string{"a"}) {
+			t.Fatalf("run %d: padded collision must pick the first sorted key, members = %v", i, got)
+		}
+		// An empty cluster (name only) is kept, with no members.
+		if cl, ok := c.Clusters["empty"]; !ok || len(cl.Members) != 0 {
+			t.Fatalf("run %d: empty cluster = %+v (ok=%v)", i, cl, ok)
+		}
+	}
+}
+
 // HostMetas is the catalogue in alias order, which is the order the selector
 // adds hosts in: a cluster's member list must not depend on map iteration.
 func TestHostMetasAreSortedAndResolverIsStable(t *testing.T) {

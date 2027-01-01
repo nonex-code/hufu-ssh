@@ -701,8 +701,9 @@ func (c *Config) prepare() error {
 	c.Defaults.Groups = append(c.Defaults.Groups, normalizeGroupNames(derived)...)
 
 	// Clusters are normalized last: members are trimmed and deduped, tags go
-	// through the same normalization host tags get, and an empty cluster is
-	// dropped (see config/cluster.go for the exact choices).
+	// through the same normalization host tags get, and a cluster whose name
+	// is empty is dropped; an empty member list is normalized to nil (see
+	// config/cluster.go for the exact choices).
 	c.Clusters = normalizeClusters(c.Clusters)
 	return nil
 }
