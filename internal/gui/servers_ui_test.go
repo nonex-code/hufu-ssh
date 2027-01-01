@@ -300,11 +300,12 @@ func TestServersRowShowsLastConnection(t *testing.T) {
 }
 
 // Search: Enter connects the only match and does nothing while several hosts
-// match; Esc clears an active filter first and only closes the window when
-// there is nothing to clear.
+// match; Esc clears an active filter first, and only then steps out of the
+// page — the page's tab stays open (its ✕ closes it).
 func TestServersSearchKeyboard(t *testing.T) {
 	a := hostAssetsApp()
-	tt := ui.NewTester(a.serversView, 900, 600)
+	a.openServers()
+	tt := ui.NewTester(a.view, 900, 600)
 	tt.Frame()
 
 	if err := tt.Click("搜索服务器"); err != nil {
@@ -339,6 +340,17 @@ func TestServersSearchKeyboard(t *testing.T) {
 	}
 	if !tt.HasText("db1") {
 		t.Fatalf("the list did not come back after Esc: %v", tt.Texts())
+	}
+
+	// A second Esc, with nothing left to clear, steps out of the page back to
+	// the session side — the page's tab stays on the strip.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.activePage != "" {
+		t.Fatalf("Esc did not leave the page: activePage=%q", a.activePage)
+	}
+	if !a.pageOpen(pageServers) {
+		t.Fatalf("Esc closed the page tab, it must only step out of it: pages=%v", a.pages)
 	}
 }
 

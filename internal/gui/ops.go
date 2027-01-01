@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/checks"
@@ -141,41 +140,15 @@ func (a *App) ensureOps() *opsState {
 	return a.ops
 }
 
-// openOps shows the 脚本库 window, creating it on first use; a second click
-// only focuses the one window (as every window of the app does). It reads the
-// local catalogue only: it never talks to a host.
+// openOps shows the 脚本库 page, a tab of the main window (pages.go); a second
+// call only brings the open tab to the front. It reads the local catalogue
+// only: it never talks to a host.
 func (a *App) openOps() {
 	op := a.ensureOps()
 	op.open = true
 	op.err = ""
 	op.load()
-	if a.opsWin != nil {
-		a.opsWin.Focus()
-		a.opsInvalidate()
-		return
-	}
-	if a.window() == nil {
-		return // headless: tests render opsWindowView themselves
-	}
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("脚本库"),
-		Width:         940,
-		Height:        680,
-		MinWidth:      720,
-		MinHeight:     480,
-		DisableResize: false,
-		Content:       ui.View(a.opsWindowView),
-	})
-	setWindowIcon(win)
-	a.opsWin = win
-	win.OnClosed(func() {
-		if a.opsWin == win {
-			a.opsWin = nil
-			op.open = false
-		}
-	})
-	win.Center()
-	win.Focus()
+	a.openPage(pageOps)
 }
 
 // closeOps used to close the 运维 pane, so that a tab showed one pane at a
@@ -183,22 +156,14 @@ func (a *App) openOps() {
 // it, so this stays a no-op for the callers in files.go.
 func (tb *terminalTab) closeOps() {}
 
-// closeOps closes the 脚本库 window. Headless it only clears the state bit.
+// closeOps closes the 脚本库 page's tab (closePage clears op.open too).
 func (a *App) closeOps() {
-	op := a.ensureOps()
-	op.open = false
-	if a.opsWin != nil {
-		a.opsWin.Close()
-	}
+	a.closePage(pageOps)
 }
 
-// opsInvalidate repaints the 脚本库 window. The main window is repainted too,
-// its title bar carries the button that opens it.
+// opsInvalidate repaints the 脚本库 page where it is shown.
 func (a *App) opsInvalidate() {
-	if a.opsWin != nil {
-		a.opsWin.Invalidate()
-	}
-	a.invalidate()
+	a.invalidatePage(pageOps)
 }
 
 // ── the script catalogue ───────────────────────────────────────────────────

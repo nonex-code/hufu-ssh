@@ -127,6 +127,74 @@ func activeVisible(t *testing.T, tt *ui.Tester, a *App, i, width int) {
 	}
 }
 
+// TestTabRowOverflowWithPageTabs: the page tabs share the row with the
+// sessions. The layout counts both, the row overflows when even the narrowest
+// tab cannot hold them all, the page tab in front is scrolled into view, and
+// the all-tabs menu lists the pages too.
+func TestTabRowOverflowWithPageTabs(t *testing.T) {
+	const width = 900
+	a := overflowTabs(10)
+	a.pages = []string{pageSettings, pageServers, pageOps, pageActivity, pageCompleter, pageCluster, pageHelp}
+	a.activePage = pageHelp // the last tab of the row
+	tt := ui.NewTester(a.view, width, 700)
+	tt.Frame()
+
+	l := a.tabRow
+	n := len(a.tabs) + len(a.pages)
+	if !l.overflow {
+		t.Fatalf("10 sessions and 7 pages do not overflow at %d px (tabW=%.1f)", width, l.tabW)
+	}
+	if l.tabW < tabMinW || l.tabW > tabMaxW {
+		t.Fatalf("tab width %.1f outside [%.0f, %.0f]", l.tabW, tabMinW, tabMaxW)
+	}
+	if want := float32(n)*l.tabW + tabNewW + float32(n)*tabGap; l.contentW-want > 0.01 || want-l.contentW > 0.01 {
+		t.Fatalf("contentW %.2f does not count the %d sessions and %d pages (want %.2f)",
+			l.contentW, len(a.tabs), len(a.pages), want)
+	}
+	// The page tab in front is the last one: the row scrolled to its end to
+	// show it.
+	if a.tabScroll.X <= 0 {
+		t.Fatalf("the row did not scroll to show the active page tab: scroll=%.1f", a.tabScroll.X)
+	}
+	r, ok := tt.Find("切换到 " + pageTitle(pageHelp))
+	if !ok || r.W <= 0 || r.X < -0.5 || r.X+r.W > width+0.5 {
+		t.Fatalf("the active page tab is not on screen: ok=%v rect=%+v scroll=%.1f", ok, r, a.tabScroll.X)
+	}
+	// No page tab draws wider than a tab.
+	for _, id := range a.pages {
+		rr, ok := tt.Find("切换到 " + pageTitle(id))
+		if !ok || rr.W <= 0 {
+			continue
+		}
+		if rr.W > tabMaxW+0.5 {
+			t.Errorf("the %s page tab is %.1f wide, want at most %.0f", id, rr.W, tabMaxW)
+		}
+	}
+	// The overflow controls are the ones an overflowing row shows.
+	for _, want := range []string{"向左滚动标签", "向右滚动标签", "全部标签"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("overflowing row with page tabs has no %q: %v", want, tt.Texts())
+		}
+	}
+	// The all-tabs menu carries every session and every page.
+	if err := tt.Click("全部标签"); err != nil {
+		t.Fatalf("open the all-tabs menu: %v", err)
+	}
+	tt.Frame()
+	items := tt.Menu()
+	for _, want := range []string{"● " + tabHost(0), pageTitle(pageSettings), pageTitle(pageOps), pageTitle(pageHelp)} {
+		found := false
+		for _, it := range items {
+			if it == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("the all-tabs menu is missing %q: %v", want, items)
+		}
+	}
+}
+
 // TestTabRowActiveAlwaysVisible is issue #33's third point: switching tabs
 // (the Ctrl+Alt+N shortcut, a click, setting the active tab), opening and
 // closing a tab, and resizing the window all leave the active tab on screen.

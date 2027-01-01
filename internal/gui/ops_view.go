@@ -13,9 +13,10 @@ import (
 
 // The 脚本库 window's view: one page, the script library. It is maintenance
 // only — the list of every script (built-in read-only, custom and workspace),
-// the category filter and the search box, the expanded item's full definition,
-// copying as custom, the JSON editors and import / export. No host selector,
-// no collection and no run button: execution is the session tab's 脚本 pane.
+// the category filter and the search box, the selected script's full definition
+// beside the list, copying as custom, the JSON editors and import / export. No
+// host selector, no collection and no run button: execution is the session
+// tab's 脚本 pane.
 
 // ── shared widgets ─────────────────────────────────────────────────────────
 
@@ -188,16 +189,17 @@ func opsLineCount(out string) int {
 const (
 	opsResultW  = 56
 	opsFactKeyW = 130
-	opsSceneW   = 260
 )
 
 // ── the 脚本库 window ──────────────────────────────────────────────────────
 
 // opsWindowView is the 脚本库 window's whole content: the fixed header and one
-// page, the script library.
+// page, the script library. Esc is not claimed here: the main window owns it
+// (it goes back to the session area and leaves pages open), and a window-level
+// shortcut is not deduplicated, so claiming it here would both go back and
+// close this window.
 func (a *App) opsWindowView(c *ui.Context) {
 	t := a.applyTheme(c)
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeOps() })
 	op := a.ensureOps()
 	op.load()
 	ui.Column(c).Fill().Background(t.Background).Children(func() {
@@ -225,8 +227,11 @@ func (a *App) opsHeader(c *ui.Context, t *ui.Theme, op *opsState) {
 	})
 }
 
-// opsLibraryView is the whole page: the category chips, the search box, the
-// messages, the script cards, the expanded definition and the editors.
+// opsLibraryView is the page under the header: the category chips, the search
+// box and the messages on top, then the scripts. A wide window lays the list
+// on the left and the selected script's definition — with its editors — on the
+// right, each column scrolling on its own; a narrow one keeps the list and the
+// definition in a single scroll, the definition under the list.
 func (a *App) opsLibraryView(c *ui.Context, t *ui.Theme, op *opsState) {
 	ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
 		opsChip(c, t, "ops:cat:all", tr("全部"), op.sceneCat == "", func() { a.opsSetCat("") })
@@ -256,90 +261,30 @@ func (a *App) opsLibraryView(c *ui.Context, t *ui.Theme, op *opsState) {
 			ui.Text(c, msg).FontSize(fontSmall).TextColor(t.Danger)
 		}
 	}
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Scroll(c).Grow(1).FillWidth().Gap(gapMid).Children(func() {
-			if op.importOpen {
-				a.opsImportEditor(c, t, op)
-			}
-			scenes := op.visibleScenes(op.sceneCat, op.sceneQuery)
-			if len(scenes) == 0 {
-				opsEmpty(c, t, tr("这个筛选下没有脚本"), tr("换一个分类，或清空搜索再试。"))
-			}
-			ui.Row(c).FillWidth().Wrap().GapX(gapMid).GapY(gapMid).Children(func() {
-				for _, sc := range scenes {
-					sc := sc
-					a.opsSceneCard(c, t, op, sc)
-				}
-			})
-			if sc, ok := op.sceneByID(op.sceneSel); ok {
-				a.opsSceneDetail(c, t, op, sc)
-			}
-			if op.packEdit != nil {
-				a.opsPackEditor(c, t, op)
-			}
-			if op.rbEdit != nil {
-				a.opsRunbookEditor(c, t, op)
-			}
+	row := ui.Row(c).FillWidth().Grow(1).Gap(gapMid)
+	if opsLibWide(c, op, row.Bounds().W) {
+		row.Children(func() {
+			a.opsLibList(c, t, op)
+			a.opsLibDetailPane(c, t, op)
 		})
-	})
-}
-
-// opsSceneCard is one card of the library: its title (a click expands the
-// definition), category and source pills, the AI badge, the size, one sentence
-// and the 查看完整定义 / 复制为自定义 actions. It is not a button itself: a
-// button cannot hold two buttons, so the title is one and the actions others.
-func (a *App) opsSceneCard(c *ui.Context, t *ui.Theme, op *opsState, sc opsScene) {
-	selected := op.sceneSel == sc.id
-	border := t.Border
-	if selected {
-		border = t.Accent
+		return
 	}
-	ui.Column(c).Width(opsSceneW).Radius(radiusCard).Padding(gapMid).Gap(gapSmall).
-		AlignItems(ui.Start).Background(t.Surface).Border(1, border).Children(func() {
-		title := ui.ButtonBase(c.Key("ops:card:"+sc.id)).Label(sc.titleText()).
-			Tooltip(tr("点开看这个脚本的完整定义")).Radius(radiusTab).Padding(0, 0)
-		title.Children(func() {
-			ui.Text(c, sc.titleText()).FontSize(fontBody).Bold().TextColor(t.Text).SingleLine()
-		})
-		if title.Clicked() {
-			a.opsSceneToggle(sc.id)
-		}
-		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(2).AlignItems(ui.Center).Children(func() {
-			opsPill(c, t, tr(sc.category), t.Accent)
-			opsPill(c, t, tr(opsSceneSourceLabel(sc.source)), opsSceneSourceTone(t, sc.source))
-			opsPill(c, t, tr(opsSceneAILabel(sc.ai)), opsSceneAITone(t, sc.ai))
-			ui.Text(c, sc.itemsText()).FontSize(fontMicro).TextColor(t.TextMuted)
-		})
-		ui.Text(c, sc.descText()).FontSize(fontSmall).TextColor(t.TextMuted)
-		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
-			label := tr("查看完整定义")
-			if selected {
-				label = tr("收起")
-			}
-			opsRowAction(c, t, "ops:detail:"+sc.id, label,
-				label+"："+sc.titleText(), func() { a.opsSceneToggle(sc.id) })
-			if sc.kind == opsSceneKindPack || sc.kind == opsSceneKindRunbook {
-				opsRowAction(c, t, "ops:copy:"+sc.id, tr("复制为自定义"),
-					tr("复制为自定义")+"："+sc.titleText(), func() {
-						op.sceneSel = sc.id
-						if sc.kind == opsSceneKindRunbook {
-							a.opsRunbookCopy()
-							return
-						}
-						a.opsPackCopy()
-					})
-			}
+	row.Children(func() {
+		ui.Column(c).Grow(1).FillHeight().Children(func() {
+			a.opsLibNarrowPage(c, t, op)
 		})
 	})
 }
 
-// opsSceneDetail is the definition of the expanded item: the description,
-// category, tags and what it applies to, then the definition itself — a pack's
-// every check (id, title, severity, operator, value) and raw JSON, a profile's
-// member packs and raw JSON, or the runbook's full definition (every step's
-// args, script preview, checks, facts, on_failure and raw JSON) through
-// opsRunbookDetailFor. The source pill says whether it is read-only; only a
-// custom pack or runbook offers 编辑 / 删除, and 导出 JSON exports the document.
+// opsSceneDetail is the definition of the selected script: the description,
+// source, category, AI badge and id, what it applies to, then the definition
+// itself — a pack's every check (id, title, severity, operator, value) and raw
+// JSON, a profile's member packs and raw JSON, or the runbook's full definition
+// (every step's args, script preview, checks, facts, on_failure and raw JSON)
+// through opsRunbookDetailFor. The source pill says whether it is read-only;
+// only a custom pack or runbook offers 编辑 / 删除, and 导出 JSON exports the
+// document. The actions sit above the definition so they stay in sight
+// however long the definition is.
 func (a *App) opsSceneDetail(c *ui.Context, t *ui.Theme, op *opsState, sc opsScene) {
 	opsCard(c, t, sc.titleText(), func() {
 		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -350,21 +295,6 @@ func (a *App) opsSceneDetail(c *ui.Context, t *ui.Theme, op *opsState, sc opsSce
 			ui.Text(c, sc.itemsText()).FontSize(fontMicro).TextColor(t.TextMuted)
 		})
 		ui.Text(c, sc.descText()).FontSize(fontSmall).TextColor(t.TextMuted)
-		opsSceneMetaRows(c, t, sc)
-		switch sc.kind {
-		case opsSceneKindPack:
-			a.opsScenePackDetail(c, t, sc)
-		case opsSceneKindProfile:
-			a.opsSceneProfileDetail(c, t, &op.opsCatalogue, sc)
-		default:
-			rb, err := runbook.LoadByName(sc.id)
-			if err != nil {
-				ui.Text(c, fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error())).
-					FontSize(fontSmall).TextColor(t.Danger)
-				return
-			}
-			opsRunbookDetailFor(c, t, &rb)
-		}
 		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
 			opsButton(c, t, "ops:detail:export", tr("导出 JSON"), func() { a.opsExportScriptJSON() })
 			if sc.kind == opsSceneKindPack || sc.kind == opsSceneKindRunbook {
@@ -401,6 +331,21 @@ func (a *App) opsSceneDetail(c *ui.Context, t *ui.Theme, op *opsState, sc opsSce
 				opsPrimary(c, t, "ops:pack:del:yes", tr("确认删除"), func() { a.opsPackDelete() })
 				opsButton(c, t, "ops:pack:del:no", tr("取消"), func() { a.opsPackCancelDelete() })
 			})
+		}
+		opsSceneMetaRows(c, t, sc)
+		switch sc.kind {
+		case opsSceneKindPack:
+			a.opsScenePackDetail(c, t, sc)
+		case opsSceneKindProfile:
+			a.opsSceneProfileDetail(c, t, &op.opsCatalogue, sc)
+		default:
+			rb, err := runbook.LoadByName(sc.id)
+			if err != nil {
+				ui.Text(c, fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error())).
+					FontSize(fontSmall).TextColor(t.Danger)
+				return
+			}
+			opsRunbookDetailFor(c, t, &rb)
 		}
 	})
 }

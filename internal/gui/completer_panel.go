@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/completer"
@@ -22,52 +21,22 @@ type completerUI struct {
 	msg    string
 }
 
-// openCompleterPanel shows the completion management window: the host's most
+// openCompleterPanel shows the completion management page: the host's most
 // used commands, the abbreviation table and the data switches (pause, scrub,
-// retention, clear). It is a separate window like settings and the connection
-// form, not a pane inside the tab (plan §2.2).
+// retention, clear). It is a tab of the main window like settings (pages.go).
 func (a *App) openCompleterPanel() {
-	if a.completerWin != nil {
-		a.completerWin.Focus()
-		return
-	}
-	if a.window() == nil {
-		return // headless: tests render completerPanelView directly
-	}
 	a.completerUI.loaded = false
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("命令补全"),
-		Width:         760,
-		Height:        580,
-		MinWidth:      620,
-		MinHeight:     440,
-		DisableResize: false,
-		Content:       ui.View(a.completerPanelView),
-	})
-	setWindowIcon(win)
-	a.completerWin = win
-	win.OnClosed(func() {
-		if a.completerWin == win {
-			a.completerWin = nil
-		}
-		a.completerUI.loaded = false
-	})
-	win.Center()
-	win.Focus()
+	a.openPage(pageCompleter)
 }
 
 func (a *App) closeCompleterPanel() {
-	if a.completerWin != nil {
-		a.completerWin.Close()
-	}
-	a.completerUI.loaded = false
+	a.closePage(pageCompleter)
 }
 
 func (a *App) completerPanelView(c *ui.Context) {
 	t := a.applyTheme(c)
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeCompleterPanel() })
 
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
 		ui.Row(c).Padding(24, 18).Gap(gapMid).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("命令补全")).FontSize(fontPage).Bold()
 			ui.Text(c, tr("来自本机历史，零预置；Ctrl+1…8 或点击接受，回车永远交给 shell")).FontSize(fontSmall).TextColor(t.TextMuted)
@@ -225,7 +194,5 @@ func (a *App) completerSavePrefs(st *completer.FileStore, msg string) {
 }
 
 func (a *App) invalidateCompleterPanel() {
-	if a.completerWin != nil {
-		a.completerWin.Invalidate()
-	}
+	a.invalidatePage(pageCompleter)
 }

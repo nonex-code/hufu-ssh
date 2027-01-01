@@ -128,27 +128,22 @@ type App struct {
 	testOK  bool
 
 	// prefs is the appearance the user chose; main thread only, like the
-	// settings window it edits.
+	// settings page it edits. The page's own state lives here, not on a tab or
+	// in a window: the pages are tabs of the main window now (pages.go).
 	prefs       themePrefs
-	settings    *mygo.Window
 	settingsTab string
-	activityWin *mygo.Window
-	// The 运维 window (issue #37). Main thread only: its state lives on the
-	// App, not on a session tab, because the window acts on the host its
+	// The 脚本库 page (issue #37). Main thread only: its state lives on the
+	// App, not on a session tab, because the page acts on the host its
 	// selector names.
-	ops    *opsState
-	opsWin *mygo.Window
-	// The 集群 window (cluster M1): the state and the window of its own (a
-	// window-wide tool, like the 脚本库 window above), and the one-host health
-	// read its monitor goes through — nil means the real client.Call, a test
-	// hands in its own.
+	ops *opsState
+	// The 集群 page (cluster M1): its state, and the one-host health read its
+	// monitor goes through — nil means the real client.Call, a test hands in
+	// its own.
 	clusterSt    *clusterState
-	clusterWin   *mygo.Window
 	clusterFetch func(ctx context.Context, host string) (health.Snapshot, error)
 	// clusterRun is the 运行 panel's run seam: nil means cluster.Run against
 	// the agent endpoint, a test hands in its own so no daemon is needed.
 	clusterRun clusterRunFunc
-	servers    *mygo.Window
 	serversErr string
 	hostKeyWin *mygo.Window
 	hostKeyReq *hostKeyRequest
@@ -167,8 +162,19 @@ type App struct {
 	// management window. Main thread only.
 	complete     *completer.FileStore
 	completeOnce sync.Once
-	completerWin *mygo.Window
 	completerUI  completerUI
+	// pages are the page tabs open beside the sessions, in the order they
+	// were opened, and activePage is the page in front ("" = the content area
+	// shows the sessions). detached are the tabs torn out into windows of
+	// their own, and newWindowFn is how one is made (nil → mygo.NewWindow; a
+	// headless test hands in its own). Main thread only, like the tabs.
+	pages       []string
+	activePage  string
+	detached    []*detachedWindow
+	newWindowFn func(mygo.WindowOptions) *mygo.Window
+	// pendingTear is a tab dragged out this frame: the tab row finishes
+	// building before the tab leaves a.tabs.
+	pendingTear *tearOff
 	// editFromTemp is the temporary alias the open connection form was
 	// prefilled from, so it can warn that the password is about to leave
 	// memory for the vault. Empty for every other way into the form.
@@ -328,6 +334,8 @@ func Run(opts Options) error {
 		setWindowIcon(win)
 		win.OnClose(func(e *mygo.CloseEvent) {
 			a.saveGeometry()
+			// Windows torn out of this one go with it (detached.go).
+			a.closeDetachedAll()
 			// The history store is flushed and tidied (expired rows dropped,
 			// the file rewritten when it pays off) as the window closes.
 			if a.complete != nil {
@@ -664,7 +672,8 @@ func (a *App) lock() {
 
 	// Sessions are the human's, not the agent's: locking drops the keys and
 	// the endpoint but leaves open shells running, so a long task is not
-	// killed by a lock. Their tabs stay (behind the unlock screen).
+	// killed by a lock. Their tabs stay (behind the unlock screen), and so do
+	// the page tabs: the pages are only hidden behind the unlock screen.
 	a.password, a.confirm = "", ""
 	a.closeActivity()
 	a.closeServers()

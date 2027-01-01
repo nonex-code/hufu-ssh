@@ -195,19 +195,35 @@ func (a *App) shortcutHome() {
 	a.invalidate()
 }
 
+// shortcutCloseTab closes the tab in front (Ctrl+Shift+W). A page in front is
+// the tab in front, so it closes that page's tab rather than the session behind
+// it (which the user is not looking at).
 func (a *App) shortcutCloseTab() {
+	if a.activePage != "" {
+		a.closePage(a.activePage)
+		return
+	}
 	if i := a.activeTab; i >= 0 && i < len(a.tabs) {
 		a.closeTab(i)
 	}
 }
 
 // shortcutGotoTab switches to the nth session tab, 1-based. A number past the
-// last tab does nothing.
+// last tab does nothing. Like Ctrl+Tab it leaves a page in front (the session it
+// names is what shows), and it comes back to a session that is already the
+// activeTab when a page is covering it.
 func (a *App) shortcutGotoTab(n int) {
-	if n < 1 || n > len(a.tabs) || a.activeTab == n-1 {
+	if n < 1 || n > len(a.tabs) {
+		return
+	}
+	if a.activeTab == n-1 && a.activePage == "" {
 		return
 	}
 	a.activeTab = n - 1
+	if a.activePage != "" {
+		a.activePage = ""
+		a.askTerminalFocus()
+	}
 	a.invalidate()
 }
 

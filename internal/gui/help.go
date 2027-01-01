@@ -18,15 +18,16 @@ import (
 //go:embed help/help.html
 var helpDocHTML string
 
-// helpState is the help window's state. It lives outside App (like the activity
+// helpState is the help page's state. It lives outside App (like the activity
 // page's filter state) so the help feature adds no field to the shared App
 // struct, and it is keyed by *App because a test may build several apps in one
 // process; the real app has exactly one.
 type helpState struct {
-	win  *mygo.Window
+	// view is the web view the page is drawn in, while it is drawn in the main
+	// window. The web view belongs to that window: a help page torn out into a
+	// window of its own shows the native text view instead (helpDetach).
 	view *mygo.WebView
-	// open is true while the help window is up; headless (no window) it is
-	// the state a click leaves behind, which is what the tests assert.
+	// open is true while the help page's tab is open.
 	open bool
 	// fallback is true when the native scrolled-text view is what shows
 	// instead of the web view: no system web view on this machine, the web
@@ -59,87 +60,88 @@ func helpUseWebView(forceFallback bool) bool {
 	return !forceFallback && helpWebViewAvailable()
 }
 
-// openHelp shows the built-in help window. Repeated clicks focus the one
-// window instead of opening another. Main thread only.
+// openHelp shows the built-in help page, a tab of the main window (pages.go).
+// Repeated clicks only bring the open tab to the front. Main thread only.
 func (a *App) openHelp() {
 	st := a.helpState()
-	if st.win != nil {
-		st.win.Focus()
-		return
-	}
 	st.open = true
 	st.err = ""
 	st.fallback = !helpUseWebView(st.forceFallback)
 	if a.window() == nil {
-		// Headless: tests render helpView themselves.
+		// Headless: there is no window to create a web view in.
 		st.fallback = true
-		return
 	}
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("帮助"),
-		Width:         980,
-		Height:        740,
-		MinWidth:      640,
-		MinHeight:     420,
-		DisableResize: false,
-		Content:       ui.View(a.helpView),
-	})
-	setWindowIcon(win)
-	st.win = win
-	st.view = nil
-	if !st.fallback {
-		// The page follows the window's light/dark appearance by itself
-		// (color-scheme), and the two backgrounds hold the same two tones the
-		// document paints, so nothing flashes white before the page paints.
-		v, err := win.NewWebView(mygo.WebViewOptions{BackgroundColor: "light-dark(#fbfaf7, #14161a)"})
-		if err != nil {
-			// No usable web view after all (a runtime that is installed but
-			// cannot start, say): show the native text instead of an empty
-			// window.
-			st.fallback = true
-			st.err = err.Error()
-		} else {
-			v.Page().LoadHTML(helpDocHTML, "")
-			st.view = v
-		}
-	}
-	win.OnClosed(func() {
-		if st.win == win {
-			st.win = nil
-			st.open = false
-		}
-		if st.view != nil && !st.view.IsDestroyed() {
-			st.view.Destroy()
-		}
-		st.view = nil
-		st.fallback = false
-		st.err = ""
-	})
-	win.Center()
-	win.Focus()
-	win.Invalidate()
+	a.openPage(pageHelp)
 }
 
-// closeHelp closes the help window. Headless it only clears the state bit.
+// closeHelp closes the help page's tab. Headless it only clears the state bit.
 func (a *App) closeHelp() {
-	st := a.helpState()
-	if st.win != nil {
-		st.win.Close()
-		return
-	}
-	st.open = false
+	a.closePage(pageHelp)
 }
 
-// helpView draws the help window: the embedded document in the web view, or
-// the same document as native scrolled text when there is no web view.
+// closeHelpView drops the web view and the state of the help page being
+// closed: what the old window did in its OnClosed handler.
+func (a *App) closeHelpView() {
+	st := a.helpState()
+	st.open = false
+	if st.view != nil && !st.view.IsDestroyed() {
+		st.view.Destroy()
+	}
+	st.view = nil
+	st.fallback = false
+	st.err = ""
+}
+
+// helpDetach is the help page leaving the main window for a window of its own:
+// the web view belongs to the main window, so it is destroyed and the torn-out
+// page shows the native text view instead.
+func (a *App) helpDetach() {
+	st := a.helpState()
+	if st.view != nil && !st.view.IsDestroyed() {
+		st.view.Destroy()
+	}
+	st.view = nil
+	st.fallback = true
+}
+
+// helpEnsureView creates the web view the first frame the page is drawn in the
+// main window. It falls back to the text view when there is no web view, no
+// window (headless), or creating one failed.
+func (a *App) helpEnsureView() *helpState {
+	st := a.helpState()
+	if st.fallback || st.view != nil {
+		return st
+	}
+	w := a.window()
+	if w == nil {
+		st.fallback = true
+		return st
+	}
+	// The page follows the window's light/dark appearance by itself
+	// (color-scheme), and the two backgrounds hold the same two tones the
+	// document paints, so nothing flashes white before the page paints.
+	v, err := w.NewWebView(mygo.WebViewOptions{BackgroundColor: "light-dark(#fbfaf7, #14161a)"})
+	if err != nil {
+		// No usable web view after all (a runtime that is installed but
+		// cannot start, say): show the native text instead of an empty page.
+		st.fallback = true
+		st.err = err.Error()
+		return st
+	}
+	v.Page().LoadHTML(helpDocHTML, "")
+	st.view = v
+	return st
+}
+
+// helpView draws the help page: the embedded document in the web view, or the
+// same document as native scrolled text when there is no web view.
 func (a *App) helpView(c *ui.Context) {
 	t := a.applyTheme(c)
-	st := a.helpState()
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeHelp() })
+	st := a.helpEnsureView()
 
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
 		if st.view != nil && !st.fallback && !st.view.IsDestroyed() {
-			ui.WebView(c, st.view).Grow(1)
+			ui.WebView(c, st.view).Grow(1).FillWidth()
 			return
 		}
 		a.helpTextView(c, t, st)
@@ -156,7 +158,7 @@ func (a *App) helpTextView(c *ui.Context, t *ui.Theme, st *helpState) {
 		ui.Text(c, tr("（纯文本视图：这台机器没有可用的 WebView）")).FontSize(fontSmall).TextColor(t.TextMuted)
 		ui.Spacer(c)
 		if ui.Button(c.Key("help:close"), tr("关闭")).Clicked() {
-			a.closeHelp()
+			a.closePageAnywhere(pageHelp)
 		}
 	})
 	ui.Divider(c)

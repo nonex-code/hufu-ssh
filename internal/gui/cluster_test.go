@@ -579,10 +579,10 @@ func TestClusterStripButtonOpensTheWindow(t *testing.T) {
 	}
 	tt.Frame()
 	if a.clusterSt == nil || !a.clusterSt.open {
-		t.Fatal("clicking the strip 集群 button did not open the window")
+		t.Fatal("clicking the strip 集群 button did not open the page")
 	}
-	if a.clusterWin != nil {
-		t.Fatal("headless must not create a cluster window")
+	if a.activePage != pageCluster || !a.pageOpen(pageCluster) {
+		t.Fatalf("the 集群 page is not in front as a tab: active=%q pages=%v", a.activePage, a.pages)
 	}
 }
 

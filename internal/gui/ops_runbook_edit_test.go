@@ -305,7 +305,7 @@ func TestRunbookCopyBuiltinCreatesFreshID(t *testing.T) {
 	tt.Frame()
 	a.opsSceneToggle("ssh-hardening")
 	tt.Frame()
-	if err := tt.Click("复制为自定义：OpenSSH 加固（单机）"); err != nil {
+	if err := tt.Click("复制为自定义"); err != nil {
 		t.Fatalf("click 复制为自定义: %v", err)
 	}
 	tt.Frame()
@@ -499,12 +499,20 @@ func TestRunbookEditEnglishLabels(t *testing.T) {
 	tt := ui.NewTester(a.opsWindowView, 1200, 5000)
 	tt.Frame()
 	for _, want := range []string{
-		"Collapse", "Arguments (args)", "Script the dry run executes",
+		"Arguments (args)", "Script the dry run executes",
 		"Script the real run executes", "Facts sections", "On failure (on_failure)",
-		"Raw JSON", "Copy as custom", "New custom runbook", "Custom",
+		"Raw JSON", "Copy as custom", "Export JSON", "New custom runbook", "Custom",
 	} {
 		if !tt.HasText(want) {
 			t.Errorf("the English definition is missing %q: %v", want, tt.Texts())
+		}
+	}
+	// Deselecting leaves the right column with its hint, in English too.
+	a.opsSceneToggle("rb-ascii")
+	tt.Frame()
+	for _, want := range []string{"No script selected", "Click a script in the list"} {
+		if !tt.HasText(want) {
+			t.Errorf("the English right column is missing %q: %v", want, tt.Texts())
 		}
 	}
 	if err := tt.Click("New custom runbook"); err != nil {
@@ -543,7 +551,7 @@ func TestRunbookLayoutFitsBothSizes(t *testing.T) {
 		tt.Frame()
 
 		required := []string{
-			"新建自定义流程", "校验并保存", "关闭编辑器", "收起",
+			"新建自定义流程", "校验并保存", "关闭编辑器", "导出 JSON",
 			"复制为自定义", "编辑", "删除", "自定义",
 		}
 		seen := map[string]bool{}

@@ -30,7 +30,9 @@ encrypted vault.
 - **Real terminal**: the GUI embeds Ghostty's libghostty-vt with alternate
   screen, mouse reporting, bracketed paste, hyperlinks, IME, zoom and
   scrollback. Every release embeds the native library for its platform.
-- **Desktop workflow**: draggable tabs, session groups, local shells
+- **Desktop workflow**: draggable tabs that can also be torn out into windows
+  of their own, page tabs (settings / servers / script library / activity log /
+  command completion / clusters / help), session groups, local shells
   (PowerShell / cmd / WSL / Git Bash / `$SHELL`), dual-pane SFTP, port
   forwarding and a host monitor.
 - **Auditable**: actions and results go to an audit log; AI actions can require
@@ -162,6 +164,38 @@ output it had — not merely a client that stopped waiting.
 
 - **Tabs**: several sessions per host; drag to reorder, drop on the left/right
   half of another tab to insert before/after, drop on `+` to move to the end.
+- **Page tabs**: the seven tools — 设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 /
+  帮助 — are page tabs of the main window (icon + title + ✕), after the session
+  tabs; they no longer each open a window of their own. A menu-row button or its
+  shortcut opens the page, and each page has exactly one tab: a second click
+  only brings the open tab to the front. With a page in front the content area
+  is that page and the window title reads `hufu-ssh — <page>` (the AI side panel
+  belongs to the session side and is not drawn then). `Esc` steps back to the
+  sessions and leaves the page tab open (the server manager clears its filters
+  first). `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle the start page and the session
+  tabs and `Ctrl+Alt+digit` picks session n (page tabs are not in the loop; with
+  a page in front they leave it and show that session first); with a page in
+  front `Ctrl+Shift+W` closes that page tab. The ✕ closes the page tab; the
+  page's own state stays on the app, so opening it again shows what it showed
+  before (closing the last place showing it runs the page's own cleanup, see
+  the next bullet).
+- **Tearing a tab out**: drag a session tab or a page tab out of the main
+  window (let go outside it) and a window of its own opens with that one tab —
+  a session window shows only that terminal (no split panes and no files /
+  forwards / monitor / containers / system / script panes), a page window that
+  page — and the tab leaves the main window. The detached window's header is
+  the tab's name and a ✕: closing it closes the session as a tab would.
+  Closing a page window runs the page's own cleanup, as closing its tab does,
+  when the page is shown nowhere else (the snapshot read and the run in flight
+  are cancelled, the half-typed master password form is dropped, the help view is destroyed);
+  the page's own state (current settings page, filters, the picked cluster or
+  script) stays, and opening it from the menu again is a new tab. A page torn
+  out and then opened again from the menu is in two places at once: closing one
+  of them keeps its state, and the last one runs the cleanup. A torn-out tab
+  cannot be dragged back to merge; closing
+  the main window closes them too, and a detached session is invisible to the
+  main window's `Ctrl+Tab`, `Ctrl+Alt+digit` and `F5`. Letting go inside the
+  window is a drag that dropped nothing.
 - **Split panes**: `Ctrl+Shift+\` (left/right) and `Ctrl+Shift+-` (top/bottom)
   open a new session of the same host (or the same local shell) beside the
   current pane; `Ctrl+Alt+Shift+arrows` or a click moves between panes;
@@ -242,9 +276,13 @@ output it had — not merely a client that stopped waiting.
   stay — they only read), and the function that builds the command refuses too). Writes again
   go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab, stopping / disabling a timer, changing firewall rules, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维脚本」 section
   of `internal/gui/help/help.html`.
-- **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and then closes the window; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
+- **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and a second press steps back to the session area without closing the tab; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
 - **Clusters and cluster monitoring**: the 集群 (Clusters) button on the title
-  bar's menu row opens a window of its own (always there, no session needed).
+  bar's menu row opens a 集群 page tab in the main window's tab strip (always
+  there, no session needed; one tab only, and closing it — the tab, or the
+  window it was torn out into, when that was the last place showing the page —
+  cancels the
+  snapshot read in flight and the run in progress).
   Clusters come from the vault's `clusters` (explicit members plus the
   `tags` / `group` / `keyword` selector — see the configuration section); the
   list shows each cluster's name, member count, roles and notes, and picking one
@@ -256,8 +294,9 @@ output it had — not merely a client that stopped waiting.
   level, alerts and their list, read time); one row at a time, a second click
   folds it. The window header carries 刷新, 导出 JSON / 导出 CSV (written as
   `cluster-<name>-<time>.json|csv`: `{cluster, rows}` or one CSV line per host)
-  and 上次刷新 HH:MM:SS; picking another cluster or closing the window cancels
-  the read in flight. Once a cluster with members is picked, a 运行 · <cluster>
+  and 上次刷新 HH:MM:SS; picking another cluster or closing this page (its tab,
+  or the window it was torn out into) cancels the read in flight. Once a cluster
+  with members is picked, a 运行 · <cluster>
   panel sits under the monitor matrix: the task is either 命令行 (a single-line
   input) or 脚本库脚本 (picked from the runbook library, title and id shown);
   runbook mode adds a `dry-run（只跑只读守卫）` checkbox, checked by default;
@@ -268,7 +307,7 @@ output it had — not merely a client that stopped waiting.
   waiting for this run only, the requests already sent are aborted on the daemon
   side by each host's 20-second `Request.Timeout`, and the hosts that never
   started or were still in flight come back as 已取消 (cancelled, not failed)
-  while finished rows stay on screen; switching clusters or closing the window
+  while finished rows stay on screen; switching clusters or closing this page
   cancels too. The result matrix has host / status (成功 / 失败 / 跳过 / 已取消,
   green / red / grey) / exit code / summary; a click opens stdout, stderr, the
   error and the duration under that row, one row at a time. Above the rows sit
@@ -279,8 +318,9 @@ output it had — not merely a client that stopped waiting.
   host,status,exit_code,error_code,error,duration_ms,stdout,stderr), written as
   `cluster-run-<name>-<time>.json|csv`. A run goes through the same `OpExec`
   path, approval gate and audit trail as the CLI (source `gui`), so a runbook's
-  real step asks for human approval here too. The window opens at 980×780
-  (minimum height 560). On the command line:
+  real step asks for human approval here too. The page fills the main window's
+  content area; torn out into a window of its own it opens at 980×680 (minimum
+  560×420). On the command line:
   `hufu-ssh cluster ls|show|monitor|run`.
 - **Files**: dual-pane SFTP with upload/download, mkdir, rename, delete,
   permissions and a transfer queue.
@@ -288,26 +328,41 @@ output it had — not merely a client that stopped waiting.
   shown with their status and errors.
 - **Monitor**: load, memory, disk, processes and logged-in users with
   80%/90% warning colours.
-- **Script library window (maintenance only)**: the 「脚本库」 button on the title
-  bar menu row (or `Ctrl+Shift+6`) opens a window of its own — it is not a mode
-  of the session toolbar. It is a plain button (no status dot, no right-click
+- **Script library page (maintenance only)**: the 「脚本库」 button on the title
+  bar menu row (or `Ctrl+Shift+6`) opens the 脚本库 page tab in the main window's
+  tab strip (one tab only; it is not a mode of the session toolbar; `Esc` steps
+  back to the sessions and leaves the tab open, and dragging it out makes it a
+  window of its own). It is a plain button (no status dot, no right-click
   menu), and neither the server manager row nor the session tab's right-click
-  menu carries a 「运维…」 / 「对这台主机运维…」 entry any more. The window has **no
+  menu carries a 「运维…」 / 「对这台主机运维…」 entry any more. The page has **no
   host drop-down, never connects to a host, collects nothing and has no run
-  button at all** (its header says 「只维护脚本：执行在会话的「脚本」页」). It is one
-  page: category chips (全部 + 体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 / 自定义),
-  a search box (title / id / description / tags) and the script cards — title,
-  category / source / AI badge pills, `N 条检查` / `N 个策略包` / `N 步` and one
-  sentence. The cards come from the packs, profiles and runbooks on this machine
-  (one card per object, no hardcoded list; a pack wins over a profile of the
-  same id, and a `*-post` pack is a runbook's closing re-check with no card of
-  its own — still selectable under 直接做). 查看完整定义 unfolds the category, the
-  source (内置·只读 / 自定义 / 工作区·只读), the AI badge, tags, applies_to and the
-  definition itself: a pack lists every check (id, title, severity,
+  button at all** (its header says 「只维护脚本：执行在会话的「脚本」页」). Under the
+  header sit the category chips (全部 + 体检 / 巡检 / 合规 / 升级 / 漏洞 / 加固 / 账号 /
+  自定义) and a search box (title / id / description / tags), then the scripts
+  read as **a list on the left, the definition on the right**: at a row width
+  of 720 or more (roughly a window 760 wide) the left column is a fixed 300
+  list of scripts — one row each, scrolling on its own, its title, one sentence
+  and the category / source / AI badge pills and `N 条检查` / `N 个策略包` / `N 步` —
+  and the right column is the selected script's full definition with its
+  editors, scrolling on its own; a click on a row selects it and the definition
+  appears beside it at once (there is no 查看完整定义 / 收起 button any more), and
+  the actions (导出 JSON / 复制为自定义 / 编辑 / 删除) sit above the definition so
+  they stay in sight. Below that width it falls back to one column with the
+  selected definition right under its row (an
+  editor opened from the definition sits in front of it; with no script
+  selected, an import-JSON or new editor opened from the header sits above the
+  list). The page has no window or minimum size of its own; torn out into a
+  window of its own the smallest is 560×420, which is still the one column.
+  The rows come from the
+  packs, profiles and runbooks on this machine (one row per object, no hardcoded
+  list; a pack wins over a profile of the same id, and a `*-post` pack is a
+  runbook's closing re-check with no row of its own — still selectable under
+  直接做). The definition gives the category, the source (内置·只读 / 自定义 /
+  工作区·只读), the AI badge, tags, applies_to and the definition itself: a pack lists every check (id, title, severity,
   `path op value`; `all` / `any` children indented) + raw JSON, a profile its
   member packs + raw JSON, a runbook the very same full definition the pane
   previews (per-step args, dry and real script previews, backup and rollback,
-  checks, facts sections, on_failure, raw JSON). The window creates
+  checks, facts sections, on_failure, raw JSON). The page creates
   (新建自定义流程 / 新建自定义策略包 / 导入 JSON) and copies (复制为自定义), and —
   for custom objects in the user directory only — edits and deletes
   (`~/.hufu-ssh/policies/<id>.json`, `~/.hufu-ssh/runbooks/<id>.json`; built-in
@@ -444,7 +499,7 @@ resize, double-click it to return to the default split.
   `ask 只规划` (default) / `allow 可执行` / `deny 仅人处理` — stored in the
   encrypted config as `ai.policy.participation`; it only fills in where a script
   or step declares no `ai`.
-- **Script AI badge**: script cards and their detail add a pill — `AI 可执行`
+- **Script AI badge**: script rows and their detail add a pill — `AI 可执行`
   (allow) / `需人确认` (ask) / `仅人处理` (deny) — resolved from the script's own
   `ai` declaration (a runbook also fuses every step's) and the global setting,
   i.e. exactly what `runbook_run` would enforce.
@@ -462,7 +517,7 @@ the same constraints MCP runs under.
 
 ### Settings
 
-The gear button opens a two-pane settings window:
+The gear button (or `Ctrl+Shift+E`) opens the 设置 page tab in the main window's tab strip — navigation on the left, content on the right (`Esc` steps back to the session area and leaves the tab open):
 
 | Page | Contents |
 |---|---|
@@ -836,7 +891,7 @@ packaging/              Linux desktop files, macOS Info.plist
   run `systemctl` in a terminal yourself;
 - schedules, firewall and services have their own pages in the session's 「系统」
   (System) pane — they read the host the session is connected to;
-  the script library window keeps only the scripts and never connects to a
+  the script library page keeps only the scripts and never connects to a
   host, so it has none of these three sub views; the 「脚本」 pane covers
   facts, checks, remediation and runbooks;
 - the two `net-firewall` checks are SKIP when the answer cannot be decided (no

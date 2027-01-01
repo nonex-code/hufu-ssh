@@ -26,50 +26,23 @@ func (a *App) activityFilter() *activityFilterState {
 	return v.(*activityFilterState)
 }
 
-// openActivity shows the AI activity log in its own window, so the start page
-// can stay empty. Main thread only.
+// openActivity shows the AI activity log as a tab of the main window, so the
+// start page can stay empty. Main thread only.
 func (a *App) openActivity() {
-	if a.activityWin != nil {
-		a.activityWin.Focus()
-		return
-	}
-	if a.window() == nil {
-		return // headless: tests render activityView directly
-	}
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("活动日志"),
-		Width:         760,
-		Height:        520,
-		MinWidth:      560,
-		MinHeight:     360,
-		DisableResize: false,
-		Content:       ui.View(a.activityView),
-	})
-	setWindowIcon(win)
-	a.activityWin = win
-	win.OnClosed(func() {
-		if a.activityWin == win {
-			a.activityWin = nil
-		}
-	})
-	win.Center()
-	win.Focus()
+	a.openPage(pageActivity)
 }
 
 func (a *App) closeActivity() {
-	if a.activityWin != nil {
-		a.activityWin.Close()
-	}
+	a.closePage(pageActivity)
 }
 
 func (a *App) activityView(c *ui.Context) {
 	t := a.applyTheme(c)
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeActivity() })
 	s := a.snapshot()
 	st := a.activityFilter()
 	entries := filterAudit(s.activity, st.filter)
 
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
 		ui.Row(c).Padding(20, 18).Gap(gapMid).AlignItems(ui.Center).Children(func() {
 			ui.Textf(c, tr("活动日志 · %d"), len(entries)).FontSize(fontPage).Bold()
 			ui.Spacer(c)
@@ -172,7 +145,7 @@ func (a *App) exportActivity(format string) {
 	st.exportErr = false
 	a.invalidateActivity()
 
-	path, filter, parent := s.auditPath, st.filter, a.activityWin
+	path, filter, parent := s.auditPath, st.filter, a.pageWindow(pageActivity)
 	go func() {
 		dst, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:      parent,
@@ -219,9 +192,7 @@ func auditExportExt(format string) string {
 	return "jsonl"
 }
 
-// invalidateActivity repaints the activity window if it is open.
+// invalidateActivity repaints the activity page where it is shown.
 func (a *App) invalidateActivity() {
-	if a.activityWin != nil {
-		a.activityWin.Invalidate()
-	}
+	a.invalidatePage(pageActivity)
 }

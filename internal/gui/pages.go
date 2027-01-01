@@ -1,0 +1,234 @@
+package gui
+
+import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// The seven standalone pages (settings, the server manager, the script
+// library, the activity log, the completion panel, the cluster window and the
+// help) are not windows of their own any more: each one is a page tab in the
+// main window's tab strip, beside the home tab and the sessions. A page tab
+// can be dragged out into a window of its own again (detached.go), and a
+// second click on the menu button only brings the page tab that is already
+// open to the front.
+//
+// The page's own state stays on the App (a.settingsTab, a.ops, a.clusterSt,
+// a.completerUI, a.hostsUI, the activity filter, the help state), so closing
+// the tab and opening it again — or tearing it out and closing that window —
+// loses nothing but the tab.
+const (
+	pageSettings  = "settings"
+	pageServers   = "servers"
+	pageOps       = "ops"
+	pageActivity  = "activity"
+	pageCompleter = "completer"
+	pageCluster   = "cluster"
+	pageHelp      = "help"
+)
+
+// pageTitle is the name a page goes by: the tab label, the window title while
+// it is in front, and the title of a window it is torn out into.
+func pageTitle(id string) string {
+	switch id {
+	case pageSettings:
+		return tr("设置")
+	case pageServers:
+		return tr("服务器")
+	case pageOps:
+		return tr("脚本库")
+	case pageActivity:
+		return tr("活动日志")
+	case pageCompleter:
+		return tr("命令补全")
+	case pageCluster:
+		return tr("集群")
+	case pageHelp:
+		return tr("帮助")
+	}
+	return id
+}
+
+// pageIcon is the icon the page's tab carries, the same glyph the menu row's
+// button for it draws.
+func pageIcon(id string) string {
+	switch id {
+	case pageSettings:
+		return "gear"
+	case pageServers:
+		return "server"
+	case pageOps:
+		return "wrench"
+	case pageActivity:
+		return "audit"
+	case pageCompleter:
+		return "history"
+	case pageCluster:
+		return "server"
+	case pageHelp:
+		return "help"
+	}
+	return "file"
+}
+
+// pageIndex is the page's place in a.pages, or -1 when it is not open.
+func (a *App) pageIndex(id string) int {
+	for i, p := range a.pages {
+		if p == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// pageOpen reports whether the page is open as a tab.
+func (a *App) pageOpen(id string) bool { return a.pageIndex(id) >= 0 }
+
+// openPage brings a page to the front: it becomes a tab when it is not open
+// yet (appended, so the tabs keep the order they were opened in) and it is
+// the page the content area shows. A second open of the same page is the
+// singleton the old window was: the tab is already there, it just comes
+// forward.
+func (a *App) openPage(id string) {
+	if !a.pageOpen(id) {
+		a.pages = append(a.pages, id)
+	}
+	a.activePage = id
+	a.invalidate()
+}
+
+// closePage closes a page's tab (its ✕). The page's state stays on the App, so
+// opening it again shows what it showed before. Closing the page in front
+// returns the content area to the session side, as the ✕ of a page tab does.
+//
+// The page's cleanup (pageClosed) runs only when this was the last place the
+// page was shown: if a window it was torn out into still shows it, the page is
+// still open and nothing of its state may be dropped.
+func (a *App) closePage(id string) {
+	kept := a.pages[:0]
+	for _, p := range a.pages {
+		if p != id {
+			kept = append(kept, p)
+		}
+	}
+	a.pages = kept
+	if !a.pageShown(id) {
+		a.pageClosed(id)
+	}
+	if a.activePage == id {
+		a.activePage = ""
+		a.askTerminalFocus()
+	}
+	a.invalidate()
+}
+
+// pageShown reports whether anything still shows a page: its tab on the main
+// window's strip, or a window it was torn out into. A page can be in two places
+// at once — torn out, then opened again from the menu — and its cleanup runs
+// only when the last of them goes.
+func (a *App) pageShown(id string) bool {
+	if a.pageOpen(id) {
+		return true
+	}
+	for _, d := range a.detached {
+		if d.page == id {
+			return true
+		}
+	}
+	return false
+}
+
+// pageClosed drops the state that belongs to a page being shown: what the old
+// windows did in their OnClosed handlers.
+func (a *App) pageClosed(id string) {
+	switch id {
+	case pageSettings:
+		a.resetPasswd()
+	case pageOps:
+		a.ensureOps().open = false
+	case pageCompleter:
+		a.completerUI.loaded = false
+	case pageCluster:
+		// The read and the run in flight belong to the page being gone.
+		st := a.ensureCluster()
+		st.open = false
+		st.cancelRead()
+		st.cancelRun()
+	case pageHelp:
+		a.closeHelpView()
+	}
+}
+
+// closePageAnywhere closes a page wherever it is shown: its tab on the main
+// window's strip, and any window it was torn out into. A page's own close
+// button uses this, so it does what it says in either place.
+func (a *App) closePageAnywhere(id string) {
+	if a.pageOpen(id) {
+		a.closePage(id)
+	}
+	for _, d := range append([]*detachedWindow(nil), a.detached...) {
+		if d.page == id {
+			a.closeDetachedWindow(d)
+		}
+	}
+}
+
+// dismissPage is Esc while a page tab is in front: it returns to the session
+// side and leaves the page's tab open — the ✕ closes a page tab, Esc only
+// steps out of it. A page whose own transient state Esc clears does that
+// first, as the server manager always did with its filters.
+func (a *App) dismissPage() {
+	if a.activePage == pageServers && a.serversFilterActive() {
+		a.clearServerFilters()
+		a.invalidate()
+		return
+	}
+	a.activePage = ""
+	a.askTerminalFocus()
+	a.invalidate()
+}
+
+// pageWindow is the window showing a page: the window it was torn out into,
+// otherwise the main window. Dialogs a page opens parent on it.
+func (a *App) pageWindow(id string) *mygo.Window {
+	for _, d := range a.detached {
+		if d.page == id && d.win != nil {
+			return d.win
+		}
+	}
+	return a.window()
+}
+
+// invalidatePage repaints whatever shows a page: the main window and the
+// window a page was torn out into, if that is where it is.
+func (a *App) invalidatePage(id string) {
+	a.invalidate()
+	for _, d := range a.detached {
+		if d.page == id && d.win != nil {
+			d.win.Invalidate()
+		}
+	}
+}
+
+// pageView draws one page in a content area: the main window's tab body while
+// the page is in front, or the body of a window the page was torn out into.
+// The page's own state and its view are what they always were when it was a
+// window; only the frame around it changed.
+func (a *App) pageView(c *ui.Context, t *ui.Theme, id string) {
+	switch id {
+	case pageSettings:
+		a.settingsView(c)
+	case pageServers:
+		a.serversView(c)
+	case pageOps:
+		a.opsWindowView(c)
+	case pageActivity:
+		a.activityView(c)
+	case pageCompleter:
+		a.completerPanelView(c)
+	case pageCluster:
+		a.clusterWindowView(c)
+	case pageHelp:
+		a.helpView(c)
+	}
+}

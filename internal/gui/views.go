@@ -30,6 +30,15 @@ func (a *App) view(c *ui.Context) {
 		a.syncTitle()
 		a.tabStrip(c, t, s)
 
+		// A page in front takes the room the sessions would show. The AI side
+		// panel belongs to the session side: it is drawn with the sessions, not
+		// over a page.
+		if a.activePage != "" {
+			a.pageView(c, t, a.activePage)
+			a.refocusTerm = false
+			return
+		}
+
 		// When the AI panel is open, split the main area.
 		aiOpen := a.aiPanel.open && a.aiEng != nil
 		mainArea := func() {
@@ -61,15 +70,19 @@ func (a *App) view(c *ui.Context) {
 	})
 }
 
-// syncTitle puts the active session in the window title, as a terminal app does.
+// syncTitle puts the active session (or the page in front) in the window
+// title, as a terminal app does.
 func (a *App) syncTitle() {
 	w := a.window()
 	if w == nil {
 		return
 	}
 	want := "hufu-ssh"
-	if tb := a.activeTerminal(); tb != nil {
-		want = "hufu-ssh — " + tb.host
+	switch {
+	case a.activePage != "":
+		want = "hufu-ssh — " + pageTitle(a.activePage)
+	case a.activeTerminal() != nil:
+		want = "hufu-ssh — " + a.activeTerminal().host
 	}
 	if want != a.lastTitle {
 		a.lastTitle = want
@@ -95,6 +108,16 @@ func (a *App) shortcuts(c *ui.Context) {
 		}
 	}
 
+	// A page tab in front owns Esc: it steps back to the session side and
+	// leaves the page's tab open (the tab's ✕ is what closes it). The binding
+	// stops here — the session behind the page is not on screen, so its
+	// terminal must not see the key; click back to it and the keys below apply
+	// again.
+	if a.activePage != "" {
+		c.OnWindowShortcut(0, ui.KeyEscape, func() { a.dismissPage() })
+		return
+	}
+
 	// The terminal gets these keys itself; a shell or a TUI needs them.
 	if tb := a.activeTerminal(); tb != nil && tb.mode() == modeTerminal {
 		return
@@ -112,6 +135,9 @@ func (a *App) shortcuts(c *ui.Context) {
 }
 
 // cycleTab moves through the start page and the sessions, wrapping around.
+// Ctrl+Tab is the keyboard's tab switch, so it also leaves a page in front: the
+// session it moves to is the one that shows (a switch to a tab nobody can see
+// would be a hidden change of state).
 func (a *App) cycleTab(step int) {
 	n := len(a.tabs) + 1 // the start page sits at -1
 	if n <= 1 {
@@ -122,6 +148,7 @@ func (a *App) cycleTab(step int) {
 		cur += n
 	}
 	a.activeTab = cur - 1
+	a.activePage = ""
 	a.askTerminalFocus()
 	a.invalidate()
 }
@@ -222,7 +249,9 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 	if rowW <= 0 {
 		rowW = 1200
 	}
-	n := len(a.tabs)
+	// The row holds the session tabs first and the page tabs after them, so the
+	// overflow layout counts both.
+	n := len(a.tabs) + len(a.pages)
 	cols := tabLabelMaxCols
 	maxNat := tabMinW
 	for i := range a.tabs {
@@ -230,16 +259,29 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			maxNat = w
 		}
 	}
+	for _, id := range a.pages {
+		if w := pageTabNaturalW(pageTitle(id), cols); w > maxNat {
+			maxNat = w
+		}
+	}
 	l := tabRowLayoutFor(rowW, n, maxNat)
 	a.tabRow = l
+	// pos is where the tab in front sits in the row: a session's index, or the
+	// sessions plus a page's index; -1 is the home tab.
+	pos := a.activeTab
+	if a.activePage != "" {
+		if i := a.pageIndex(a.activePage); i >= 0 {
+			pos = len(a.tabs) + i
+		}
+	}
 	// Bring the active tab into view when what is shown changes (another tab,
 	// another count, a resized window); the user's own scrolling is left alone.
-	shown := tabRowShown{tab: a.activeTab, n: n, w: rowW}
+	shown := tabRowShown{tab: pos, n: n, w: rowW}
 	changed := shown != a.tabShown
 	a.tabShown = shown
 	x := a.tabScroll.X
-	if changed && a.activeTab >= 0 {
-		x0 := float32(a.activeTab) * (l.tabW + tabGap)
+	if changed && pos >= 0 {
+		x0 := float32(pos) * (l.tabW + tabGap)
 		x1 := x0 + l.tabW
 		if x1 > x+l.viewportW {
 			x = x1 - l.viewportW
@@ -262,6 +304,11 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			for i := range a.tabs {
 				a.sessionTab(c, t, i, l.tabW)
 			}
+			// Over a copy: closing a page tab cuts a.pages while the row is
+			// still being built.
+			for _, id := range append([]string(nil), a.pages...) {
+				a.pageTab(c, t, id, l.tabW)
+			}
 			a.newTabButton(c, t, s)
 		})
 		if l.overflow {
@@ -269,6 +316,18 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			a.allTabsButton(c, t)
 		}
 	})
+	// A tab dragged past the window's edge leaves here, once the row is built.
+	if r := a.pendingTear; r != nil {
+		a.pendingTear = nil
+		switch {
+		case r.page != "":
+			a.tearOffPage(r.page, r.at)
+		default:
+			if i := a.tabIndex(r.tabID); i >= 0 {
+				a.tearOffSession(i, r.at)
+			}
+		}
+	}
 	// The one hairline under the whole strip.
 	ui.Divider(c)
 }
@@ -298,6 +357,17 @@ func tabNaturalW(label string, cols int) float32 {
 		c = cols
 	}
 	return 16 + 11 + float32(c)*7.4 + 17
+}
+
+// pageTabNaturalW is the width a page tab wants: its padding, the page's icon,
+// the name and the ✕ that closes it, in the same 7.4 DIPs a column the session
+// labels use.
+func pageTabNaturalW(label string, cols int) float32 {
+	c := labelCols(label)
+	if c > cols {
+		c = cols
+	}
+	return 16 + 13 + 4 + float32(c)*7.4 + 4 + 14
 }
 
 // tabRowShown is what the tab row last showed: which tab was active, how many
@@ -396,9 +466,18 @@ func (a *App) allTabsButton(c *ui.Context, t *ui.Theme) {
 			if g.active.host != "" && g.active.host != title {
 				text += " · " + g.active.host
 			}
-			if m.Item(text).Checked(a.activeTab == i).Chosen() {
+			if m.Item(text).Checked(a.activePage == "" && a.activeTab == i).Chosen() {
 				a.activeTab = i
+				a.activePage = ""
 				a.askTerminalFocus()
+				a.invalidate()
+			}
+		}
+		// The page tabs come after the sessions, in the row's own order.
+		for _, id := range a.pages {
+			title := pageTitle(id)
+			if m.Item(title).Checked(a.activePage == id).Chosen() {
+				a.activePage = id
 				a.invalidate()
 			}
 		}
@@ -544,18 +623,20 @@ func (a *App) stripButton(c *ui.Context, t *ui.Theme, id, name, label string, co
 	}
 	if el.Clicked() {
 		on()
-		// A strip button opens a window of its own: the terminal keeps the
-		// keyboard for when the human comes back to it (issue #20).
+		// A strip button opens a page tab: the terminal keeps the keyboard
+		// for when the human comes back to it (issue #20) — while a page is
+		// in front the request simply lapses at the end of the frame.
 		a.askTerminalFocus()
 	}
 }
 
 // homeTab is the pinned first tab: it always exists, cannot be closed, and
-// clicks back to the home page from any session. It sits outside the scrolling
-// part of the row, so it never scrolls away (issue #33).
+// clicks back to the home page from any session or page. It sits outside the
+// scrolling part of the row, so it never scrolls away (issue #33).
 func (a *App) homeTab(c *ui.Context, t *ui.Theme) {
+	home := a.activePage == "" && a.activeTab < 0
 	color := t.TextMuted
-	if a.activeTab < 0 {
+	if home {
 		color = t.Text
 	}
 	row := ui.Row(c.Key("tab:home")).Label(tr("主页")).Tooltip(withShortcut(tr("主页"), "tab:home")).Gap(4).
@@ -566,13 +647,14 @@ func (a *App) homeTab(c *ui.Context, t *ui.Theme) {
 	})
 	// Same emphasis as the sessions: a 2px ink bar under the active tab.
 	switch {
-	case a.activeTab < 0:
+	case home:
 		row.BorderColor(t.Text)
 	case row.Hovered():
 		row.Background(t.SurfaceHover)
 	}
 	if row.Clicked() {
 		a.activeTab = -1
+		a.activePage = ""
 		a.invalidate()
 	}
 }
@@ -588,6 +670,7 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tabW float32) {
 		return
 	}
 	tb := g.active
+	active := a.activePage == "" && a.activeTab == idx
 	label := tabTitle(g)
 	var labelEl ui.Element
 	row := ui.Row(c.Key(tabKey(g))).Label(tr("切换到 ")+label).
@@ -630,14 +713,14 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tabW float32) {
 		// the tests read it — and SingleLine clips it with an ellipsis when the
 		// compressed tab is too narrow for it (issue #33).
 		labelEl = ui.Text(c, shortLabel(label, tabLabelMaxCols)).FontSize(fontBody).SingleLine().Grow(1).Shrink(1)
-		if a.activeTab == idx {
+		if active {
 			labelEl = labelEl.Bold().TextColor(t.Text)
 		} else {
 			labelEl = labelEl.TextColor(t.TextMuted)
 		}
 		// Only the active tab carries a close button: it keeps every tab
 		// narrow, and an inactive one closes from its right-click menu.
-		if a.activeTab == idx {
+		if active {
 			closeBtn := ui.ButtonBase(c.Key("close")).Label(tr("断开 ") + tb.host).
 				Tooltip(withShortcut(tr("断开 ")+tb.host, "tab:close")).Width(14).Height(14).Radius(3)
 			closeBtn.Children(func() {
@@ -666,19 +749,88 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tabW float32) {
 		a.tabDrop = tabDropTarget{}
 		a.moveTab(dropID, g.id, after)
 	}
+	// A drag let go past the window's edge: the tab leaves the main window
+	// for a window of its own (detached.go). The point is in the window's
+	// coordinates; mygo's drag reports it even outside the window.
+	if at, ok := row.DragMissed(); ok && outsideWindow(c, at) {
+		a.pendingTear = &tearOff{tabID: g.id, at: at}
+	}
 	// Flat, like the home tab: ink color and an underline mark the active one.
 	switch {
-	case a.activeTab == idx:
+	case active:
 		row.BorderColor(t.Text)
 	case row.Hovered():
 		row.Background(t.SurfaceHover)
 	}
 	if row.Clicked() || labelEl.Clicked() {
 		a.activeTab = idx
+		a.activePage = ""
 		a.askTerminalFocus()
 		a.invalidate()
 	}
 }
+
+// pageTab is one open page on the strip: the page's icon, its name and a ✕,
+// the way a browser shows a page that is not a session. A click brings the
+// page to the front, the ✕ closes the tab (the page's state stays on the App),
+// and the tab is a drag source of its own so it can be dragged out into a
+// window (detached.go) without the session tabs taking it for a reorder.
+func (a *App) pageTab(c *ui.Context, t *ui.Theme, id string, tabW float32) {
+	active := a.activePage == id
+	title := pageTitle(id)
+	var labelEl ui.Element
+	row := ui.Row(c.Key("pagetab:"+id)).Label(tr("切换到 ")+title).
+		Tooltip(title+" · "+tr("单击切换到该页面；拖出窗口可拆成独立窗口")).
+		Gap(4).Width(tabW).Height(controlH).Padding(8, 0).Radius(3).
+		BorderWidth(0, 0, 2, 0).BorderColor(ui.Transparent)
+	row.Drag(pageDrag(id))
+	row.Children(func() {
+		iconColor := t.TextMuted
+		if active {
+			iconColor = t.Accent
+		}
+		ui.Icon(c, icon(pageIcon(id))).Size(13, 13).TextColor(iconColor)
+		labelEl = ui.Text(c, shortLabel(title, tabLabelMaxCols)).FontSize(fontBody).SingleLine().Grow(1).Shrink(1)
+		if active {
+			labelEl = labelEl.Bold().TextColor(t.Accent)
+		} else {
+			labelEl = labelEl.TextColor(t.TextMuted)
+		}
+		// A page tab always carries its ✕: no shell is running in a page, and
+		// closing it loses no state.
+		closeLabel := tr("关闭页面 ") + title
+		closeBtn := ui.ButtonBase(c.Key("close")).Label(closeLabel).Tooltip(closeLabel).
+			Width(14).Height(14).Radius(3)
+		closeBtn.Children(func() {
+			ui.Icon(c, icon("x")).Size(9, 9).TextColor(t.TextMuted)
+		})
+		if closeBtn.Hovered() {
+			closeBtn.Background(t.SurfacePressed)
+		}
+		if closeBtn.Clicked() {
+			a.closePage(id)
+			return
+		}
+	})
+	if at, ok := row.DragMissed(); ok && outsideWindow(c, at) {
+		a.pendingTear = &tearOff{page: id, at: at}
+	}
+	switch {
+	case active:
+		row.BorderColor(t.Accent)
+	case row.Hovered():
+		row.Background(t.SurfaceHover)
+	}
+	if row.Clicked() || labelEl.Clicked() {
+		a.activePage = id
+		a.invalidate()
+	}
+}
+
+// pageDrag is the drag value of a page tab: a type of its own, so the session
+// tabs (which drag and accept ints, to reorder) never take a page for a tab to
+// move. A page tab is only ever dragged out into a window of its own.
+type pageDrag string
 
 // labelCols is how many terminal columns s takes: wide (CJK) runes are two,
 // the rest one. It is what shortLabel cuts with.
