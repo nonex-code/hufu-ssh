@@ -305,6 +305,46 @@ func TestCycleTabFromAPageShowsTheSession(t *testing.T) {
 	}
 }
 
+// TestHomeShortcutFromAPageShowsTheStartPage: Ctrl+Shift+T goes to the start
+// page. With a page in front it leaves the page and shows the start page — the
+// same rule as the other tab keys: never a change of state nobody can see. It
+// comes back even when the start page is already the (covered) activeTab.
+func TestHomeShortcutFromAPageShowsTheStartPage(t *testing.T) {
+	a := readyApp(demoHosts...)
+	a.tabs = []*terminalTab{{id: 1, host: "prod"}}
+	a.groups = []*tabGroup{newGroup(a.tabs[0])}
+	a.activeTab = 0
+	a.openSettings()
+	tt := ui.NewTester(a.view, 1200, 760)
+	tt.Frame()
+
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyT)
+	tt.Frame()
+	if a.activePage != "" {
+		t.Fatalf("Ctrl+Shift+T left the page in front: active=%q", a.activePage)
+	}
+	if a.activeTab != -1 {
+		t.Fatalf("Ctrl+Shift+T did not go to the start page: activeTab=%d", a.activeTab)
+	}
+	if tt.HasText("窗口外观") {
+		t.Fatalf("the page is still what the window shows after Ctrl+Shift+T: %v", tt.Texts())
+	}
+	if !a.pageOpen(pageSettings) {
+		t.Fatalf("Ctrl+Shift+T closed the page tab: %v", a.pages)
+	}
+
+	// The start page is already the activeTab and a page covers it: the key
+	// still brings the start page back instead of being swallowed.
+	a.activeTab = -1
+	a.activePage = pageSettings
+	tt.Frame()
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyT)
+	tt.Frame()
+	if a.activePage != "" {
+		t.Fatalf("Ctrl+Shift+T with the start page behind a page was swallowed: active=%q", a.activePage)
+	}
+}
+
 // TestOpsPageEscDoesNotCloseItsTab: the script library is one of the seven page
 // tabs and obeys the main window's Esc like the other six — Esc steps back to
 // the session side and the tab stays on the strip; only its ✕ closes it. The
