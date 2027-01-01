@@ -1576,6 +1576,9 @@ hufu-ssh ping &lt;host&gt;
 hufu-ssh monitor &lt;host&gt;
 hufu-ssh monitor history &lt;host&gt; [--since 6h] [--until 1h] [--step 1m]
                            [--range 1h|24h|7d|all] [--purge]
+hufu-ssh cluster ls [--endpoint ADDR]
+hufu-ssh cluster show &lt;name&gt; [--endpoint ADDR]
+hufu-ssh cluster monitor &lt;name&gt; [--concurrency N] [--timeout S] [--endpoint ADDR]
 hufu-ssh facts &lt;host&gt; [--refresh|--last]
 hufu-ssh check &lt;host&gt; --pack NAME | --profile NAME [--facts FILE]
 hufu-ssh safe list
@@ -1634,6 +1637,7 @@ hufu-ssh version</code></pre>
     <ul>
       <li><code>defaults</code>：<code>timeout</code>、<code>connect_timeout</code>、<code>max_output</code>、<code>idle_lock</code>、<code>known_hosts</code>、<code>approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>approval_timeout</code>、<code>upload_roots</code>、<code>download_roots</code>、<code>audit_log</code>、<code>groups</code>、<code>bookmarks</code>、<code>policy</code>（<code>block</code> / <code>review</code>）、<code>health</code>（<code>interval</code>、<code>timeout</code>、<code>retries</code>、<code>retain</code>、<code>warn</code>、<code>crit</code>、<code>cooldown</code>、<code>services</code>、<code>notify</code>、<code>monitor</code>…）。</li>
       <li><code>hosts.&lt;别名&gt;</code>：<code>addr</code>、<code>user</code>、<code>group</code>、<code>tags</code>、<code>notes</code>、<code>auth</code>（<code>type</code> 为 <code>key</code> 或 <code>password</code>，<code>key</code>、<code>passphrase</code>、<code>password</code>）、<code>host_key</code>、<code>workdir</code>、<code>forwards</code>、<code>elevate</code>、<code>approval</code>、<code>health</code>、超时覆盖等。</li>
+      <li><code>clusters.&lt;名字&gt;</code>：<code>members</code>（显式成员，按声明顺序在前）、<code>tags</code> / <code>group</code> / <code>keyword</code>（选择器：设了的字段都要命中）、<code>roles</code>（别名 → 角色）、<code>notes</code>。</li>
       <li><code>ai</code>：<code>enabled</code>、<code>endpoint</code>、<code>api_key</code>、<code>timeout</code>、<code>models</code>、<code>active_model</code>、<code>policy</code>（<code>approval</code>、<code>max_concurrent</code>、<code>terminal</code>、<code>participation</code>）、<code>context</code>、<code>memory</code>。</li>
       <li><code>mcp</code>：外部 MCP 服务器列表与 <code>permissions</code>（<code>allow</code> / <code>approval</code> / <code>deny</code>，键可为 <code>server</code>、<code>server.tool</code>、<code>*</code>）。</li>
       <li>规则字段：<code>cmd</code>（命令名）、<code>arg</code>（参数包含匹配）、<code>path</code>（路径前缀匹配），为空即不限制。</li>

@@ -75,6 +75,10 @@ hufu-ssh monitor <host>       # 健康快照（同 ssh_health 的 JSON）
 hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge]
                               # 读 ~/.hufu-ssh/monitor 里保存的历史（默认不落盘）；--purge 删历史，走审批门
+hufu-ssh cluster ls [--endpoint ADDR]
+hufu-ssh cluster show <name> [--endpoint ADDR]
+hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+                              # 并发读每台成员的快照，输出集群监控矩阵（JSON）
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]
@@ -268,6 +272,14 @@ vault 内的 JSON 结构：
       }
     }
   },
+  "clusters": {
+    "web": {
+      "members": ["prod"],
+      "tags": ["web"],
+      "roles": {"prod": "primary"},
+      "notes": "对外服务"
+    }
+  },
   "ai": {
     "enabled": false,
     "endpoint": "https://api.openai.com/v1",
@@ -299,6 +311,7 @@ vault 内的 JSON 结构：
   规则字段：`cmd`（命令名）、`arg`（参数包含匹配）、`path`（路径前缀匹配），为空则不限制。
   含变量或嵌套过深的命令无法静态分析，一律进入 review。
 - `defaults.groups` 决定分组顺序；主机上的 `group` 会自动补进去。
+- `clusters`：具名集群，键是集群名。`members` 是显式成员（按声明顺序在前）；`tags` / `group` / `keyword` 是选择器（与 `exec --tag/--group` 和菜单筛选同一套语义，设了的字段都要命中），命中的主机按目录顺序补在后面并去掉重复；`roles` 是「别名 → 角色」（自由文本，不要求别名已存在）；`notes` 是备注。显式写的别名即使不在目录里也保留、不会被静默丢掉（错误会在成员行里报出）；名字与成员去空白、空名丢弃。
 - `ai`：内置 Copilot 的配置。`enabled` 打开面板；`endpoint` / `api_key` 指向模型服务
   （密钥同样支持 `env:` / `file:` 引用）；`models` 列出可选模型，`active_model` 指定当前使用的；
   `ai.policy.approval` 是 AI 动作的审批口径（`auto` / `elevate` / `always`），`max_concurrent`

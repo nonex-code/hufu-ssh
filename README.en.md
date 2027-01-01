@@ -89,6 +89,10 @@ hufu-ssh monitor <host>       # health snapshot (same JSON as ssh_health)
 hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge]
                               # read the history saved under ~/.hufu-ssh/monitor; --purge deletes it (approval-gated)
+hufu-ssh cluster ls [--endpoint ADDR]
+hufu-ssh cluster show <name> [--endpoint ADDR]
+hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+                              # one snapshot per member concurrently, printed as the cluster monitor matrix (JSON)
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]
@@ -508,6 +512,14 @@ The JSON inside the vault looks like this:
       }
     }
   },
+  "clusters": {
+    "web": {
+      "members": ["prod"],
+      "tags": ["web"],
+      "roles": {"prod": "primary"},
+      "notes": "public-facing"
+    }
+  },
   "ai": {
     "enabled": false,
     "endpoint": "https://api.openai.com/v1",
@@ -538,6 +550,14 @@ The JSON inside the vault looks like this:
   no directory restriction (the vault, audit log and `~/.ssh` are always
   blocked); set them to confine AI/CLI local files to those directories.
 - `defaults.groups` orders the groups; host `group` values are added to it.
+- `clusters`: named clusters, keyed by the cluster name. `members` are the
+  explicit members (first, in declaration order); `tags` / `group` / `keyword`
+  are the selector (the same semantics as `exec --tag/--group` and the menu
+  filter — every field that is set must match), and the hosts it matches are
+  appended in catalogue order without duplicates; `roles` maps an alias to a
+  free-form role name; `notes` is free text. An explicit alias that is not in
+  the catalogue is kept rather than silently dropped (the member line reports
+  it); names and members are trimmed and empty names dropped.
 - `defaults.policy`: the global shell command policy, parsed from an AST.
   Commands matching `block` are refused; commands matching `review` open an
   approval window for a human; anything in neither list runs. Rule fields are
