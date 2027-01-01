@@ -71,6 +71,8 @@ func run(args []string) int {
 		return cmdPing(rest)
 	case "monitor":
 		return cmdMonitor(rest)
+	case "cluster":
+		return cmdCluster(rest)
 	case "container":
 		return cmdContainer(rest)
 	case "facts":
@@ -152,6 +154,15 @@ func usage(w *os.File) {
   hufu-ssh monitor <host> [--endpoint ADDR]
         Print the host's health snapshot as JSON (CPU, load, memory, disk,
         network, TCP, processes; the same payload as the ssh_health tool).
+  hufu-ssh cluster ls [--endpoint ADDR]
+  hufu-ssh cluster show <name> [--endpoint ADDR]
+  hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+        Clusters are named sets of hosts kept in the vault's catalogue (explicit
+        members plus a selector on tags / group / keyword). ls prints every
+        cluster with its resolved members, show prints one cluster in full, and
+        monitor reads one health snapshot per member concurrently
+        (--concurrency, default 5, at most 32; --timeout seconds per host,
+        default 20) and prints the cluster monitor matrix as JSON.
   hufu-ssh container ps <host> [--all] [--backend docker|podman] [--endpoint ADDR]
   hufu-ssh container logs <host> <name> [--tail 200] [--backend docker|podman]
                           [--endpoint ADDR]
