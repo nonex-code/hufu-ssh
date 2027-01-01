@@ -100,6 +100,10 @@ func (a *App) openPage(id string) {
 // closePage closes a page's tab (its ✕). The page's state stays on the App, so
 // opening it again shows what it showed before. Closing the page in front
 // returns the content area to the session side, as the ✕ of a page tab does.
+//
+// The page's cleanup (pageClosed) runs only when this was the last place the
+// page was shown: if a window it was torn out into still shows it, the page is
+// still open and nothing of its state may be dropped.
 func (a *App) closePage(id string) {
 	kept := a.pages[:0]
 	for _, p := range a.pages {
@@ -108,12 +112,30 @@ func (a *App) closePage(id string) {
 		}
 	}
 	a.pages = kept
-	a.pageClosed(id)
+	if !a.pageShown(id) {
+		a.pageClosed(id)
+	}
 	if a.activePage == id {
 		a.activePage = ""
 		a.askTerminalFocus()
 	}
 	a.invalidate()
+}
+
+// pageShown reports whether anything still shows a page: its tab on the main
+// window's strip, or a window it was torn out into. A page can be in two places
+// at once — torn out, then opened again from the menu — and its cleanup runs
+// only when the last of them goes.
+func (a *App) pageShown(id string) bool {
+	if a.pageOpen(id) {
+		return true
+	}
+	for _, d := range a.detached {
+		if d.page == id {
+			return true
+		}
+	}
+	return false
 }
 
 // pageClosed drops the state that belongs to a page being shown: what the old
