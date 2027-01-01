@@ -55,13 +55,22 @@ type scheduleState struct {
 	writeAt       time.Time
 	writeGen      int32
 
-	// systemd timers: the list, which one is picked and the pending action.
+	// systemd timers: the list and the pending action.
 	timersLoaded bool
 	timersBusy   bool
 	timers       []cronjobs.Timer
 	timersErr    string
 	timersGen    int32
-	timerSel     string
+
+	// expanded is the row whose panel is open right under the one 定时任务
+	// list: "cron:<i>" for the i-th crontab entry, "timer:<unit>" for a
+	// systemd timer, "" while every row is folded. One row at a time; a
+	// switch or a 刷新 folds it again (refreshSystemSchedule).
+	expanded string
+	// timerSel mirrors the unit of the expanded timer row ("" while a crontab
+	// entry is open or nothing is): expanded owns the open row, and timerSel
+	// stays in step so "which timer is picked" has one answer.
+	timerSel string
 
 	timerAction   string
 	timerUnit     string
@@ -78,13 +87,22 @@ type scheduleState struct {
 // ── reading ────────────────────────────────────────────────────────────────
 
 // refreshSystemSchedule re-reads both halves of the sub view: the pane's 刷新
-// button and switching to this sub view both land here.
+// button, opening the pane and switching back to this sub view all land here.
+// The open row is folded first: a fresh read is a new picture of the host, so
+// the panel that was open belongs to the picture before it.
 func (a *App) refreshSystemSchedule(tb *terminalTab) {
 	if tb.systemPane == nil {
 		return
 	}
+	a.scheduleFoldAll(tb.systemPane.scheduleState())
 	a.scheduleLoadCrontab(tb)
 	a.scheduleLoadTimers(tb)
+}
+
+// scheduleFoldAll folds the open row and forgets the timer it mirrored.
+func (a *App) scheduleFoldAll(st *scheduleState) {
+	st.expanded = ""
+	st.timerSel = ""
 }
 
 // scheduleLoadCrontab reads the host's crontab with a plain read-only hook. A
@@ -137,6 +155,11 @@ func (a *App) scheduleLoadCrontab(tb *terminalTab) {
 		st.crontabErr = ""
 		st.crontab = loaded
 		st.crontabNone = none
+		// A crontab entry is named by its index, and a reload shifts the
+		// indices, so an open crontab row (never a timer's) is folded.
+		if strings.HasPrefix(st.expanded, "cron:") {
+			st.expanded = ""
+		}
 		a.invalidate()
 	}
 	if a.window() == nil {
@@ -196,9 +219,12 @@ func (a *App) scheduleLoadTimers(tb *terminalTab) {
 		}
 		st.timersErr = ""
 		st.timers = timers
-		// A selection that is no longer in the list is dropped, so the action
-		// card can never act on a timer the host does not have.
-		if st.timerSel != "" && !schedHasTimer(timers, st.timerSel) {
+		// An open timer row that is no longer in the list is folded, so the
+		// panel can never act on a timer the host does not have; the timer
+		// that is still there keeps its panel open across the reload, so the
+		// result of the action that triggered it stays on screen.
+		if unit, ok := strings.CutPrefix(st.expanded, "timer:"); ok && !schedHasTimer(timers, unit) {
+			st.expanded = ""
 			st.timerSel = ""
 		}
 		a.invalidate()
@@ -414,20 +440,15 @@ func scheduleFieldError(err error) string {
 
 // ── acting on timers (plan-first) ──────────────────────────────────────────
 
-// scheduleSelectTimer picks the timer the action buttons act on and drops a
-// pending action that belonged to the one picked before.
+// scheduleSelectTimer opens the named timer's row (making it the one whose
+// panel the action buttons live in) and drops a pending action that belonged
+// to the row open before. It is the named form of clicking a timer row
+// (scheduleToggleRow); an already open timer stays open.
 func (a *App) scheduleSelectTimer(tb *terminalTab, unit string) {
-	st := tb.systemPane.scheduleState()
-	st.timerSel = unit
-	st.timerAction = ""
-	st.timerUnit = ""
-	st.timerCmd = ""
-	st.timerLabel = ""
-	st.timerErr = ""
-	st.timerOut = ""
-	st.timerApproval = ""
-	st.timerAt = time.Time{}
-	a.invalidate()
+	key := "timer:" + unit
+	if tb.systemPane.scheduleState().expanded != key {
+		a.scheduleToggleRow(tb, key)
+	}
 }
 
 // scheduleAskTimer validates the unit name, builds the command and shows it.
@@ -572,94 +593,349 @@ func scheduleTimerDanger(action string) bool {
 	return action == "stop" || action == "disable"
 }
 
-// systemScheduleView renders the 定时任务 sub view of the 系统 pane: the
-// crontab card, the add form, the pending write's plan, the result, the timer
-// table and the selected timer's actions. The cards sit at their natural
-// height in the pane's page scroll, so a short window scrolls to them instead
-// of squeezing the tables to nothing.
+// systemScheduleView renders the 定时任务 sub view of the 系统 pane: the add
+// form — with the write plan and its result right under it, so what appears
+// after 生成写入计划 appears where the click was — and one 定时任务 list: the
+// user's crontab entries and the systemd timers as rows of one table, each row
+// opening its own panel underneath (删除 for a crontab entry; the start / stop /
+// enable / disable / run-now verbs and the timer's state for a timer). One row
+// is open at a time. The cards sit at their natural height in the pane's page
+// scroll, so a short window scrolls to them instead of squeezing the rows to
+// nothing.
 func (a *App) systemScheduleView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	sp := tb.systemPane
 	if sp == nil {
 		return
 	}
 	st := sp.scheduleState()
-	a.scheduleCrontabCard(c, t, tb, st)
 	a.scheduleFormCard(c, t, tb, st)
 	a.scheduleWritePlanCard(c, t, tb, st)
 	a.scheduleWriteResultCard(c, t, st)
-	a.scheduleTimersCard(c, t, tb, st)
-	a.scheduleTimerActionCard(c, t, tb, st)
+	a.scheduleListCard(c, t, tb, st)
 }
 
-// Widths of the two tables, in DIPs. They are sized for the narrowest window
-// this repository supports (780 wide, tested at 900): the time fields are
-// short, and the date, unit and activated-service columns get what mono 10.5
-// needs for systemctl's own words without pushing the table out of its card.
+// Widths of the one 定时任务 table, in DIPs. They are sized for the narrowest
+// window this repository supports (780 wide, tested at 900): the source and
+// state columns hold short words, the plan / next-trigger column takes
+// systemctl's own date, and a timer's unit keeps the fixed cell it had when
+// the two lists were two tables (a longer unit name ends in an ellipsis inside
+// its column and stays there). They are untyped constants so a test can print
+// them with %d (system_pane_test.go does).
 const (
-	schedFieldW = 44
-	schedRelW   = 64
-	schedDateW  = 178
-	schedUnitW  = 150
+	// schedSourceW is the 来源 column: "crontab" or "timer".
+	schedSourceW = 64
+	// schedDateW is the 计划 / 下次触发 column: the five cron fields
+	// ("0 3 * * *", or "@reboot") or the timer's NEXT
+	// ("Mon 2024-06-03 06:00:00 UTC").
+	schedDateW = 178
+	// schedUnitW is the width of a timer's unit cell: the unit name is a
+	// fixed cell so a long name cannot push the state column around, and a
+	// Spacer takes the rest of the row (a crontab row's command grows into it).
+	schedUnitW = 150
+	// schedStateW is the 状态 column: 可写/只读 for a crontab entry (whether
+	// its 删除 is offered), LEFT ("5h 12min") for a timer.
+	schedStateW = 96
 )
 
-// schedCell is one fixed-width monospace cell of the tables.
+// schedCell is one fixed-width monospace cell of the table.
 func schedCell(c *ui.Context, t *ui.Theme, s string, w float32) {
 	ui.Text(c, s).Width(w).Font(mono).FontSize(fontMicro).TextColor(t.Text).SingleLine()
 }
 
-// scheduleCrontabCard is the host's crontab: what `crontab -l` answered, one
-// row per entry with its 删除 button.
-func (a *App) scheduleCrontabCard(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scheduleState) {
+// schedRow is one row of the one 定时任务 list: a crontab entry or a systemd
+// timer. key is what expanded holds while the row is open ("cron:<i>" or
+// "timer:<unit>"); cron and timer tell the two apart (exactly one is set).
+type schedRow struct {
+	key    string
+	source string
+	plan   string
+	text   string // the entry's command, or the timer's unit
+	status string
+	idx    int // crontab entry index (scheduleAskDelete)
+	cron   *cronjobs.Entry
+	timer  *cronjobs.Timer
+}
+
+// schedPlan is an entry's schedule on one line: the five time fields, or the
+// keyword of a special line (@reboot, @daily, …) which the parser keeps in
+// Minute and leaves the other four empty.
+func schedPlan(e cronjobs.Entry) string {
+	fields := []string{e.Minute, e.Hour, e.Dom, e.Month, e.Dow}
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if s := strings.TrimSpace(f); s != "" {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// schedCrontabWritable says whether the crontab half can be changed right now:
+// a failed read means a whole-file replace could lose entries the page never
+// saw, so nothing is planned and the panel says so.
+func schedCrontabWritable(st *scheduleState) bool {
+	return st.crontabLoaded && st.crontabErr == ""
+}
+
+// scheduleListCard renders the one 定时任务 list: the crontab's summary and
+// the timers' beside it, each half's own error or note in its own line (one
+// failing read never hides the other half), then the table: one row per
+// crontab entry and per systemd timer, with the fold marker at the end of the
+// row. A click opens that row's panel under it (scheduleRow).
+func (a *App) scheduleListCard(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scheduleState) {
 	ctCard(c, t, 0).Children(func() {
-		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("用户 crontab")).FontSize(fontBody).Bold().SingleLine()
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("定时任务")).FontSize(fontBody).Bold().SingleLine()
+			ui.Text(c, tr("用户 crontab")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 			if st.crontabLoaded && st.crontabErr == "" {
 				ui.Text(c, fmt.Sprintf(tr("共 %d 行，%d 条定时任务"), len(st.crontab.Lines), len(st.crontab.Entries))).
 					FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 			}
-			// The pane header already says 读取中…: the card does not repeat it.
+			ui.Text(c, tr("systemd timers")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+			if st.timersLoaded && st.timersErr == "" && len(st.timers) > 0 {
+				ui.Text(c, fmt.Sprintf(tr("%d 个 timer"), len(st.timers))).
+					FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+			}
 			ui.Spacer(c)
 		})
 		if st.crontabErr != "" {
 			ui.Text(c, st.crontabErr).FontSize(fontSmall).TextColor(t.Danger)
-			return
 		}
-		if !st.crontabLoaded {
-			return
-		}
-		if st.crontabNone {
+		if st.crontabErr == "" && st.crontabLoaded && st.crontabNone {
 			ui.Text(c, tr("这台主机还没有 crontab（crontab -l 报 no crontab），这不是错误：下面是空的，可以直接新增第一条。")).
 				FontSize(fontSmall).TextColor(t.TextMuted)
 		}
-		if len(st.crontab.Entries) == 0 {
-			ctEmptyState(c, t, "server", tr("没有定时任务条目"),
-				tr("在下面的表单里新增一条；修改一条 = 先删除再新增"))
-			return
+		if st.crontabErr == "" && st.crontabLoaded && len(st.crontab.Entries) == 0 {
+			ui.Text(c, tr("没有定时任务条目")+" — "+tr("用上面的表单新增一条；修改一条 = 先删除再新增。")).
+				FontSize(fontSmall).TextColor(t.TextMuted)
 		}
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			for _, h := range []string{tr("分"), tr("时"), tr("日"), tr("月"), tr("周")} {
-				ctColHeader(c, t, h, schedFieldW, false)
-			}
-			ctColHeader(c, t, tr("命令"), 0, true)
-			ctColHeader(c, t, tr("操作"), 56, false)
-		})
-		ui.Divider(c)
-		for i, e := range st.crontab.Entries {
-			i, e := i, e
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				schedCell(c, t, e.Minute, schedFieldW)
-				schedCell(c, t, e.Hour, schedFieldW)
-				schedCell(c, t, e.Dom, schedFieldW)
-				schedCell(c, t, e.Month, schedFieldW)
-				schedCell(c, t, e.Dow, schedFieldW)
-				ui.Text(c, e.Command).Grow(1).Shrink(1).Font(mono).FontSize(fontMicro).TextColor(t.Text).
-					SingleLine().Tooltip(e.Command)
-				ctButton(c, t, fmt.Sprintf("sys:sched:del:%d", i), tr("删除"), ctButtonRowDanger,
-					tr("删除这一条（整份写回时去掉这一行）"), func() {
-						a.scheduleAskDelete(tb, i)
-					})
+		if st.timersErr != "" {
+			ui.Text(c, st.timersErr).FontSize(fontSmall).TextColor(t.Danger)
+			ui.Text(c, tr("这台主机可能没有 systemd，或 list-timers 不可用；crontab 条目仍可管理。")).
+				FontSize(fontSmall).TextColor(t.TextMuted)
+		}
+		if st.timersErr == "" && st.timersLoaded && len(st.timers) == 0 {
+			ui.Text(c, tr("这台主机没有 systemd timer")).FontSize(fontSmall).TextColor(t.TextMuted)
+		}
+		a.scheduleRows(c, t, tb, st)
+	})
+}
+
+// scheduleRows draws the table header and the rows of the one 定时任务 list:
+// the crontab entries first, then the systemd timers, one divider between two
+// rows. Nothing is drawn while neither half answered with something to list.
+func (a *App) scheduleRows(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scheduleState) {
+	rows := make([]schedRow, 0, len(st.crontab.Entries)+len(st.timers))
+	// A crontab entry that came from an earlier read is still listed after a
+	// failed re-read, as 只读: it is what the page last saw, and the error line
+	// above says the host did not answer this time.
+	if len(st.crontab.Entries) > 0 {
+		status := tr("只读")
+		if schedCrontabWritable(st) {
+			status = tr("可写")
+		}
+		for i := range st.crontab.Entries {
+			e := &st.crontab.Entries[i]
+			rows = append(rows, schedRow{
+				key: fmt.Sprintf("cron:%d", i), source: "crontab",
+				plan: schedPlan(*e), text: e.Command, status: status, idx: i, cron: e,
 			})
 		}
+	}
+	if st.timersLoaded && st.timersErr == "" {
+		for i := range st.timers {
+			tm := &st.timers[i]
+			rows = append(rows, schedRow{
+				key: "timer:" + tm.Unit, source: "timer",
+				plan: tm.Next, text: tm.Unit, status: tm.Left, timer: tm,
+			})
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ctColHeader(c, t, tr("来源"), schedSourceW, false)
+		ctColHeader(c, t, tr("计划 / 下次触发"), schedDateW, false)
+		ctColHeader(c, t, tr("命令或 unit"), 0, true)
+		ctColHeader(c, t, tr("状态"), schedStateW, false)
+		ctColHeader(c, t, "", panelsChevronW, false)
+	})
+	ui.Divider(c)
+	for i := range rows {
+		a.scheduleRow(c, t, tb, st, rows[i])
+		if i < len(rows)-1 {
+			ui.Divider(c)
+		}
+	}
+}
+
+// scheduleRow is one row of the one 定时任务 list: a list entry only — the
+// source, the plan (or the timer's next trigger), the command or unit and the
+// state — with the fold marker at its end. A click opens the row's panel right
+// under it and a second click folds it again; one row is open at a time.
+func (a *App) scheduleRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scheduleState, row schedRow) {
+	open := st.expanded == row.key
+	clicked := panelsRow(c, t, "sys:sched:row:"+row.key, open, func() {
+		ui.Text(c, row.source).Width(schedSourceW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		schedCell(c, t, row.plan, schedDateW)
+		if row.timer != nil {
+			// The unit keeps its own fixed cell (schedUnitW) and a Spacer
+			// fills the rest of the command column, so the state column lines
+			// up with the crontab rows above it.
+			ui.Text(c, row.text).Width(schedUnitW).Shrink(0).Font(mono).FontSize(fontMicro).TextColor(t.Text).
+				SingleLine().Tooltip(row.text + tr(" · 点击展开操作"))
+			ui.Spacer(c)
+		} else {
+			ui.Text(c, row.text).Grow(1).Shrink(1).Font(mono).FontSize(fontMicro).TextColor(t.Text).
+				SingleLine().Tooltip(row.text)
+		}
+		ui.Text(c, row.status).Width(schedStateW).FontSize(fontMicro).TextColor(t.TextMuted).
+			SingleLine().Tooltip(row.status)
+	})
+	if clicked {
+		a.scheduleToggleRow(tb, row.key)
+		open = st.expanded == row.key
+	}
+	if !open {
+		return
+	}
+	if row.timer != nil {
+		a.scheduleTimerPanel(c, t, tb, st, *row.timer)
+		return
+	}
+	a.scheduleCronPanel(c, t, tb, st, *row.cron, row.idx)
+}
+
+// scheduleToggleRow opens or folds the panel of one row of the list: one row
+// at a time, a second click folds it. A pending systemctl action belongs to
+// the row that was open, so switching or folding drops it (its confirmation
+// strip on the pane goes with it), the way picking another timer did before.
+func (a *App) scheduleToggleRow(tb *terminalTab, key string) {
+	st := tb.systemPane.scheduleState()
+	if st.expanded == key {
+		st.expanded = ""
+	} else {
+		st.expanded = key
+	}
+	st.timerSel = ""
+	if unit, ok := strings.CutPrefix(st.expanded, "timer:"); ok {
+		st.timerSel = unit
+	}
+	st.timerAction = ""
+	st.timerUnit = ""
+	st.timerCmd = ""
+	st.timerLabel = ""
+	st.timerErr = ""
+	st.timerOut = ""
+	st.timerApproval = ""
+	st.timerAt = time.Time{}
+	a.invalidate()
+}
+
+// scheduleCronPanel is the panel under an open crontab entry: what deleting it
+// does — the whole crontab is written back without this line, comments and
+// shell settings kept — and the 删除 button in the danger colour (the same
+// button, key, tooltip and plan path the crontab card used to carry in the
+// row). When the crontab cannot be changed right now the panel says why
+// instead of offering a button that could only fail.
+func (a *App) scheduleCronPanel(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scheduleState, e cronjobs.Entry, i int) {
+	panelsExpand(c, t, func() {
+		ui.Text(c, tr("这一条在用户 crontab 里：删除会把整份 crontab 写回（去掉这一行），注释和 SHELL/PATH 等设置原样保留。")).
+			FontSize(fontSmall).TextColor(t.TextMuted)
+		if !schedCrontabWritable(st) {
+			ui.Text(c, tr("先读取当前 crontab 再修改")).FontSize(fontSmall).TextColor(t.Danger)
+			return
+		}
+		panelsActions(c, func() {
+			ctButton(c, t, fmt.Sprintf("sys:sched:del:%d", i), tr("删除"), ctButtonRowDanger,
+				tr("删除这一条（整份写回时去掉这一行）"), func() {
+					a.scheduleAskDelete(tb, i)
+				})
+		})
+	})
+}
+
+// scheduleTimerPanel is the panel under an open systemd timer: the timer's own
+// row of `systemctl list-timers` (NEXT / LEFT / LAST / PASSED, the unit and
+// the service it activates), the verbs (启动 / 停止 / 启用 / 禁用 / 立即触发
+// — the same labels, kinds, key ids and arm path as before), the pending
+// command's hint and the result of the last action that ran on this timer.
+func (a *App) scheduleTimerPanel(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scheduleState, tm cronjobs.Timer) {
+	panelsExpand(c, t, func() {
+		ui.Row(c).FillWidth().Wrap().GapX(gapMid).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+			schedCellInfo(c, t, "NEXT", tm.Next)
+			schedCellInfo(c, t, "LEFT", tm.Left)
+			schedCellInfo(c, t, "LAST", tm.Last)
+			schedCellInfo(c, t, "PASSED", tm.Passed)
+			schedCellInfo(c, t, "UNIT", tm.Unit)
+			if tm.Activates != "" {
+				schedCellInfo(c, t, "ACTIVATES", tm.Activates)
+			}
+		})
+		if tm.Activates != "" {
+			ui.Text(c, tr("对应的 service")+": "+tm.Activates).
+				FontSize(fontMicro).TextColor(t.TextMuted).SingleLine().Tooltip(tm.Activates)
+		}
+		panelsActions(c, func() {
+			// 启动 is the sub view's main action on a timer; stopping or
+			// disabling it takes it out of service, so those two carry the
+			// danger edge.
+			ctButton(c, t, "sys:sched:timer:start", tr("启动"), ctButtonPrimary,
+				tr("启动这个 timer"), func() {
+					a.scheduleAskTimer(tb, "start", tm.Unit, tr("启动"))
+				})
+			systemDangerButton(c, t, "sys:sched:timer:stop", tr("停止"), tr("停止这个 timer"), func() {
+				a.scheduleAskTimer(tb, "stop", tm.Unit, tr("停止"))
+			})
+			ctButton(c, t, "sys:sched:timer:enable", tr("启用"), ctButtonPlain, tr("启用这个 timer"), func() {
+				a.scheduleAskTimer(tb, "enable", tm.Unit, tr("启用"))
+			})
+			systemDangerButton(c, t, "sys:sched:timer:disable", tr("禁用"), tr("禁用这个 timer"), func() {
+				a.scheduleAskTimer(tb, "disable", tm.Unit, tr("禁用"))
+			})
+			if tm.Activates != "" {
+				acts := tm.Activates
+				ctButton(c, t, "sys:sched:timer:trigger", tr("立即触发")+" "+acts, ctButtonPlain,
+					tr("现在启动这个 timer 触发的 service"), func() {
+						a.scheduleAskTimer(tb, "start", acts, tr("立即触发"))
+					})
+			}
+		})
+		if st.timerErr != "" {
+			ui.Text(c, st.timerErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
+		if st.timerCmd != "" {
+			// The command and 确认 live on the pane's confirmation strip.
+			ui.Text(c, tr("确认条在页面底部：点「确认」才会执行。")).FontSize(fontMicro).TextColor(t.TextMuted)
+		}
+		if st.timerOut == "" && st.timerApproval == "" && st.timerAt.IsZero() {
+			return
+		}
+		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("执行结果")).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
+			if st.timerApproval != "" {
+				ui.Text(c, tr("审批")+": "+st.timerApproval).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+			}
+		})
+		if st.timerOut == "" {
+			if st.timerErr == "" {
+				ui.Text(c, tr("没有输出")).FontSize(fontSmall).TextColor(t.TextMuted)
+			}
+			return
+		}
+		for _, line := range containerTextLines(st.timerOut, 8) {
+			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
+		}
+	})
+}
+
+// schedCellInfo is one labelled value of an open timer's panel: the name of a
+// `systemctl list-timers` column and its value.
+func schedCellInfo(c *ui.Context, t *ui.Theme, label, val string) {
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, val).Font(mono).FontSize(fontMicro).TextColor(t.Text).SingleLine().Tooltip(val)
 	})
 }
 
@@ -766,141 +1042,6 @@ func (a *App) scheduleWriteResultCard(c *ui.Context, t *ui.Theme, st *scheduleSt
 		}
 		for _, line := range containerTextLines(st.writeOut, 8) {
 			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine().Tooltip(line)
-		}
-	})
-}
-
-// scheduleTimersCard is the read-only timer table. A host without systemd
-// shows why here and nowhere else, and the crontab card above stays usable.
-func (a *App) scheduleTimersCard(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scheduleState) {
-	ctCard(c, t, 0).Children(func() {
-		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("systemd timers")).FontSize(fontBody).Bold().SingleLine()
-			if st.timersLoaded && st.timersErr == "" && len(st.timers) > 0 {
-				ui.Text(c, fmt.Sprintf(tr("%d 个 timer"), len(st.timers))).
-					FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-			}
-			ui.Spacer(c)
-		})
-		if st.timersErr != "" {
-			ui.Text(c, st.timersErr).FontSize(fontSmall).TextColor(t.Danger)
-			ui.Text(c, tr("这台主机可能没有 systemd，或 list-timers 不可用；上面的 crontab 管理不受影响。")).
-				FontSize(fontSmall).TextColor(t.TextMuted)
-			return
-		}
-		if !st.timersLoaded {
-			return
-		}
-		if len(st.timers) == 0 {
-			ctEmptyState(c, t, "server", tr("这台主机没有 systemd timer"), "")
-			return
-		}
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ctColHeader(c, t, "NEXT", schedDateW, false)
-			ctColHeader(c, t, "LEFT", schedRelW, false)
-			ctColHeader(c, t, "LAST", schedDateW, false)
-			ctColHeader(c, t, "PASSED", schedRelW, false)
-			ctColHeader(c, t, "UNIT", schedUnitW, false)
-			ctColHeader(c, t, "ACTIVATES", 0, true)
-		})
-		ui.Divider(c)
-		for _, tm := range st.timers {
-			tm := tm
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				schedCell(c, t, tm.Next, schedDateW)
-				schedCell(c, t, tm.Left, schedRelW)
-				schedCell(c, t, tm.Last, schedDateW)
-				schedCell(c, t, tm.Passed, schedRelW)
-				active := st.timerSel == tm.Unit
-				// A unit name longer than its column ends in an ellipsis; the
-				// full name stays in the tooltip (ctSegment sets it from the
-				// label) and in the action card below.
-				el := ctSegment(c, t, "sys:sched:timer:"+tm.Unit, tm.Unit, active).Width(schedUnitW).Shrink(0)
-				if el.Clicked() && !active {
-					a.scheduleSelectTimer(tb, tm.Unit)
-				}
-				ui.Text(c, tm.Activates).Grow(1).Shrink(1).Font(mono).FontSize(fontMicro).TextColor(t.Text).
-					SingleLine().Tooltip(tm.Activates)
-			})
-		}
-	})
-}
-
-// scheduleTimerActionCard is the selected timer's actions, the pending command
-// (plan-first) and the last answer.
-func (a *App) scheduleTimerActionCard(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scheduleState) {
-	if st.timerSel == "" {
-		return
-	}
-	var sel *cronjobs.Timer
-	for i := range st.timers {
-		if st.timers[i].Unit == st.timerSel {
-			sel = &st.timers[i]
-			break
-		}
-	}
-	if sel == nil {
-		return
-	}
-	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
-		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("选中的 timer")+": "+sel.Unit).FontSize(fontBody).Bold().SingleLine().
-				Grow(1).Shrink(1).Tooltip(sel.Unit)
-			if sel.Activates != "" {
-				ui.Text(c, tr("对应的 service")+": "+sel.Activates).
-					FontSize(fontSmall).TextColor(t.TextMuted).SingleLine().Tooltip(sel.Activates)
-			}
-		})
-		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
-			// 启动 is the sub view's main action on a timer; stopping or
-			// disabling it takes it out of service, so those two carry the
-			// danger edge.
-			ctButton(c, t, "sys:sched:timer:start", tr("启动"), ctButtonPrimary,
-				tr("启动这个 timer"), func() {
-					a.scheduleAskTimer(tb, "start", sel.Unit, tr("启动"))
-				})
-			systemDangerButton(c, t, "sys:sched:timer:stop", tr("停止"), tr("停止这个 timer"), func() {
-				a.scheduleAskTimer(tb, "stop", sel.Unit, tr("停止"))
-			})
-			ctButton(c, t, "sys:sched:timer:enable", tr("启用"), ctButtonPlain, tr("启用这个 timer"), func() {
-				a.scheduleAskTimer(tb, "enable", sel.Unit, tr("启用"))
-			})
-			systemDangerButton(c, t, "sys:sched:timer:disable", tr("禁用"), tr("禁用这个 timer"), func() {
-				a.scheduleAskTimer(tb, "disable", sel.Unit, tr("禁用"))
-			})
-			if sel.Activates != "" {
-				acts := sel.Activates
-				ctButton(c, t, "sys:sched:timer:trigger", tr("立即触发")+" "+acts, ctButtonPlain,
-					tr("现在启动这个 timer 触发的 service"), func() {
-						a.scheduleAskTimer(tb, "start", acts, tr("立即触发"))
-					})
-			}
-		})
-		if st.timerErr != "" {
-			ui.Text(c, st.timerErr).FontSize(fontSmall).TextColor(t.Danger)
-		}
-		if st.timerCmd != "" {
-			// The command and 确认 live on the pane's confirmation strip, at
-			// the bottom of the page.
-			ui.Text(c, tr("确认条在页面底部：点「确认」才会执行。")).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
-		if st.timerOut == "" && st.timerApproval == "" && st.timerAt.IsZero() {
-			return
-		}
-		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("执行结果")).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
-			if st.timerApproval != "" {
-				ui.Text(c, tr("审批")+": "+st.timerApproval).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-			}
-		})
-		if st.timerOut == "" {
-			if st.timerErr == "" {
-				ui.Text(c, tr("没有输出")).FontSize(fontSmall).TextColor(t.TextMuted)
-			}
-			return
-		}
-		for _, line := range containerTextLines(st.timerOut, 8) {
-			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
 		}
 	})
 }

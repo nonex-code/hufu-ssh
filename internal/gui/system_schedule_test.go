@@ -180,16 +180,61 @@ func TestSystemScheduleReadsBothHalves(t *testing.T) {
 		"/usr/bin/curl -fsS http://127.0.0.1/health",
 		"@reboot",
 		tr("systemd timers"),
+		fmt.Sprintf(tr("%d 个 timer"), 2),
+		// one list: source, plan / next trigger, command or unit, state
+		tr("来源"), tr("计划 / 下次触发"), tr("命令或 unit"), tr("状态"),
+		"crontab", "timer",
+		tr("可写"),
+		"0 3 * * *",
 		"Mon 2024-06-03 06:00:00 UTC",
 		"5h 12min",
-		"42min ago",
 		"logrotate.timer",
-		"logrotate.service",
 		"fstrim.timer",
-		"NEXT", "LEFT", "LAST", "PASSED", "UNIT", "ACTIVATES",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("the 定时任务 sub view is missing %q: %v", want, tt.Texts())
+		}
+	}
+	// Every row is folded until it is clicked: no panel, no row button, and
+	// the chevron of every row is ▸.
+	if st.expanded != "" || st.timerSel != "" {
+		t.Fatalf("expanded = %q timerSel = %q before any click", st.expanded, st.timerSel)
+	}
+	if _, ok := tt.Find(tr("启动")); ok {
+		t.Fatalf("a timer action is on the page while every row is folded: %v", tt.Texts())
+	}
+	if _, ok := tt.Find(tr("删除")); ok {
+		t.Fatalf("a 删除 button is on the table while every row is folded: %v", tt.Texts())
+	}
+	if got := schedCountText(tt, "▸"); got != 5 {
+		t.Fatalf("folded rows show %d ▸, want 5 (3 crontab entries and 2 timers): %v", got, tt.Texts())
+	}
+	if got := schedCountText(tt, "▾"); got != 0 {
+		t.Fatalf("no row is open yet, but %d ▾ are drawn: %v", got, tt.Texts())
+	}
+
+	// Clicking a timer row opens its panel under the list row: the timer's own
+	// list-timers columns, the activated service and the verbs.
+	if err := tt.Click("logrotate.timer"); err != nil {
+		t.Fatalf("click the logrotate.timer row: %v", err)
+	}
+	tt.Frame()
+	if st.expanded != "timer:logrotate.timer" || st.timerSel != "logrotate.timer" {
+		t.Fatalf("expanded = %q timerSel = %q", st.expanded, st.timerSel)
+	}
+	if got := schedCountText(tt, "▾"); got != 1 {
+		t.Fatalf("the open row shows %d ▾, want 1: %v", got, tt.Texts())
+	}
+	for _, want := range []string{
+		"NEXT", "LEFT", "LAST", "PASSED", "UNIT", "ACTIVATES",
+		"42min ago",
+		"Mon 2024-06-03 00:00:00 UTC",
+		tr("对应的 service") + ": logrotate.service",
+		tr("启动"), tr("停止"), tr("启用"), tr("禁用"),
+		tr("立即触发") + " logrotate.service",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("the open timer panel is missing %q: %v", want, tt.Texts())
 		}
 	}
 }
@@ -565,7 +610,7 @@ func TestSystemScheduleNoSystemdLeavesCrontabUsable(t *testing.T) {
 	tt.Frame()
 	for _, want := range []string{
 		st.timersErr,
-		tr("这台主机可能没有 systemd，或 list-timers 不可用；上面的 crontab 管理不受影响。"),
+		tr("这台主机可能没有 systemd，或 list-timers 不可用；crontab 条目仍可管理。"),
 		"/usr/local/bin/backup.sh --dest /srv/backup",
 	} {
 		if !tt.HasText(want) {
@@ -598,22 +643,22 @@ func TestSystemScheduleTimerActions(t *testing.T) {
 
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
-	// Clicking the timer picks it; its actions appear below the table.
+	// Clicking the timer's row expands it; its verbs appear in the panel
+	// under that row.
 	if err := tt.Click("logrotate.timer"); err != nil {
 		t.Fatalf("click logrotate.timer: %v", err)
 	}
 	tt.Frame()
-	if st.timerSel != "logrotate.timer" {
-		t.Fatalf("selection = %q", st.timerSel)
+	if st.expanded != "timer:logrotate.timer" || st.timerSel != "logrotate.timer" {
+		t.Fatalf("expanded = %q timerSel = %q", st.expanded, st.timerSel)
 	}
 	for _, want := range []string{
-		tr("选中的 timer") + ": logrotate.timer",
 		tr("对应的 service") + ": logrotate.service",
 		tr("启动"), tr("停止"), tr("启用"), tr("禁用"),
 		tr("立即触发") + " logrotate.service",
 	} {
 		if !tt.HasText(want) {
-			t.Fatalf("the timer action card is missing %q: %v", want, tt.Texts())
+			t.Fatalf("the timer panel is missing %q: %v", want, tt.Texts())
 		}
 	}
 
@@ -717,6 +762,255 @@ func TestSystemScheduleTimerActions(t *testing.T) {
 	}
 }
 
+// schedCountText counts the labels of the last frame that show exactly s: the
+// fold markers are counted this way to check which rows are open.
+func schedCountText(tt *ui.Tester, s string) int {
+	n := 0
+	for _, text := range tt.Texts() {
+		if text == s {
+			n++
+		}
+	}
+	return n
+}
+
+// schedBox is the box of the element showing label.
+func schedBox(t *testing.T, tt *ui.Tester, label string) ui.Rect {
+	t.Helper()
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("%q is not on screen: %v", label, tt.Texts())
+	}
+	return r
+}
+
+// The one 定时任务 list carries a crontab entry and a timer as rows of the
+// same table, and clicking a row opens its panel between the row and the next
+// one: 删除 (danger) for a crontab entry, armed plan-first; the verbs for a
+// timer. One row at a time, a second click folds it, switching rows moves the
+// panel, and after a write the row list comes back folded.
+func TestSystemScheduleUnifiedListRowExpand(t *testing.T) {
+	h := &schedHost{installed: schedCrontabSample, timers: schedTimersSample, approval: "approved"}
+	a, tb, rec := schedRig(t, h)
+	a.showSystem(tb)
+	st := schedStateOf(tb)
+
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	const firstCmd = "/usr/local/bin/backup.sh --dest /srv/backup"
+	const nextCmd = "/usr/bin/curl -fsS http://127.0.0.1/health"
+	row := schedBox(t, tt, firstCmd)
+	next := schedBox(t, tt, nextCmd)
+
+	// Opening a crontab entry's panel draws 删除 right under that row and
+	// above the next one, pushing the next row down.
+	if err := tt.Click(firstCmd); err != nil {
+		t.Fatalf("click the first crontab row: %v", err)
+	}
+	tt.Frame()
+	if st.expanded != "cron:0" || st.timerSel != "" {
+		t.Fatalf("expanded = %q timerSel = %q", st.expanded, st.timerSel)
+	}
+	del := schedBox(t, tt, tr("删除"))
+	if del.Y < row.Y+row.H-0.5 {
+		t.Errorf("删除 at y=%.0f is above the row's bottom at y=%.0f", del.Y, row.Y+row.H)
+	}
+	nextAfter := schedBox(t, tt, nextCmd)
+	if nextAfter.Y <= next.Y {
+		t.Fatalf("the next row did not move down under the panel: before %.0f, after %.0f", next.Y, nextAfter.Y)
+	}
+	if del.Y+del.H > nextAfter.Y {
+		t.Errorf("删除 at y=%.0f..%.0f runs past the next row at y=%.0f", del.Y, del.Y+del.H, nextAfter.Y)
+	}
+	if got := schedCountText(tt, "▾"); got != 1 {
+		t.Fatalf("the open row shows %d ▾, want 1: %v", got, tt.Texts())
+	}
+
+	// 删除 arms the whole-file write plan (shown with the form, nothing sent).
+	if err := tt.Click(tr("删除")); err != nil {
+		t.Fatalf("click 删除: %v", err)
+	}
+	tt.Frame()
+	if st.pendingFrom != fmt.Sprintf(tr("删除第 %d 条"), 1) || st.pendingCmd == "" {
+		t.Fatalf("armed plan: from %q cmd %q", st.pendingFrom, st.pendingCmd)
+	}
+	if len(rec.writes) != 0 {
+		t.Fatalf("arming the delete wrote: %v", rec.writes)
+	}
+	if !tt.HasText(tr("将写入的 crontab")) || !tt.HasText(tr("将执行：")+st.pendingCmd) {
+		t.Fatalf("the plan and its confirmation strip are not on the page: %v", tt.Texts())
+	}
+
+	// 确认 writes the file once with requireApproval and reads it back; the
+	// crontab row list is folded again (an index means a different line now).
+	if err := tt.Click(tr("确认")); err != nil {
+		t.Fatalf("click 确认: %v", err)
+	}
+	tt.Frame()
+	if len(rec.writes) != 1 || !rec.approves[0] || rec.hosts[0] != "prod" {
+		t.Fatalf("the delete write = %v approvals %v hosts %v", rec.writes, rec.approves, rec.hosts)
+	}
+	if st.writeErr != "" {
+		t.Fatalf("writeErr = %q", st.writeErr)
+	}
+	if len(st.crontab.Entries) != 2 {
+		t.Fatalf("entries after the delete = %d, want 2: %+v", len(st.crontab.Entries), st.crontab.Entries)
+	}
+	if st.expanded != "" || st.timerSel != "" {
+		t.Fatalf("a crontab row stayed open after the reload: expanded %q timerSel %q", st.expanded, st.timerSel)
+	}
+	tt.Frame()
+	if _, ok := tt.Find(tr("删除")); ok {
+		t.Fatalf("the crontab panel outlived its row: %v", tt.Texts())
+	}
+
+	// A timer row opens its own panel and closes the crontab one.
+	if err := tt.Click("logrotate.timer"); err != nil {
+		t.Fatalf("click the logrotate.timer row: %v", err)
+	}
+	tt.Frame()
+	if st.expanded != "timer:logrotate.timer" || st.timerSel != "logrotate.timer" {
+		t.Fatalf("expanded = %q timerSel = %q", st.expanded, st.timerSel)
+	}
+	if _, ok := tt.Find(tr("启动")); !ok {
+		t.Fatalf("the timer panel is missing its verbs: %v", tt.Texts())
+	}
+	// One row at a time: clicking the other timer switches the panel.
+	if err := tt.Click("fstrim.timer"); err != nil {
+		t.Fatalf("click the fstrim.timer row: %v", err)
+	}
+	tt.Frame()
+	if st.expanded != "timer:fstrim.timer" || st.timerSel != "fstrim.timer" {
+		t.Fatalf("expanded = %q timerSel = %q", st.expanded, st.timerSel)
+	}
+	if got := schedCountText(tt, "▾"); got != 1 {
+		t.Fatalf("switching rows left %d ▾ open, want 1: %v", got, tt.Texts())
+	}
+	// A second click on the open row folds it again.
+	if err := tt.Click("fstrim.timer"); err != nil {
+		t.Fatalf("click the open fstrim.timer row again: %v", err)
+	}
+	tt.Frame()
+	if st.expanded != "" || st.timerSel != "" {
+		t.Fatalf("after folding: expanded %q timerSel %q", st.expanded, st.timerSel)
+	}
+	if _, ok := tt.Find(tr("启动")); ok {
+		t.Fatalf("the timer panel stayed on the page after folding: %v", tt.Texts())
+	}
+	if got := schedCountText(tt, "▾"); got != 0 {
+		t.Fatalf("%d ▾ are still drawn after folding: %v", got, tt.Texts())
+	}
+}
+
+// A pending systemctl action belongs to the open row: folding it (or moving to
+// another row) drops the armed command and its confirmation strip, so 确认 can
+// never send an action for a panel that is closed. 停止 keeps the danger edge
+// and still goes through the plan-first path.
+func TestSystemScheduleTimerPanelDropsArmedActionOnFold(t *testing.T) {
+	h := &schedHost{installed: schedCrontabSample, timers: schedTimersSample, approval: "approved"}
+	a, tb, rec := schedRig(t, h)
+	a.showSystem(tb)
+	st := schedStateOf(tb)
+
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if err := tt.Click("logrotate.timer"); err != nil {
+		t.Fatalf("click the logrotate.timer row: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(tr("停止")); err != nil {
+		t.Fatalf("click 停止 in the open timer panel: %v", err)
+	}
+	tt.Frame()
+	if st.timerCmd != "systemctl stop 'logrotate.timer'" {
+		t.Fatalf("停止 armed %q", st.timerCmd)
+	}
+	if len(rec.writes) != 0 {
+		t.Fatalf("arming 停止 wrote: %v", rec.writes)
+	}
+	if !tt.HasText(tr("将执行：") + st.timerCmd) {
+		t.Fatalf("the confirmation strip is missing the armed command: %v", tt.Texts())
+	}
+
+	// Folding the row drops the armed action and the strip.
+	if err := tt.Click("logrotate.timer"); err != nil {
+		t.Fatalf("click the open logrotate.timer row: %v", err)
+	}
+	tt.Frame()
+	if st.expanded != "" || st.timerCmd != "" || st.timerUnit != "" || st.timerAction != "" {
+		t.Fatalf("folding left state behind: expanded %q cmd %q unit %q action %q",
+			st.expanded, st.timerCmd, st.timerUnit, st.timerAction)
+	}
+	if tt.HasText(tr("将执行：")) {
+		t.Fatalf("the confirmation strip outlived its row: %v", tt.Texts())
+	}
+	if len(rec.writes) != 0 {
+		t.Fatalf("folding the row wrote: %v", rec.writes)
+	}
+}
+
+// 刷新 (and switching back to the sub view) folds the open row.
+func TestSystemScheduleRefreshFoldsTheOpenRow(t *testing.T) {
+	h := &schedHost{installed: schedCrontabSample, timers: schedTimersSample, approval: "approved"}
+	a, tb, _ := schedRig(t, h)
+	a.showSystem(tb)
+	st := schedStateOf(tb)
+
+	st.expanded = "timer:logrotate.timer"
+	st.timerSel = "logrotate.timer"
+	a.refreshSystemSchedule(tb)
+	if st.expanded != "" || st.timerSel != "" {
+		t.Fatalf("after 刷新: expanded %q timerSel %q", st.expanded, st.timerSel)
+	}
+	// A crontab row that was open folds too, and a fresh read leaves the list
+	// folded: opening the pane is a new picture of the host.
+	st.expanded = "cron:1"
+	a.refreshSystemSchedule(tb)
+	if st.expanded != "" {
+		t.Fatalf("after 刷新: expanded %q", st.expanded)
+	}
+}
+
+// A crontab row that came from an earlier read stays listed after a failed
+// re-read, marked 只读, and its panel explains instead of offering 删除: the
+// whole-file replace could lose entries the page never saw.
+func TestSystemScheduleReadOnlyCrontabRow(t *testing.T) {
+	h := &schedHost{installed: schedCrontabSample, timers: schedTimersSample}
+	a, tb, rec := schedRig(t, h)
+	a.showSystem(tb)
+	st := schedStateOf(tb)
+	if len(st.crontab.Entries) != 3 {
+		t.Fatalf("entries = %d", len(st.crontab.Entries))
+	}
+
+	h.readErr = errors.New("exit 1: crontab: permission denied")
+	a.scheduleLoadCrontab(tb)
+	if st.crontabErr == "" {
+		t.Fatal("the failed re-read was not reported")
+	}
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if !tt.HasText(tr("只读")) {
+		t.Fatalf("the stale crontab rows are not marked read-only: %v", tt.Texts())
+	}
+	if err := tt.Click("/usr/local/bin/backup.sh --dest /srv/backup"); err != nil {
+		t.Fatalf("click the stale crontab row: %v", err)
+	}
+	tt.Frame()
+	if st.expanded != "cron:0" {
+		t.Fatalf("expanded = %q", st.expanded)
+	}
+	if _, ok := tt.Find(tr("删除")); ok {
+		t.Fatalf("an unwritable crontab offers 删除: %v", tt.Texts())
+	}
+	if !tt.HasText(tr("先读取当前 crontab 再修改")) {
+		t.Fatalf("the panel does not say why nothing can be deleted: %v", tt.Texts())
+	}
+	if len(rec.writes) != 0 {
+		t.Fatalf("a read-only row wrote: %v", rec.writes)
+	}
+}
+
 // #1: the English sub view shows no Chinese of its own — every label, button,
 // hint and error message is translated.
 func TestSystemScheduleEnglishHasNoChinese(t *testing.T) {
@@ -753,7 +1047,8 @@ func TestSystemScheduleEnglishHasNoChinese(t *testing.T) {
 	for _, want := range []string{
 		"Scheduled tasks", "User crontab", "Add entry", "Build write plan",
 		"Crontab to write", "Will run:", "Write result",
-		"systemd timers", "Selected timer", "Start", "Stop", "Enable", "Disable",
+		"systemd timers", "Schedule / next run", "Command or unit", "Status", "writable",
+		"Activated service", "Start", "Stop", "Enable", "Disable",
 		"Run now logrotate.service", "Confirm", "Cancel", "Result", "Approval",
 		`Min: "99" is outside 0–59`,
 	} {
@@ -769,6 +1064,7 @@ func TestSystemScheduleEnglishHasNoChinese(t *testing.T) {
 		Field: cronjobs.FieldCommand, Reason: cronjobs.ReasonNewline,
 	})
 	st.timerSel = ""
+	st.expanded = ""
 	tt.Frame()
 	for _, text := range tt.Texts() {
 		if containsHan(text) {
