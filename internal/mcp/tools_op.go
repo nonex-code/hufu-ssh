@@ -31,7 +31,7 @@ import (
 
 // opGroupOrder is the fixed group vocabulary: list order and the value of
 // args.group. Anything else is refused.
-var opGroupOrder = []string{"health", "monitor", "safe", "ops", "script", "cluster", "host", "forward", "system", "firewall", "container", "image", "file", "k8s", "compose", "batch"}
+var opGroupOrder = []string{"health", "monitor", "safe", "ops", "script", "cluster", "host", "forward", "system", "firewall", "container", "image", "file", "k8s", "compose", "batch", "completer", "settings", "ai"}
 
 // opGroups maps each catalog operation name to its group. Names are the
 // original tool names, never renamed.
@@ -146,6 +146,17 @@ var opGroups = map[string]string{
 	"file_rename": "file",
 	// batch
 	"batch_upload": "batch",
+	// completer (local: ~/.hufu-ssh/complete)
+	"completer_abbr_add":    "completer",
+	"completer_abbr_delete": "completer",
+	"completer_prefs":       "completer",
+	"completer_clear_host":  "completer",
+	// window settings whitelist (local: ~/.hufu-ssh/gui.json)
+	"settings_get": "settings",
+	"settings_set": "settings",
+	// AI panel saved sessions (local: ~/.hufu-ssh/ai-sessions)
+	"ai_session_list":   "ai",
+	"ai_session_delete": "ai",
 	// docker-compose
 	"ssh_compose_ls":      "compose",
 	"ssh_compose_ps":      "compose",

@@ -316,6 +316,9 @@ var writeOpNames = []string{
 	// host catalogue (vault config: hosts, groups, forwards, clusters)
 	"host_save", "host_delete", "group_save", "group_delete", "host_move_group",
 	"forward_save", "forward_delete", "cluster_save", "cluster_delete",
+	// completer preferences, window settings whitelist, AI sessions
+	"completer_abbr_add", "completer_abbr_delete", "completer_prefs", "completer_clear_host",
+	"settings_get", "settings_set", "ai_session_list", "ai_session_delete",
 }
 
 // writeNoExecOps are the shared operations that send no remote command at all
@@ -329,6 +332,9 @@ var writeNoExecOps = map[string]bool{
 	"host_save":     true, "host_delete": true, "group_save": true, "group_delete": true,
 	"host_move_group": true, "forward_save": true, "forward_delete": true,
 	"cluster_save": true, "cluster_delete": true,
+	"completer_abbr_add": true, "completer_abbr_delete": true, "completer_prefs": true,
+	"completer_clear_host": true, "settings_get": true, "settings_set": true,
+	"ai_session_list": true, "ai_session_delete": true,
 }
 
 // writeReadOnlyOps are the shared operations that change nothing at all: they
@@ -336,6 +342,7 @@ var writeNoExecOps = map[string]bool{
 var writeReadOnlyOps = map[string]bool{
 	"script_list":  true,
 	"cluster_list": true, "cluster_monitor": true, "cluster_diff": true,
+	"settings_get": true, "ai_session_list": true,
 }
 
 // WriteChanges reports whether the named shared operation changes anything
@@ -463,6 +470,34 @@ func writeDescription(name string) string {
 	case "batch_upload":
 		return "批量上传：把本机的一个文件上传到多台主机（一个集群或显式主机列表）的同一远端路径——每台主机一次普通的 OpUpload（与 ssh_transfer 的 upload 同一通道：upload_roots 限制、vault 与 ~/.ssh 永远被拒、重试与断点续传），带 RequireApproval。" +
 			"会修改主机状态（在远端写入文件）。默认 dry-run：不带 confirm 只返回目标与计划，不上传任何文件；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "completer_abbr_add":
+		return "在命令补全页的缩写表里添加一条缩写（key 在词首或空白后敲空格时展开成 value；同一个 key 已存在时替换它的 value，不产生重复行）。" +
+			"会写入本机文件 ~/.hufu-ssh/complete/prefs.json 的缩写表（与补全页的「添加」同一张表）。默认 dry-run：不带 confirm 只返回计划，不写文件；" +
+			"真正执行必须 confirm=true 且 dry_run=false。本机文件没有 daemon 审批弹窗、也不进 daemon 审计，人工同意就是 AI 参与程度设为 allow。" + writeParticipationNote
+	case "completer_abbr_delete":
+		return "删除命令补全缩写表里的一条缩写（key 必须存在，否则报错）。" +
+			"会写入本机文件 ~/.hufu-ssh/complete/prefs.json 的缩写表（与补全页的「删除」同一张表）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "completer_prefs":
+		return "改命令补全的数据开关与保留策略：paused（暂停记录：新命令不再写入磁盘）、sanitize（落盘前脱敏 token、password= 之类的样式）、retention_days（1..3650，超过天数的记录在下次整理时删除）。" +
+			"只改本次给出的项，缩写表与 pinned/hidden 列表不动。会写入本机文件 ~/.hufu-ssh/complete/prefs.json（与补全页「数据」段同一份偏好）。" +
+			"默认 dry-run 只返回计划（逐项写清旧值 → 新值）；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "completer_clear_host":
+		return "清空一台主机在本机记录的补全历史（不可恢复；其它主机的记录不受影响）。dry-run 会数清将清掉多少条记录、多少字节、哪个文件（~/.hufu-ssh/complete/history/<hash>.jsonl）。" +
+			"会删除本机数据。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "settings_get":
+		return "读窗口自己的外观与语言偏好（~/.hufu-ssh/gui.json，随 vault 路径所在目录）：主题名 theme、派生的 appearance、终端配色预设 terminal_theme 与界面语言 language（文件里没有时给默认值 system / window / system）。只读。" +
+			"注意：AI 与 MCP 的设置（ai.* / mcp.*）在 vault 配置里，不经这里读、更不经任何工具改。"
+	case "settings_set":
+		return "改窗口的白名单偏好：theme（主题名 system|light|dark|paper|mint|navy|charcoal|forest|night）、terminal_theme（终端配色预设 window|catppuccin|tokyonight|onedark|solarized）、language（system|zh|en）；" +
+			"只改本次给出的键，gui.json 里其它键（窗口位置、最近连接、更新与监控面板状态）原样保留。会写入本机文件 ~/.hufu-ssh/gui.json（随 vault 路径所在目录）。" +
+			"**ai.* 与 mcp.*（AI 参与程度、审批策略、api_key、MCP 外部工具服务器）永不经这里改**，不在任何 AI 工具的能力范围里（不自我扩权）。" +
+			"默认 dry-run 只返回计划（逐项写清旧值 → 新值）；真正执行必须 confirm=true 且 dry_run=false。" +
+			"注意：正在运行的窗口持有一份内存里的偏好，关闭时会把整份 gui.json 写回 —— 本改动在窗口下次启动时生效，窗口此刻开着时可能被它覆盖（最稳是关掉窗口后再改）。" + writeParticipationNote
+	case "ai_session_list":
+		return "列出 AI 面板保存的会话（~/.hufu-ssh/ai-sessions/index.json，没有可用索引时从会话文件恢复）：id、标题、更新时间、消息数。只读。"
+	case "ai_session_delete":
+		return "删除一个或多个 AI 面板保存的会话（<id>.json 文件与 index.json 里的那一行；不可恢复）。会删除本机文件；dry-run 逐条列出要删的会话 id 与标题。" +
+			"默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。正在窗口里打开着的那个会话被删后，若继续在窗口里聊，窗口可能重新保存它一份。" + writeParticipationNote
 	case "cluster_run":
 		return "在一个集群（或显式主机列表）的多台主机上执行同一个任务：kind=command 跑一条 shell 命令（每台一次 OpExec），kind=runbook 对每台跑一个 runbook（与窗口的集群运行同一套调度：并发、fail_fast、每台超时）。会修改主机状态。" +
 			"默认 dry-run：kind=command 不带 confirm 只返回目标与计划，不发任何请求；kind=runbook 的 dry-run 在每台主机上跑只读守卫（不改动主机）；" +
@@ -515,6 +550,9 @@ func writeSchema(name string) map[string]any {
 	case "host_save", "host_delete", "group_save", "group_delete", "host_move_group",
 		"forward_save", "forward_delete", "cluster_save", "cluster_delete":
 		return hostSchema(name)
+	case "completer_abbr_add", "completer_abbr_delete", "completer_prefs", "completer_clear_host",
+		"settings_get", "settings_set", "ai_session_list", "ai_session_delete":
+		return prefsSchema(name)
 	}
 	if strings.HasPrefix(name, "cluster_") {
 		return clusterSchema(name)
@@ -853,6 +891,10 @@ func WriteOp(ctx context.Context, d Deps, name string, args json.RawMessage) Res
 		name == "host_move_group", name == "forward_save", name == "forward_delete",
 		name == "cluster_save", name == "cluster_delete":
 		return hostOp(ctx, d, name, []byte(raw))
+	case name == "completer_abbr_add", name == "completer_abbr_delete", name == "completer_prefs",
+		name == "completer_clear_host", name == "settings_get", name == "settings_set",
+		name == "ai_session_list", name == "ai_session_delete":
+		return prefsOp(ctx, d, name, []byte(raw))
 	case strings.HasPrefix(name, "cluster_"):
 		return clusterOp(ctx, d, name, []byte(raw))
 	case name == "monitor_purge", name == "file_mkdir", name == "file_rename", name == "batch_upload":
