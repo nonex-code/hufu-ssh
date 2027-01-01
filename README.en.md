@@ -79,7 +79,7 @@ first run (`MYGO_MIRROR=https://ghproxy.net` if GitHub is blocked).
 hufu-ssh                      # open the desktop window (same as hufu-ssh gui)
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # MCP on stdin/stdout, no credentials
-hufu-ssh mcp --flat-tools     # flat tool surface: the old 48 separate tools
+hufu-ssh mcp --flat-tools     # flat tool surface: the old 83 separate tools
 hufu-ssh daemon               # foreground agent
 hufu-ssh agent --auto         # internal: on-demand agent
 hufu-ssh init [--vault PATH] [--force]
@@ -488,7 +488,9 @@ resize, double-click it to return to the default split.
   builders the window's confirmation strip uses and arguments are validated
   first; critical system services (sshd, the network stack, logind / journald,
   dbus, the firewall, auditd) are refused outright — no declaration and no
-  global setting can lift that.
+  global setting can lift that. These same 35 write tools are also the
+  identically named ops in the `hufu_op` catalogue (one `internal/opstools`
+  implementation, the same gate and the same plan shape on both faces).
 - **The `ai: allow | ask | deny` declaration**: write it at the top level of a
   pack / profile / runbook JSON (`ai`) or on one runbook step (`steps[].ai`; a
   step overrides its runbook, and the steps combine to the strictest: any
@@ -561,12 +563,12 @@ into the model's context, so dozens of tools are pure overhead):
   with `upload` `local` is this machine and `remote` is the host, and the other
   way round for `download` (it replaces the old `ssh_upload` / `ssh_download`
   pair)
-- **`hufu_op`**: `{op, args}`, one entry for the other 43 operations:
+- **`hufu_op`**: `{op, args}`, one entry for 78 operations:
   - omit `op`, or `op: "list"`: returns the catalogue
     `{count, ops: [{name, group, summary}, ...]}` (sorted by `name`; `summary`
     is only the first sentence of the original description); `args.group`
-    filters by `health` / `monitor` / `safe` / `ops` / `container` / `k8s` /
-    `compose`
+    filters by `health` / `monitor` / `safe` / `ops` / `system` / `firewall` /
+    `container` / `image` / `k8s` / `compose`
   - `op: "help"` with `args: {"name": "<op>"}`: returns that operation's full
     description and argument schema (`{name, description, input_schema}`); an
     unknown name is a plain error
@@ -574,8 +576,22 @@ into the model's context, so dozens of tools are pure overhead):
     result as the separate tool had. The names are unchanged: `ssh_health`,
     `ssh_sample`, `monitor_history`, `facts_get`, `check_run`, `runbook_list` /
     `runbook_show` / `runbook_run`, the 16 `ssh_safe_*` write wrappers
-    (arguments are validated before anything runs), `ssh_container_*`,
-    `ssh_k8s_*`, `ssh_compose_*`
+    (arguments are validated before anything runs), the 3 read-only
+    `ssh_container_*`, `ssh_k8s_*`, the 6 `ssh_compose_*`, and the 35 changing
+    operations — `ssh_service_*` / `ssh_timer_*` / `ssh_crontab_write`
+    (`system` 12), `ssh_firewall_write` (`firewall` 1), `ssh_container_create` /
+    `import` / `upgrade` / `edit` / `commit` / `export` plus
+    `ssh_container_network_*` / `volume_*` / `config_*` (`container` 13),
+    `ssh_image_*` (`image` 8) and `ssh_compose_create` (`compose` 1)
+
+Those 35 changing operations are the **same implementation** as the AI
+copilot's callables of the same name (`internal/opstools`): one set of commands
+(all from the builders the window's confirmation strip uses), one gate
+(`DecideWrite` with AI participation — `deny` refuses even the plan, `ask`
+allows only the dry run, `allow` permits the real run) and one plan shape
+(`ok` / `tool` / `host` / `dry_run` / `plan` / `command` / `approval_required`,
+plus `approval` / `exit_code` / `output` / `truncated` / `duration_ms` on a real
+run).
 
 The operations are the same `internal/opstools` implementation the panel and `ai`
 use; `runbook_run`'s `dry_run` defaults to true; the MCP process never opens the
@@ -587,7 +603,8 @@ roots; MCP callers can additionally set `allow` / `approval` / `deny` per
 
 For a host that cannot expand on demand, start with `hufu-ssh mcp --flat-tools`:
 the tool surface goes back to the old flat list (one separate tool per
-operation, `ssh_upload` and `ssh_download` apart again); nothing else changes.
+operation, `ssh_upload` and `ssh_download` apart again; 83 in all = the 5
+top-level tools + the 78 catalogue operations); nothing else changes.
 
 `hufu-ssh mcp --expose-addr` also puts the host address into `ssh_hosts`'s reply;
 off by default, because that ends up in the AI's context, which may be sent to a
@@ -930,7 +947,8 @@ packaging/              Linux desktop files, macOS Info.plist
   the firewall, auditd) are refused by the AI's service / timer write tools as
   well as by the 服务 page — no `ai` declaration and no global setting can lift
   that; run `systemctl` yourself in a terminal;
-- “AI participation” applies only to the 35 plan-first write tools and to
+- “AI participation” applies only to the 35 plan-first write tools (one gate
+  for both the AI and the `hufu_op` face) and to
   `runbook_run`; `ssh_exec` / `ssh_upload` / `ssh_download` / `ssh_safe_*` and
   the existing container / K8s / Compose write tools are still governed only by
   host policy, the approval gate and the audit trail; there is no AI write tool

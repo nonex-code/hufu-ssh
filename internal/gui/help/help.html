@@ -1280,7 +1280,7 @@
     <p>原有的只读工具也还在（<code>ssh_health</code>、<code>ssh_sample</code>、<code>ssh_read</code>、<code>ssh_tail</code>、<code>ssh_service</code>、<code>ssh_process</code>、<code>ssh_disk</code>、<code>ssh_container_list</code> / <code>ssh_container_logs</code> / <code>ssh_container_images</code>、<code>ssh_k8s_logs</code> / <code>ssh_k8s_describe</code> 等），写操作仍走 <code>ssh_exec</code>、<code>ssh_upload</code> / <code>ssh_download</code>、<code>ssh_safe_*</code> 封装以及容器 / K8s 的写工具。</p>
 
     <h3>AI 的写工具：35 个 plan-first 工具</h3>
-    <p>除了只读工具，AI 现在还有 35 个<strong>会改主机</strong>的写工具。它们都是「计划先行（plan-first）」：默认只把将执行的精确命令与计划交给你看，不改主机；真正执行必须 <code>confirm=true</code> 且 <code>dry_run=false</code>，<strong>而且</strong>当前生效的「AI 参与程度」允许（见下一节）——通过后是一次普通的 <code>OpExec</code>（<code>Source=ai</code>）并带 <code>RequireApproval=true</code>，由审批窗口里的人确认并写入审计。策略、审批门与审计仍是同一条路，没有任何绕开它。</p>
+    <p>除了只读工具，AI 现在还有 35 个<strong>会改主机</strong>的写工具。它们都是「计划先行（plan-first）」：默认只把将执行的精确命令与计划交给你看，不改主机；真正执行必须 <code>confirm=true</code> 且 <code>dry_run=false</code>，<strong>而且</strong>当前生效的「AI 参与程度」允许（见下一节）——通过后是一次普通的 <code>OpExec</code>（<code>Source=ai</code>）并带 <code>RequireApproval=true</code>，由审批窗口里的人确认并写入审计。策略、审批门与审计仍是同一条路，没有任何绕开它。这 35 个写工具同时也是 MCP <code>hufu_op</code> 目录里的同名 op（见第 15 节）：两面是同一份实现（<code>internal/opstools</code>）、同一道闸门与同一个计划形状。</p>
     <table>
       <thead><tr><th>组</th><th>工具</th><th>做什么</th></tr></thead>
       <tbody>
@@ -1464,33 +1464,39 @@
       <tbody>
         <tr><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code></td><td>主机列表、连通性、执行命令（<code>ssh_exec</code> 支持 <code>sudo</code>、PTY、超时和输出截断）。</td></tr>
         <tr><td><code>ssh_transfer</code></td><td>收发文件：<code>{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}</code>；<code>upload</code> 时 <code>local</code> 是本机、<code>remote</code> 是远端，<code>download</code> 反之。原来的 <code>ssh_upload</code> / <code>ssh_download</code> 两个工具合成了它。</td></tr>
-        <tr><td><code>hufu_op</code></td><td>一个入口包下原来的 43 个操作，参数 <code>{op, args}</code>，用法见下表。</td></tr>
+        <tr><td><code>hufu_op</code></td><td>一个入口包下 78 个操作，参数 <code>{op, args}</code>，用法见下表。</td></tr>
       </tbody>
     </table>
     <p><strong><code>hufu_op</code> 的三种用法</strong></p>
     <table>
       <thead><tr><th><code>op</code></th><th>结果</th></tr></thead>
       <tbody>
-        <tr><td>不写，或 <code>"list"</code></td><td>目录 <code>{count, ops: [{name, group, summary}, …]}</code>，按 <code>name</code> 排序；<code>summary</code> 是原来描述的第一句，不是整段。<code>args.group</code> 可按 <code>health</code> / <code>monitor</code> / <code>safe</code> / <code>ops</code> / <code>container</code> / <code>k8s</code> / <code>compose</code> 过滤。</td></tr>
+        <tr><td>不写，或 <code>"list"</code></td><td>目录 <code>{count, ops: [{name, group, summary}, …]}</code>，按 <code>name</code> 排序；<code>summary</code> 是原来描述的第一句，不是整段。<code>args.group</code> 可按 <code>health</code> / <code>monitor</code> / <code>safe</code> / <code>ops</code> / <code>system</code> / <code>firewall</code> / <code>container</code> / <code>image</code> / <code>k8s</code> / <code>compose</code> 过滤。</td></tr>
         <tr><td><code>"help"</code></td><td><code>args: {"name": "&lt;op&gt;"}</code>；返回该操作的完整描述与参数 schema（<code>{name, description, input_schema}</code>）。名字不认识时明确报错。</td></tr>
         <tr><td>原工具名</td><td>执行这个操作，行为和结果与原来那个独立工具完全一样（下表就是全部名字）。不认识的名字，错误里会指向 <code>hufu_op</code> 的 <code>list</code>。</td></tr>
       </tbody>
     </table>
-    <p><code>hufu_op</code> 的 <code>op</code> 名字（就是原来的工具名），按用途分组（<code>args.group</code> 的取值是另一套：<code>health</code> / <code>monitor</code> / <code>safe</code> / <code>ops</code> / <code>container</code> / <code>k8s</code> / <code>compose</code>）：</p>
+    <p><code>hufu_op</code> 的 <code>op</code> 名字（就是原来的工具名），按 <code>args.group</code> 的取值分组（目录共 78 个；<code>health</code> / <code>monitor</code> / <code>safe</code> / <code>ops</code> / <code>system</code> / <code>firewall</code> / <code>container</code> / <code>image</code> / <code>k8s</code> / <code>compose</code>）：</p>
     <table>
-      <thead><tr><th>用途</th><th><code>op</code> 名字</th></tr></thead>
+      <thead><tr><th>组</th><th><code>op</code> 名字</th></tr></thead>
       <tbody>
-        <tr><td>状态</td><td><code>ssh_health</code>、<code>ssh_sample</code>、<code>monitor_history</code></td></tr>
-        <tr><td>容器 / Compose</td><td><code>ssh_container_list</code>、<code>ssh_container_images</code>、<code>ssh_container_logs</code>、<code>ssh_container_start</code>、<code>ssh_container_stop</code>、<code>ssh_container_restart</code>、<code>ssh_container_rm</code>、<code>ssh_compose_ls</code>、<code>ssh_compose_ps</code>、<code>ssh_compose_logs</code>、<code>ssh_compose_up</code>、<code>ssh_compose_down</code>、<code>ssh_compose_restart</code></td></tr>
-        <tr><td>K8s</td><td><code>ssh_k8s_get</code>、<code>ssh_k8s_logs</code>、<code>ssh_k8s_describe</code>、<code>ssh_k8s_scale</code>、<code>ssh_k8s_rollout_restart</code>、<code>ssh_k8s_delete</code></td></tr>
-        <tr><td>运维</td><td><code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code></td></tr>
-        <tr><td>安全封装</td><td><code>ssh_safe_rm</code>、<code>ssh_safe_write</code>、<code>ssh_safe_rsync</code>、<code>ssh_safe_dd</code>、<code>ssh_safe_mkfs</code>、<code>ssh_safe_mount</code>、<code>ssh_safe_chmod</code>、<code>ssh_safe_chown</code>、<code>ssh_safe_kill</code>、<code>ssh_safe_service</code>、<code>ssh_safe_firewall</code>、<code>ssh_safe_system</code>、<code>ssh_safe_account</code>、<code>ssh_safe_package</code>、<code>ssh_safe_cron</code>、<code>ssh_safe_config_set</code></td></tr>
+        <tr><td><code>health</code>（2）</td><td><code>ssh_health</code>、<code>ssh_sample</code></td></tr>
+        <tr><td><code>monitor</code>（1）</td><td><code>monitor_history</code></td></tr>
+        <tr><td><code>safe</code>（16）</td><td><code>ssh_safe_rm</code>、<code>ssh_safe_write</code>、<code>ssh_safe_rsync</code>、<code>ssh_safe_dd</code>、<code>ssh_safe_mkfs</code>、<code>ssh_safe_mount</code>、<code>ssh_safe_chmod</code>、<code>ssh_safe_chown</code>、<code>ssh_safe_kill</code>、<code>ssh_safe_service</code>、<code>ssh_safe_firewall</code>、<code>ssh_safe_system</code>、<code>ssh_safe_account</code>、<code>ssh_safe_package</code>、<code>ssh_safe_cron</code>、<code>ssh_safe_config_set</code></td></tr>
+        <tr><td><code>ops</code>（5）</td><td><code>facts_get</code>、<code>check_run</code>、<code>runbook_list</code>、<code>runbook_show</code>、<code>runbook_run</code></td></tr>
+        <tr><td><code>system</code>（12）</td><td><code>ssh_service_start</code> / <code>stop</code> / <code>restart</code> / <code>reload</code> / <code>enable</code> / <code>disable</code>、<code>ssh_timer_start</code> / <code>stop</code> / <code>enable</code> / <code>disable</code> / <code>trigger</code>、<code>ssh_crontab_write</code></td></tr>
+        <tr><td><code>firewall</code>（1）</td><td><code>ssh_firewall_write</code></td></tr>
+        <tr><td><code>container</code>（20）</td><td>只读 3：<code>ssh_container_list</code>、<code>ssh_container_images</code>、<code>ssh_container_logs</code>；容器 4：<code>ssh_container_start</code> / <code>stop</code> / <code>restart</code> / <code>rm</code>；写 6：<code>ssh_container_create</code> / <code>import</code> / <code>upgrade</code> / <code>edit</code> / <code>commit</code> / <code>export</code>；资源 7：<code>ssh_container_network_create</code> / <code>network_rm</code>、<code>ssh_container_volume_create</code> / <code>volume_rm</code> / <code>volume_prune</code>、<code>ssh_container_config_create</code> / <code>config_rm</code></td></tr>
+        <tr><td><code>image</code>（8）</td><td><code>ssh_image_pull</code> / <code>build</code> / <code>prune</code> / <code>builder_prune</code> / <code>push</code> / <code>tag</code> / <code>save</code> / <code>rm</code></td></tr>
+        <tr><td><code>k8s</code>（6）</td><td><code>ssh_k8s_get</code>、<code>ssh_k8s_logs</code>、<code>ssh_k8s_describe</code>、<code>ssh_k8s_scale</code>、<code>ssh_k8s_rollout_restart</code>、<code>ssh_k8s_delete</code></td></tr>
+        <tr><td><code>compose</code>（7）</td><td><code>ssh_compose_ls</code> / <code>ps</code> / <code>logs</code> / <code>up</code> / <code>down</code> / <code>restart</code> / <code>create</code></td></tr>
       </tbody>
     </table>
+    <p><code>system</code> / <code>firewall</code> / <code>container</code> 的写操作、<code>image</code> 与 <code>ssh_compose_create</code>（共 35 个）与 AI Copilot 的同名工具是<strong>同一份实现</strong>（<code>internal/opstools</code>）：一套命令（都来自界面确认条用的同一批构建器）、一个闸门（<code>DecideWrite</code> + 「AI 参与程度」：<code>deny</code> 连计划也拒、<code>ask</code> 只允许 dry-run、<code>allow</code> 允许真跑）、一个计划形状（<code>ok</code> / <code>tool</code> / <code>host</code> / <code>dry_run</code> / <code>plan</code> / <code>command</code> / <code>approval_required</code>，真跑再带 <code>approval</code> / <code>exit_code</code> / <code>output</code> / <code>truncated</code> / <code>duration_ms</code>）。<code>ask</code> 下真跑被拒并写明「请由人在界面中执行」。</p>
     <ul>
-      <li><strong>兼容口</strong>：<code>hufu-ssh mcp --flat-tools</code> 回到旧的平铺工具面（每个操作一个独立工具，<code>ssh_upload</code> / <code>ssh_download</code> 也分开），给不支持按需展开的宿主；其它行为不变。</li>
+      <li><strong>兼容口</strong>：<code>hufu-ssh mcp --flat-tools</code> 回到旧的平铺工具面（每个操作一个独立工具，<code>ssh_upload</code> / <code>ssh_download</code> 也分开；共 83 个 = 5 个顶层 + 78 个目录操作），给不支持按需展开的宿主；其它行为不变。</li>
       <li><strong>主机地址</strong>：<code>hufu-ssh mcp --expose-addr</code> 会把主机地址也放进 <code>ssh_hosts</code> 的返回里；默认关闭 —— 这些内容会进 AI 的上下文，可能发给第三方模型提供方。</li>
-      <li><strong>写操作计划先行</strong>：容器 / Compose / K8s / 安全封装 / runbook 的写操作在 <code>confirm=true</code> 且 <code>dry_run=false</code> 时才真正执行；真执行都带 <code>RequireApproval</code>，由审批窗口里的人确认，并进审计。</li>
+      <li><strong>写操作计划先行</strong>：容器 / Compose / K8s / 安全封装 / runbook 以及这 35 个 system / firewall / container / image / compose 写操作在 <code>confirm=true</code> 且 <code>dry_run=false</code> 时才真正执行；真执行都带 <code>RequireApproval</code>，由审批窗口里的人确认，并进审计。</li>
       <li><strong>AI 参与程度</strong>：<code>hufu-ssh mcp</code> 不读加密配置、默认 <code>ask</code>；复制出来的配置已带上 <code>env.HUFU_AI_PARTICIPATION</code>，值取窗口当前配置的「AI 参与程度」（vault 锁着时是 <code>ask</code>）。自己手写配置时用 <code>HUFU_AI_PARTICIPATION=allow|ask|deny</code> 显式指定；非法值被忽略并打日志、仍按 <code>ask</code>。默认 <code>ask</code> 下外部 MCP 调 <code>hufu_op</code> 的 <code>runbook_run</code> 只能 dry-run（见第 10 节）。</li>
       <li>所有动作仍受主机的 <code>policy</code>（<code>block</code> / <code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
       <li><strong>外部工具服务器</strong>：设置 → MCP 管理 AI 可用的外部 MCP 服务器，可逐个测试启动、导入 / 导出常见的 <code>{"mcpServers":{...}}</code> JSON。</li>
@@ -1579,7 +1585,7 @@
       <li><strong>帮助页本身</strong>：这台机器没有可用的系统 WebView（或创建失败）时，帮助会降级为内置的滚动纯文本（内容相同，只是没有排版）；把帮助标签拖出主窗口时也用这个文本视图。</li>
       <li><strong>AI 参与程度默认 ask</strong>：写工具与 <code>runbook_run</code> 的真跑默认被拒，AI 只能 dry-run / 出计划，真正执行由人在界面完成；要放开必须有该脚本 / 步骤的 <code>ai: allow</code> 声明，或把全局「AI 参与程度」设为 <code>allow</code>（每次改动仍弹人工审批）。<code>hufu-ssh mcp</code> 不读加密配置、默认 <code>ask</code>，要用 <code>HUFU_AI_PARTICIPATION</code> 显式设；非法值仍按 <code>ask</code>。</li>
       <li><strong>关键系统服务任何人不可写</strong>：AI 的服务 / timer 写工具对 sshd、网络栈、logind / journald、dbus、防火墙、auditd 一律拒绝（任何 <code>ai</code> 声明与全局设置都放不开），服务子页也不提供这些 unit 的写操作——要动它们请在终端自己敲 <code>systemctl</code>。</li>
-      <li><strong>AI 不碰的写操作</strong>：vault 与密钥材料、审计日志、daemon 策略与审批配置、窗口命令策略都没有 AI 工具可写（也不允许添加）；「AI 参与程度」只加在这 35 个 plan-first 写工具与 <code>runbook_run</code> 上，<code>ssh_exec</code> / <code>ssh_upload</code> / <code>ssh_download</code> / <code>ssh_safe_*</code> 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束。</li>
+      <li><strong>AI 不碰的写操作</strong>：vault 与密钥材料、审计日志、daemon 策略与审批配置、窗口命令策略都没有 AI 工具可写（也不允许添加）；「AI 参与程度」只加在这 35 个 plan-first 写工具（AI 与 <code>hufu_op</code> 两面同一道闸门）与 <code>runbook_run</code> 上，<code>ssh_exec</code> / <code>ssh_upload</code> / <code>ssh_download</code> / <code>ssh_safe_*</code> 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束。</li>
       <li><strong>体检历史的边界</strong>：每台主机最多留最近 20 次体检（更早的自动滚掉），存在 <code>~/.hufu-ssh/ops-status.json</code>（v3）；只有真正跑了体检才追加，「用上次采集离线复算」不追加（但会更新这台主机的「上次结论」）；v1 / v2 旧文件读入即迁移（v2 的上次结论算 1 条，没有计数或没有目标包的老快照不做对比）；换策略包 / 配置档时不做「上次 vs 本次」对比；「已修复」只算上一次 FAIL 且这一次 PASS（这一次 SKIP / WARN 或包里已无这条 id 都不算）；趋势只能看这 20 次，历史报告写到 <code>~/.hufu-ssh/exports/</code>。</li>
     </ol>
   </section>
@@ -1593,7 +1599,7 @@
     <pre><code>hufu-ssh                                   # 打开桌面窗口（同 gui）
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp [--endpoint ADDR] [--expose-addr] [--flat-tools]  # 在 stdin/stdout 上说 MCP，无凭据
-hufu-ssh mcp --flat-tools                  # 平铺工具面：旧的 48 个独立工具
+hufu-ssh mcp --flat-tools                  # 平铺工具面：旧的 83 个独立工具
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import
