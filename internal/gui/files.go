@@ -6,8 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/egoist/mygo"
-
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 )
 
@@ -51,6 +49,10 @@ type dirPane struct {
 	renameText string
 	creating   bool
 	newName    string
+
+	// delAsk is 删除 pressed once: the confirmation strip is drawn under this
+	// pane's toolbar (#513) and 确认 deletes what is selected.
+	delAsk bool
 }
 
 func (p *dirPane) ensure() {
@@ -86,6 +88,7 @@ func (p *dirPane) canForward() bool { return p.histIdx+1 < len(p.hist) }
 func (p *dirPane) single(path string) {
 	p.sel = map[string]bool{path: true}
 	p.focus = path
+	p.delAsk = false
 }
 
 func (p *dirPane) toggle(path string) {
@@ -98,11 +101,13 @@ func (p *dirPane) toggle(path string) {
 		p.sel[path] = true
 	}
 	p.focus = path
+	p.delAsk = false
 }
 
 func (p *dirPane) clear() {
 	p.sel = nil
 	p.focus = ""
+	p.delAsk = false
 }
 
 func (p *dirPane) count() int { return len(p.sel) }
@@ -425,29 +430,36 @@ func (a *App) paneRenameTo(tb *terminalTab, s side, from, name string) {
 	go func() { done(localRename(from, to)) }()
 }
 
+// paneDelete asks before deleting the selection of one pane: the confirmation
+// strip is drawn under that pane's toolbar (#513) and 确认 runs paneDeleteNow.
 func (a *App) paneDelete(tb *terminalTab, s side) {
-	fp := &tb.filesPane
-	p := fp.pane(s)
-	targets := p.selected()
-	if len(targets) == 0 {
+	p := tb.filesPane.pane(s)
+	if p.count() == 0 {
 		return
 	}
+	p.delAsk = true
+	a.invalidate()
+}
 
+// paneDeleteNote is what deleting a pane's selection will act on: the one path,
+// or how many paths and the first of them.
+func paneDeleteNote(targets []string) string {
 	detail := targets[0]
 	if len(targets) > 1 {
 		detail = fmt.Sprintf(tr("%d 项（%s …）"), len(targets), targets[0])
 	}
-	res, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:             a.window(),
-		Type:               mygo.MessageWarning,
-		Title:              tr("删除"),
-		Message:            tr("确定删除？目录会连同内容一起删除。"),
-		Detail:             detail,
-		Buttons:            []string{tr("删除"), tr("取消")},
-		CancelButton:       1,
-		DestructiveButtons: []int{0},
-	})
-	if err != nil || res.Button != 0 {
+	return detail
+}
+
+// paneDeleteNow deletes the selection of one pane once the confirmation strip
+// was answered with 确认.
+func (a *App) paneDeleteNow(tb *terminalTab, s side) {
+	fp := &tb.filesPane
+	p := fp.pane(s)
+	p.delAsk = false
+	targets := p.selected()
+	if len(targets) == 0 {
+		a.invalidate()
 		return
 	}
 

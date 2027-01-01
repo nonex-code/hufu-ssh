@@ -268,6 +268,20 @@ func (a *App) paneToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab, s side) {
 			a.paneDelete(tb, s)
 		})
 	})
+	// 删除 asks once more under this pane's toolbar (#513), not in a window.
+	if p.delAsk {
+		if targets := p.selected(); len(targets) > 0 {
+			inlineConfirmBar(c, t, prefix+"delete",
+				tr("删除 ")+paneDeleteNote(targets),
+				tr("目录会连同内容一起删除，不能撤销。"),
+				tr("确认删除"),
+				func() { a.paneDeleteNow(tb, s) },
+				func() {
+					p.delAsk = false
+					a.invalidate()
+				})
+		}
+	}
 }
 
 // dirHeader is the table's column header: name, size, permissions, modified.

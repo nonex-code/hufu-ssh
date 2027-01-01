@@ -68,6 +68,12 @@ type hostAssets struct {
 	// "srv:grpempty:<group>"; "" for none): the list lists entries only and a
 	// click opens what belongs to one (#533 原则 2).
 	openRow string
+	// delAlias and delGroup are the one destructive click waiting for its
+	// second one (#513): the server whose 删除 was pressed (its confirmation
+	// is drawn in that row's panel) and the group whose 解散分组 was pressed
+	// (drawn in the group header's panel). "" for none.
+	delAlias string
+	delGroup string
 
 	// Tests replace these; nil means the real agent/client.
 	execFn   func(ctx context.Context, host, command string) proto.Response
