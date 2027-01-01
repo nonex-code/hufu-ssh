@@ -186,12 +186,18 @@ func withShortcut(label, id string) string {
 // --- the actions -----------------------------------------------------------------
 
 // shortcutHome goes back to the start page, where a new connection is made:
-// the tab strip's "+" opens the same page in the end.
+// the tab strip's "+" opens the same page in the end. It is a tab key like
+// Ctrl+Tab, so a page in front is left behind: the start page shows, instead of
+// only changing the activeTab the page is covering.
 func (a *App) shortcutHome() {
-	if a.activeTab == -1 {
+	if a.activeTab == -1 && a.activePage == "" {
 		return
 	}
 	a.activeTab = -1
+	if a.activePage != "" {
+		a.activePage = ""
+		a.askTerminalFocus()
+	}
 	a.invalidate()
 }
 
