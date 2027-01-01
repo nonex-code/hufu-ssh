@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/cluster"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -38,9 +40,11 @@ func cmdCluster(args []string) int {
 		return cmdClusterShow(rest)
 	case "monitor":
 		return cmdClusterMonitor(rest)
+	case "run":
+		return cmdClusterRun(rest)
 	}
 	return failResp(proto.OpHosts, proto.ErrUsage,
-		fmt.Sprintf("unknown cluster subcommand %q (want ls, show or monitor)", sub))
+		fmt.Sprintf("unknown cluster subcommand %q (want ls, show, monitor or run)", sub))
 }
 
 // clusterSummary is one line of `cluster ls`: the name, the members the agent
@@ -313,4 +317,193 @@ type clusterMonitorJSON struct {
 	TS      string              `json:"ts"`
 	Count   int                 `json:"count"`
 	Matrix  []health.ClusterRow `json:"matrix"`
+}
+
+// --- cluster run ──────────────────────────────────────────────────────────
+
+// clusterRunJSON is the `cluster run` answer: the batch report flattened, with
+// the cluster's name and the task id beside it, so the matrix reads like the
+// one `exec --hosts` writes.
+type clusterRunJSON struct {
+	Cluster string `json:"cluster"`
+	TaskID  string `json:"task_id"`
+	daemon.BatchReport
+}
+
+// cmdClusterRun serves `cluster run`:
+//
+//	hufu-ssh cluster run <cluster> (--cmd "<command>" | --runbook <id|file>)
+//	    [--dry-run] [--concurrency N] [--fail-fast] [--batch-size N] [--pause S]
+//	    [--timeout S] [--report-dir DIR] [--endpoint ADDR]
+//
+// The task runs on every member of the cluster through internal/cluster, so a
+// shell command and a runbook go over the same OpExec path with the same
+// approval gate and audit trail as a hand-run command. The task id is the
+// SessionID every request carries (cluster-<name>-<YYYYMMDD-HHMMSS>).
+//
+// Exit code: 0 when no row failed, 5 (ExitBlocked) when every failure was a
+// denial, 3 (ExitRemote) for any other failure — the same reading `hufu-ssh
+// run` has for a blocked runbook.
+func cmdClusterRun(args []string) int {
+	spec := map[string]bool{
+		"endpoint": true, "cmd": true, "runbook": true, "dry-run": false,
+		"concurrency": true, "fail-fast": false, "batch-size": true,
+		"pause": true, "timeout": true, "report-dir": true,
+	}
+	f, err := parseFlags(args, spec)
+	if err != nil {
+		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+	}
+	if len(f.pos) != 1 {
+		return failResp(proto.OpExec, proto.ErrUsage,
+			`usage: hufu-ssh cluster run <cluster> (--cmd "<command>" | --runbook <id|file>) [--dry-run] [--concurrency N] [--fail-fast] [--batch-size N] [--pause S] [--timeout S] [--report-dir DIR] [--endpoint ADDR]`)
+	}
+	cmdLine := strings.TrimSpace(f.str("cmd", ""))
+	runbookRef := strings.TrimSpace(f.str("runbook", ""))
+	if (cmdLine == "") == (runbookRef == "") {
+		return failResp(proto.OpExec, proto.ErrUsage, "give exactly one of --cmd and --runbook")
+	}
+	if cmdLine != "" && f.bool("dry-run") {
+		return failResp(proto.OpExec, proto.ErrUsage, "--dry-run applies to --runbook only")
+	}
+	concurrency, err := clusterConcurrency(f.str("concurrency", ""))
+	if err != nil {
+		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+	}
+	timeout, err := clusterTimeout(f.str("timeout", ""))
+	if err != nil {
+		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+	}
+	batchSize, err := clusterBatchSize(f.str("batch-size", ""))
+	if err != nil {
+		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+	}
+	pause, err := clusterPause(f.str("pause", ""))
+	if err != nil {
+		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+	}
+	ep, err := endpointFor(f)
+	if err != nil {
+		return failResp(proto.OpExec, proto.ErrConfig, err.Error())
+	}
+	name := strings.TrimSpace(f.pos[0])
+	c, ok, failed := clusterFind(context.Background(), ep, name)
+	if failed != nil {
+		return emit(*failed)
+	}
+	if !ok {
+		return failResp(proto.OpHosts, proto.ErrUsage, fmt.Sprintf("unknown cluster %q", name))
+	}
+	taskID := fmt.Sprintf("cluster-%s-%s", name, time.Now().UTC().Format("20060102-150405"))
+	task := cluster.Task{Kind: cluster.KindCommand, Command: cmdLine}
+	if runbookRef != "" {
+		task = cluster.Task{Kind: cluster.KindRunbook, Runbook: runbookRef, DryRun: f.bool("dry-run")}
+	}
+	opts := cluster.Options{
+		Concurrency:  concurrency,
+		FailFast:     f.bool("fail-fast"),
+		BatchSize:    batchSize,
+		PauseBetween: pause,
+		Timeout:      timeout,
+		Source:       proto.SourceCLI,
+		SessionID:    taskID,
+		ReportDir:    f.str("report-dir", ""),
+	}
+	var report daemon.BatchReport
+	if len(c.Members) == 0 {
+		// An empty cluster is a valid cluster with nothing to run: the matrix is
+		// empty, nothing failed and the command exits 0 (the same reading
+		// `cluster monitor` has of an empty cluster).
+		report = daemon.BatchReport{OK: true, Targets: []string{}, Results: []daemon.BatchResult{}}
+	} else {
+		call := func(ctx context.Context, req proto.Request) proto.Response {
+			return callAgent(ctx, ep, req)
+		}
+		report = cluster.Run(context.Background(), c.Members, task, call, opts)
+		report.Op = proto.OpExec
+		if task.Kind == cluster.KindCommand {
+			report.Command = cmdLine
+		}
+	}
+	if code := writeJSONLine(clusterRunJSON{Cluster: name, TaskID: taskID, BatchReport: report}); code != proto.ExitOK {
+		return code
+	}
+	return clusterRunExit(report)
+}
+
+// clusterRunExit turns the matrix into the process exit code: 0 when no row
+// failed, 5 (ExitBlocked) when every failed row was a denial, 3 (ExitRemote)
+// for any other failure. When a denial and a real failure both happened the
+// real failure wins: the operator has a host whose command actually ran and
+// failed to look at. Skipped and cancelled rows did not fail (fail-fast, a
+// cancel), so they do not change the exit code on their own.
+func clusterRunExit(report daemon.BatchReport) int {
+	failed, blocked := 0, 0
+	for _, row := range report.Results {
+		switch row.Status {
+		case daemon.BatchOK, daemon.BatchSkipped, daemon.BatchCancelled:
+			continue
+		}
+		failed++
+		if clusterRowBlocked(row) {
+			blocked++
+		}
+	}
+	switch {
+	case failed == 0:
+		return proto.ExitOK
+	case blocked == failed:
+		return proto.ExitBlocked
+	}
+	return proto.ExitRemote
+}
+
+// clusterRowBlocked reports whether a failed row is a denial rather than a
+// command that ran and failed: the daemon's blocked / policy / approval error
+// codes, or a runbook whose report result was blocked (its first summary line
+// says so).
+func clusterRowBlocked(row daemon.BatchResult) bool {
+	switch row.ErrorCode {
+	case proto.ErrBlocked, proto.ErrPathDenied, proto.ErrElevDenied,
+		proto.ErrApprovalDenied, proto.ErrApprovalUnavailable, proto.ErrApprovalTimeout:
+		return true
+	}
+	first, _, _ := strings.Cut(row.Stdout, "\n")
+	return first == "结果：blocked"
+}
+
+// clusterBatchSize reads --batch-size for `cluster run`: 0 (the default, one
+// wave over every host) or a positive number of hosts per wave; a negative
+// number or a word is a usage error.
+func clusterBatchSize(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("--batch-size must be a number (got %q)", raw)
+	}
+	if n < 0 {
+		return 0, fmt.Errorf("--batch-size must be 0 or more (got %d)", n)
+	}
+	return n, nil
+}
+
+// clusterPause reads --pause: the wait between two waves, in seconds. A
+// fractional value is allowed (0.5 is half a second) because a short pause is
+// the usual choice; a negative one or a word is a usage error.
+func clusterPause(raw string) (time.Duration, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	secs, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, fmt.Errorf("--pause must be a number of seconds (got %q)", raw)
+	}
+	if secs < 0 {
+		return 0, fmt.Errorf("--pause must not be negative (got %q)", raw)
+	}
+	return time.Duration(secs * float64(time.Second)), nil
 }

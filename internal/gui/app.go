@@ -145,10 +145,13 @@ type App struct {
 	clusterSt    *clusterState
 	clusterWin   *mygo.Window
 	clusterFetch func(ctx context.Context, host string) (health.Snapshot, error)
-	servers      *mygo.Window
-	serversErr   string
-	hostKeyWin   *mygo.Window
-	hostKeyReq   *hostKeyRequest
+	// clusterRun is the 运行 panel's run seam: nil means cluster.Run against
+	// the agent endpoint, a test hands in its own so no daemon is needed.
+	clusterRun clusterRunFunc
+	servers    *mygo.Window
+	serversErr string
+	hostKeyWin *mygo.Window
+	hostKeyReq *hostKeyRequest
 	// monRange and monCollapsed are the monitor panel's range and folded
 	// card groups; saved in gui.json with the geometry.
 	monRange     string

@@ -30,6 +30,27 @@ func init() {
 		"在配置里定义 clusters 后这里会列出":                           "Define clusters in the config and they will be listed here",
 		"这个集群还没有成员：在配置里的 members、tags、group 或 keyword 加主机": "This cluster has no members yet: add hosts through members, tags, group or keyword in the config",
 		"还没有可导出的行":                                         "Nothing to export yet",
+
+		// The 运行 panel (cluster M2).
+		"运行":               "Run",
+		"要运行的命令":           "Command to run",
+		"命令行":              "Command line",
+		"脚本库脚本":            "Library runbook",
+		"dry-run（只跑只读守卫）":  "dry-run (read-only guards only)",
+		"脚本库里还没有可用的脚本":     "The script library has no runbooks yet",
+		"继续":               "Continue",
+		"立刻停":              "Stop at once",
+		"运行中 %d/%d…":       "Running %d/%d…",
+		"重试失败的":            "Retry failed",
+		"摘要":               "Summary",
+		"错误码":              "Error code",
+		"（无输出）":            "(no output)",
+		"运行输出 · ":          "Run output · ",
+		"%d 台：%d 成功，%d 失败": "%d hosts: %d ok, %d failed",
+		"导出结果 JSON":        "Export results JSON",
+		"导出结果 CSV":         "Export results CSV",
+		"导出运行结果":           "Export run results",
+		"还没有可导出的运行结果":      "No run results to export yet",
 	}
 	for zh, en := range catalog {
 		if _, ok := enCatalog[zh]; !ok {
