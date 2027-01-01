@@ -525,7 +525,7 @@ with an 「打开 AI 设置」 button.
   `ssh_container_networks` / `ssh_container_volumes` / `ssh_container_configs`,
   `ssh_container_info` and `ssh_k8s_cluster`; they all go through the same
   policy, approval and audit trail.
-- **AI write tools (57 named tools, plan-first)**: six service verbs (`ssh_service_start` /
+- **AI write tools (57 named tools: 53 changing, plan-first, plus 4 read-only)**: six service verbs (`ssh_service_start` /
   `stop` / `restart` / `reload` / `enable` / `disable`; enable / disable take
   `now=true`), five timer tools (`ssh_timer_start` / `stop` / `enable` /
   `disable` / `trigger`), whole-crontab write-back (`ssh_crontab_write`, base64
@@ -646,7 +646,7 @@ into the model's context, so dozens of tools are pure overhead):
     `runbook_show` / `runbook_run`, the 16 `ssh_safe_*` write wrappers
     (arguments are validated before anything runs), the 7
     `ssh_container_*` (3 read-only: list / images / logs; 4 writes: start / stop /
-    restart / rm), `ssh_k8s_*`, the 6 `ssh_compose_*`, and the 35 changing
+    restart / rm), `ssh_k8s_*`, the 6 `ssh_compose_*` (`ssh_compose_create` is listed below among the 35 changing operations), and the 35 changing
     operations — `ssh_service_*` / `ssh_timer_*` / `ssh_crontab_write`
     (`system` 12), `ssh_firewall_write` (`firewall` 1), `ssh_container_create` /
     `import` / `upgrade` / `edit` / `commit` / `export` plus
