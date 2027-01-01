@@ -4,48 +4,21 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// openServers shows the server manager: every saved connection, grouped, with
-// actions to connect, test, edit, delete, and move between groups. Main thread
-// only.
+// openServers shows the server manager page: every saved connection,
+// grouped, with actions to connect, test, edit, delete, and move between
+// groups. It is a tab of the main window (pages.go). Main thread only.
 func (a *App) openServers() {
-	if a.servers != nil {
-		a.servers.Focus()
-		return
-	}
-	if a.window() == nil {
-		return // headless: tests render serversView directly
-	}
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("服务器"),
-		Width:         760,
-		Height:        620,
-		MinWidth:      560,
-		MinHeight:     420,
-		DisableResize: false,
-		Content:       ui.View(a.serversView),
-	})
-	setWindowIcon(win)
-	a.servers = win
-	win.OnClosed(func() {
-		if a.servers == win {
-			a.servers = nil
-		}
-	})
-	win.Center()
-	win.Focus()
+	a.openPage(pageServers)
 }
 
 func (a *App) closeServers() {
-	if a.servers != nil {
-		a.servers.Close()
-	}
+	a.closePage(pageServers)
 }
 
 // serversView is the manager's page: a header (title, groups, 新建分组, 添加服务器),
@@ -54,22 +27,12 @@ func (a *App) closeServers() {
 // so neither can push the other out of a narrow window.
 func (a *App) serversView(c *ui.Context) {
 	t := a.applyTheme(c)
-	c.OnWindowShortcut(0, ui.KeyEscape, func() {
-		// Esc clears an active filter first; with nothing to clear it closes
-		// the manager, which is what it always did.
-		if a.serversFilterActive() {
-			a.clearServerFilters()
-			a.invalidateServers()
-			return
-		}
-		a.closeServers()
-	})
 	s := a.snapshot()
 	query := strings.TrimSpace(a.serverQuery)
 	hosts := a.filterHosts(s.hosts, query)
 	sections := groupSections(s.groups, hosts, query == "")
 
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
 		a.serversHeader(c, t, hosts, sections)
 		if s.serversErr != "" {
 			a.serversErrorBanner(c, t, s.serversErr)
@@ -428,7 +391,5 @@ func (a *App) setServersErr(msg string) {
 }
 
 func (a *App) invalidateServers() {
-	if a.servers != nil {
-		a.servers.Invalidate()
-	}
+	a.invalidatePage(pageServers)
 }

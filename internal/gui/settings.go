@@ -35,57 +35,30 @@ func settingsItemFor(key string) settingsItem {
 	return settingsItems[1]
 }
 
-// openSettings shows the settings window: a list of pages on the left and the
-// chosen page on the right. Changes apply at once and go into gui.json; the
-// master password is changed by the in-process agent.
+// openSettings shows the settings page: a list of pages on the left and the
+// chosen page on the right, as a tab of the main window (pages.go). Changes
+// apply at once and go into gui.json; the master password is changed by the
+// in-process agent. A second call only brings the open tab to the front.
 func (a *App) openSettings() {
-	if a.settings != nil {
-		a.settings.Focus()
-		return
-	}
-	if a.window() == nil {
-		return // headless: tests render settingsView directly
-	}
 	if a.settingsTab == "" {
 		a.settingsTab = "appearance"
 	}
 	a.resetPasswd()
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("设置"),
-		Width:         840,
-		Height:        600,
-		MinWidth:      680,
-		MinHeight:     460,
-		DisableResize: false,
-		Content:       ui.View(a.settingsView),
-	})
-	setWindowIcon(win)
-	a.settings = win
-	win.OnClosed(func() {
-		if a.settings == win {
-			a.settings = nil
-		}
-		a.resetPasswd()
-	})
-	win.Center()
-	win.Focus()
+	a.openPage(pageSettings)
 }
 
 func (a *App) closeSettings() {
-	if a.settings != nil {
-		a.settings.Close()
-	}
-	a.resetPasswd()
+	a.closePage(pageSettings)
 }
 
+// settingsView draws the settings page in its tab's content area.
 func (a *App) settingsView(c *ui.Context) {
 	t := a.applyTheme(c)
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeSettings() })
 	if a.settingsTab == "" {
 		a.settingsTab = "appearance"
 	}
 
-	ui.Row(c).Fill().Background(t.Background).Children(func() {
+	ui.Row(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
 		a.settingsSidebar(c, t)
 		ui.Box(c).Width(1).FillHeight().Background(t.Border)
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
@@ -445,9 +418,7 @@ func (a *App) policySettings(c *ui.Context, t *ui.Theme) {
 }
 
 func (a *App) invalidateSettings() {
-	if a.settings != nil {
-		a.settings.Invalidate()
-	}
+	a.invalidatePage(pageSettings)
 }
 
 func section(c *ui.Context, t *ui.Theme, label string) {
@@ -590,17 +561,19 @@ func (a *App) savePrefs() {
 	a.saveGeometry()
 	a.invalidate()
 	a.invalidateSettings()
+	a.invalidatePage(pageServers)
+	a.invalidatePage(pageActivity)
+	a.invalidatePage(pageOps)
+	a.invalidatePage(pageCluster)
+	a.invalidatePage(pageCompleter)
+	a.invalidatePage(pageHelp)
+	// Torn-out windows carry the same theme and repaint with it.
+	a.invalidateDetached()
 	if a.popup != nil {
 		a.popup.Invalidate()
 	}
 	if a.editor != nil {
 		a.editor.Invalidate()
-	}
-	if a.servers != nil {
-		a.servers.Invalidate()
-	}
-	if a.activityWin != nil {
-		a.activityWin.Invalidate()
 	}
 	if a.hostKeyWin != nil {
 		a.hostKeyWin.Invalidate()

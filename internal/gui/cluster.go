@@ -165,54 +165,18 @@ func (st *clusterState) initRun() {
 	}
 }
 
-// openClusterWindow shows the 集群 window, creating it on first use; a second
-// click only focuses the one window. Headless it only sets the open flag:
-// tests render clusterWindowView themselves.
+// openClusterWindow shows the 集群 page, a tab of the main window (pages.go);
+// another click only brings the open tab to the front.
 func (a *App) openClusterWindow() {
 	st := a.ensureCluster()
 	st.open = true
-	if a.clusterWin != nil {
-		a.clusterWin.Focus()
-		a.clusterInvalidate()
-		return
-	}
-	if a.window() == nil {
-		return // headless: tests render clusterWindowView themselves
-	}
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         tr("集群"),
-		Width:         980,
-		Height:        780,
-		MinWidth:      720,
-		MinHeight:     560,
-		DisableResize: false,
-		Content:       ui.View(a.clusterWindowView),
-	})
-	setWindowIcon(win)
-	a.clusterWin = win
-	win.OnClosed(func() {
-		if a.clusterWin == win {
-			a.clusterWin = nil
-			st.open = false
-			// The window is gone: the read and the run in flight belong to it.
-			st.cancelRead()
-			st.cancelRun()
-		}
-	})
-	win.Center()
-	win.Focus()
+	a.openPage(pageCluster)
 }
 
-// closeClusterWindow closes the 集群 window and cancels the read and the run in
-// flight.
+// closeClusterWindow closes the 集群 page's tab and cancels the read and the
+// run in flight (closePage does the cancelling, in pageClosed).
 func (a *App) closeClusterWindow() {
-	st := a.ensureCluster()
-	st.open = false
-	st.cancelRead()
-	st.cancelRun()
-	if a.clusterWin != nil {
-		a.clusterWin.Close()
-	}
+	a.closePage(pageCluster)
 }
 
 // cancelRead cancels the read in flight (the window closed, or another cluster
@@ -228,13 +192,9 @@ func (st *clusterState) cancelRead() {
 	st.loading = false
 }
 
-// clusterInvalidate repaints the 集群 window; the main window is repainted too,
-// its title bar carries the button that opens it.
+// clusterInvalidate repaints the 集群 page where it is shown.
 func (a *App) clusterInvalidate() {
-	if a.clusterWin != nil {
-		a.clusterWin.Invalidate()
-	}
-	a.invalidate()
+	a.invalidatePage(pageCluster)
 }
 
 // clusterCatalogue is the configured clusters in name order, each with its
@@ -438,15 +398,14 @@ func (a *App) clusterHealthFor(ctx context.Context, host string) (health.Snapsho
 
 // ── view ───────────────────────────────────────────────────────────────────
 
-// clusterWindowView is the whole 集群 window: the header, the cluster list and
+// clusterWindowView is the whole 集群 page: the header, the cluster list and
 // the picked cluster's monitor matrix.
 func (a *App) clusterWindowView(c *ui.Context) {
 	t := a.applyTheme(c)
-	c.OnWindowShortcut(0, ui.KeyEscape, func() { a.closeClusterWindow() })
 	st := a.ensureCluster()
 	entries := a.clusterCatalogue()
 	sel := st.pick(entries)
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
 		a.clusterHeader(c, t, st, sel)
 		ui.Divider(c)
 		ui.Column(c).Grow(1).FillWidth().Padding(gapSmall, gapWide).Gap(gapSmall).Children(func() {

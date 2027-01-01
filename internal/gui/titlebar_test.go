@@ -272,13 +272,13 @@ func TestCompleterEntryIsInTheMenuRow(t *testing.T) {
 	if r.Y+r.H > titleBarH {
 		t.Errorf("命令补全 is at y=%.0f..%.0f, not on the menu row", r.Y, r.Y+r.H)
 	}
-	// The entry is reachable: the hit lands on the button (headless, opening
-	// the panel is a no-op).
+	// The entry is reachable: the hit lands on the button and the page opens
+	// as a tab of the main window.
 	if err := tt.Click("命令补全"); err != nil {
 		t.Fatal(err)
 	}
-	if a.completerWin != nil {
-		t.Fatal("headless must not create a completion window")
+	if a.activePage != pageCompleter || !a.pageOpen(pageCompleter) {
+		t.Fatalf("the 命令补全 page did not open as a tab: active=%q pages=%v", a.activePage, a.pages)
 	}
 
 	// Global: with no active session the panel still renders.

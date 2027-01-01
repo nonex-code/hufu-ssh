@@ -213,10 +213,10 @@ func TestTitleBarScriptLibraryOpensAndNeverRuns(t *testing.T) {
 	}
 	tt.Frame()
 	if a.ops == nil || !a.ops.open {
-		t.Fatal("clicking the title bar 脚本库 button did not open the window")
+		t.Fatal("clicking the title bar 脚本库 button did not open the page")
 	}
-	if a.opsWin != nil {
-		t.Fatal("headless must not create a library window")
+	if a.activePage != pageOps || !a.pageOpen(pageOps) {
+		t.Fatalf("the 脚本库 page is not in front as a tab: active=%q pages=%v", a.activePage, a.pages)
 	}
 	if tb.mode() != modeTerminal {
 		t.Fatalf("the click switched the tab to %v: 脚本库 is not a tab pane", tb.mode())

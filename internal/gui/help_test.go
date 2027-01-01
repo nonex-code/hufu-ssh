@@ -57,8 +57,11 @@ func TestStripHasHelpButton(t *testing.T) {
 	if !st.fallback {
 		t.Fatal("headless help must be on the fallback path")
 	}
-	if st.win != nil || st.view != nil {
-		t.Fatalf("headless help created a window or web view: %+v", st)
+	if st.view != nil {
+		t.Fatalf("headless help created a web view: %+v", st)
+	}
+	if a.activePage != pageHelp || !a.pageOpen(pageHelp) {
+		t.Fatalf("clicking 帮助 did not open the help page as a tab: active=%q pages=%v", a.activePage, a.pages)
 	}
 	// A second click must not open a second window or reset the state.
 	if err := tt.Click("帮助"); err != nil {
