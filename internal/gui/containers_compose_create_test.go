@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -346,11 +347,58 @@ func TestComposeCreateFormRefusesAnEmptyDraft(t *testing.T) {
 	if st.err == "" {
 		t.Fatal("the form did not say why it refused")
 	}
+	if tb.containerPane.err != "" {
+		t.Fatalf("the refusal went to the page's error line: %q", tb.containerPane.err)
+	}
 	if !tt.HasText(st.err) {
 		t.Fatalf("the reason %q is not shown in the pane: %v", st.err, tt.Texts())
 	}
+	if head := mustBox(t, tt, "新建编排"); ctFormMsg(t, tt, st.err).Y < head.Y {
+		t.Fatalf("the reason is above the form that refused (y=%.0f < %.0f)",
+			ctFormMsg(t, tt, st.err).Y, head.Y)
+	}
 	if wrote != 0 {
 		t.Fatalf("a refused form wrote %d commands", wrote)
+	}
+}
+
+// The arm step of 写入 shares the form's own error line: a refusal there shows
+// in the 新建编排 card too, and the page's error line (cp.err) stays empty.
+func TestComposeCreateArmRefusalStaysInTheForm(t *testing.T) {
+	a, tb := containersPage(t, containerTabCompose, "")
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	if err := tt.Click("新建项目"); err != nil {
+		t.Fatalf("open the form: %v", err)
+	}
+	tt.Frame()
+	cp := &tb.containerPane
+	st := cp.composeCreateState()
+	if !st.open {
+		t.Fatal("the form did not open")
+	}
+	// A pending write whose command cannot be built: this is what the arm step
+	// sees when the builder refuses it.
+	a.armPendingWriteFor(tb, &guiPendingWrite{
+		kind: "compose", action: "create", name: "web", dir: "/srv/web",
+		build: func(container.Backend) (string, error) { return "", errors.New("compose create refused") },
+	}, &st.err)
+	tt.Frame()
+	if cp.pendingWrite() != nil {
+		t.Fatalf("a refused arm left the strip armed: %+v", cp.pendingWrite())
+	}
+	if cp.err != "" {
+		t.Fatalf("the arm refusal went to the page's error line: %q", cp.err)
+	}
+	if !strings.Contains(st.err, "compose create refused") {
+		t.Fatalf("the form did not keep the arm refusal: %q", st.err)
+	}
+	if !tt.HasText(st.err) {
+		t.Fatalf("the arm refusal %q is not drawn: %v", st.err, tt.Texts())
+	}
+	head := mustBox(t, tt, "新建编排")
+	if r := ctFormMsg(t, tt, "compose create refused"); r.Y < head.Y {
+		t.Errorf("the arm refusal (y=%.0f) is above its own form (y=%.0f)", r.Y, head.Y)
 	}
 }
 

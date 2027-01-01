@@ -31,8 +31,9 @@ type composeCreateState struct {
 	dir      string
 	content  string
 	saveOnly bool
-	// err is why the last 写入 armed nothing. The command builder's own
-	// answer for a failed run goes on the page's error line as usual.
+	// err is why the last 写入 armed nothing: the draft check's answer and the
+	// arm step's refusal both land here and are drawn in this form's card, not
+	// on the page's error line (cp.err is for a whole-page read that failed).
 	err string
 }
 
@@ -237,7 +238,7 @@ func (a *App) composeCreateBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 							return
 						}
 						st.err = ""
-						a.armPendingWrite(tb, p)
+						a.armPendingWriteFor(tb, p, &st.err)
 					})
 				ui.Text(c, tr("确认条里显示目标路径与 up 命令；内容以 base64 出现在命令里，不展开原文")).
 					FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
