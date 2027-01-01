@@ -28,8 +28,8 @@ func writeValue(t *testing.T, res Result) map[string]any {
 // names the AI participation gate; a remote one says it changes the host.
 func TestWriteOpsCatalog(t *testing.T) {
 	names := WriteNames()
-	if len(names) != 40 {
-		t.Fatalf("WriteNames has %d operations, want 40 (35 remote + 5 script)", len(names))
+	if len(names) != 44 {
+		t.Fatalf("WriteNames has %d operations, want 44 (35 remote + 5 script + 4 cluster)", len(names))
 	}
 	seen := map[string]bool{}
 	for _, n := range names {
@@ -56,7 +56,7 @@ func TestWriteOpsCatalog(t *testing.T) {
 		if !strings.Contains(desc, "dry-run") || !strings.Contains(desc, "confirm=true") {
 			t.Errorf("%s description does not explain dry-run/confirm", n)
 		}
-		if WriteExec(n) && !strings.Contains(desc, "会修改主机") {
+		if WriteExec(n) && !strings.Contains(desc, "会修改主机") && !strings.Contains(desc, "会写入本机文件") && !strings.Contains(desc, "会删除本机文件") {
 			t.Errorf("%s description does not say it changes the host", n)
 		}
 		props, _ := schema["properties"].(map[string]any)

@@ -78,7 +78,9 @@ func TestEngineOffersSSHAndReadOnlyLocalTools(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{
-		"check_run", "facts_get", "find", "grep", "read",
+		"check_run",
+		"cluster_diff", "cluster_list", "cluster_monitor", "cluster_run",
+		"facts_get", "find", "grep", "read",
 		"runbook_list", "runbook_run", "runbook_show",
 		"script_delete", "script_export", "script_import", "script_list", "script_save",
 		"ssh_compose_create", "ssh_compose_down", "ssh_compose_logs", "ssh_compose_ls",

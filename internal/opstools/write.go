@@ -309,35 +309,34 @@ var writeOpNames = []string{
 	"ssh_compose_create",
 	// script library (local files: runbooks, policy packs, exports)
 	"script_list", "script_save", "script_delete", "script_import", "script_export",
+	// clusters (list/monitor/diff read-only, run changing)
+	"cluster_list", "cluster_monitor", "cluster_diff", "cluster_run",
 }
 
-// writeLocalOps are the shared operations that only touch this machine
-// (runbooks, policy packs, exports). They never send a remote command, so the
-// AI callables give them the write effect only.
-var writeLocalOps = map[string]bool{
+// writeNoExecOps are the shared operations that send no remote command at all
+// (the local file operations and the read-only cluster views). They carry no
+// EffectExec on the AI callable.
+var writeNoExecOps = map[string]bool{
 	"script_list": true, "script_save": true, "script_delete": true,
 	"script_import": true, "script_export": true,
+	"cluster_list": true, "cluster_monitor": true,
 }
 
 // writeReadOnlyOps are the shared operations that change nothing at all: they
 // skip the participation gate and carry no confirm/dry_run arguments.
 var writeReadOnlyOps = map[string]bool{
-	"script_list": true,
+	"script_list":  true,
+	"cluster_list": true, "cluster_monitor": true, "cluster_diff": true,
 }
 
 // WriteChanges reports whether the named shared operation changes anything
 // (and so goes through the participation gate and plan-first). Read-only
-// operations (script_list, …) do not.
+// operations (script_list, cluster_list/monitor/diff, …) do not.
 func WriteChanges(name string) bool { return !writeReadOnlyOps[name] }
 
 // WriteExec reports whether the named shared operation runs a remote command
-// (EffectExec on the AI callable). Local-config operations do not.
-func WriteExec(name string) bool {
-	if writeLocalOps[name] || writeReadOnlyOps[name] {
-		return false
-	}
-	return true
-}
+// (EffectExec on the AI callable).
+func WriteExec(name string) bool { return !writeNoExecOps[name] }
 
 // WriteNames returns every changing operation name, sorted.
 func WriteNames() []string {
@@ -406,6 +405,16 @@ func writeDescription(name string) string {
 	case "script_export":
 		return "导出一个脚本（kind=runbook|pack|profile，缺省按 id 判断）的 JSON 文档到 ~/.hufu-ssh/exports/script-<id>-<UTC时间>.json（与窗口的「导出 JSON」同一目录）。" +
 			"会写入本机文件。默认 dry-run：返回文档本身与将写入的路径，不写文件；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "cluster_list":
+		return "列出配置好的集群（服务器管理页的集群段）：名字、解析后的成员（显式成员在前，再是选择器匹配的主机）、声明的成员、标签/分组/关键字/角色/备注。只读（读 daemon 的 OpHosts，不发任何远端命令）；可选 name 只看一个集群。"
+	case "cluster_monitor":
+		return "看一个集群（或显式主机列表）的监控矩阵：对每个成员做一次只读的 OpHealth 读取，返回每台主机的状态（ok/warn/alert/error）、CPU/内存/磁盘/负载与告警数——与窗口的监控矩阵同一份数据。只读（不改任何主机，不发命令）。"
+	case "cluster_diff":
+		return "跨主机对比一个集群（或显式主机列表）的运维事实：每台主机做一次只读的 facts 采集（OpExec of facts.CollectCommand），比较 os.id / os.version_id / os.kernel / os.arch / sshd.version 五个字段，返回每台主机的值与是否一致（same）。只读（不改任何主机）。"
+	case "cluster_run":
+		return "在一个集群（或显式主机列表）的多台主机上执行同一个任务：kind=command 跑一条 shell 命令（每台一次 OpExec），kind=runbook 对每台跑一个 runbook（与窗口的集群运行同一套调度：并发、fail_fast、每台超时）。会修改主机状态。" +
+			"默认 dry-run：kind=command 不带 confirm 只返回目标与计划，不发任何请求；kind=runbook 的 dry-run 在每台主机上跑只读守卫（不改动主机）；" +
+			"真正执行必须 confirm=true 且 dry_run=false，届时每台主机的改动请求都带 RequireApproval，逐一弹出人工审批并写入审计；runbook 还受它自己的 ai 声明约束。" + writeParticipationNote
 	}
 	if verb, ok := serviceVerbOf(name); ok {
 		base := serviceWriteWhat(verb) + "（会修改主机状态，属于写操作）。"
@@ -447,6 +456,9 @@ func writeDescription(name string) string {
 func writeSchema(name string) map[string]any {
 	if strings.HasPrefix(name, "script_") {
 		return scriptSchema(name)
+	}
+	if strings.HasPrefix(name, "cluster_") {
+		return clusterSchema(name)
 	}
 	if verb, ok := serviceVerbOf(name); ok {
 		props := map[string]any{
@@ -778,6 +790,8 @@ func WriteOp(ctx context.Context, d Deps, name string, args json.RawMessage) Res
 	switch {
 	case strings.HasPrefix(name, "script_"):
 		return scriptOp(ctx, d, name, []byte(raw))
+	case strings.HasPrefix(name, "cluster_"):
+		return clusterOp(ctx, d, name, []byte(raw))
 	case name == "ssh_firewall_write":
 		return firewallWrite(ctx, d, name, []byte(raw))
 	case name == "ssh_crontab_write":

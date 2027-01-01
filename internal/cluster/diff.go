@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/facts"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
@@ -95,9 +94,9 @@ func diffFieldValue(f facts.Facts, name string) string {
 // opts.Source, Tool ToolDiffFacts and the per-host session id
 // "<opts.SessionID>-<host>" (opts.SessionID defaults to "cluster" when empty,
 // the same convention Run uses for a runbook's per-host session). The
-// scheduling is daemon.RunTasks, the runner `cluster run` and `exec --hosts`
+// scheduling is RunTasks, the runner `cluster run` and `exec --hosts`
 // use: opts.Concurrency bounds how many hosts are read at once (0 keeps
-// daemon.DefaultBatchConcurrency, 5), and the rows come back in target order.
+// DefaultBatchConcurrency, 5), and the rows come back in target order.
 //
 // opts.Timeout is a per-host budget: it bounds this host's facts collection
 // (the default is 60 seconds) and is written into the request's Timeout so the
@@ -121,7 +120,7 @@ func Diff(ctx context.Context, targets []string, call Call, opts Options) DiffRe
 		base = "cluster"
 	}
 
-	task := func(hctx context.Context, host string) daemon.BatchResult {
+	task := func(hctx context.Context, host string) BatchResult {
 		hctx, cancel := context.WithTimeout(hctx, budget)
 		defer cancel()
 		resp := call(hctx, proto.Request{
@@ -133,10 +132,10 @@ func Diff(ctx context.Context, targets []string, call Call, opts Options) DiffRe
 			Command:   []string{facts.CollectCommand},
 			Timeout:   requestTimeout(hctx),
 		})
-		row := daemon.BatchResult{Host: host, Status: daemon.BatchOK}
+		row := BatchResult{Host: host, Status: BatchOK}
 		switch {
 		case resp.Error != nil:
-			row.Status = daemon.BatchFailed
+			row.Status = BatchFailed
 			row.ErrorCode = resp.Error.Code
 			row.Error = resp.Error.Message
 			if row.Error == "" {
@@ -145,17 +144,17 @@ func Diff(ctx context.Context, targets []string, call Call, opts Options) DiffRe
 		case resp.ExitCode != nil && *resp.ExitCode != 0:
 			// The collector ran and failed (a shell without /etc/os-release
 			// still exits 0, so a non-zero code is a real failure to report).
-			row.Status = daemon.BatchFailed
+			row.Status = BatchFailed
 			row.ErrorCode = proto.ErrRemote
 			row.Error = fmt.Sprintf("the facts collector exited %d", *resp.ExitCode)
 		case !resp.OK:
-			row.Status = daemon.BatchFailed
+			row.Status = BatchFailed
 			row.ErrorCode = proto.ErrRemote
 			row.Error = "the facts collector failed"
 		default:
 			row.Stdout = resp.Stdout
 		}
-		if row.Status != daemon.BatchOK && hctx.Err() == context.DeadlineExceeded {
+		if row.Status != BatchOK && hctx.Err() == context.DeadlineExceeded {
 			// A budget that ran out is the readable reason, whoever noticed
 			// first (our context, the transport or the daemon's own Timeout).
 			row.ErrorCode = proto.ErrTimeout
@@ -164,7 +163,7 @@ func Diff(ctx context.Context, targets []string, call Call, opts Options) DiffRe
 		return row
 	}
 
-	batch, _ := daemon.RunTasks(ctx, targets, daemon.BatchOptions{Concurrency: opts.Concurrency}, task)
+	batch, _ := RunTasks(ctx, targets, BatchOptions{Concurrency: opts.Concurrency}, task)
 
 	hosts := batch.Targets
 	if hosts == nil {
@@ -176,7 +175,7 @@ func Diff(ctx context.Context, targets []string, call Call, opts Options) DiffRe
 	snaps := make(map[string]facts.Facts, len(hosts))
 	failed := map[string]string{}
 	for _, row := range batch.Results {
-		if row.Status != daemon.BatchOK {
+		if row.Status != BatchOK {
 			msg := row.Error
 			if msg == "" {
 				msg = row.ErrorCode
