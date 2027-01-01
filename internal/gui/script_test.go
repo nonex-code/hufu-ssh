@@ -403,21 +403,56 @@ func TestScriptFindingsSortFilterFoldAndRemediate(t *testing.T) {
 	if _, ok := tt.Find("一键整改：没有待生效的重启"); ok {
 		t.Fatalf("a finding with no fix got a 一键整改 link: %v", tt.Texts())
 	}
+	findingRow := mustFind(t, tt, "ssh.no-root-login")
 	if err := tt.Click("一键整改：禁止 root 直接登录 → OpenSSH 加固（单机）"); err != nil {
 		t.Fatalf("click 一键整改: %v", err)
 	}
 	tt.Frame()
-	if st.kind != opsSceneKindRunbook || st.rbSel != "ssh-hardening" || st.rb == nil {
-		t.Fatalf("一键整改 selected kind=%q rbSel=%q (loaded %v), want the ssh-hardening runbook",
-			st.kind, st.rbSel, st.rb != nil)
+	// #507 P1-2⑥: the remedy opens under the finding row it belongs to. The
+	// pane stays on the assessment script it was showing, the runbook is
+	// loaded for its preview only, and the preview is drawn where the click was.
+	if st.kind != opsSceneKindPack {
+		t.Fatalf("一键整改 moved the pane to kind=%q, want the pack still assessed", st.kind)
+	}
+	if st.fixFor != "ssh.no-root-login" || st.fixKind != opsSceneKindRunbook {
+		t.Fatalf("fix = %q/%q, want the root-login runbook under its row", st.fixFor, st.fixKind)
+	}
+	if st.rbSel != "ssh-hardening" || st.rb == nil {
+		t.Fatalf("一键整改 picked rbSel=%q (loaded %v), want the ssh-hardening runbook",
+			st.rbSel, st.rb != nil)
 	}
 	if st.rbPanel != nil {
 		t.Fatal("一键整改 ran the runbook instead of stopping at the preview")
 	}
-	// A finding that maps to a safe action selects that action instead.
+	// The preview sits under the finding's own row, not at the top of the
+	// scroll: 试运行（dry-run） is the runbook flow's first button.
+	preview := mustFind(t, tt, "试运行（dry-run）")
+	if preview.Y <= findingRow.Y {
+		t.Fatalf("the remedy (y=%.0f) is not under its finding row (y=%.0f)", preview.Y, findingRow.Y)
+	}
+	if head := mustFind(t, tt, "运行脚本"); preview.Y <= head.Y {
+		t.Fatalf("the remedy (y=%.0f) is still drawn above the checks card (y=%.0f)", preview.Y, head.Y)
+	}
+	// A second click folds the panel again; the runbook selection goes with it.
+	if err := tt.Click("一键整改：禁止 root 直接登录 → OpenSSH 加固（单机）"); err != nil {
+		t.Fatalf("click 一键整改 again: %v", err)
+	}
+	tt.Frame()
+	if st.fixFor != "" || tt.HasText("试运行（dry-run）") {
+		t.Fatalf("a second 一键整改 press did not fold the remedy: %q %v", st.fixFor, tt.Texts())
+	}
+	// A finding that maps to a safe action selects that action instead — and
+	// opens its form in the same panel.
 	a.scriptRemediate(tb, checks.Finding{ID: "ssh.config-perms", Title: "sshd_config 权限为 600", Result: checks.Fail})
-	if st.kind != "safe" || st.safeSel != "ssh_safe_chmod" {
-		t.Fatalf("一键整改 of a safe-mapped finding: kind=%q safeSel=%q", st.kind, st.safeSel)
+	tt.Frame()
+	if st.fixKind != "safe" || st.safeSel != "ssh_safe_chmod" {
+		t.Fatalf("一键整改 of a safe-mapped finding: fixKind=%q safeSel=%q", st.fixKind, st.safeSel)
+	}
+	if st.kind != opsSceneKindPack {
+		t.Fatalf("the safe remedy moved the pane to kind=%q", st.kind)
+	}
+	if !tt.HasText("计划（Plan）") {
+		t.Fatalf("the safe remedy's form is not on screen: %v", tt.Texts())
 	}
 }
 
@@ -1452,5 +1487,138 @@ func TestScriptConfirmBarIsOutsideTheScroll(t *testing.T) {
 	}
 	if prompt2.Y != prompt.Y {
 		t.Fatalf("the confirm strip moved with the scroll: y %.0f → %.0f", prompt.Y, prompt2.Y)
+	}
+}
+
+// #507 P1-2⑤: the selector and 直接做 live at the top of the scrolled content
+// and the panels they open are drawn right under them, so what a button opens
+// appears at the button — not pinned to the top of a scroll the human may have
+// scrolled away from.
+func TestScriptSelectorPanelsOpenUnderTheirButtons(t *testing.T) {
+	a, tb, _, _ := scriptTestApp(t, opsAnswerFacts)
+	tt := ui.NewTester(scriptViewer(a, tb), 1200, 1600)
+	tt.Frame()
+
+	btn := mustFind(t, tt, "脚本：选择脚本")
+	direct := mustFind(t, tt, "直接做")
+	if _, ok := tt.Find("选择脚本"); ok {
+		t.Fatalf("the picker is on screen before its button was pressed: %v", tt.Texts())
+	}
+
+	if err := tt.Click("脚本：选择脚本"); err != nil {
+		t.Fatalf("open the picker: %v", err)
+	}
+	tt.Frame()
+	title := mustFind(t, tt, "选择脚本")
+	if title.Y <= btn.Y {
+		t.Errorf("the picker (y=%.0f) is not under the selector button (y=%.0f)", title.Y, btn.Y)
+	}
+	empty := mustFind(t, tt, "选一个脚本，或按「直接做」挑一个")
+	if title.Y >= empty.Y {
+		t.Errorf("the picker (y=%.0f) is drawn below the flow area (y=%.0f)", title.Y, empty.Y)
+	}
+
+	// 直接做 opens its own panel under its own button.
+	if err := tt.Click("直接做"); err != nil {
+		t.Fatalf("open 直接做: %v", err)
+	}
+	tt.Frame()
+	note := mustFind(t, tt, "直接挑一个检查包 / 配置档，或一个安全动作执行。")
+	if note.Y <= direct.Y {
+		t.Errorf("the 直接做 panel (y=%.0f) is not under its button (y=%.0f)", note.Y, direct.Y)
+	}
+	if _, ok := tt.Find("选择脚本"); ok {
+		t.Fatalf("opening 直接做 left the picker open: %v", tt.Texts())
+	}
+}
+
+// #508 P1-3⑨: 查看事实 opens the host's facts right under the toggle that
+// opened them — not appended after the trend card at the far end of the page.
+func TestScriptFactsOpenUnderTheirToggle(t *testing.T) {
+	a, tb, _, _ := scriptTestApp(t, opsAnswerFacts)
+	a.scriptChoose(tb, opsSceneKindPack, "ssh-baseline")
+	a.scriptCheckup(tb)
+	tt := ui.NewTester(scriptViewer(a, tb), 1200, 1600)
+	tt.Frame()
+
+	if _, ok := tt.Find("重启需求"); ok {
+		t.Fatalf("the facts are on screen before 查看事实 was pressed: %v", tt.Texts())
+	}
+	toggle := mustFind(t, tt, "查看事实")
+	if err := tt.Click("查看事实"); err != nil {
+		t.Fatalf("click 查看事实: %v", err)
+	}
+	tt.Frame()
+	row := mustFind(t, tt, "重启需求")
+	trend := mustFind(t, tt, "体检趋势")
+	if row.Y <= toggle.Y {
+		t.Errorf("the facts block (y=%.0f) is not under its toggle (y=%.0f)", row.Y, toggle.Y)
+	}
+	if row.Y >= trend.Y {
+		t.Errorf("the facts block (y=%.0f) is still below the trend card (y=%.0f)", row.Y, trend.Y)
+	}
+
+	// 收起事实 folds the block again.
+	if err := tt.Click("收起事实"); err != nil {
+		t.Fatalf("click 收起事实: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("重启需求"); ok {
+		t.Fatalf("收起事实 left the facts on screen: %v", tt.Texts())
+	}
+}
+
+// #509 P2-5: the pane's error is stated where the button that raised it is —
+// under 运行脚本 for an assessment, under the safe form's buttons for a plan,
+// under the runbook's 试运行 — and no longer in a fixed line at the top.
+func TestScriptErrorIsStatedAtTheAction(t *testing.T) {
+	a, tb, st, _ := scriptTestApp(t, opsAnswerFacts)
+	a.scriptChoose(tb, opsSceneKindPack, "ssh-baseline")
+	st.target = ""
+	a.scriptRunChecks(tb, false)
+	tt := ui.NewTester(scriptViewer(a, tb), 1200, 1600)
+	tt.Frame()
+
+	const noScript = "先选择一个脚本（策略包或配置档）"
+	if !tt.HasText(noScript) {
+		t.Fatalf("the error is not on screen: %v", tt.Texts())
+	}
+	run := mustFind(t, tt, "运行脚本")
+	line := mustFind(t, tt, noScript)
+	if line.Y <= run.Y {
+		t.Errorf("the error (y=%.0f) is not under the 运行脚本 button (y=%.0f)", line.Y, run.Y)
+	}
+	if pick := mustFind(t, tt, "直接做"); line.Y <= pick.Y {
+		t.Errorf("the error (y=%.0f) is still drawn above the selection row (y=%.0f)", line.Y, pick.Y)
+	}
+
+	// The safe form states its own error under its buttons, and the runbook
+	// preview states its own under 试运行.
+	a.scriptChoose(tb, "safe", "ssh_safe_write")
+	st.safeSel = ""
+	a.scriptSafePlan(tb)
+	tt.Frame()
+	const noAction = "先选择一个安全动作"
+	if !tt.HasText(noAction) {
+		t.Fatalf("the safe flow's error is not on screen: %v", tt.Texts())
+	}
+	tip := mustFind(t, tt, noAction)
+	stage := mustFind(t, tt, "① 计划")
+	if tip.Y <= stage.Y {
+		t.Errorf("the safe error (y=%.0f) is not under the stage bar (y=%.0f)", tip.Y, stage.Y)
+	}
+
+	a.scriptChoose(tb, opsSceneKindRunbook, "ssh-hardening")
+	st.rb = nil
+	a.scriptRunbookStart(tb, true)
+	tt.Frame()
+	const noRunbook = "先选择一个处置流程（Runbook）"
+	if !tt.HasText(noRunbook) {
+		t.Fatalf("the runbook flow's error is not on screen: %v", tt.Texts())
+	}
+	rbErr := mustFind(t, tt, noRunbook)
+	rbar := mustFind(t, tt, "① 预览")
+	if rbErr.Y <= rbar.Y {
+		t.Errorf("the runbook error (y=%.0f) is not under the stage bar (y=%.0f)", rbErr.Y, rbar.Y)
 	}
 }

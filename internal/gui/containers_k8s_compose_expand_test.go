@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -328,5 +330,149 @@ func TestComposeAndK8sWritesStayPlanFirstFromThePanel(t *testing.T) {
 	}
 	if !tt2.HasText("确认执行：kubectl rollout restart deployments/web") {
 		t.Fatalf("the confirm strip is missing: %v", tt2.Texts())
+	}
+}
+
+// #506 P1-1④: the 副本数 input of 扩缩容 sat in the form at the top of the page
+// while the 扩缩容 button was in the row's panel. The input now opens under the
+// row that was pressed, one row at a time, and 确定 arms the same scale write.
+func TestK8sScaleInputOpensUnderItsRow(t *testing.T) {
+	a, tb := containersPage(t, containerTabK8s, "")
+	ex := tb.containerPane.extraState()
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+
+	ex.k8sResource = "deployments"
+	a.refreshK8s(tb)
+	tt.Frame()
+
+	// Nothing of 副本数 is on the page while every row is folded.
+	if _, ok := tt.Find("副本数"); ok {
+		t.Fatalf("副本数 is on the page while every row is folded: %v", tt.Texts())
+	}
+	top := mustFind(t, tt, "kubeconfig 路径")
+
+	openRowInTable(t, tt, "web")
+	if err := tt.Click("扩缩容"); err != nil {
+		t.Fatalf("click 扩缩容: %v", err)
+	}
+	tt.Frame()
+	if p := tb.containerPane.pendingWrite(); p != nil {
+		t.Fatalf("扩缩容 armed the strip before 确定: %+v", p)
+	}
+	if ex.k8sDetailFor != "deployments · prod/web · "+k8sScaleView {
+		t.Fatalf("open state = %q, want the scale form under the row", ex.k8sDetailFor)
+	}
+	row := mustFind(t, tt, "web")
+	label := mustFind(t, tt, "副本数")
+	if label.Y <= row.Y {
+		t.Errorf("the 副本数 input (y=%.0f) is not under its row (y=%.0f)", label.Y, row.Y)
+	}
+	if label.Y <= top.Y {
+		t.Errorf("the 副本数 input (y=%.0f) is still up in the page's form (y=%.0f)", label.Y, top.Y)
+	}
+	btns := mustFind(t, tt, "确定")
+	if btns.Y <= row.Y {
+		t.Errorf("确定 (y=%.0f) is not inside the panel under the row (y=%.0f)", btns.Y, row.Y)
+	}
+
+	// 取消 folds the form and keeps the row open, arming nothing.
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if ex.k8sDetailFor != "deployments · prod/web" {
+		t.Fatalf("after 取消: %q, want the row open with the form folded", ex.k8sDetailFor)
+	}
+	if _, ok := tt.Find("副本数"); ok {
+		t.Fatalf("取消 left the input open: %v", tt.Texts())
+	}
+
+	// A second press on 扩缩容 opens it again; 确定 arms the scale command.
+	if err := tt.Click("扩缩容"); err != nil {
+		t.Fatalf("click 扩缩容 again: %v", err)
+	}
+	tt.Frame()
+	ex.k8sReplicas = "3"
+	if err := tt.Click("确定"); err != nil {
+		t.Fatalf("click 确定: %v", err)
+	}
+	tt.Frame()
+	p := tb.containerPane.pendingWrite()
+	if p == nil || p.kind != "k8s" || p.action != "scale" || p.name != "web" || p.replicas != "3" {
+		t.Fatalf("pending = %+v", p)
+	}
+	if !tt.HasText("确认执行：kubectl scale deployments/web --replicas=3") {
+		t.Fatalf("the confirm strip is missing: %v", tt.Texts())
+	}
+	if ex.k8sDetailFor != "deployments · prod/web" {
+		t.Fatalf("after 确定: %q, want the form folded and the row open", ex.k8sDetailFor)
+	}
+
+	// A replica count that is not a number builds no command: the form keeps
+	// its input and states the reason in the row's own panel, not at the top of
+	// the page (#516 P1-5⑯).
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("扩缩容"); err != nil {
+		t.Fatalf("click 扩缩容 again: %v", err)
+	}
+	tt.Frame()
+	ex.k8sReplicas = "many"
+	if err := tt.Click("确定"); err != nil {
+		t.Fatalf("click 确定: %v", err)
+	}
+	tt.Frame()
+	const badReplicas = "replicas must be a number"
+	if ex.k8sDetail != badReplicas {
+		t.Fatalf("the reason = %q, want %q in the row's own panel", ex.k8sDetail, badReplicas)
+	}
+	if got := tb.containerPane.err; got != "" {
+		t.Fatalf("the reason is still the page-level error: %q", got)
+	}
+	if ex.k8sDetailFor != "deployments · prod/web · "+k8sScaleView {
+		t.Fatalf("after a refused 确定: %q, want the form still open", ex.k8sDetailFor)
+	}
+	errRect := mustFind(t, tt, badReplicas)
+	labelRect := mustFind(t, tt, "副本数")
+	if errRect.Y <= labelRect.Y {
+		t.Errorf("the reason (y=%.0f) is not under the input (y=%.0f)", errRect.Y, labelRect.Y)
+	}
+	if errRect.Y <= row.Y {
+		t.Errorf("the reason (y=%.0f) is not inside the row's panel (row y=%.0f)", errRect.Y, row.Y)
+	}
+}
+
+// #516 P1-5⑯: a 日志 / describe read that failed said so in one line at the top of
+// the page. It is stated in the row's own output block now, where the output
+// would have gone.
+func TestK8sReadFailureStaysInItsRow(t *testing.T) {
+	a, tb := containersPage(t, containerTabK8s, "")
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	tb.containerPane.hooks.run = func(ctx context.Context, host, command string, tail bool, maxBytes int64) (string, error) {
+		return "", errors.New("exit 1: forbidden")
+	}
+
+	openRowInTable(t, tt, "web-1")
+	if err := tt.Click("日志"); err != nil {
+		t.Fatalf("click 日志: %v", err)
+	}
+	tt.Frame()
+	if got := tb.containerPane.err; got != "" {
+		t.Fatalf("the read failure is still the page-level error: %q", got)
+	}
+	const want = "读取失败：exit 1: forbidden"
+	if !tt.HasText(want) {
+		t.Fatalf("the failure is not on screen: %v", tt.Texts())
+	}
+	errRect := mustFind(t, tt, want)
+	row := mustFind(t, tt, "web-1")
+	next := mustFind(t, tt, "web-2")
+	if !(row.Y < errRect.Y && errRect.Y < next.Y) {
+		t.Errorf("the failure (y=%.0f) is not inside its own row's panel (row y=%.0f, next y=%.0f)",
+			errRect.Y, row.Y, next.Y)
 	}
 }

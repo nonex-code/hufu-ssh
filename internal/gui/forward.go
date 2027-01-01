@@ -63,6 +63,10 @@ type forwardState struct {
 	probeGen  int
 	// hooks is the headless-test seam; nil means a.forwardExec.
 	hooks *forwardHooks
+	// openRow is the one rule whose panel is open under it ("" for none):
+	// the list lists rules only and a click opens what belongs to one
+	// (#533 原则 2).
+	openRow string
 }
 
 // configForward is one saved tunnel rule from the host's vault entry.
@@ -846,8 +850,13 @@ func (a *App) forwardList(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 }
 
 func (a *App) forwardRow(c *ui.Context, t *ui.Theme, row forwardRowData, tb *terminalTab) {
-	ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Padding(10, 12).
-		Radius(radiusCard).Background(t.Surface).Border(1, t.Border).Children(func() {
+	st := forwardStateOf(tb)
+	key := "fw:row:cfg:" + row.kind + ":" + row.listen + ":" + row.target
+	if row.stopIdx >= 0 {
+		key = "fw:row:" + row.listen + ":" + strconv.Itoa(row.stopIdx)
+	}
+	open := st.openRow == key
+	clicked := panelsRow(c, t, key, open, func() {
 		badge := ui.Box(c).Padding(4, 8).Radius(radiusTab).Background(t.SurfaceHover).Shrink(0)
 		badge.Children(func() {
 			ui.Text(c, forwardKindBadge(row.kind)).Font(mono).FontSize(fontMicro).Bold().TextColor(t.Text)
@@ -879,12 +888,31 @@ func (a *App) forwardRow(c *ui.Context, t *ui.Theme, row forwardRowData, tb *ter
 				}
 			}
 		})
-		if row.stopIdx >= 0 {
-			idx := row.stopIdx
-			if ui.Button(c.Key("fw:stop:"+row.listen+":"+strconv.Itoa(idx)), tr("停止")).
-				Height(controlH).TextColor(t.Danger).Clicked() {
-				a.stopForward(tb, idx)
-			}
+	})
+	if clicked {
+		st.openRow = ""
+		if !open {
+			st.openRow = key
 		}
+		open = !open
+		a.invalidate()
+	}
+	if !open {
+		return
+	}
+	panelsExpand(c, t, func() {
+		if row.raw != "" {
+			ui.Text(c, row.raw).Font(mono).FontSize(fontMicro).TextColor(t.Danger).SingleLine().Tooltip(row.raw)
+		}
+		panelsActions(c, func() {
+			if row.stopIdx >= 0 {
+				idx := row.stopIdx
+				ctButton(c, t, "fw:stop:"+row.listen+":"+strconv.Itoa(idx), tr("停止"), ctButtonRowDanger,
+					tr("停止这条转发"), func() { a.stopForward(tb, idx) })
+				return
+			}
+			ui.Text(c, tr("这条转发来自这台主机的配置，不在这里停止")).
+				FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		})
 	})
 }

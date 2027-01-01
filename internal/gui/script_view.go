@@ -14,6 +14,38 @@ import (
 // selected, it runs, and its result — verdict, counts, findings, last vs now,
 // trend, history, exports and the facts block — appears below.
 
+// The blocks of the 脚本 pane a message can belong to: the error is drawn in
+// the block whose button produced it, so what happened is stated where the
+// human acted (#509 P2-5).
+const (
+	scriptErrPick    = "pick"    // the selector row at the top of the pane
+	scriptErrChecks  = "checks"  // the assessment flow (运行脚本 / 复算)
+	scriptErrSafe    = "safe"    // the safe action form (计划 / 准备执行)
+	scriptErrRunbook = "runbook" // the runbook preview (试运行 / 真实运行)
+	scriptErrFacts   = "facts"   // the result zone (只读采集事实)
+)
+
+// fail records the pane's error together with the block it belongs to.
+func (st *scriptState) fail(where, msg string) {
+	st.err, st.errFor = msg, where
+}
+
+// scriptErrLine draws st.err when it belongs to this block — and, for an error
+// that was recorded before it was attributed to one, in the selector block.
+func scriptErrLine(c *ui.Context, t *ui.Theme, st *scriptState, where string) {
+	if st.err == "" {
+		return
+	}
+	owner := st.errFor
+	if owner == "" {
+		owner = scriptErrPick
+	}
+	if owner != where {
+		return
+	}
+	ui.Text(c, st.err).FontSize(fontSmall).TextColor(t.Danger).SingleLine()
+}
+
 // scriptView draws the pane.
 func (a *App) scriptView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	st := a.scriptState(tb)
@@ -23,37 +55,33 @@ func (a *App) scriptView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	st.load()
 	st.loadSafeList()
 	ui.Column(c).FillWidth().FillHeight().Background(t.Background).Children(func() {
-		a.scriptHeader(c, t, tb, st)
-		ui.Divider(c)
-		ui.Column(c).Grow(1).FillWidth().Padding(gapSmall, gapWide).Gap(gapSmall).Children(func() {
-			if st.err != "" {
-				ui.Text(c, st.err).FontSize(fontSmall).TextColor(t.Danger).SingleLine()
+		// The selector row lives in the scrolled content, and the panels it
+		// opens right under it: what a button opens appears where the button
+		// is, not pinned to the top of a scroll that may be scrolled away
+		// from (#507 P1-2⑤).
+		ui.Scroll(c).Grow(1).FillWidth().Padding(gapSmall, gapWide).Gap(gapSmall).Children(func() {
+			a.scriptHeader(c, t, tb, st)
+			ui.Divider(c)
+			if st.pickOpen {
+				a.scriptPicker(c, t, tb, st)
 			}
-			if st.exportMsg != "" {
-				ui.Text(c, st.exportMsg).FontSize(fontSmall).TextColor(t.Success).SingleLine()
+			if st.directOpen {
+				a.scriptDirect(c, t, tb, st)
 			}
-			ui.Scroll(c).Grow(1).FillWidth().Gap(gapMid).Children(func() {
-				if st.pickOpen {
-					a.scriptPicker(c, t, tb, st)
-				}
-				if st.directOpen {
-					a.scriptDirect(c, t, tb, st)
-				}
-				switch st.kind {
-				case opsSceneKindPack, opsSceneKindProfile:
-					a.scriptChecksFlow(c, t, tb, st)
-				case opsSceneKindRunbook:
-					a.scriptRunbookFlow(c, t, tb, st)
-				case "safe":
-					a.scriptSafeFlow(c, t, tb, st)
-				default:
-					opsEmpty(c, t, tr("选一个脚本，或按「直接做」挑一个"),
-						tr("上面选一个脚本执行；「直接做」可以直接挑任意检查包 / 配置档，或一个安全动作。"))
-				}
-				if st.kind != "" {
-					a.scriptResultZone(c, t, tb, st)
-				}
-			})
+			switch st.kind {
+			case opsSceneKindPack, opsSceneKindProfile:
+				a.scriptChecksFlow(c, t, tb, st)
+			case opsSceneKindRunbook:
+				a.scriptRunbookFlow(c, t, tb, st)
+			case "safe":
+				a.scriptSafeFlow(c, t, tb, st)
+			default:
+				opsEmpty(c, t, tr("选一个脚本，或按「直接做」挑一个"),
+					tr("上面选一个脚本执行；「直接做」可以直接挑任意检查包 / 配置档，或一个安全动作。"))
+			}
+			if st.kind != "" {
+				a.scriptResultZone(c, t, tb, st)
+			}
 		})
 		a.scriptConfirmBar(c, t, tb, st)
 	})
@@ -74,10 +102,11 @@ func (st *scriptState) selectionLabel() string {
 	return ""
 }
 
-// scriptHeader is the pane's fixed top row: the host, the script selector and
-// the 直接做 entry.
+// scriptHeader is the pane's selector row: the host, the script selector and
+// the 直接做 entry. It sits at the top of the scrolled content, so the panels
+// the two buttons open are drawn right under them (scriptView).
 func (a *App) scriptHeader(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scriptState) {
-	ui.Row(c).FillWidth().Padding(gapSmall, gapWide).Gap(gapMid).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tb.host).FontSize(fontCard).Bold().SingleLine().Tooltip(tb.host)
 		label := tr("脚本") + "：" + tr("选择脚本")
 		if sel := st.selectionLabel(); sel != "" {
@@ -99,6 +128,9 @@ func (a *App) scriptHeader(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scri
 			ui.Text(c, tr("读取中…")).FontSize(fontMicro).TextColor(t.TextMuted)
 		}
 	})
+	// An error of the selector itself (no script picked yet) is stated where
+	// the buttons are, not in a fixed line at the top of the pane (#509 P2-5).
+	scriptErrLine(c, t, st, scriptErrPick)
 }
 
 // scriptPicker is the script selector panel: every script of the library
@@ -281,6 +313,8 @@ func (a *App) scriptChecksFlow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *
 				ui.Text(c, tr("脚本：")+st.findingsFor).FontSize(fontMicro).TextColor(t.TextMuted)
 			}
 		})
+		// Whatever the two buttons above refused to do is stated under them.
+		scriptErrLine(c, t, st, scriptErrChecks)
 	})
 	if st.counts == nil {
 		ui.Text(c, tr("选好脚本后点「运行脚本」：只读采集事实并评估；「用上次采集离线复算」不连接主机。")).
@@ -360,7 +394,8 @@ func (a *App) scriptChecksFlow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *
 // scriptCheckRow is one finding row: verdict pill, Chinese title with the
 // check id as a small subtitle, the plain-language evidence (the raw condition
 // string stays under 查看详情), and 一键整改 when the finding maps to an action
-// or runbook.
+// or runbook. 一键整改 opens its form / preview in the panel right under this
+// row (scriptFixPanel), one row at a time; the checks list stays where it is.
 func (a *App) scriptCheckRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scriptState, f checks.Finding) {
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
 		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -386,6 +421,26 @@ func (a *App) scriptCheckRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *sc
 		if st.checksOpen != nil && st.checksOpen[f.ID] {
 			ui.Text(c, tr("原条件：")+f.Evidence).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 		}
+		if st.fixFor == f.ID {
+			a.scriptFixPanel(c, t, tb, st)
+		}
+	})
+}
+
+// scriptFixPanel is the 一键整改 answer of one finding, drawn right under that
+// row: the safe action's stage bar / form / plan / 只读预检 / result, or the
+// runbook's preview and its 试运行 / 真实运行. The panel borrows the shared
+// expand block (accent bar + indent) so it reads as part of its row.
+func (a *App) scriptFixPanel(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scriptState) {
+	panelsExpand(c, t, func() {
+		switch st.fixKind {
+		case "safe":
+			a.scriptSafeFlow(c, t, tb, st)
+		case opsSceneKindRunbook:
+			a.scriptRunbookFlow(c, t, tb, st)
+		default:
+			ui.Text(c, tr("这个发现项没有可执行的整改动作")).FontSize(fontSmall).TextColor(t.TextMuted)
+		}
 	})
 }
 
@@ -394,7 +449,8 @@ func (a *App) scriptCheckRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *sc
 // scriptResultZone is on the same screen as the flow: 导出报告… / 导出快照 /
 // 查看事实, the 体检趋势 card (mini bar, 上次体检 line, history list,
 // 导出历史报告…) and, once 查看事实 is opened, the host's facts as the five
-// cards an operator reads.
+// cards an operator reads. The 查看事实 cards are drawn right under the toggle
+// that opens them (#508 P1-3⑨).
 func (a *App) scriptResultZone(c *ui.Context, t *ui.Theme, tb *terminalTab, st *scriptState) {
 	opsCard(c, t, "", func() {
 		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -409,11 +465,18 @@ func (a *App) scriptResultZone(c *ui.Context, t *ui.Theme, tb *terminalTab, st *
 			opsButton(c, t, "script:facts:toggle", label, func() { st.showFacts = !st.showFacts })
 			opsButton(c, t, "script:facts:collect", tr("只读采集事实"), func() { a.scriptCollectFacts(tb) })
 		})
+		// The export and 只读采集事实 answers belong beside these four buttons.
+		scriptErrLine(c, t, st, scriptErrFacts)
+		if st.exportMsg != "" {
+			ui.Text(c, st.exportMsg).FontSize(fontSmall).TextColor(t.Success).SingleLine()
+		}
 	})
-	a.scriptTrendCard(c, t, tb, st)
+	// 查看事实 opens its cards right under this card's buttons, not at the far
+	// end of the scroll (#508 P1-3⑨).
 	if st.showFacts {
 		a.scriptFactsView(c, t, tb, st)
 	}
+	a.scriptTrendCard(c, t, tb, st)
 }
 
 // scriptFactsView is the 查看事实 block: the host's snapshot as the five cards

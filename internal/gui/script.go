@@ -55,6 +55,10 @@ type scriptState struct {
 	host string
 	busy bool
 	err  string
+	// errFor says which block of the pane the error belongs to (one of the
+	// scriptErr* constants): the line is drawn beside the button that set it,
+	// never in a fixed line at the top of the pane.
+	errFor string
 
 	// hooks is the seam a headless test replaces; nil means the daemon.
 	hooks *opsHooks
@@ -99,6 +103,13 @@ type scriptState struct {
 	checksFilter string
 	foldPass     bool
 	checksOpen   map[string]bool
+
+	// fixFor is the finding whose 一键整改 panel is open under its own row
+	// (its id, "" for none) and fixKind the remedy it shows ("safe" or
+	// "runbook"). One row at a time: the form of a remediation is drawn under
+	// the finding that asked for it, never at the top of the scroll.
+	fixFor  string
+	fixKind string
 
 	// the safe flow's folds and the last 体检一次 comparison.
 	detailPlan     bool
@@ -253,6 +264,7 @@ func (a *App) scriptChoose(tb *terminalTab, kind, id string) {
 	}
 	st.pickOpen = false
 	st.directOpen = false
+	st.fixFor, st.fixKind = "", ""
 	st.err = ""
 	switch kind {
 	case opsSceneKindPack:
@@ -285,6 +297,8 @@ func (a *App) scriptSelectTarget(tb *terminalTab, name string, profile bool) {
 	st.findings = nil
 	st.counts = nil
 	st.findingsFor = ""
+	// Another script: the remedy of an older finding has nothing to sit under.
+	st.fixFor, st.fixKind = "", ""
 	st.err = ""
 	st.recheck = nil
 	st.recheckBase = nil
@@ -304,7 +318,7 @@ func (a *App) scriptSelectRunbook(tb *terminalTab, id string) {
 	st.err = ""
 	rb, err := runbook.LoadByName(id)
 	if err != nil {
-		st.err = fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error())
+		st.fail(scriptErrRunbook, fmt.Sprintf(tr("打不开这个处置流程（Runbook）：%s"), err.Error()))
 		a.invalidate()
 		return
 	}
@@ -338,7 +352,7 @@ func (a *App) scriptSelectSafe(tb *terminalTab, name string) {
 	st.err = ""
 	schema, err := safeops.Schema(name)
 	if err != nil {
-		st.err = fmt.Sprintf(tr("这个安全动作不可用：%s"), err.Error())
+		st.fail(scriptErrSafe, fmt.Sprintf(tr("这个安全动作不可用：%s"), err.Error()))
 		a.invalidate()
 		return
 	}
@@ -372,7 +386,7 @@ func (a *App) scriptCheckup(tb *terminalTab) {
 		a.scriptSelectTarget(tb, st.defaultTarget(), false)
 	}
 	if st.target == "" {
-		st.err = tr("没有可用的策略包：先把一个策略包放进 ~/.hufu-ssh/policies")
+		st.fail(scriptErrChecks, tr("没有可用的策略包：先把一个策略包放进 ~/.hufu-ssh/policies"))
 		a.invalidate()
 		return
 	}
@@ -390,7 +404,7 @@ func (a *App) scriptRecheck(tb *terminalTab) {
 		a.scriptSelectTarget(tb, st.defaultTarget(), false)
 	}
 	if st.target == "" {
-		st.err = tr("还没有可复检的策略包：先体检一次")
+		st.fail(scriptErrChecks, tr("还没有可复检的策略包：先体检一次"))
 		a.invalidate()
 		return
 	}
@@ -445,7 +459,7 @@ func (a *App) scriptCollectFacts(tb *terminalTab) {
 		}
 		st.busy = false
 		if errMsg != "" {
-			st.err = tr("采集事实失败：") + errMsg
+			st.fail(scriptErrFacts, tr("采集事实失败：")+errMsg)
 			a.invalidate()
 			return
 		}
@@ -466,7 +480,7 @@ func (a *App) scriptRunChecks(tb *terminalTab, collect bool) {
 		return
 	}
 	if st.target == "" {
-		st.err = tr("先选择一个脚本（策略包或配置档）")
+		st.fail(scriptErrChecks, tr("先选择一个脚本（策略包或配置档）"))
 		a.invalidate()
 		return
 	}
@@ -543,7 +557,7 @@ func (a *App) scriptRunChecks(tb *terminalTab, collect bool) {
 		}
 		st.busy = false
 		if errMsg != "" {
-			st.err = tr("采集事实失败：") + errMsg
+			st.fail(scriptErrChecks, tr("采集事实失败：")+errMsg)
 			a.invalidate()
 			return
 		}
@@ -634,15 +648,37 @@ func (a *App) scriptSetChecksFilter(tb *terminalTab, f string) {
 }
 
 // scriptRemediate is the 一键整改 link of one finding: it selects the action
-// or runbook that fixes it, so the human lands on its form or its step
-// preview. Selecting never sends anything.
+// or runbook that fixes it and opens its form / preview in the panel under
+// that very finding row, one row at a time (scriptCheckRow). Selecting never
+// sends anything, and the checks list stays on screen: the remedy is shown
+// where it was asked for, not at the top of the scroll (#507 P1-2⑥).
 func (a *App) scriptRemediate(tb *terminalTab, f checks.Finding) {
 	st := a.scriptState(tb)
 	if st == nil {
 		return
 	}
-	if s, ok := a.opsSuggestionFor(&st.opsCatalogue, f); ok {
-		a.scriptChoose(tb, s.Kind, s.Target)
+	s, ok := a.opsSuggestionFor(&st.opsCatalogue, f)
+	if !ok {
+		return
+	}
+	if st.fixFor == f.ID {
+		// A second press folds the panel again.
+		st.fixFor, st.fixKind = "", ""
+		a.invalidate()
+		return
+	}
+	st.fixFor, st.fixKind = f.ID, s.Kind
+	// The remedy is picked without touching st.kind: the pane stays on the
+	// assessment script whose finding was clicked.
+	switch s.Kind {
+	case "safe":
+		a.scriptSelectSafe(tb, s.Target)
+	case opsSceneKindRunbook:
+		a.scriptSelectRunbook(tb, s.Target)
+	case opsSceneKindProfile:
+		a.scriptSelectTarget(tb, s.Target, true)
+	default:
+		a.scriptSelectTarget(tb, s.Target, false)
 	}
 	a.invalidate()
 }
@@ -718,7 +754,7 @@ func (a *App) scriptSafePlan(tb *terminalTab) {
 		return
 	}
 	if st.safeSel == "" {
-		st.err = tr("先选择一个安全动作")
+		st.fail(scriptErrSafe, tr("先选择一个安全动作"))
 		a.invalidate()
 		return
 	}
@@ -733,7 +769,7 @@ func (a *App) scriptSafePlan(tb *terminalTab) {
 		st.planErr = ""
 		st.awaitConfirm = false
 		st.guardDone = false
-		st.err = fmt.Sprintf(tr("生成计划失败：%s。请检查标 * 的必填字段再试。"), err.Error())
+		st.fail(scriptErrSafe, fmt.Sprintf(tr("生成计划失败：%s。请检查标 * 的必填字段再试。"), err.Error()))
 		a.invalidate()
 		return
 	}
@@ -808,7 +844,7 @@ func (a *App) scriptSafeAskReal(tb *terminalTab) {
 		return
 	}
 	if opsRealScript(st.plan) == "" {
-		st.err = tr("先生成计划（Plan）")
+		st.fail(scriptErrSafe, tr("先生成计划（Plan）"))
 		a.invalidate()
 		return
 	}
@@ -841,19 +877,19 @@ func (a *App) scriptSafeExecute(tb *terminalTab) {
 	}
 	// A plan built from other arguments is not a plan for this form any more.
 	if st.plan == nil || opsArgsKey(st.fields, st.host, false, true) != st.planArgs {
-		st.err = tr("参数已改，请重新生成计划（Plan）")
+		st.fail(scriptErrSafe, tr("参数已改，请重新生成计划（Plan）"))
 		a.invalidate()
 		return
 	}
 	spec, err := opsSafeSpec(st, st.host, true, false)
 	if err != nil {
-		st.err = fmt.Sprintf(tr("参数有误：%s。请回到表单改对再重新生成计划（Plan）。"), err.Error())
+		st.fail(scriptErrSafe, fmt.Sprintf(tr("参数有误：%s。请回到表单改对再重新生成计划（Plan）。"), err.Error()))
 		a.invalidate()
 		return
 	}
 	script := opsRealScript(spec)
 	if script == "" {
-		st.err = tr("这个动作没有可执行的脚本")
+		st.fail(scriptErrSafe, tr("这个动作没有可执行的脚本"))
 		a.invalidate()
 		return
 	}
@@ -898,7 +934,7 @@ func (a *App) scriptSafeExecute(tb *terminalTab) {
 		st.safeAt = time.Now()
 		store := a.opsStore()
 		if fail != "" {
-			st.err = fail
+			st.fail(scriptErrSafe, fail)
 			store.addAction(host, fmt.Sprintf(tr("%s（%s）· 失败"), display, summary))
 		} else {
 			st.err = ""
@@ -974,7 +1010,7 @@ func (a *App) scriptRunbookAskReal(tb *terminalTab) {
 		return
 	}
 	if st.rb == nil {
-		st.err = tr("先选择一个处置流程（Runbook）")
+		st.fail(scriptErrRunbook, tr("先选择一个处置流程（Runbook）"))
 		a.invalidate()
 		return
 	}
@@ -1045,7 +1081,7 @@ func (a *App) scriptRunbookStart(tb *terminalTab, dry bool) {
 		return
 	}
 	if st.rb == nil {
-		st.err = tr("先选择一个处置流程（Runbook）")
+		st.fail(scriptErrRunbook, tr("先选择一个处置流程（Runbook）"))
 		a.invalidate()
 		return
 	}
@@ -1090,7 +1126,7 @@ func (a *App) scriptRunbookStart(tb *terminalTab, dry bool) {
 		st.rbDoneDry = dry
 		panel.setReport(rep)
 		if rep.Error != "" && len(rep.Steps) == 0 {
-			st.err = tr("处置流程没有跑起来：") + rep.Error
+			st.fail(scriptErrRunbook, tr("处置流程没有跑起来：")+rep.Error)
 		}
 		title := st.runbookInfo(rb.ID).Title
 		if title == "" {
