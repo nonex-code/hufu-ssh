@@ -75,6 +75,10 @@ hufu-ssh monitor <host>       # 健康快照（同 ssh_health 的 JSON）
 hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge]
                               # 读 ~/.hufu-ssh/monitor 里保存的历史（默认不落盘）；--purge 删历史，走审批门
+hufu-ssh cluster ls [--endpoint ADDR]
+hufu-ssh cluster show <name> [--endpoint ADDR]
+hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+                              # 并发读每台成员的快照，输出集群监控矩阵（JSON）
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]
@@ -122,6 +126,7 @@ CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它
 - **系统**：会话工具栏的「系统」按钮（本地 shell 标签没有）在当前标签里读这台主机，三张子页：定时任务（`crontab -l` 读取，新增 / 删除一条都以整份 crontab 的 base64 写回，先显示将写入的内容与精确命令；另列 `systemctl list-timers` 并可启动 / 停止 / 启用 / 禁用 / 立即触发）、防火墙（只读探测 firewalld / ufw / nftables / iptables 并查看规则；只有 firewalld 与 ufw 有打开 / 关闭端口表单，nftables / iptables 只读）、服务（`systemctl list-units` 列表与筛选、`systemctl show` 详情、`journalctl` 最近 200 行；列表只列条目、行尾是折叠标记（折叠 ▸ / 展开 ▾），点一行在它正下方展开操作面板（启动 / 停止 / 重启 / 重载 / 启用 / 禁用 与「查看详情」「日志」按钮，外加「同时立即生效（--now）」开关，只对启用 / 禁用生效），再点收起，一次只展开一条；「查看详情」「日志」点一下才显示十一项属性与日志；关键系统服务没有任何写操作 —— 名单 ssh/sshd、network/networking/NetworkManager/systemd-networkd/systemd-resolved、systemd-logind/journald/udevd/timesyncd、dbus/dbus-broker、firewalld/ufw/nftables/iptables、auditd，展开后的操作面板不画这些写按钮、也不画「--now」勾选框，只写「关键系统服务不在此处操作，请在终端自行处理」（「查看详情」「日志」两个只读按钮还在），连拼命令的函数也拒绝）。写操作同样是「先显示精确命令 → 确认 → 审批 → 执行」。页头有一行统一摘要（定时任务 `crontab N 条 · timers M 个`、防火墙 `当前生效的：…`、服务 `共 N 个服务 · 失败 M 个`），内容整页单层滚动，三个子页的确认条统一固定在页下方（切换子页不串页），危险动作（写整份 crontab、停止 / 禁用 timer、改防火墙规则、停止 / 禁用服务）用红色分级，确认中按钮禁用并显示「执行中…」，成功后给「写入结果」/「执行结果」/「已执行：命令」反馈；读取时页头写「读取中…」；长主机名与长 unit 名省略并在 tooltip 显示全文。细节见 `internal/gui/help/help.html` 的「运维脚本」一节。
 - **服务器管理**：分组显示；每台主机两行（别名 + ★ + 认证方式 +「已连接」／`user@addr` + 标签 + 备注 +「上次连接 X」），行内动作分级（「连接」是实心主按钮，再是编辑、移到分组、删除）；筛选与选择各占一行（搜索框占余宽，回车在只剩一台时直接连接；`Esc` 先清筛选再关窗；0 选中时批量执行 / 批量传输不可点）；
   错误横幅可「关闭提示」，空态带下一步引导，折叠的分组写明「已折叠」；分组可以重命名、解散，空分组会保留。分组顺序存在 `defaults.groups`。
+- **集群与集群监控**：标题栏菜单行的「集群」按钮打开独立的集群窗口（全局常驻，没开会话也能点）。集群来自 vault 的 `clusters`（显式成员 + `tags` / `group` / `keyword` 选择器，见下文配置一节）；上面列出集群（名字 · N 个成员 · 角色 · 备注），点一个集群，下面就是它的监控矩阵：主机 / 状态（正常 / 警告 / 告警 / 错误）/ CPU% / 内存% / 磁盘% / load1 / 告警数——每台成员并发读一次健康快照（同时最多 5 台、整次 20 秒超时；读不到的那行状态是「错误」并带原因，不拖住别的行）。点一行在它正下方展开这台主机的详情（状态、最严重级别、告警数与告警清单、读取时间），再点收起，一次只展开一条。窗口顶部有「刷新」「导出 JSON」「导出 CSV」（写成 `cluster-<集群>-<时间>.json|csv` 的 `{cluster, rows}` / 每台一行的 CSV）与「上次刷新 HH:MM:SS」；切换集群或关窗口会取消还在读的请求。命令行入口：`hufu-ssh cluster ls|show|monitor`。
 - **文件**：SFTP 双栏，上传下载、目录创建、重命名、删除、权限/大小显示；传输有队列。
 - **转发**：本地/远程/动态隧道，连接时自动建立，面板里显示状态和错误。
 - **详情**：采样负载、内存、磁盘、进程、登录用户，80%/90% 变色告警。
@@ -268,6 +273,14 @@ vault 内的 JSON 结构：
       }
     }
   },
+  "clusters": {
+    "web": {
+      "members": ["prod"],
+      "tags": ["web"],
+      "roles": {"prod": "primary"},
+      "notes": "对外服务"
+    }
+  },
   "ai": {
     "enabled": false,
     "endpoint": "https://api.openai.com/v1",
@@ -299,6 +312,7 @@ vault 内的 JSON 结构：
   规则字段：`cmd`（命令名）、`arg`（参数包含匹配）、`path`（路径前缀匹配），为空则不限制。
   含变量或嵌套过深的命令无法静态分析，一律进入 review。
 - `defaults.groups` 决定分组顺序；主机上的 `group` 会自动补进去。
+- `clusters`：具名集群，键是集群名。`members` 是显式成员（按声明顺序在前）；`tags` / `group` / `keyword` 是选择器（与 `exec --tag/--group` 和菜单筛选同一套语义，设了的字段都要命中），命中的主机按目录顺序补在后面并去掉重复；`roles` 是「别名 → 角色」（自由文本，不要求别名已存在）；`notes` 是备注。显式写的别名即使不在目录里也保留、不会被静默丢掉（错误会在成员行里报出）；名字与成员去空白、空名丢弃。
 - `ai`：内置 Copilot 的配置。`enabled` 打开面板；`endpoint` / `api_key` 指向模型服务
   （密钥同样支持 `env:` / `file:` 引用）；`models` 列出可选模型，`active_model` 指定当前使用的；
   `ai.policy.approval` 是 AI 动作的审批口径（`auto` / `elevate` / `always`），`max_concurrent`

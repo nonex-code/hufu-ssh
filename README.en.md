@@ -89,6 +89,10 @@ hufu-ssh monitor <host>       # health snapshot (same JSON as ssh_health)
 hufu-ssh monitor history <host> [--since 6h] [--until 1h] [--step 1m]
                              [--range 1h|24h|7d|all] [--purge]
                               # read the history saved under ~/.hufu-ssh/monitor; --purge deletes it (approval-gated)
+hufu-ssh cluster ls [--endpoint ADDR]
+hufu-ssh cluster show <name> [--endpoint ADDR]
+hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+                              # one snapshot per member concurrently, printed as the cluster monitor matrix (JSON)
 hufu-ssh exec <host> [--sudo] [--pty] [--tail] [--workdir DIR] [--timeout S] -- <cmd...>
 hufu-ssh upload <host> <local> <remote> [--mkdir] [--verify]
 hufu-ssh download <host> <remote> <local> [--verify]
@@ -203,6 +207,21 @@ diagnostics go to stderr.
   go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab, stopping / disabling a timer, changing firewall rules, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维脚本」 section
   of `internal/gui/help/help.html`.
 - **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and then closes the window; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
+- **Clusters and cluster monitoring**: the 集群 (Clusters) button on the title
+  bar's menu row opens a window of its own (always there, no session needed).
+  Clusters come from the vault's `clusters` (explicit members plus the
+  `tags` / `group` / `keyword` selector — see the configuration section); the
+  list shows each cluster's name, member count, roles and notes, and picking one
+  shows its monitor matrix below: host / status (正常 / 警告 / 告警 / 错误) / CPU% /
+  memory% / disk% / load1 / alert count. Every member's health snapshot is read
+  concurrently (at most 5 at a time, 20 s for the whole read; a member that
+  cannot be read gets the 错误 row with its reason and does not hold the others
+  up). A click opens that host's detail under its row (status, most severe
+  level, alerts and their list, read time); one row at a time, a second click
+  folds it. The window header carries 刷新, 导出 JSON / 导出 CSV (written as
+  `cluster-<name>-<time>.json|csv`: `{cluster, rows}` or one CSV line per host)
+  and 上次刷新 HH:MM:SS; picking another cluster or closing the window cancels
+  the read in flight. On the command line: `hufu-ssh cluster ls|show|monitor`.
 - **Files**: dual-pane SFTP with upload/download, mkdir, rename, delete,
   permissions and a transfer queue.
 - **Forwarding**: local/remote/dynamic tunnels, started with a session and
@@ -508,6 +527,14 @@ The JSON inside the vault looks like this:
       }
     }
   },
+  "clusters": {
+    "web": {
+      "members": ["prod"],
+      "tags": ["web"],
+      "roles": {"prod": "primary"},
+      "notes": "public-facing"
+    }
+  },
   "ai": {
     "enabled": false,
     "endpoint": "https://api.openai.com/v1",
@@ -538,6 +565,14 @@ The JSON inside the vault looks like this:
   no directory restriction (the vault, audit log and `~/.ssh` are always
   blocked); set them to confine AI/CLI local files to those directories.
 - `defaults.groups` orders the groups; host `group` values are added to it.
+- `clusters`: named clusters, keyed by the cluster name. `members` are the
+  explicit members (first, in declaration order); `tags` / `group` / `keyword`
+  are the selector (the same semantics as `exec --tag/--group` and the menu
+  filter — every field that is set must match), and the hosts it matches are
+  appended in catalogue order without duplicates; `roles` maps an alias to a
+  free-form role name; `notes` is free text. An explicit alias that is not in
+  the catalogue is kept rather than silently dropped (the member line reports
+  it); names and members are trimmed and empty names dropped.
 - `defaults.policy`: the global shell command policy, parsed from an AST.
   Commands matching `block` are refused; commands matching `review` open an
   approval window for a human; anything in neither list runs. Rule fields are

@@ -28,6 +28,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/completer"
+	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/localshell"
 	"github.com/nonex-code/hufu-ssh/internal/opstools"
@@ -135,12 +136,19 @@ type App struct {
 	// The 运维 window (issue #37). Main thread only: its state lives on the
 	// App, not on a session tab, because the window acts on the host its
 	// selector names.
-	ops        *opsState
-	opsWin     *mygo.Window
-	servers    *mygo.Window
-	serversErr string
-	hostKeyWin *mygo.Window
-	hostKeyReq *hostKeyRequest
+	ops    *opsState
+	opsWin *mygo.Window
+	// The 集群 window (cluster M1): the state and the window of its own (a
+	// window-wide tool, like the 脚本库 window above), and the one-host health
+	// read its monitor goes through — nil means the real client.Call, a test
+	// hands in its own.
+	clusterSt    *clusterState
+	clusterWin   *mygo.Window
+	clusterFetch func(ctx context.Context, host string) (health.Snapshot, error)
+	servers      *mygo.Window
+	serversErr   string
+	hostKeyWin   *mygo.Window
+	hostKeyReq   *hostKeyRequest
 	// monRange and monCollapsed are the monitor panel's range and folded
 	// card groups; saved in gui.json with the geometry.
 	monRange     string
