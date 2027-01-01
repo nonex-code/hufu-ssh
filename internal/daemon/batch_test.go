@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -348,5 +350,181 @@ func TestBatchSummaryTruncatesRunesNotBytes(t *testing.T) {
 	// A short line is untouched, and the byte length stays under the old cap.
 	if short := (BatchResult{Stdout: "正常"}).Summary(); short != "正常" {
 		t.Fatalf("short summary = %q", short)
+	}
+}
+
+// Rolling batches: with BatchSize > 0 the targets run in waves of that many
+// hosts, a wave ends before the pause, and the pause really happens between
+// waves (no host of wave N+1 starts before the gap).
+func TestRunTasksWavesAndPause(t *testing.T) {
+	const pause = 40 * time.Millisecond
+	var mu sync.Mutex
+	var events []string
+	record := func(ev string) {
+		mu.Lock()
+		events = append(events, ev)
+		mu.Unlock()
+	}
+	targets := []string{"h1", "h2", "h3", "h4", "h5"}
+	start := time.Now()
+	report, err := RunTasks(context.Background(), targets,
+		BatchOptions{Concurrency: 2, BatchSize: 2, PauseBetween: pause},
+		func(_ context.Context, host string) BatchResult {
+			record("start:" + host)
+			time.Sleep(5 * time.Millisecond)
+			record("end:" + host)
+			return BatchResult{Status: BatchOK}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 2*pause {
+		t.Fatalf("two pauses of %v did not happen: run took %v", pause, elapsed)
+	}
+	if len(report.Results) != len(targets) || !report.OK {
+		t.Fatalf("report = %+v", report)
+	}
+	idx := map[string]int{}
+	for i, ev := range events {
+		idx[ev] = i
+	}
+	// Wave 1 = h1,h2; wave 2 = h3,h4; wave 3 = h5. Every host of a wave ends
+	// before any host of the next wave starts.
+	for _, w := range []struct{ earlier, next []string }{
+		{[]string{"h1", "h2"}, []string{"h3", "h4"}},
+		{[]string{"h3", "h4"}, []string{"h5"}},
+	} {
+		for _, a := range w.earlier {
+			for _, b := range w.next {
+				if idx["end:"+a] > idx["start:"+b] {
+					t.Fatalf("wave overlap: end:%s (event %d) after start:%s (event %d): %v",
+						a, idx["end:"+a], b, idx["start:"+b], events)
+				}
+			}
+		}
+	}
+	// Batch settings are reported for the JSON export.
+	if report.BatchSize != 2 || report.PauseBetweenMs != pause.Milliseconds() {
+		t.Fatalf("report batch settings = %d / %d ms", report.BatchSize, report.PauseBetweenMs)
+	}
+}
+
+// A run without BatchSize keeps the old shape: one wave, no pause, and the
+// batch fields stay out of the JSON when they were not used.
+func TestRunTasksSingleWaveKeepsTheOldReport(t *testing.T) {
+	report, err := RunTasks(context.Background(), []string{"a", "b", "c"},
+		BatchOptions{Concurrency: 2, PauseBetween: time.Hour},
+		func(context.Context, string) BatchResult { return BatchResult{Status: BatchOK} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.BatchSize != 0 || report.PauseBetweenMs != 0 {
+		t.Fatalf("report batch settings = %d / %d, want zero without BatchSize", report.BatchSize, report.PauseBetweenMs)
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "batch_size") || strings.Contains(string(raw), "pause_between_ms") {
+		t.Fatalf("a single-wave report must not carry batch settings: %s", raw)
+	}
+}
+
+// The pause between waves is interruptible: cancelling the context ends the
+// run at once instead of sleeping it out, and the hosts that never ran are
+// cancelled rather than failed.
+func TestRunTasksPauseIsInterruptedByCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var ran []string
+	var mu sync.Mutex
+	start := time.Now()
+	report, err := RunTasks(ctx, []string{"h1", "h2", "h3", "h4"},
+		BatchOptions{Concurrency: 2, BatchSize: 2, PauseBetween: 5 * time.Second},
+		func(_ context.Context, host string) BatchResult {
+			mu.Lock()
+			ran = append(ran, host)
+			mu.Unlock()
+			if host == "h2" {
+				// The wave is done; the scheduler is about to pause.
+				cancel()
+			}
+			return BatchResult{Status: BatchOK}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("the pause was not interrupted by the cancel: took %v", elapsed)
+	}
+	sort.Strings(ran)
+	if strings.Join(ran, ",") != "h1,h2" {
+		t.Fatalf("ran = %v, want only the first wave", ran)
+	}
+	for _, row := range report.Results[2:] {
+		if row.Status != BatchCancelled {
+			t.Fatalf("row %+v should be cancelled", row)
+		}
+	}
+}
+
+// Fail-fast reaches across waves: a failure in wave 1 stops the later waves
+// from starting, and their rows stay skipped.
+func TestRunTasksFailFastStopsLaterWaves(t *testing.T) {
+	var mu sync.Mutex
+	var ran []string
+	report, err := RunTasks(context.Background(), []string{"h1", "h2", "h3", "h4"},
+		BatchOptions{Concurrency: 1, BatchSize: 2, PauseBetween: time.Millisecond, FailFast: true},
+		func(_ context.Context, host string) BatchResult {
+			mu.Lock()
+			ran = append(ran, host)
+			mu.Unlock()
+			if host == "h1" {
+				return BatchResult{Status: BatchFailed, Error: "boom"}
+			}
+			return BatchResult{Status: BatchOK}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(ran, ",") != "h1" {
+		t.Fatalf("ran = %v, want only h1 (the failure stops the wave and the later waves)", ran)
+	}
+	if report.Results[0].Status != BatchFailed {
+		t.Fatalf("first row = %+v", report.Results[0])
+	}
+	for _, row := range report.Results[1:] {
+		if row.Status != BatchSkipped {
+			t.Fatalf("row %+v should be skipped, not failed", row)
+		}
+	}
+	if got := report.FailedHosts(); strings.Join(got, ",") != "h1" {
+		t.Fatalf("FailedHosts = %v, want only the host that failed", got)
+	}
+}
+
+// FailedHosts is the retry list: only rows that really failed (remote exit
+// code, remote error, infrastructure error), never the skipped or cancelled
+// ones.
+func TestBatchFailedHosts(t *testing.T) {
+	code := 2
+	failedRow := BatchResult{Host: "b", Status: BatchFailed, ExitCode: &code}
+	withErr := BatchResult{Host: "d", Status: BatchFailed, Error: "dial tcp: timeout", ErrorCode: proto.ErrConnect}
+	report := BatchReport{Results: []BatchResult{
+		{Host: "a", Status: BatchOK},
+		failedRow,
+		{Host: "c", Status: BatchSkipped},
+		withErr,
+		{Host: "e", Status: BatchCancelled},
+	}}
+	got := report.FailedHosts()
+	if strings.Join(got, ",") != "b,d" {
+		t.Fatalf("FailedHosts = %v, want [b d]", got)
+	}
+	// A clean run has no failed hosts, and an empty report gives nothing back.
+	if got := (BatchReport{Results: []BatchResult{{Host: "a", Status: BatchOK}}}).FailedHosts(); len(got) != 0 {
+		t.Fatalf("clean FailedHosts = %v", got)
+	}
+	if got := (BatchReport{}).FailedHosts(); len(got) != 0 {
+		t.Fatalf("empty FailedHosts = %v", got)
 	}
 }

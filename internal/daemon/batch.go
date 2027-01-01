@@ -102,6 +102,12 @@ func hostMeta(h proto.HostInfo) config.HostMeta {
 type BatchOptions struct {
 	Concurrency int  // 0 or negative = DefaultBatchConcurrency
 	FailFast    bool // stop scheduling new hosts after the first failure
+	// BatchSize > 0 runs the targets in waves of this many hosts: a wave uses
+	// the same worker pool as the single-wave case, and PauseBetween is waited
+	// out between two waves (a pause the context cancels). 0 or negative is
+	// the old behaviour: one wave over every target.
+	BatchSize    int
+	PauseBetween time.Duration
 }
 
 func (o BatchOptions) workers(n int) int {
@@ -160,16 +166,20 @@ func (r BatchResult) Summary() string {
 // BatchReport is the machine-readable batch result. Targets keeps the selection
 // order even when fail-fast stops before every host ran.
 type BatchReport struct {
-	Op          string        `json:"op,omitempty"`
-	Command     string        `json:"command,omitempty"`
-	OK          bool          `json:"ok"`
-	FailFast    bool          `json:"fail_fast,omitempty"`
-	Concurrency int           `json:"concurrency"`
-	Targets     []string      `json:"targets"`
-	Results     []BatchResult `json:"results"`
-	StartedAt   string        `json:"started_at,omitempty"`
-	FinishedAt  string        `json:"finished_at,omitempty"`
-	DurationMs  int64         `json:"duration_ms"`
+	Op          string `json:"op,omitempty"`
+	Command     string `json:"command,omitempty"`
+	OK          bool   `json:"ok"`
+	FailFast    bool   `json:"fail_fast,omitempty"`
+	Concurrency int    `json:"concurrency"`
+	// BatchSize and PauseBetweenMs are the rolling-batch settings of the run,
+	// left out of the JSON when the run was a single wave (BatchSize <= 0).
+	BatchSize      int           `json:"batch_size,omitempty"`
+	PauseBetweenMs int64         `json:"pause_between_ms,omitempty"`
+	Targets        []string      `json:"targets"`
+	Results        []BatchResult `json:"results"`
+	StartedAt      string        `json:"started_at,omitempty"`
+	FinishedAt     string        `json:"finished_at,omitempty"`
+	DurationMs     int64         `json:"duration_ms"`
 }
 
 // Failed counts rows that did not succeed, including skipped ones.
@@ -181,6 +191,23 @@ func (r BatchReport) Failed() int {
 		}
 	}
 	return n
+}
+
+// FailedHosts lists the hosts whose row really failed — a non-zero exit code,
+// a remote error or an infrastructure error — leaving out the rows fail-fast
+// skipped and the ones the cancellation cut off: those did not fail, they
+// never ran (or were stopped in flight), so a retry list built from this holds
+// only hosts worth retrying.
+func (r BatchReport) FailedHosts() []string {
+	var out []string
+	for _, row := range r.Results {
+		switch row.Status {
+		case BatchOK, BatchSkipped, BatchCancelled:
+			continue
+		}
+		out = append(out, row.Host)
+	}
+	return out
 }
 
 // SummaryLine renders "12 台：9 成功，2 失败，1 跳过" for humans.
@@ -205,6 +232,13 @@ type BatchTask func(ctx context.Context, host string) BatchResult
 
 // RunTasks is the scheduler behind every batch. It is safe for concurrent use
 // and always returns one row per target, in selection order.
+//
+// With BatchOptions.BatchSize > 0 the targets run in waves of that many hosts:
+// each wave uses the same bounded worker pool as a single-wave run, the wave
+// finishes before the pause, and BatchOptions.PauseBetween is waited out
+// between two waves — a pause the context interrupts, so a cancelled run stops
+// at once instead of sleeping. BatchSize <= 0 keeps the old behaviour: one
+// wave over every target.
 func RunTasks(ctx context.Context, targets []string, opts BatchOptions, task BatchTask) (BatchReport, error) {
 	clean := make([]string, 0, len(targets))
 	seen := make(map[string]bool, len(targets))
@@ -224,7 +258,17 @@ func RunTasks(ctx context.Context, targets []string, opts BatchOptions, task Bat
 		report.OK = false
 		return report, ErrNoTargets
 	}
-	workers := opts.workers(len(clean))
+	// waveSize is the largest wave the run will see; the worker pool is sized
+	// from it, so a wave smaller than Concurrency does not open idle workers.
+	waveSize := len(clean)
+	if opts.BatchSize > 0 {
+		report.BatchSize = opts.BatchSize
+		report.PauseBetweenMs = opts.PauseBetween.Milliseconds()
+		if waveSize > opts.BatchSize {
+			waveSize = opts.BatchSize
+		}
+	}
+	workers := opts.workers(waveSize)
 	report.Concurrency = workers
 
 	started := time.Now()
@@ -236,50 +280,70 @@ func RunTasks(ctx context.Context, targets []string, opts BatchOptions, task Bat
 	}
 
 	var stop atomic.Bool
-	jobs := make(chan int)
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := range jobs {
-				if stop.Load() || ctx.Err() != nil {
-					continue // the prefilled skipped row stands
+waves:
+	for start := 0; start < len(clean); start += waveSize {
+		end := start + waveSize
+		if end > len(clean) {
+			end = len(clean)
+		}
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					if stop.Load() || ctx.Err() != nil {
+						continue // the prefilled skipped row stands
+					}
+					begin := time.Now()
+					row := task(ctx, clean[i])
+					row.Host = clean[i]
+					if row.Status == "" {
+						row.Status = BatchOK
+					}
+					if ctx.Err() != nil && row.Status != BatchOK {
+						// The batch was cancelled while this host ran: the row is
+						// cancelled, not failed, so a cancelled matrix never looks
+						// like a real outage.
+						row.Status = BatchCancelled
+					}
+					row.DurationMs = time.Since(begin).Milliseconds()
+					results[i] = row
+					if opts.FailFast && row.Status != BatchOK {
+						stop.Store(true)
+					}
 				}
-				begin := time.Now()
-				row := task(ctx, clean[i])
-				row.Host = clean[i]
-				if row.Status == "" {
-					row.Status = BatchOK
-				}
-				if ctx.Err() != nil && row.Status != BatchOK {
-					// The batch was cancelled while this host ran: the row is
-					// cancelled, not failed, so a cancelled matrix never looks
-					// like a real outage.
-					row.Status = BatchCancelled
-				}
-				row.DurationMs = time.Since(begin).Milliseconds()
-				results[i] = row
-				if opts.FailFast && row.Status != BatchOK {
-					stop.Store(true)
-				}
-			}
-		}()
-	}
+			}()
+		}
 
-feed:
-	for i := range clean {
-		if stop.Load() || ctx.Err() != nil {
-			break
+	feed:
+		for i := start; i < end; i++ {
+			if stop.Load() || ctx.Err() != nil {
+				break feed
+			}
+			select {
+			case <-ctx.Done():
+				break feed
+			case jobs <- i:
+			}
 		}
-		select {
-		case <-ctx.Done():
-			break feed
-		case jobs <- i:
+		close(jobs)
+		wg.Wait()
+
+		if end >= len(clean) || stop.Load() || ctx.Err() != nil {
+			break waves
+		}
+		if opts.PauseBetween > 0 {
+			timer := time.NewTimer(opts.PauseBetween)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				break waves
+			case <-timer.C:
+			}
 		}
 	}
-	close(jobs)
-	wg.Wait()
 
 	if ctx.Err() != nil {
 		for i := range results {
