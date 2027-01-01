@@ -207,6 +207,21 @@ diagnostics go to stderr.
   go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab, stopping / disabling a timer, changing firewall rules, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维脚本」 section
   of `internal/gui/help/help.html`.
 - **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and then closes the window; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
+- **Clusters and cluster monitoring**: the 集群 (Clusters) button on the title
+  bar's menu row opens a window of its own (always there, no session needed).
+  Clusters come from the vault's `clusters` (explicit members plus the
+  `tags` / `group` / `keyword` selector — see the configuration section); the
+  list shows each cluster's name, member count, roles and notes, and picking one
+  shows its monitor matrix below: host / status (正常 / 警告 / 告警 / 错误) / CPU% /
+  memory% / disk% / load1 / alert count. Every member's health snapshot is read
+  concurrently (at most 5 at a time, 20 s for the whole read; a member that
+  cannot be read gets the 错误 row with its reason and does not hold the others
+  up). A click opens that host's detail under its row (status, most severe
+  level, alerts and their list, read time); one row at a time, a second click
+  folds it. The window header carries 刷新, 导出 JSON / 导出 CSV (written as
+  `cluster-<name>-<time>.json|csv`: `{cluster, rows}` or one CSV line per host)
+  and 上次刷新 HH:MM:SS; picking another cluster or closing the window cancels
+  the read in flight. On the command line: `hufu-ssh cluster ls|show|monitor`.
 - **Files**: dual-pane SFTP with upload/download, mkdir, rename, delete,
   permissions and a transfer queue.
 - **Forwarding**: local/remote/dynamic tunnels, started with a session and
