@@ -15,8 +15,8 @@ import (
 // on that entry (and, for a volume, its inspect summary on 详情) right under the
 // row, one row at a time (存储卷 also gets 清理未使用 in its form).
 // Every read goes over hooks.run; every changing action is plan-first — it
-// only arms the shared confirmation strip (armPendingWrite with its own build
-// func) and is sent, with RequireApproval, when the human presses 确认.
+// only arms the shared confirmation strip (armPendingWriteFor with its own
+// build func) and is sent, with RequireApproval, when the human presses 确认.
 //
 // The three tabs are dispatched before containers.go looks at cp.note, so they
 // are rendered on a host without docker/podman too: each of them answers with
