@@ -5,12 +5,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The seven standalone pages (settings, the server manager, the script library,
-// the activity log, the completion panel, the help — and the AI Copilot) are
-// not windows of their own: each one is a page tab in the main window's tab
-// strip, beside the home tab and the sessions. A page tab can be dragged out
-// into a window of its own again (detached.go), and a second click on the menu
-// button only brings the page tab that is already open to the front.
+// The standalone pages (settings, the server manager, the script library, the
+// activity log, the completion panel, the help — and the AI Copilot) are not
+// windows of their own: each one is a page tab in the main window's tab strip,
+// beside the home tab and the sessions. A page tab can be dragged out into a
+// window of its own again (detached.go), and a second click on the menu button
+// only brings the page tab that is already open to the front.
 //
 // The clusters are not a page of their own: a cluster is a group of servers, so
 // its section lives in the server manager page (servers.go: serverClusterSection)
