@@ -28,8 +28,8 @@ func writeValue(t *testing.T, res Result) map[string]any {
 // names the AI participation gate; a remote one says it changes the host.
 func TestWriteOpsCatalog(t *testing.T) {
 	names := WriteNames()
-	if len(names) != 57 {
-		t.Fatalf("WriteNames has %d operations, want 57 (35 remote + 5 script + 4 cluster + 4 misc + 9 catalogue)", len(names))
+	if len(names) != 65 {
+		t.Fatalf("WriteNames has %d operations, want 65 (57 + 8 completer/settings/ai-session)", len(names))
 	}
 	seen := map[string]bool{}
 	for _, n := range names {
