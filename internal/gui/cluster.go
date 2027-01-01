@@ -16,9 +16,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/cluster"
 	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/runbook"
 )
 
 // The 集群 window (cluster M1): the clusters defined in the config — each with
@@ -51,7 +54,35 @@ const (
 	clusterPctW    float32 = 68
 	clusterLoadW   float32 = 64
 	clusterAlertW  float32 = 56
+
+	// The 运行 panel (cluster M2). The scheduler is internal/cluster; these
+	// are only what the panel puts around it.
+	// clusterRunDefaultConcurrency is how many members one run touches at
+	// once until the operator says otherwise, the same default `exec --hosts`
+	// and the batch dialog use.
+	clusterRunDefaultConcurrency = daemon.DefaultBatchConcurrency
+	// clusterRunTimeout bounds one host of a run: a host that hangs must not
+	// hold its slot (or the matrix) forever.
+	clusterRunTimeout = 20 * time.Second
+	// clusterRunStatusW and clusterRunExitW are the result matrix's fixed
+	// columns; host and summary share what is left.
+	clusterRunStatusW float32 = 76
+	clusterRunExitW   float32 = 56
+	// clusterRunRowsMaxH bounds the result rows and clusterRunListMaxH the
+	// runbook picker: the 运行 panel sits under the monitor matrix, so a long
+	// list scrolls inside its own box instead of pushing the window apart.
+	clusterRunRowsMaxH = 280
+	clusterRunListMaxH = 120
+	// clusterRunOutputLimit caps what one row's detail shows of stdout (and of
+	// stderr): a command that dumps a log must not turn the window into a
+	// megabyte of text.
+	clusterRunOutputLimit = 4000
 )
+
+// clusterRunFunc is one cluster run over a target list: production binds it to
+// cluster.Run with client.Call, a headless test hands in its own answer so no
+// daemon is needed. It is the seam named in a.clusterRun.
+type clusterRunFunc func(ctx context.Context, targets []string, t cluster.Task, opts cluster.Options) daemon.BatchReport
 
 // clusterEntry is one configured cluster: the name, the declaration it came
 // from and its members resolved against the catalogue (the explicit members
@@ -80,6 +111,31 @@ type clusterState struct {
 
 	job    int // generation of the read in flight; a superseded read is dropped
 	cancel context.CancelFunc
+
+	// the 运行 panel: the task the controls name, the run in flight and the
+	// matrix of the last one (the run section at the end of this file).
+	runKind     string // cluster.KindCommand | cluster.KindRunbook
+	runCmd      string // the command line (KindCommand)
+	runBook     string // the picked runbook id (KindRunbook)
+	runDry      bool   // KindRunbook: read-only guards only (default on)
+	runConc     int    // concurrency; 0 = clusterRunDefaultConcurrency
+	runFailFast bool   // 立刻停 on the first failed host
+	runInit     bool   // the defaults above were applied once
+
+	runRunning    bool // a run is in flight
+	runCancelling bool // 取消 was clicked, the worker is winding down
+	runCancel     context.CancelFunc
+	runJob        int // generation of the run in flight; a superseded answer is dropped
+	runStarted    int // hosts the run has dispatched (progress n of runTotal)
+	runTotal      int // hosts the run was given
+
+	runReport   daemon.BatchReport // the matrix on screen
+	runHas      bool               // a run has landed for this cluster
+	runLastTask cluster.Task       // what produced runReport (重试失败的 re-runs it)
+	runLastOpts cluster.Options
+	runExpanded string          // the host whose result row is open; "" for none
+	runMsg      string          // the last export result of the run matrix
+	runbooks    []runbook.Entry // the library picker's list, read once
 }
 
 // ensureCluster returns the cluster window's state, creating it on first use.
@@ -87,7 +143,26 @@ func (a *App) ensureCluster() *clusterState {
 	if a.clusterSt == nil {
 		a.clusterSt = &clusterState{}
 	}
+	a.clusterSt.initRun()
 	return a.clusterSt
+}
+
+// initRun applies the 运行 panel's defaults once: a command task, dry-run on
+// (a runbook only ever runs its read-only guards until the operator says
+// otherwise) and the default concurrency. Called from ensureCluster and again
+// from the view, so a state built without ensureCluster still gets them.
+func (st *clusterState) initRun() {
+	if st.runInit {
+		return
+	}
+	st.runInit = true
+	if st.runKind == "" {
+		st.runKind = cluster.KindCommand
+	}
+	st.runDry = true
+	if st.runConc <= 0 {
+		st.runConc = clusterRunDefaultConcurrency
+	}
 }
 
 // openClusterWindow shows the 集群 window, creating it on first use; a second
@@ -107,9 +182,9 @@ func (a *App) openClusterWindow() {
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:         tr("集群"),
 		Width:         980,
-		Height:        680,
+		Height:        780,
 		MinWidth:      720,
-		MinHeight:     480,
+		MinHeight:     560,
 		DisableResize: false,
 		Content:       ui.View(a.clusterWindowView),
 	})
@@ -119,19 +194,22 @@ func (a *App) openClusterWindow() {
 		if a.clusterWin == win {
 			a.clusterWin = nil
 			st.open = false
-			// The window is gone: the read in flight belongs to it.
+			// The window is gone: the read and the run in flight belong to it.
 			st.cancelRead()
+			st.cancelRun()
 		}
 	})
 	win.Center()
 	win.Focus()
 }
 
-// closeClusterWindow closes the 集群 window and cancels the read in flight.
+// closeClusterWindow closes the 集群 window and cancels the read and the run in
+// flight.
 func (a *App) closeClusterWindow() {
 	st := a.ensureCluster()
 	st.open = false
 	st.cancelRead()
+	st.cancelRun()
 	if a.clusterWin != nil {
 		a.clusterWin.Close()
 	}
@@ -234,6 +312,12 @@ func (a *App) selectCluster(name string) {
 		return
 	}
 	st.cancelRead()
+	// A run belongs to the members of the cluster it was started on: leaving
+	// that cluster cancels it and drops its matrix, and the late answer is
+	// dropped with it (cancelRun bumps the generation).
+	st.cancelRun()
+	st.runReport, st.runHas = daemon.BatchReport{}, false
+	st.runExpanded, st.runMsg = "", ""
 	st.sel = name
 	st.expanded = ""
 	st.rows, st.snaps = nil, nil
@@ -380,6 +464,9 @@ func (a *App) clusterWindowView(c *ui.Context) {
 				a.loadClusterMonitor(sel)
 			}
 			a.clusterMatrixView(c, t, st, sel)
+			if len(sel.Members) > 0 {
+				a.clusterRunView(c, t, st, sel)
+			}
 		})
 	})
 }
@@ -739,4 +826,596 @@ func (a *App) exportCluster(format string) {
 			a.clusterInvalidate()
 		})
 	}()
+}
+
+// ── run ────────────────────────────────────────────────────────────────────
+
+// The 运行 panel (cluster M2): under the monitor matrix of the picked cluster,
+// the task to run on its members — one command line, or one runbook of the
+// library (dry-run by default, so a runbook only runs its read-only guards
+// until the operator unchecks it) — with the concurrency, the failure policy
+// and the result matrix of the last run. The run itself is internal/cluster,
+// behind a.clusterRun: production calls cluster.Run against the agent
+// endpoint with client.Call, a headless test injects its own.
+
+// runTask is the task the panel's controls name right now.
+func (st *clusterState) runTask() cluster.Task {
+	if st.runKind == cluster.KindRunbook {
+		return cluster.Task{Kind: cluster.KindRunbook, Runbook: strings.TrimSpace(st.runBook), DryRun: st.runDry}
+	}
+	return cluster.Task{Kind: cluster.KindCommand, Command: strings.TrimSpace(st.runCmd)}
+}
+
+// clusterTaskEmpty reports whether a task names nothing to run: the 运行 button
+// stays disabled while it does.
+func clusterTaskEmpty(t cluster.Task) bool {
+	if t.Kind == cluster.KindRunbook {
+		return strings.TrimSpace(t.Runbook) == ""
+	}
+	return strings.TrimSpace(t.Command) == ""
+}
+
+// cancelRun stops the run in flight and drops its answer: the window closed,
+// or another cluster was picked. Bumping runJob is what makes the answer
+// droppable even if the worker already posted it.
+func (st *clusterState) cancelRun() {
+	if st.runCancel != nil {
+		st.runCancel()
+		st.runCancel = nil
+	}
+	st.runJob++
+	st.runRunning = false
+	st.runCancelling = false
+	st.runStarted, st.runTotal = 0, 0
+}
+
+// cancelClusterRun is the 取消 button: it cancels the context the run was
+// started with. The rows that never ran (or were in flight) come back as
+// cancelled, not failed, and the partial matrix stays on screen.
+func (a *App) cancelClusterRun() {
+	st := a.ensureCluster()
+	if !st.runRunning || st.runCancelling {
+		return
+	}
+	st.runCancelling = true
+	if st.runCancel != nil {
+		st.runCancel()
+	}
+	a.clusterInvalidate()
+}
+
+// clusterRunbooks is the library picker's list, read once per window.
+func (a *App) clusterRunbooks(st *clusterState) []runbook.Entry {
+	if st.runbooks == nil {
+		st.runbooks = runbook.List()
+	}
+	return st.runbooks
+}
+
+// startClusterRun runs the panel's task over the picked cluster's members.
+func (a *App) startClusterRun(name string) {
+	st := a.ensureCluster()
+	st.initRun()
+	if st.runRunning {
+		return
+	}
+	e := a.clusterEntryFor(name)
+	if e == nil || len(e.Members) == 0 {
+		return
+	}
+	task := st.runTask()
+	if clusterTaskEmpty(task) {
+		return
+	}
+	opts := cluster.Options{
+		Concurrency: st.runConc,
+		FailFast:    st.runFailFast,
+		Timeout:     clusterRunTimeout,
+		Source:      proto.SourceGUI,
+		SessionID:   clusterRunSession(e.Name, time.Now()),
+	}
+	st.runLastTask, st.runLastOpts = task, opts
+	st.runExpanded, st.runMsg = "", ""
+	st.runReport, st.runHas = daemon.BatchReport{}, false
+	a.spawnClusterRun(append([]string(nil), e.Members...), task, opts, false)
+}
+
+// clusterRunSession is the audit session id of one run: cluster-<name>-<when>,
+// so an audit reader can tell two runs of the same cluster apart.
+func clusterRunSession(name string, at time.Time) string {
+	return "cluster-" + name + "-" + at.Format("20060102-150405")
+}
+
+// retryClusterRun re-runs only the hosts that really failed: report.FailedHosts
+// leaves out the rows fail-fast skipped and the ones the cancellation cut off,
+// which never ran and so are not worth retrying. The retry uses the task and
+// options of the run on screen, and its rows are merged over the old ones in
+// place (clusterMergeRetry), so the matrix keeps one row per host.
+func (a *App) retryClusterRun() {
+	st := a.ensureCluster()
+	if st.runRunning || !st.runHas {
+		return
+	}
+	hosts := st.runReport.FailedHosts()
+	if len(hosts) == 0 {
+		return
+	}
+	task, opts := st.runLastTask, st.runLastOpts
+	opts.SessionID = clusterRunSession(st.sel, time.Now())
+	st.runExpanded, st.runMsg = "", ""
+	a.spawnClusterRun(hosts, task, opts, true)
+}
+
+// spawnClusterRun starts one run off the main thread and applies its report
+// when it lands. A newer run, another cluster or a closed window bumps runJob,
+// and the report of a superseded generation is dropped.
+func (a *App) spawnClusterRun(targets []string, task cluster.Task, opts cluster.Options, merge bool) {
+	st := a.ensureCluster()
+	if st.runCancel != nil {
+		st.runCancel()
+		st.runCancel = nil
+	}
+	st.runJob++
+	job := st.runJob
+	ctx, cancel := context.WithCancel(context.Background())
+	st.runCancel = cancel
+	st.runRunning = true
+	st.runCancelling = false
+	st.runStarted = 0
+	st.runTotal = len(targets)
+	a.clusterInvalidate()
+	go func() {
+		var report daemon.BatchReport
+		if fn := a.clusterRun; fn != nil {
+			report = fn(ctx, targets, task, opts)
+		} else {
+			report = a.clusterRunProd(ctx, targets, task, opts, func(started int) {
+				a.onMain(func() {
+					if st.runJob != job {
+						return
+					}
+					st.runStarted = started
+					a.clusterInvalidate()
+				})
+			})
+		}
+		a.onMain(func() {
+			if st.runJob != job {
+				cancel()
+				return // a newer run, another cluster or the window closed
+			}
+			st.runRunning = false
+			st.runCancelling = false
+			st.runCancel = nil
+			st.runStarted, st.runTotal = 0, 0
+			if merge {
+				st.runReport = clusterMergeRetry(st.runReport, report)
+			} else {
+				st.runReport = report
+			}
+			st.runHas = true
+			cancel()
+			a.clusterInvalidate()
+		})
+	}()
+}
+
+// clusterRunProd is the production seam: cluster.Run against the agent
+// endpoint, with client.Call as the transport. progress is told how many
+// distinct hosts the run has dispatched so far (a runbook sends several
+// requests per host, so the count is by host, not by request).
+func (a *App) clusterRunProd(ctx context.Context, targets []string, t cluster.Task, opts cluster.Options, progress func(started int)) daemon.BatchReport {
+	ep := a.opts.Endpoint
+	var mu sync.Mutex
+	seen := make(map[string]bool, len(targets))
+	call := func(ctx context.Context, req proto.Request) proto.Response {
+		if progress != nil && req.Host != "" {
+			mu.Lock()
+			n := 0
+			if !seen[req.Host] {
+				seen[req.Host] = true
+				n = len(seen)
+			}
+			mu.Unlock()
+			if n > 0 {
+				progress(n)
+			}
+		}
+		return client.Call(ctx, ep, req)
+	}
+	return cluster.Run(ctx, targets, t, call, opts)
+}
+
+// clusterMergeRetry folds a retry run into the report on screen: every host the
+// retry ran replaces its old row in place, in the original order, and the OK
+// flag and duration are recomputed. A host the retry did not touch keeps the
+// row it had.
+func clusterMergeRetry(base, retry daemon.BatchReport) daemon.BatchReport {
+	out := base
+	out.Results = append([]daemon.BatchResult(nil), base.Results...)
+	index := make(map[string]int, len(out.Results))
+	for i, r := range out.Results {
+		index[r.Host] = i
+	}
+	for _, r := range retry.Results {
+		if i, ok := index[r.Host]; ok {
+			out.Results[i] = r
+			continue
+		}
+		index[r.Host] = len(out.Results)
+		out.Results = append(out.Results, r)
+		out.Targets = append(out.Targets, r.Host)
+	}
+	out.OK = true
+	for _, r := range out.Results {
+		if !r.OK() {
+			out.OK = false
+			break
+		}
+	}
+	out.DurationMs = base.DurationMs + retry.DurationMs
+	if retry.FinishedAt != "" {
+		out.FinishedAt = retry.FinishedAt
+	}
+	return out
+}
+
+// clusterRunSummaryLine is the one line over the result matrix: how many hosts
+// ran and how they ended, the skipped (fail-fast, cancelled) count only when
+// there is one.
+func clusterRunSummaryLine(r daemon.BatchReport) string {
+	ok, failed, skipped := 0, 0, 0
+	for _, row := range r.Results {
+		switch row.Status {
+		case daemon.BatchOK:
+			ok++
+		case daemon.BatchSkipped, daemon.BatchCancelled:
+			skipped++
+		default:
+			failed++
+		}
+	}
+	if skipped > 0 {
+		return fmt.Sprintf(tr("%d 台：%d 成功，%d 失败，%d 跳过"), len(r.Results), ok, failed, skipped)
+	}
+	return fmt.Sprintf(tr("%d 台：%d 成功，%d 失败"), len(r.Results), ok, failed)
+}
+
+// clusterRunStatusColor is the badge colour of a result row: green ok, red
+// failed, muted for the rows that never ran (skipped, cancelled).
+func clusterRunStatusColor(t *ui.Theme, status string) ui.Color {
+	switch status {
+	case daemon.BatchOK:
+		return t.Success
+	case daemon.BatchFailed:
+		return t.Danger
+	}
+	return t.TextMuted
+}
+
+// clusterRunExitText is the exit-code cell: the code, or a dash when the row
+// never got one (skipped, cancelled, or a transport error).
+func clusterRunExitText(r daemon.BatchResult) string {
+	if r.ExitCode == nil {
+		return "—"
+	}
+	return strconv.Itoa(*r.ExitCode)
+}
+
+// clusterRunClip caps one stream for the detail panel, and says so when the
+// row has no output at all.
+func clusterRunClip(s string) string {
+	s = strings.TrimRight(s, "\n")
+	if strings.TrimSpace(s) == "" {
+		return tr("（无输出）")
+	}
+	if runes := []rune(s); len(runes) > clusterRunOutputLimit {
+		return string(runes[:clusterRunOutputLimit]) + "…"
+	}
+	return s
+}
+
+// clusterRunRowDetail is what an open result row shows under itself: the exit
+// code, the time the host took, the error the row carries, and its stdout and
+// stderr.
+func clusterRunRowDetail(r daemon.BatchResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %s\n", tr("退出码"), clusterRunExitText(r))
+	fmt.Fprintf(&b, "%s: %dms\n", tr("耗时"), r.DurationMs)
+	if r.ErrorCode != "" {
+		fmt.Fprintf(&b, "%s: %s\n", tr("错误码"), r.ErrorCode)
+	}
+	if r.Error != "" {
+		fmt.Fprintf(&b, "%s: %s\n", tr("错误"), r.Error)
+	}
+	b.WriteString("stdout:\n" + clusterRunClip(r.Stdout) + "\n")
+	b.WriteString("stderr:\n" + clusterRunClip(r.Stderr))
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// clusterRunExportBytes is the pure part of the run export: JSON is the
+// BatchReport itself (daemon.MarshalBatchReport, so json.Unmarshal into
+// daemon.BatchReport reads it back), CSV is a header line and one line per
+// host.
+func clusterRunExportBytes(report daemon.BatchReport, format string) ([]byte, error) {
+	switch format {
+	case healthExportJSON:
+		return daemon.MarshalBatchReport(report)
+	case healthExportCSV:
+		var b strings.Builder
+		w := csv.NewWriter(&b)
+		if err := w.Write([]string{"host", "status", "exit_code", "error_code", "error", "duration_ms", "stdout", "stderr"}); err != nil {
+			return nil, err
+		}
+		for _, r := range report.Results {
+			exit := ""
+			if r.ExitCode != nil {
+				exit = strconv.Itoa(*r.ExitCode)
+			}
+			rec := []string{r.Host, r.Status, exit, r.ErrorCode, r.Error, strconv.FormatInt(r.DurationMs, 10), r.Stdout, r.Stderr}
+			if err := w.Write(rec); err != nil {
+				return nil, err
+			}
+		}
+		w.Flush()
+		if err := w.Error(); err != nil {
+			return nil, err
+		}
+		return []byte(b.String()), nil
+	}
+	return nil, fmt.Errorf("unknown export format %q", format)
+}
+
+// exportClusterRun writes the run matrix as JSON or CSV, the file named
+// cluster-run-<cluster>-<when>.<format>. There is nothing to write before a run
+// landed, and a headless window has no save dialog and writes nothing
+// (clusterRunExportBytes is what the tests read).
+func (a *App) exportClusterRun(format string) {
+	st := a.ensureCluster()
+	if !st.runHas || len(st.runReport.Results) == 0 {
+		st.runMsg = tr("还没有可导出的运行结果")
+		a.clusterInvalidate()
+		return
+	}
+	data, err := clusterRunExportBytes(st.runReport, format)
+	if err != nil {
+		st.runMsg = tr("导出失败：") + err.Error()
+		a.clusterInvalidate()
+		return
+	}
+	if a.window() == nil {
+		return
+	}
+	name := fmt.Sprintf("cluster-run-%s-%s.%s", st.sel, time.Now().Format("20060102-150405"), format)
+	filters := []mygo.FileFilter{{Name: strings.ToUpper(format), Extensions: []string{format}}}
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent:      a.window(),
+			Title:       tr("导出运行结果"),
+			DefaultPath: name,
+			Filters:     filters,
+		})
+		if err != nil || path == "" {
+			return
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			a.onMain(func() {
+				st.runMsg = tr("导出失败：") + err.Error()
+				a.clusterInvalidate()
+			})
+			return
+		}
+		a.onMain(func() {
+			st.runMsg = tr("已导出到 ") + shortenHome(path)
+			a.clusterInvalidate()
+		})
+	}()
+}
+
+// clusterRunButton is one button of the run panel: primary (the accent) for
+// 运行, a plain surface button for 取消, 重试失败的 and the exports. Disabled it
+// is dimmed and does nothing.
+func clusterRunButton(c *ui.Context, t *ui.Theme, key, label string, primary, disabled bool, on func()) {
+	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
+		Height(controlH).Padding(12, 4).Radius(radiusTab)
+	color := t.Text
+	if primary {
+		el = el.Background(t.Accent)
+		color = t.AccentText
+	} else {
+		el = el.Background(t.Surface).Border(1, t.Border)
+	}
+	if disabled {
+		el = el.Disabled(true)
+	} else if el.Hovered() {
+		if primary {
+			el = el.Background(t.AccentHover)
+		} else {
+			el = el.Background(t.SurfacePressed)
+		}
+	}
+	buttonText(c, el, label, color)
+	if !disabled && el.Clicked() {
+		on()
+	}
+}
+
+// clusterRunView is the 运行 panel under the monitor matrix: the task (one
+// command line, or one runbook of the library), its settings, 运行 / 取消 and
+// the result matrix of the last run.
+func (a *App) clusterRunView(c *ui.Context, t *ui.Theme, st *clusterState, sel *clusterEntry) {
+	st.initRun()
+	kind := cluster.KindCommand
+	if st.runKind == cluster.KindRunbook {
+		kind = cluster.KindRunbook
+	}
+	canRun := !st.runRunning && len(sel.Members) > 0 && !clusterTaskEmpty(st.runTask())
+	ui.Column(c).FillWidth().Gap(gapSmall).Children(func() {
+		ui.Divider(c)
+		// Title line: what this is, the run in flight with its progress, 取消.
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tr("运行")+" · "+sel.Name).FontSize(fontSmall).Bold().TextColor(t.TextMuted).SingleLine()
+			if st.runRunning {
+				total := st.runTotal
+				if total == 0 {
+					total = len(sel.Members)
+				}
+				ui.Text(c, fmt.Sprintf(tr("运行中 %d/%d…"), st.runStarted, total)).
+					FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+				if st.runCancelling {
+					ui.Text(c, tr("正在取消…")).FontSize(fontMicro).TextColor(t.Danger).SingleLine()
+				}
+			}
+			ui.Spacer(c)
+			if st.runRunning {
+				clusterRunButton(c, t, "cluster:run:cancel", tr("取消"), false, st.runCancelling, func() {
+					a.cancelClusterRun()
+				})
+			}
+		})
+		// The task kind and, for a runbook, the dry-run guard.
+		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
+			ctSegmented(c, t, func() {
+				if el := ctSegment(c, t, "cluster:run:kind:cmd", tr("命令行"), kind == cluster.KindCommand); el.Clicked() && kind != cluster.KindCommand {
+					st.runKind = cluster.KindCommand
+					a.clusterInvalidate()
+				}
+				if el := ctSegment(c, t, "cluster:run:kind:runbook", tr("脚本库脚本"), kind == cluster.KindRunbook); el.Clicked() && kind != cluster.KindRunbook {
+					st.runKind = cluster.KindRunbook
+					a.clusterInvalidate()
+				}
+			})
+			if kind == cluster.KindRunbook {
+				ui.Checkbox(c.Key("cluster:run:dry"), &st.runDry, tr("dry-run（只跑只读守卫）"))
+			}
+		})
+		// The task itself.
+		if kind == cluster.KindRunbook {
+			entries := a.clusterRunbooks(st)
+			if len(entries) == 0 {
+				ui.Text(c, tr("脚本库里还没有可用的脚本")).FontSize(fontMicro).TextColor(t.TextMuted)
+			} else {
+				ui.Scroll(c).MaxHeight(clusterRunListMaxH).Children(func() {
+					ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).Children(func() {
+						for _, e := range entries {
+							e := e
+							opsPickChip(c, t, "cluster:run:rb:"+e.ID, e.Title, e.ID, st.runBook == e.ID, func() {
+								st.runBook = e.ID
+								a.clusterInvalidate()
+							})
+						}
+					})
+				})
+			}
+		} else {
+			ui.TextInput(c.Key("cluster:run:cmd"), &st.runCmd).Placeholder("uptime").
+				Label(tr("要运行的命令")).FillWidth()
+		}
+		// Concurrency, failure policy and 运行.
+		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
+			conc := float64(st.runConc)
+			ui.Column(c).Width(140).Gap(4).Children(func() {
+				ui.Text(c, tr("并发上限")).FontSize(fontMicro).TextColor(t.TextMuted)
+				if ui.NumberInput(c.Key("cluster:run:conc"), &conc, 1, 32, 1).Changed() {
+					st.runConc = int(conc)
+				}
+			})
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, tr("失败策略")).FontSize(fontMicro).TextColor(t.TextMuted)
+				ctSegmented(c, t, func() {
+					if el := ctSegment(c, t, "cluster:run:fail:continue", tr("继续"), !st.runFailFast); el.Clicked() && st.runFailFast {
+						st.runFailFast = false
+						a.clusterInvalidate()
+					}
+					if el := ctSegment(c, t, "cluster:run:fail:stop", tr("立刻停"), st.runFailFast); el.Clicked() && !st.runFailFast {
+						st.runFailFast = true
+						a.clusterInvalidate()
+					}
+				})
+			})
+			ui.Spacer(c)
+			clusterRunButton(c, t, "cluster:run:start", tr("运行"), true, !canRun, func() {
+				a.startClusterRun(sel.Name)
+			})
+		})
+		if st.runMsg != "" {
+			ui.Text(c, st.runMsg).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		}
+		a.clusterRunMatrix(c, t, st, sel)
+	})
+}
+
+// clusterRunMatrix is the result area of the run panel: the one-line summary
+// with 重试失败的 when a run landed, the two exports (there before the first
+// run too: clicking one with nothing to export says so), and, once a run
+// landed, the column headers and one row per host.
+func (a *App) clusterRunMatrix(c *ui.Context, t *ui.Theme, st *clusterState, sel *clusterEntry) {
+	report := st.runReport
+	hasRows := st.runHas && len(report.Results) > 0
+	canRetry := !st.runRunning && len(report.FailedHosts()) > 0
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		if hasRows {
+			ui.Text(c, clusterRunSummaryLine(report)).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		}
+		ui.Spacer(c)
+		if hasRows {
+			clusterRunButton(c, t, "cluster:run:retry", tr("重试失败的"), false, !canRetry, func() {
+				a.retryClusterRun()
+			})
+		}
+		clusterRunButton(c, t, "cluster:run:export:json", tr("导出结果 JSON"), false, false, func() {
+			a.exportClusterRun(healthExportJSON)
+		})
+		clusterRunButton(c, t, "cluster:run:export:csv", tr("导出结果 CSV"), false, false, func() {
+			a.exportClusterRun(healthExportCSV)
+		})
+	})
+	if !hasRows {
+		return
+	}
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+		ctColHeader(c, t, tr("主机"), 0, true)
+		ctColHeader(c, t, tr("状态"), clusterRunStatusW, false)
+		ctColHeader(c, t, tr("退出码"), clusterRunExitW, false)
+		ui.Text(c, tr("摘要")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine().Grow(2)
+	})
+	ui.Divider(c)
+	ui.Scroll(c).MaxHeight(clusterRunRowsMaxH).Children(func() {
+		for i, row := range report.Results {
+			a.clusterRunMatrixRow(c, t, st, sel, row)
+			if i < len(report.Results)-1 {
+				ui.Divider(c)
+			}
+		}
+	})
+}
+
+// clusterRunMatrixRow is one host of the result matrix: host, status badge,
+// exit code and the digest of its output. A click opens stdout / stderr / error
+// under the row (panelsExpand + panelsDetail), one row at a time, and a second
+// click closes it.
+func (a *App) clusterRunMatrixRow(c *ui.Context, t *ui.Theme, st *clusterState, sel *clusterEntry, r daemon.BatchResult) {
+	key := sel.Name + ":" + r.Host
+	open := st.runExpanded == key
+	clicked := panelsRow(c, t, "cluster:run:row:"+key, open, func() {
+		ui.Text(c, r.Host).Grow(1).Font(mono).FontSize(fontSmall).SingleLine().Tooltip(r.Host)
+		ctBadge(c, t, batchStatusLabel(r.Status), clusterRunStatusColor(t, r.Status), clusterRunStatusW)
+		ui.Text(c, clusterRunExitText(r)).Width(clusterRunExitW).
+			Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, r.Summary()).Grow(2).Font(mono).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+	})
+	if clicked {
+		st.runExpanded = ""
+		if !open {
+			st.runExpanded = key
+		}
+		open = !open
+		a.clusterInvalidate()
+	}
+	if !open {
+		return
+	}
+	panelsExpand(c, t, func() {
+		panelsDetail(c, t, tr("运行输出 · ")+r.Host, clusterRunRowDetail(r))
+	})
 }

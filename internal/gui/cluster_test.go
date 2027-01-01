@@ -9,14 +9,19 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/hufu-ssh/internal/cluster"
 	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/health"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/runbook"
 )
 
 // clusterTestHosts is the catalogue the cluster tests resolve against.
@@ -630,5 +635,799 @@ func TestClusterWindowCloseCancelsTheReadInFlight(t *testing.T) {
 	if st.loading || st.loadedFor != "" || len(st.rows) != 0 {
 		t.Fatalf("the cancelled read landed after the window closed: loading=%v loadedFor=%q rows=%+v",
 			st.loading, st.loadedFor, st.rows)
+	}
+}
+
+// ── the 运行 panel (cluster M2) ─────────────────────────────────────────────
+
+// clusterRunCall is one call the fake run seam saw.
+type clusterRunCall struct {
+	Targets []string
+	Task    cluster.Task
+	Opts    cluster.Options
+}
+
+// clusterRunFake is the 运行 panel's test seam (a.clusterRun): it records every
+// call and answers from reply, on the worker goroutine as the real run does.
+type clusterRunFake struct {
+	mu    sync.Mutex
+	calls []clusterRunCall
+	reply func(call clusterRunCall, ctx context.Context) daemon.BatchReport
+}
+
+func (f *clusterRunFake) fn() clusterRunFunc {
+	return func(ctx context.Context, targets []string, task cluster.Task, opts cluster.Options) daemon.BatchReport {
+		c := clusterRunCall{Targets: append([]string(nil), targets...), Task: task, Opts: opts}
+		f.mu.Lock()
+		f.calls = append(f.calls, c)
+		reply := f.reply
+		f.mu.Unlock()
+		return reply(c, ctx)
+	}
+}
+
+func (f *clusterRunFake) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func (f *clusterRunFake) callAt(i int) clusterRunCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if i >= len(f.calls) {
+		return clusterRunCall{}
+	}
+	return f.calls[i]
+}
+
+// clusterRunRow is one row of a fake run report: an exit code is only given to
+// rows that ran (a skipped or cancelled row never got one).
+func clusterRunRow(host, status string, exit int, stdout, stderr, errMsg string) daemon.BatchResult {
+	r := daemon.BatchResult{Host: host, Status: status, Stdout: stdout, Stderr: stderr, Error: errMsg, DurationMs: 12}
+	if status == daemon.BatchOK || status == daemon.BatchFailed {
+		code := exit
+		r.ExitCode = &code
+	}
+	return r
+}
+
+// clusterRunReport builds the report the fake returns.
+func clusterRunReport(targets []string, rows ...daemon.BatchResult) daemon.BatchReport {
+	rep := daemon.BatchReport{Op: proto.OpExec, Targets: targets, Results: rows, DurationMs: 20}
+	rep.OK = true
+	for _, r := range rows {
+		if !r.OK() {
+			rep.OK = false
+		}
+	}
+	return rep
+}
+
+// clusterRunWait waits until the run in flight landed with the given number of
+// rows on screen.
+func clusterRunWait(t *testing.T, a *App, tt *ui.Tester, rows int) {
+	t.Helper()
+	st := a.ensureCluster()
+	waitTrue(t, "the cluster run report", func() bool {
+		tt.Frame()
+		return !st.runRunning && st.runHas && len(st.runReport.Results) == rows
+	})
+	tt.Frame()
+}
+
+// TestClusterRunPanelIsDisabledUntilThereIsATask: the 运行 panel sits under the
+// monitor matrix. A config without clusters draws none at all; with a cluster
+// and no task the 运行 button is there but disabled and a click starts nothing;
+// typing a command is what makes it runnable.
+func TestClusterRunPanelIsDisabledUntilThereIsATask(t *testing.T) {
+	// No cluster at all: no 运行 panel.
+	empty := clusterTestApp(t, clusterTestHosts("web-1"), nil, nil)
+	tt0 := ui.NewTester(empty.clusterWindowView, 1000, 700)
+	tt0.Frame()
+	if _, ok := tt0.Find("运行"); ok {
+		t.Fatalf("the empty window drew a 运行 button: %v", tt0.Texts())
+	}
+
+	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1", "web-2"}}}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2"), clusters, clusterTestFetch(t))
+	fake := &clusterRunFake{reply: func(c clusterRunCall, _ context.Context) daemon.BatchReport {
+		return clusterRunReport(c.Targets,
+			clusterRunRow("web-1", daemon.BatchOK, 0, "up", "", ""),
+			clusterRunRow("web-2", daemon.BatchOK, 0, "up", "", ""),
+		)
+	}}
+	a.clusterRun = fake.fn()
+	tt := ui.NewTester(a.clusterWindowView, 1100, 900)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 2)
+
+	for _, want := range []string{"运行 · prod", "命令行", "脚本库脚本", "失败策略", "继续", "立刻停", "并发上限"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the run panel is missing %q: %v", want, tt.Texts())
+		}
+	}
+	if _, ok := tt.Find("运行"); !ok {
+		t.Fatalf("no 运行 button: %v", tt.Texts())
+	}
+	// The task is empty: the button is disabled and a click starts nothing.
+	if err := tt.Click("运行"); err == nil {
+		tt.Frame()
+	}
+	if fake.count() != 0 {
+		t.Fatalf("an empty task started a run: %+v", fake.callAt(0))
+	}
+	// Typing a command makes it runnable.
+	if err := tt.Click(tr("要运行的命令")); err != nil {
+		t.Fatalf("click the command box: %v", err)
+	}
+	tt.Type("uptime")
+	tt.Frame()
+	if got := a.ensureCluster().runCmd; got != "uptime" {
+		t.Fatalf("the command box holds %q, want uptime", got)
+	}
+}
+
+// TestClusterRunCommandAndResultMatrix: the whole path of a command run — the
+// click, the seam's arguments (targets, task, options), and the result matrix
+// that lands: summary, badges, exit code, output digest, colours.
+func TestClusterRunCommandAndResultMatrix(t *testing.T) {
+	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1", "web-2", "db-2"}}}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-2"), clusters, clusterTestFetch(t))
+	fake := &clusterRunFake{reply: func(c clusterRunCall, _ context.Context) daemon.BatchReport {
+		return clusterRunReport(c.Targets,
+			clusterRunRow("web-1", daemon.BatchOK, 0, "up 3 days\nload 0.1", "", ""),
+			clusterRunRow("web-2", daemon.BatchOK, 0, "up 5 days", "", ""),
+			clusterRunRow("db-2", daemon.BatchFailed, 7, "", "permission denied", ""),
+		)
+	}}
+	a.clusterRun = fake.fn()
+	var theme *ui.Theme
+	tt := ui.NewTester(func(c *ui.Context) {
+		theme = a.applyTheme(c)
+		a.clusterWindowView(c)
+	}, 1100, 900)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 3)
+
+	// 继续 is the default; 立刻停 switches the failure policy.
+	st := a.ensureCluster()
+	if st.runFailFast {
+		t.Fatal("the failure policy is not 继续 by default")
+	}
+	if err := tt.Click("立刻停"); err != nil {
+		t.Fatalf("click 立刻停: %v", err)
+	}
+	tt.Frame()
+	if !st.runFailFast {
+		t.Fatal("clicking 立刻停 did not switch the failure policy")
+	}
+	if err := tt.Click("继续"); err != nil {
+		t.Fatalf("click 继续: %v", err)
+	}
+	tt.Frame()
+	if st.runFailFast {
+		t.Fatal("clicking 继续 did not switch the failure policy back")
+	}
+
+	// Concurrency defaults to 5 and the + button steps it.
+	if st.runConc != clusterRunDefaultConcurrency {
+		t.Fatalf("the default concurrency = %d, want %d", st.runConc, clusterRunDefaultConcurrency)
+	}
+	if err := tt.Click("Increase"); err != nil {
+		t.Fatalf("click the concurrency +: %v", err)
+	}
+	tt.Frame()
+	if st.runConc != clusterRunDefaultConcurrency+1 {
+		t.Fatalf("the concurrency after + = %d, want %d", st.runConc, clusterRunDefaultConcurrency+1)
+	}
+
+	if err := tt.Click(tr("要运行的命令")); err != nil {
+		t.Fatalf("click the command box: %v", err)
+	}
+	tt.Type("uptime")
+	tt.Frame()
+	if err := tt.Click("运行"); err != nil {
+		t.Fatalf("click 运行: %v", err)
+	}
+	clusterRunWait(t, a, tt, 3)
+
+	if got := fake.count(); got != 1 {
+		t.Fatalf("the run seam was called %d times, want 1", got)
+	}
+	call := fake.callAt(0)
+	if got := strings.Join(call.Targets, ","); got != "web-1,web-2,db-2" {
+		t.Fatalf("the run targeted %q, want the cluster's members in order", got)
+	}
+	if call.Task.Kind != cluster.KindCommand || call.Task.Command != "uptime" {
+		t.Fatalf("the run's task = %+v", call.Task)
+	}
+	if call.Opts.Concurrency != clusterRunDefaultConcurrency+1 || call.Opts.FailFast {
+		t.Fatalf("the run's options = %+v", call.Opts)
+	}
+	if call.Opts.Timeout != clusterRunTimeout || call.Opts.Source != proto.SourceGUI {
+		t.Fatalf("the run's options = %+v", call.Opts)
+	}
+	if !strings.HasPrefix(call.Opts.SessionID, "cluster-prod-") {
+		t.Fatalf("the run's session id = %q, want cluster-prod-<time>", call.Opts.SessionID)
+	}
+
+	// The result matrix: the summary line and one row per host.
+	for _, want := range []string{"3 台：2 成功，1 失败", "up 3 days", "up 5 days", "permission denied"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the result matrix is missing %q: %v", want, tt.Texts())
+		}
+	}
+	for _, want := range []string{"主机", "状态", "退出码", "摘要"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the result matrix is missing the column %q: %v", want, tt.Texts())
+		}
+	}
+	// The status badges: 2 成功, 1 失败.
+	if got := countExactLabel(tt, batchStatusLabel(daemon.BatchOK)); got != 2 {
+		t.Fatalf("%d ok badges, want 2: %v", got, tt.Texts())
+	}
+	if got := countExactLabel(tt, batchStatusLabel(daemon.BatchFailed)); got != 1 {
+		t.Fatalf("%d failed badges, want 1: %v", got, tt.Texts())
+	}
+	// The exit-code column: the failed row's 7 and the two 0s.
+	if got := countExactLabel(tt, "7"); got != 1 {
+		t.Fatalf("%q appears %d times, want 1 (the failed exit code): %v", "7", got, tt.Texts())
+	}
+	if got := countExactLabel(tt, "0"); got != 2 {
+		t.Fatalf("%q appears %d times, want 2 (the ok exit codes): %v", "0", got, tt.Texts())
+	}
+
+	// The colours: ok green, failed red, skipped/cancelled muted.
+	if clusterRunStatusColor(theme, daemon.BatchOK) != theme.Success {
+		t.Fatal("ok does not use the success colour")
+	}
+	if clusterRunStatusColor(theme, daemon.BatchFailed) != theme.Danger {
+		t.Fatal("failed does not use the danger colour")
+	}
+	for _, status := range []string{daemon.BatchSkipped, daemon.BatchCancelled} {
+		if clusterRunStatusColor(theme, status) != theme.TextMuted {
+			t.Fatalf("%s does not use the muted colour", status)
+		}
+	}
+}
+
+// TestClusterRunRunbookDryRunByDefault: picking 脚本库脚本 shows the library
+// picker and the dry-run box, checked, so a runbook only runs its read-only
+// guards until the operator unchecks it; the seam sees the runbook task.
+func TestClusterRunRunbookDryRunByDefault(t *testing.T) {
+	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1", "web-2"}}}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2"), clusters, clusterTestFetch(t))
+	fake := &clusterRunFake{reply: func(c clusterRunCall, _ context.Context) daemon.BatchReport {
+		return clusterRunReport(c.Targets,
+			clusterRunRow("web-1", daemon.BatchOK, 0, "结果：ok", "", ""),
+			clusterRunRow("web-2", daemon.BatchOK, 0, "结果：ok", "", ""),
+		)
+	}}
+	a.clusterRun = fake.fn()
+	st := a.ensureCluster()
+	st.runbooks = []runbook.Entry{
+		{ID: "demo-rb", Title: "Demo runbook"},
+		{ID: "other-rb", Title: "Other runbook"},
+	}
+	tt := ui.NewTester(a.clusterWindowView, 1100, 960)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 2)
+
+	// In command mode there is no runbook picker and no dry-run box.
+	if _, ok := tt.Find(tr("dry-run（只跑只读守卫）")); ok {
+		t.Fatalf("the dry-run box is drawn for a command task: %v", tt.Texts())
+	}
+	if err := tt.Click("脚本库脚本"); err != nil {
+		t.Fatalf("click 脚本库脚本: %v", err)
+	}
+	tt.Frame()
+	if st.runKind != cluster.KindRunbook {
+		t.Fatalf("runKind = %q after clicking 脚本库脚本", st.runKind)
+	}
+	// The picker shows title and id, and the dry-run box is there, checked.
+	for _, want := range []string{"Demo runbook", "demo-rb", "Other runbook", "other-rb", tr("dry-run（只跑只读守卫）")} {
+		if !tt.HasText(want) {
+			t.Fatalf("the runbook picker is missing %q: %v", want, tt.Texts())
+		}
+	}
+	if !st.runDry {
+		t.Fatal("dry-run is not checked by default")
+	}
+	// No runbook picked yet: 运行 stays disabled.
+	if err := tt.Click("运行"); err == nil {
+		tt.Frame()
+	}
+	if fake.count() != 0 {
+		t.Fatalf("a runbook run started with no runbook picked: %+v", fake.callAt(0))
+	}
+
+	if err := tt.Click("Demo runbook"); err != nil {
+		t.Fatalf("click Demo runbook: %v", err)
+	}
+	tt.Frame()
+	if st.runBook != "demo-rb" {
+		t.Fatalf("the picked runbook = %q, want demo-rb", st.runBook)
+	}
+	if err := tt.Click("运行"); err != nil {
+		t.Fatalf("click 运行: %v", err)
+	}
+	clusterRunWait(t, a, tt, 2)
+	call := fake.callAt(0)
+	if call.Task.Kind != cluster.KindRunbook || call.Task.Runbook != "demo-rb" || !call.Task.DryRun {
+		t.Fatalf("the dry run's task = %+v, want a dry-run of demo-rb", call.Task)
+	}
+
+	// Unchecking dry-run turns it into a real run.
+	if err := tt.Click(tr("dry-run（只跑只读守卫）")); err != nil {
+		t.Fatalf("click the dry-run box: %v", err)
+	}
+	tt.Frame()
+	if st.runDry {
+		t.Fatal("clicking the dry-run box did not uncheck it")
+	}
+	if err := tt.Click("运行"); err != nil {
+		t.Fatalf("click 运行 after unchecking dry-run: %v", err)
+	}
+	waitTrue(t, "the second runbook run", func() bool {
+		tt.Frame()
+		return !st.runRunning && fake.count() == 2
+	})
+	if got := fake.callAt(1).Task; got.Kind != cluster.KindRunbook || got.Runbook != "demo-rb" || got.DryRun {
+		t.Fatalf("the real run's task = %+v, want demo-rb without dry-run", got)
+	}
+}
+
+// TestClusterRunResultRowExpandsOneAtATime: a click on a result row opens its
+// stdout / stderr / error under that row (between it and the next), one row at
+// a time, and a second click closes it.
+func TestClusterRunResultRowExpandsOneAtATime(t *testing.T) {
+	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1", "web-2", "db-2"}}}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-2"), clusters, clusterTestFetch(t))
+	fake := &clusterRunFake{reply: func(c clusterRunCall, _ context.Context) daemon.BatchReport {
+		return clusterRunReport(c.Targets,
+			clusterRunRow("web-1", daemon.BatchOK, 0, "hello from web-1\nsecond line of web-1", "", ""),
+			clusterRunRow("web-2", daemon.BatchOK, 0, "hello from web-2", "", ""),
+			clusterRunRow("db-2", daemon.BatchFailed, 1, "", "boom: no space\nextra detail line", ""),
+		)
+	}}
+	a.clusterRun = fake.fn()
+	tt := ui.NewTester(a.clusterWindowView, 1100, 1000)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 3)
+	if err := tt.Click(tr("要运行的命令")); err != nil {
+		t.Fatalf("click the command box: %v", err)
+	}
+	tt.Type("df -h")
+	tt.Frame()
+	if err := tt.Click("运行"); err != nil {
+		t.Fatalf("click 运行: %v", err)
+	}
+	clusterRunWait(t, a, tt, 3)
+
+	// Open web-1's row by its unique summary line (the host name is in the
+	// monitor matrix too and would hit that row first).
+	if err := tt.Click("hello from web-1"); err != nil {
+		t.Fatalf("click the web-1 result row: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("运行输出 · web-1") {
+		t.Fatalf("the web-1 row did not open: %v", tt.Texts())
+	}
+	for _, want := range []string{"second line of web-1", "退出码: 0", "stdout:", "stderr:"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the open row is missing %q: %v", want, tt.Texts())
+		}
+	}
+	if !tt.HasText(tr("（无输出）")) {
+		t.Fatalf("the empty stderr is not marked: %v", tt.Texts())
+	}
+
+	// Opening another row closes the first: one detail at a time.
+	if err := tt.Click("hello from web-2"); err != nil {
+		t.Fatalf("click the web-2 result row: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("运行输出 · web-1") {
+		t.Fatalf("the web-1 row stayed open: %v", tt.Texts())
+	}
+	if !tt.HasText("运行输出 · web-2") {
+		t.Fatalf("the web-2 row did not open: %v", tt.Texts())
+	}
+
+	// The failed row shows its stderr and its exit code.
+	if err := tt.Click("boom: no space"); err != nil {
+		t.Fatalf("click the db-2 result row: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("运行输出 · db-2") || !tt.HasText("extra detail line") || !tt.HasText("退出码: 1") {
+		t.Fatalf("the failed row's detail is incomplete: %v", tt.Texts())
+	}
+	if tt.HasText("运行输出 · web-2") {
+		t.Fatalf("the web-2 row stayed open: %v", tt.Texts())
+	}
+
+	// A second click closes it.
+	if err := tt.Click("boom: no space"); err != nil {
+		t.Fatalf("click the db-2 result row again: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("运行输出 · db-2") {
+		t.Fatalf("the detail stayed open after a second click: %v", tt.Texts())
+	}
+	if got := a.ensureCluster().runExpanded; got != "" {
+		t.Fatalf("runExpanded = %q after closing", got)
+	}
+}
+
+// TestClusterRunRetrySendsOnlyFailedHostsAndMerges: 重试失败的 re-runs only the
+// hosts whose row really failed (report.FailedHosts), with the task and options
+// of the run on screen, and merges the new rows over the old ones in place: the
+// matrix keeps one row per host in the original order, with the new statuses.
+func TestClusterRunRetrySendsOnlyFailedHostsAndMerges(t *testing.T) {
+	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1", "web-2", "db-2"}}}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-2"), clusters, clusterTestFetch(t))
+	fake := &clusterRunFake{}
+	fake.reply = func(c clusterRunCall, _ context.Context) daemon.BatchReport {
+		if len(c.Targets) == 3 {
+			return clusterRunReport(c.Targets,
+				clusterRunRow("web-1", daemon.BatchOK, 0, "first run web-1", "", ""),
+				clusterRunRow("web-2", daemon.BatchFailed, 1, "", "first run failed", ""),
+				clusterRunRow("db-2", daemon.BatchOK, 0, "first run db-2", "", ""),
+			)
+		}
+		return clusterRunReport(c.Targets, clusterRunRow("web-2", daemon.BatchOK, 0, "retry ok", "", ""))
+	}
+	a.clusterRun = fake.fn()
+	tt := ui.NewTester(a.clusterWindowView, 1100, 1000)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 3)
+	if err := tt.Click(tr("要运行的命令")); err != nil {
+		t.Fatalf("click the command box: %v", err)
+	}
+	tt.Type("uptime")
+	tt.Frame()
+	if err := tt.Click("运行"); err != nil {
+		t.Fatalf("click 运行: %v", err)
+	}
+	clusterRunWait(t, a, tt, 3)
+	if !tt.HasText("3 台：2 成功，1 失败") {
+		t.Fatalf("the first run's summary is wrong: %v", tt.Texts())
+	}
+
+	if err := tt.Click("重试失败的"); err != nil {
+		t.Fatalf("click 重试失败的: %v", err)
+	}
+	waitTrue(t, "the retry", func() bool {
+		tt.Frame()
+		st := a.ensureCluster()
+		return !st.runRunning && fake.count() == 2 && len(st.runReport.Results) == 3
+	})
+	tt.Frame()
+
+	if got := fake.count(); got != 2 {
+		t.Fatalf("the run seam was called %d times, want 2", got)
+	}
+	call := fake.callAt(1)
+	if got := strings.Join(call.Targets, ","); got != "web-2" {
+		t.Fatalf("the retry targeted %q, want only the failed host web-2", got)
+	}
+	if call.Task.Kind != cluster.KindCommand || call.Task.Command != "uptime" {
+		t.Fatalf("the retry's task = %+v, want the command of the run on screen", call.Task)
+	}
+	// Merged in place: same three hosts, same order, web-2's row now ok.
+	st := a.ensureCluster()
+	rows := st.runReport.Results
+	if len(rows) != 3 || rows[0].Host != "web-1" || rows[1].Host != "web-2" || rows[2].Host != "db-2" {
+		t.Fatalf("the merged matrix = %+v", rows)
+	}
+	if rows[1].Status != daemon.BatchOK || rows[1].Summary() != "retry ok" {
+		t.Fatalf("web-2's row after the retry = %+v", rows[1])
+	}
+	if rows[0].Summary() != "first run web-1" || rows[2].Summary() != "first run db-2" {
+		t.Fatalf("the hosts the retry did not run lost their rows: %+v", rows)
+	}
+	if !st.runReport.OK {
+		t.Fatal("the merged report is not ok after every host succeeded")
+	}
+	if !tt.HasText("3 台：3 成功，0 失败") || !tt.HasText("retry ok") {
+		t.Fatalf("the merged matrix is not on screen: %v", tt.Texts())
+	}
+	// Nothing left to retry: the button is disabled and a click does nothing.
+	if err := tt.Click("重试失败的"); err == nil {
+		tt.Frame()
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := fake.count(); got != 2 {
+		t.Fatalf("a retry ran with no failed host left (%d calls)", got)
+	}
+}
+
+// TestClusterRunCancelCancelsTheContext: while a run is in flight the panel
+// shows 运行中 n/m… and 取消; 取消 cancels the context the seam got, and the
+// rows that did not finish land as cancelled, not failed.
+func TestClusterRunCancelCancelsTheContext(t *testing.T) {
+	started := make(chan struct{}, 1)
+	cancelled := make(chan struct{}, 1)
+	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1", "web-2"}}}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2"), clusters, clusterTestFetch(t))
+	fake := &clusterRunFake{reply: func(c clusterRunCall, ctx context.Context) daemon.BatchReport {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case cancelled <- struct{}{}:
+		default:
+		}
+		rows := make([]daemon.BatchResult, 0, len(c.Targets))
+		for _, h := range c.Targets {
+			rows = append(rows, clusterRunRow(h, daemon.BatchCancelled, 0, "", "", ""))
+		}
+		return clusterRunReport(c.Targets, rows...)
+	}}
+	a.clusterRun = fake.fn()
+	tt := ui.NewTester(a.clusterWindowView, 1100, 900)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 2)
+	if err := tt.Click(tr("要运行的命令")); err != nil {
+		t.Fatalf("click the command box: %v", err)
+	}
+	tt.Type("uptime")
+	tt.Frame()
+	if err := tt.Click("运行"); err != nil {
+		t.Fatalf("click 运行: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the run did not start")
+	}
+	tt.Frame()
+	if !tt.HasText("运行中 0/2…") {
+		t.Fatalf("the running state does not show the progress: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("取消"); !ok {
+		t.Fatalf("no 取消 button while running: %v", tt.Texts())
+	}
+	// 运行 is disabled while a run is in flight.
+	if err := tt.Click("运行"); err == nil {
+		tt.Frame()
+	}
+	if got := fake.count(); got != 1 {
+		t.Fatalf("a second run started while one was in flight (%d calls)", got)
+	}
+
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("取消 did not cancel the run's context")
+	}
+	clusterRunWait(t, a, tt, 2)
+	if !tt.HasText(batchStatusLabel(daemon.BatchCancelled)) {
+		t.Fatalf("the cancelled rows are not labelled: %v", tt.Texts())
+	}
+	if !tt.HasText("2 台：0 成功，0 失败，2 跳过") {
+		t.Fatalf("the cancelled run's summary is wrong: %v", tt.Texts())
+	}
+	if _, ok := tt.Find("取消"); ok {
+		t.Fatalf("the 取消 button is still there after the run ended: %v", tt.Texts())
+	}
+}
+
+// TestClusterRunWindowCloseCancelsTheRun: closing the window cancels the run in
+// flight and drops its late answer.
+func TestClusterRunWindowCloseCancelsTheRun(t *testing.T) {
+	started := make(chan struct{}, 1)
+	cancelled := make(chan struct{}, 1)
+	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1"}}}
+	a := clusterTestApp(t, clusterTestHosts("web-1"), clusters, clusterTestFetch(t))
+	fake := &clusterRunFake{reply: func(c clusterRunCall, ctx context.Context) daemon.BatchReport {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case cancelled <- struct{}{}:
+		default:
+		}
+		return clusterRunReport(c.Targets, clusterRunRow("web-1", daemon.BatchCancelled, 0, "", "", ""))
+	}}
+	a.clusterRun = fake.fn()
+	tt := ui.NewTester(a.clusterWindowView, 1000, 800)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 1)
+	if err := tt.Click(tr("要运行的命令")); err != nil {
+		t.Fatalf("click the command box: %v", err)
+	}
+	tt.Type("uptime")
+	tt.Frame()
+	if err := tt.Click("运行"); err != nil {
+		t.Fatalf("click 运行: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the run did not start")
+	}
+	a.closeClusterWindow()
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("closing the window did not cancel the run in flight")
+	}
+	time.Sleep(20 * time.Millisecond)
+	st := a.ensureCluster()
+	if st.runRunning || st.runHas || len(st.runReport.Results) != 0 {
+		t.Fatalf("the cancelled run landed after the window closed: running=%v has=%v results=%+v",
+			st.runRunning, st.runHas, st.runReport.Results)
+	}
+}
+
+// TestClusterRunExportJSONAndCSV: JSON is the BatchReport itself (it unmarshals
+// back), CSV is a header and one line per host, and the headless path says
+// there is nothing to export before a run landed.
+func TestClusterRunExportJSONAndCSV(t *testing.T) {
+	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1", "web-2", "db-2"}}}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-2"), clusters, clusterTestFetch(t))
+	fake := &clusterRunFake{reply: func(c clusterRunCall, _ context.Context) daemon.BatchReport {
+		return clusterRunReport(c.Targets,
+			clusterRunRow("web-1", daemon.BatchOK, 0, "hi\nfrom web-1", "", ""),
+			clusterRunRow("web-2", daemon.BatchFailed, 1, "", "boom", ""),
+			clusterRunRow("db-2", daemon.BatchOK, 0, "ok", "", ""),
+		)
+	}}
+	a.clusterRun = fake.fn()
+	tt := ui.NewTester(a.clusterWindowView, 1100, 1000)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 3)
+
+	// Nothing to export before a run landed: the buttons are there and clicking
+	// one says so.
+	for _, want := range []string{"导出结果 JSON", "导出结果 CSV"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the run panel is missing the %q button: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("导出结果 JSON"); err != nil {
+		t.Fatalf("click 导出结果 JSON before a run: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(tr("还没有可导出的运行结果")) {
+		t.Fatalf("exporting before a run did not say there is nothing to export: %v", tt.Texts())
+	}
+	if got := a.ensureCluster().runMsg; got != tr("还没有可导出的运行结果") {
+		t.Fatalf("exporting before a run said %q", got)
+	}
+	// A direct call on a fresh state says the same.
+	a.clusterSt = nil
+	fresh := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-2"), clusters, clusterTestFetch(t))
+	fresh.exportClusterRun(healthExportJSON)
+	if got := fresh.ensureCluster().runMsg; got != tr("还没有可导出的运行结果") {
+		t.Fatalf("exporting before a run on a fresh window said %q", got)
+	}
+	a = clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-2"), clusters, clusterTestFetch(t))
+	a.clusterRun = fake.fn()
+	tt = ui.NewTester(a.clusterWindowView, 1100, 1000)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 3)
+	if err := tt.Click(tr("要运行的命令")); err != nil {
+		t.Fatalf("click the command box: %v", err)
+	}
+	tt.Type("uptime")
+	tt.Frame()
+	if err := tt.Click("运行"); err != nil {
+		t.Fatalf("click 运行: %v", err)
+	}
+	clusterRunWait(t, a, tt, 3)
+
+	for _, want := range []string{"导出结果 JSON", "导出结果 CSV", "重试失败的"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the result matrix is missing the %q button: %v", want, tt.Texts())
+		}
+	}
+	st := a.ensureCluster()
+
+	js, err := clusterRunExportBytes(st.runReport, healthExportJSON)
+	if err != nil {
+		t.Fatalf("export JSON: %v", err)
+	}
+	var back daemon.BatchReport
+	if err := json.Unmarshal(js, &back); err != nil {
+		t.Fatalf("the JSON export does not unmarshal into a BatchReport: %v\n%s", err, js)
+	}
+	if len(back.Results) != 3 || back.Results[0].Host != "web-1" || back.Results[1].Status != daemon.BatchFailed {
+		t.Fatalf("the JSON export came back as %+v", back)
+	}
+	if back.Results[1].ExitCode == nil || *back.Results[1].ExitCode != 1 {
+		t.Fatalf("the failed row's exit code did not survive the JSON: %+v", back.Results[1])
+	}
+	if back.Results[0].Stdout != "hi\nfrom web-1" || back.Results[1].Stderr != "boom" {
+		t.Fatalf("the JSON export lost the output: %+v", back.Results)
+	}
+
+	cs, err := clusterRunExportBytes(st.runReport, healthExportCSV)
+	if err != nil {
+		t.Fatalf("export CSV: %v", err)
+	}
+	records, err := csv.NewReader(strings.NewReader(string(cs))).ReadAll()
+	if err != nil {
+		t.Fatalf("the CSV export does not parse: %v\n%s", err, cs)
+	}
+	if len(records) != 4 {
+		t.Fatalf("CSV lines = %d, want a header and three hosts:\n%s", len(records), cs)
+	}
+	if got := strings.Join(records[0], ","); got != "host,status,exit_code,error_code,error,duration_ms,stdout,stderr" {
+		t.Fatalf("CSV header = %q", got)
+	}
+	if records[1][0] != "web-1" || records[1][1] != "ok" || records[1][2] != "0" || records[1][6] != "hi\nfrom web-1" {
+		t.Fatalf("the first CSV line = %v", records[1])
+	}
+	if records[2][0] != "web-2" || records[2][1] != "failed" || records[2][2] != "1" || records[2][7] != "boom" {
+		t.Fatalf("the failed CSV line = %v", records[2])
+	}
+	if _, err := clusterRunExportBytes(st.runReport, "xml"); err == nil {
+		t.Fatal("an unknown export format was accepted")
+	}
+
+	// The headless export writes nothing and leaves no message.
+	st.runMsg = ""
+	a.exportClusterRun(healthExportJSON)
+	if st.runMsg != "" {
+		t.Fatalf("the headless export left a message %q", st.runMsg)
+	}
+}
+
+// TestClusterRunInEnglishHasNoChinese: the whole run panel — controls, the
+// result matrix with an open row, and the runbook picker — renders without a
+// Chinese character when the language is English. The runbook titles are the
+// fixture's (English here, as the alert messages are in the monitor test).
+func TestClusterRunInEnglishHasNoChinese(t *testing.T) {
+	t.Cleanup(func() { setLanguage("zh") })
+	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1", "web-2"}}}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2"), clusters, clusterTestFetch(t))
+	fake := &clusterRunFake{reply: func(c clusterRunCall, _ context.Context) daemon.BatchReport {
+		return clusterRunReport(c.Targets,
+			clusterRunRow("web-1", daemon.BatchOK, 0, "all good", "", ""),
+			clusterRunRow("web-2", daemon.BatchFailed, 1, "", "disk full", "exit status 1"),
+		)
+	}}
+	a.clusterRun = fake.fn()
+	st := a.ensureCluster()
+	st.runbooks = []runbook.Entry{{ID: "demo-rb", Title: "Demo runbook"}}
+	// readyApp pins the language to zh, so the switch comes after the app.
+	setLanguage("en")
+	tt := ui.NewTester(a.clusterWindowView, 1200, 1000)
+	tt.Frame()
+	clusterWaitRead(t, a, tt, "prod", 2)
+
+	if err := tt.Click(tr("要运行的命令")); err != nil {
+		t.Fatalf("click the command box: %v", err)
+	}
+	tt.Type("uptime")
+	tt.Frame()
+	if err := tt.Click(tr("运行")); err != nil {
+		t.Fatalf("click Run: %v", err)
+	}
+	clusterRunWait(t, a, tt, 2)
+	// Open the failed row's detail so its labels render too.
+	if err := tt.Click("disk full"); err != nil {
+		t.Fatalf("click the failed result row: %v", err)
+	}
+	tt.Frame()
+	// And the runbook picker with its dry-run box.
+	if err := tt.Click(tr("脚本库脚本")); err != nil {
+		t.Fatalf("click the runbook tab: %v", err)
+	}
+	tt.Frame()
+	for _, text := range tt.Texts() {
+		if containsHan(text) {
+			t.Fatalf("the cluster run panel leaked Chinese: %q", text)
+		}
 	}
 }
