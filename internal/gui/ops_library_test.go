@@ -383,6 +383,30 @@ func TestScriptLibraryNarrowWindowIsOneColumn(t *testing.T) {
 	}
 }
 
+// Esc belongs to the main window: the 脚本库 window does not claim it, so Esc
+// only goes back to the session area and leaves the library open (a
+// window-level shortcut is not deduplicated, so claiming it here would close
+// the window as well).
+func TestScriptLibraryDoesNotClaimEscape(t *testing.T) {
+	a, _ := libraryApp(t)
+	tt := ui.NewTester(a.opsWindowView, 1200, 900)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !a.ops.open {
+		t.Fatal("Esc closed the 脚本库 window: the main window owns Esc")
+	}
+	// Selecting a script and pressing Esc keeps both the window and the
+	// selection: nothing in the library binds Esc.
+	a.opsSceneToggle("ssh-baseline")
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !a.ops.open || a.ops.sceneSel != "ssh-baseline" {
+		t.Fatalf("Esc changed the library: open=%v sel=%q", a.ops.open, a.ops.sceneSel)
+	}
+}
+
 // The category chips and the search box filter the list in the two-column
 // shape too, and the selected script keeps its definition in the right column
 // even when the filter hides its row.
