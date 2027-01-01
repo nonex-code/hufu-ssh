@@ -49,6 +49,18 @@ type firewallState struct {
 	rules   firewall.Rules
 	rulesAt time.Time
 
+	// expanded is the rule row whose panel is open under the table ("" while
+	// every row is folded): one row at a time, folded by a backend switch or a
+	// fresh read.
+	expanded string
+
+	// The delete flow of a rule row: the plan built for the open row, whether
+	// 准备执行 armed it and its refusal text. A plan belongs to the row it was
+	// built from, so folding the row or switching backend drops it.
+	delPlan    *firewall.Plan
+	delConfirm bool
+	delErr     string
+
 	// The write form (firewalld / ufw only).
 	action    string // firewall.Open | firewall.Close
 	port      string
@@ -63,11 +75,15 @@ type firewallState struct {
 	planKey string
 	confirm bool
 
-	// The last change and what the host answered.
-	executed string
-	out      string
-	approval string
-	resultAt time.Time
+	// The last change and what the host answered. resultFrom says which card
+	// ran it: "form" (the port form's result sits under the plan, where it
+	// always did) or "delete" (a rule delete's result sits right under the
+	// rules table, where the click was).
+	executed   string
+	out        string
+	approval   string
+	resultAt   time.Time
+	resultFrom string
 }
 
 // currentAction is the form's action, 打开端口 by default.
@@ -150,6 +166,10 @@ func (a *App) refreshSystemFirewall(tb *terminalTab) {
 		fw.planKey = ""
 		fw.confirm = false
 		fw.formErr = ""
+		fw.expanded = ""
+		fw.delPlan = nil
+		fw.delConfirm = false
+		fw.delErr = ""
 		a.invalidate()
 		if fw.backend != "" {
 			a.systemFirewallRead(tb)
@@ -174,6 +194,17 @@ func (a *App) systemFirewallSelect(tb *terminalTab, backend string) {
 	fw.planKey = ""
 	fw.confirm = false
 	fw.formErr = ""
+	fw.expanded = ""
+	fw.delPlan = nil
+	fw.delConfirm = false
+	fw.delErr = ""
+	// The last change belonged to the backend shown before: its result goes
+	// with it, so the new backend's page never shows another tool's answer.
+	fw.resultFrom = ""
+	fw.executed = ""
+	fw.out = ""
+	fw.approval = ""
+	fw.resultAt = time.Time{}
 	a.invalidate()
 	a.systemFirewallRead(tb)
 }
@@ -218,6 +249,13 @@ func (a *App) systemFirewallRead(tb *terminalTab) {
 		} else {
 			sp.err = ""
 			fw.rules = firewall.ParseRules(backend, out)
+			// A row that is no longer there cannot stay open (a delete's
+			// re-read): its plan goes with it.
+			if fw.expanded != "" && !fwHasRow(fwRuleRows(fw.rules), fw.expanded) {
+				fw.expanded = ""
+				fw.delPlan = nil
+				fw.delConfirm = false
+			}
 		}
 		a.invalidate()
 	}
@@ -226,6 +264,7 @@ func (a *App) systemFirewallRead(tb *terminalTab) {
 
 // systemFirewallPlan validates the form and builds the exact commands locally:
 // nothing is sent to the host, so planning is free to fail and try again.
+// One armed change at a time: a rule delete that was still planned goes.
 func (a *App) systemFirewallPlan(tb *terminalTab) {
 	sp := tb.systemPane
 	fw := sp.firewallState()
@@ -233,6 +272,10 @@ func (a *App) systemFirewallPlan(tb *terminalTab) {
 	fw.planKey = ""
 	fw.confirm = false
 	fw.formErr = ""
+	fw.delPlan = nil
+	fw.delConfirm = false
+	fw.delErr = ""
+	fw.expanded = ""
 	plan, err := firewall.BuildPlan(fw.backend, firewall.Action(fw.currentAction()), fw.port, fw.currentProto(), fw.permanent)
 	if err != nil {
 		fw.formErr = fwPlanErrorText(err)
@@ -267,6 +310,7 @@ func (a *App) systemFirewallExecute(tb *terminalTab) {
 	fw.out = ""
 	fw.approval = ""
 	fw.resultAt = time.Time{}
+	fw.resultFrom = "form"
 	host := tb.host
 	hooks := a.systemHooks(tb)
 	a.invalidate()
@@ -323,6 +367,199 @@ func fwDropStalePlan(fw *firewallState) {
 	fw.confirm = false
 }
 
+// ── deleting one rule (firewalld / ufw only) ──────────────────────────────
+
+// fwRow is one row of the rules table: the key a row is opened by and the
+// rule the panel under it acts on.
+type fwRow struct {
+	key  string
+	rule firewall.Rule
+}
+
+// fwRowKey names one rule row: the kind and its identity, with the row's
+// index only where two rows of one table could really be identical. A ufw row
+// is named by the number `ufw status` printed, or by its three columns when
+// the host printed no numbers. Two rows of one table never share a key.
+func fwRowKey(r firewall.Rule, i int) string {
+	switch r.Kind {
+	case firewall.KindPort:
+		return "port:" + r.Target
+	case firewall.KindService:
+		return "service:" + r.Target
+	case firewall.KindInterface:
+		return "iface:" + r.Target
+	case firewall.KindRich:
+		return fmt.Sprintf("rich:%d", i)
+	case firewall.KindUfw:
+		if r.Note != "" {
+			return "ufw:" + r.Note
+		}
+		return "ufw:" + r.Target + "|" + r.Action + "|" + r.Source
+	}
+	return fmt.Sprintf("row:%d", i)
+}
+
+// fwRuleRows is the table's rows for the ruleset shown.
+func fwRuleRows(r firewall.Rules) []fwRow {
+	rules := r.Rows()
+	rows := make([]fwRow, 0, len(rules))
+	for i, rule := range rules {
+		rows = append(rows, fwRow{key: fwRowKey(rule, i), rule: rule})
+	}
+	return rows
+}
+
+// fwHasRow reports whether rows still holds key: a re-read folds a row that
+// the host no longer has.
+func fwHasRow(rows []fwRow, key string) bool {
+	for _, row := range rows {
+		if row.key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// fwRuleWhyText words why a rule row is read-only (a firewall.Why code).
+func fwRuleWhyText(why string) string {
+	switch why {
+	case firewall.WhyReadOnlyBackend:
+		return tr("这个防火墙后端只读，本版本不改它的规则")
+	case firewall.WhyForwardRule:
+		return tr("ufw 的转发（FWD）规则不在这里删除")
+	case firewall.WhyUnparsedRule:
+		return tr("这条规则对不上可安全重建的字段，只展示原文")
+	}
+	return tr("这条规则只读")
+}
+
+// fwDeleteErrorText words a refused delete plan (a firewall.DeleteError).
+func fwDeleteErrorText(err error) string {
+	var de *firewall.DeleteError
+	if errors.As(err, &de) {
+		switch de.Reason {
+		case firewall.DeleteReasonBackend:
+			return fmt.Sprintf(tr("%s 不能在这里删除：本版本不改这个后端的规则"), de.Detail)
+		case firewall.DeleteReasonRule:
+			return fmt.Sprintf(tr("这条规则不能安全删除：%q 对不上可重建的字段"), de.Detail)
+		}
+	}
+	return tr("无法生成删除计划：") + err.Error()
+}
+
+// systemFirewallToggleRule opens or folds one rule row's panel: one row at a
+// time, a second click folds it. A pending delete plan belongs to the row it
+// was built for, so folding or switching rows drops it (its confirmation
+// strip on the pane goes with it).
+func (a *App) systemFirewallToggleRule(tb *terminalTab, key string) {
+	fw := tb.systemPane.firewallState()
+	if fw.expanded == key {
+		fw.expanded = ""
+	} else {
+		fw.expanded = key
+	}
+	fw.delPlan = nil
+	fw.delConfirm = false
+	fw.delErr = ""
+	a.invalidate()
+}
+
+// systemFirewallAskDelete builds the delete plan for one rule row locally:
+// nothing is sent to the host, and 准备执行 → 确认 is the only path to it.
+//
+// A rule delete is permanent for firewalld: the rule is removed from the
+// saved configuration and the --reload that follows applies it (a runtime-only
+// leftover is cleared by that same reload). ufw has no such split.
+func (a *App) systemFirewallAskDelete(tb *terminalTab, rule firewall.Rule, key string) {
+	fw := tb.systemPane.firewallState()
+	fw.delPlan = nil
+	fw.delConfirm = false
+	fw.delErr = ""
+	plan, err := firewall.DeletePlan(fw.backend, rule, true)
+	if err != nil {
+		fw.delErr = fwDeleteErrorText(err)
+		a.invalidate()
+		return
+	}
+	// One armed change at a time: a form plan left on screen would describe
+	// something else than the delete the operator just asked for.
+	fw.plan = nil
+	fw.planKey = ""
+	fw.confirm = false
+	fw.formErr = ""
+	fw.expanded = key
+	fw.delPlan = &plan
+	a.invalidate()
+}
+
+// systemFirewallCancelDelete drops the armed rule delete: nothing was sent.
+func (a *App) systemFirewallCancelDelete(tb *terminalTab) {
+	fw := tb.systemPane.firewallState()
+	fw.delPlan = nil
+	fw.delConfirm = false
+	a.invalidate()
+}
+
+// systemFirewallExecuteDelete sends the armed rule delete through
+// hooks.write(..., true) — RequireApproval, so the daemon asks the human and
+// the audit trail records it — and then re-reads the rules, so the table shows
+// what the host now has. The result lands right under the rules table.
+func (a *App) systemFirewallExecuteDelete(tb *terminalTab) {
+	sp := tb.systemPane
+	fw := sp.firewallState()
+	fw.delConfirm = false
+	if fw.delPlan == nil {
+		fw.delErr = tr("删除计划已失效，请重新生成")
+		a.invalidate()
+		return
+	}
+	script := fw.delPlan.Script()
+	fw.gen++
+	gen := fw.gen
+	sp.busy = true
+	fw.busy = true
+	sp.err = ""
+	fw.delErr = ""
+	fw.executed = script
+	fw.out = ""
+	fw.approval = ""
+	fw.resultAt = time.Time{}
+	fw.resultFrom = "delete"
+	host := tb.host
+	hooks := a.systemHooks(tb)
+	a.invalidate()
+
+	var approval, out string
+	work := func() error {
+		var err error
+		approval, out, err = hooks.write(context.Background(), host, script, true)
+		return err
+	}
+	apply := func(err error) {
+		if fw.gen != gen {
+			return
+		}
+		sp.busy = false
+		fw.busy = false
+		fw.approval = approval
+		fw.out = strings.TrimSpace(out)
+		fw.resultAt = time.Now()
+		if err != nil {
+			// The plan is spent either way: the rule may or may not have
+			// changed, so a retry starts from a fresh plan.
+			sp.err = err.Error()
+			a.invalidate()
+			return
+		}
+		fw.delPlan = nil
+		fw.expanded = ""
+		sp.err = ""
+		a.invalidate()
+		a.systemFirewallRead(tb)
+	}
+	fwAsync(a, work, apply)
+}
+
 // fwPlanErrorText says why a port or protocol was refused. The pure package
 // reports a reason code so its words are translated here.
 func fwPlanErrorText(err error) string {
@@ -351,30 +588,45 @@ func (a *App) firewallConfirms(tb *terminalTab) []systemConfirmBar {
 		return nil
 	}
 	fw := sp.fw
-	if fw.plan == nil || !fw.confirm {
-		return nil
+	var bars []systemConfirmBar
+	if fw.plan != nil && fw.confirm {
+		bars = append(bars, systemConfirmBar{
+			title:  tr("修改防火墙规则") + " · " + fw.backend,
+			cmd:    fw.plan.Script(),
+			danger: true,
+			busy:   fw.busy,
+			onYes:  func() { a.systemFirewallExecute(tb) },
+			onNo: func() {
+				fw.confirm = false
+				a.invalidate()
+			},
+		})
 	}
-	return []systemConfirmBar{{
-		title:  tr("修改防火墙规则") + " · " + fw.backend,
-		cmd:    fw.plan.Script(),
-		danger: true,
-		busy:   fw.busy,
-		onYes:  func() { a.systemFirewallExecute(tb) },
-		onNo: func() {
-			fw.confirm = false
-			a.invalidate()
-		},
-	}}
+	if fw.delPlan != nil && fw.delConfirm {
+		bars = append(bars, systemConfirmBar{
+			title:  tr("删除防火墙规则") + " · " + fw.backend,
+			cmd:    fw.delPlan.Script(),
+			danger: true,
+			busy:   fw.busy,
+			onYes:  func() { a.systemFirewallExecuteDelete(tb) },
+			onNo:   func() { a.systemFirewallCancelDelete(tb) },
+		})
+	}
+	return bars
 }
 
 // ── view ───────────────────────────────────────────────────────────────────
 
-// Column widths of the form and of the ufw rule table.
+// Column widths of the write form and of the rules table.
+//
+// The rules table closes with the fold marker column (panelsChevronW, 22 DIP,
+// the same column every other expandable table in the window ends in), with an
+// empty header cell of that width so the columns above the rows line up.
 const (
-	fwLabelW  = 96
-	fwNumW    = 40
-	fwToW     = 220
-	fwActionW = 96
+	fwLabelW      = 96  // the form's label column
+	fwRuleActionW = 96  // 动作: "accept" / "ALLOW IN" …
+	fwRuleTargetW = 150 // 端口或目标
+	fwRuleNoteW   = 96  // 备注
 )
 
 // fwSegment is one segment of a single-choice row: the click runs on only when
@@ -406,7 +658,12 @@ func (a *App) systemFirewallView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		})
 		return
 	}
+	// The rules come first: they are where a rule is opened and deleted, and
+	// the result of such a delete is drawn right under them.
 	a.systemFirewallRulesCard(c, t, tb, fw)
+	if fw.resultFrom == "delete" {
+		a.systemFirewallResultView(c, t, fw)
+	}
 	if !firewall.Writable(fw.backend) {
 		ctCard(c, t, 0).Children(func() {
 			ui.Text(c, fmt.Sprintf(tr("本版本不提供 %s 的直接写入（规则复杂，误写会断连）；启停防火墙服务请到『服务』页。"), fw.backend)).
@@ -416,7 +673,9 @@ func (a *App) systemFirewallView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	}
 	a.systemFirewallFormCard(c, t, tb, fw)
 	a.systemFirewallPlanView(c, t, tb, fw)
-	a.systemFirewallResultView(c, t, fw)
+	if fw.resultFrom == "form" {
+		a.systemFirewallResultView(c, t, fw)
+	}
 }
 
 // systemFirewallProbeCard is the top of the sub view: the installed backends
@@ -475,8 +734,14 @@ func fwToolDetail(tool firewall.Tool) string {
 	return strings.Join(parts, " · ")
 }
 
-// systemFirewallRulesCard shows the selected backend's rules: parsed when the
-// answer is a shape the parser knows, the command's own text when it is not.
+// systemFirewallRulesCard shows the selected backend's rules. firewalld and
+// ufw come back as rows of one table (动作 / 端口或目标 / 来源 / 备注, with the
+// fold marker at the end of every row): a click on a row opens that rule's
+// panel under it — the rule's own text, and the delete button for a backend
+// this version may change. nftables and iptables are read-only here: their
+// ruleset is a whole language, so it is shown verbatim under a 只读 caption
+// and never gets a button. An answer the parser did not recognise is shown as
+// the command's own text.
 func (a *App) systemFirewallRulesCard(c *ui.Context, t *ui.Theme, tb *terminalTab, fw *firewallState) {
 	sp := tb.systemPane
 	ctCard(c, t, 0).Gap(gapSmall).Children(func() {
@@ -502,79 +767,149 @@ func (a *App) systemFirewallRulesCard(c *ui.Context, t *ui.Theme, tb *terminalTa
 		}
 		switch fw.backend {
 		case firewall.Firewalld:
-			fwFirewalldRows(c, t, r)
+			fwFirewalldZoneLine(c, t, r)
 		case firewall.Ufw:
-			fwUfwRows(c, t, r)
-		case firewall.Nftables:
-			fwNftRows(c, t, r)
+			fwUfwStatusLine(c, t, r)
 		default:
-			fwIptablesRows(c, t, r)
+			// nftables and iptables: read-only, the ruleset verbatim.
+			ui.Text(c, tr("原始规则（只读）")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+			if fw.backend == firewall.Nftables {
+				fwNftRows(c, t, r)
+			} else {
+				fwIptablesRows(c, t, r)
+			}
+			return
+		}
+		rows := fwRuleRows(r)
+		if len(rows) == 0 {
+			ui.Text(c, tr("没有规则")).FontSize(fontSmall).TextColor(t.TextMuted)
+			return
+		}
+		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+			ctColHeader(c, t, tr("动作"), fwRuleActionW, false)
+			ctColHeader(c, t, tr("端口或目标"), fwRuleTargetW, false)
+			ctColHeader(c, t, tr("来源"), 0, true)
+			ctColHeader(c, t, tr("备注"), fwRuleNoteW, false)
+			ctColHeader(c, t, "", panelsChevronW, false)
+		})
+		ui.Divider(c)
+		for i := range rows {
+			a.fwRuleRow(c, t, tb, fw, rows[i])
+			if i < len(rows)-1 {
+				ui.Divider(c)
+			}
 		}
 	})
 }
 
-func fwFirewalldRows(c *ui.Context, t *ui.Theme, r firewall.Rules) {
+// fwFirewalldZoneLine is the zone a firewalld rules table belongs to.
+func fwFirewalldZoneLine(c *ui.Context, t *ui.Theme, r firewall.Rules) {
 	state := tr("未生效")
 	if r.ZoneActive {
 		state = tr("生效")
 	}
 	ui.Text(c, fmt.Sprintf(tr("区域 %s（%s）"), r.Zone, state)).FontSize(fontBody).Bold().SingleLine()
 	if r.Target != "" {
-		ui.Text(c, fmt.Sprintf(tr("目标：%s"), r.Target)).FontSize(fontSmall).SingleLine()
-	}
-	listRow := func(label, val string) {
-		if val == "" {
-			val = tr("没有")
-		}
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).Width(fwLabelW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
-			ui.Text(c, val).Grow(1).FontSize(fontSmall).SingleLine()
-		})
-	}
-	listRow(tr("接口"), strings.Join(r.Interfaces, " "))
-	listRow(tr("服务"), strings.Join(r.Services, " "))
-	listRow(tr("端口"), strings.Join(r.Ports, " "))
-	if len(r.RichRules) > 0 {
-		ui.Text(c, tr("富规则")).FontSize(fontMicro).TextColor(t.TextMuted)
-		for _, line := range r.RichRules {
-			ui.Text(c, line).Font(mono).FontSize(fontMicro).SingleLine()
-		}
+		ui.Text(c, fmt.Sprintf(tr("目标：%s"), r.Target)).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
 	}
 }
 
-func fwUfwRows(c *ui.Context, t *ui.Theme, r firewall.Rules) {
+// fwUfwStatusLine is the status and default policy above the ufw rules table.
+func fwUfwStatusLine(c *ui.Context, t *ui.Theme, r firewall.Rules) {
 	status := tr("未运行")
 	if r.Status == "active" {
 		status = tr("在跑")
 	}
 	ui.Text(c, fmt.Sprintf(tr("状态：%s"), status)).FontSize(fontBody).Bold().SingleLine()
 	if r.DefaultIn != "" || r.DefaultOut != "" {
-		ui.Text(c, fmt.Sprintf(tr("默认策略：入 %s / 出 %s"), r.DefaultIn, r.DefaultOut)).FontSize(fontSmall).SingleLine()
+		ui.Text(c, fmt.Sprintf(tr("默认策略：入 %s / 出 %s"), r.DefaultIn, r.DefaultOut)).
+			FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
 	}
-	if len(r.UfwRules) == 0 {
-		ui.Text(c, tr("没有规则")).FontSize(fontSmall).TextColor(t.TextMuted)
+}
+
+// fwRuleRow is one rule row: a list entry only — 动作, 端口或目标, 来源 and 备注
+// — with the fold marker at its end. A click opens the rule's panel right
+// under it and a second click folds it; one row is open at a time. A rule
+// this version cannot delete says why in its tooltip.
+func (a *App) fwRuleRow(c *ui.Context, t *ui.Theme, tb *terminalTab, fw *firewallState, row fwRow) {
+	r := row.rule
+	open := fw.expanded == row.key
+	clicked := panelsRow(c, t, "sys:fw:row:"+row.key, open, func() {
+		ui.Text(c, r.Action).Width(fwRuleActionW).FontSize(fontMicro).TextColor(t.Text).SingleLine().
+			Tooltip(r.Action)
+		target := r.Target
+		if target == "" {
+			target = tr("（见原文）")
+		}
+		tip := target + tr(" · 点击展开规则原文")
+		if firewall.Writable(fw.backend) && !r.Deletable {
+			tip = target + tr(" · 只读：") + fwRuleWhyText(r.Why)
+		}
+		ui.Text(c, target).Width(fwRuleTargetW).FontSize(fontSmall).TextColor(t.Text).SingleLine().Tooltip(tip)
+		source := r.Source
+		if source == "" {
+			source = tr("任意")
+		}
+		ui.Text(c, source).Grow(1).Shrink(1).FontSize(fontSmall).TextColor(t.Text).
+			SingleLine().Tooltip(source)
+		ui.Text(c, r.Note).Width(fwRuleNoteW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine().
+			Tooltip(r.Note)
+	})
+	if clicked {
+		a.systemFirewallToggleRule(tb, row.key)
+		open = fw.expanded == row.key
+	}
+	if !open {
 		return
 	}
-	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-		ctColHeader(c, t, tr("编号"), fwNumW, false)
-		ctColHeader(c, t, tr("目标"), fwToW, false)
-		ctColHeader(c, t, tr("动作"), fwActionW, false)
-		ctColHeader(c, t, tr("来源"), 0, true)
-	})
-	ui.Divider(c)
-	for _, rule := range r.UfwRules {
-		rule := rule
-		num := ""
-		if rule.Number > 0 {
-			num = strconv.Itoa(rule.Number)
+	a.fwRulePanel(c, t, tb, fw, row)
+}
+
+// fwRulePanel is the panel under an open rule row: the rule's own text (the
+// 原文 block, read-only) and, for a backend this version may change, the
+// delete button — or why the rule cannot be deleted. 删除这条规则 builds the
+// plan locally, 准备执行 arms the pane's confirmation strip and 确认 sends the
+// command with RequireApproval (systemFirewallExecuteDelete).
+func (a *App) fwRulePanel(c *ui.Context, t *ui.Theme, tb *terminalTab, fw *firewallState, row fwRow) {
+	r := row.rule
+	panelsExpand(c, t, func() {
+		text := r.Text
+		if strings.TrimSpace(text) == "" {
+			text = r.Target
 		}
-		ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, num).Width(fwNumW).FontSize(fontMicro).TextColor(t.TextMuted)
-			ui.Text(c, rule.To).Width(fwToW).FontSize(fontSmall).SingleLine().Tooltip(rule.To)
-			ui.Text(c, rule.Action).Width(fwActionW).FontSize(fontSmall).SingleLine().Tooltip(rule.Action)
-			ui.Text(c, rule.From).Grow(1).Shrink(1).FontSize(fontSmall).SingleLine().Tooltip(rule.From)
+		panelsDetail(c, t, tr("规则原文"), text)
+		if !firewall.Writable(fw.backend) {
+			ui.Text(c, fwRuleWhyText(firewall.WhyReadOnlyBackend)).FontSize(fontSmall).TextColor(t.TextMuted)
+			return
+		}
+		if !r.Deletable {
+			ui.Text(c, fwRuleWhyText(r.Why)).FontSize(fontSmall).TextColor(t.TextMuted)
+			return
+		}
+		if fw.delErr != "" && fw.expanded == row.key {
+			ui.Text(c, fw.delErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
+		panelsActions(c, func() {
+			ctButton(c, t, "sys:fw:del:"+row.key, tr("删除这条规则"), ctButtonRowDanger,
+				tr("先生成删除这条规则的计划，确认后才会改主机"), func() {
+					a.systemFirewallAskDelete(tb, r, row.key)
+				})
 		})
-	}
+		if fw.delPlan != nil && fw.expanded == row.key {
+			for _, cmd := range fw.delPlan.Commands {
+				ui.Text(c, cmd).Font(mono).FontSize(fontSmall).Tooltip(cmd)
+			}
+			if !fw.delConfirm {
+				ctButton(c, t, "sys:fw:del:ask", tr("准备执行"), ctButtonPlain, tr("准备执行"), func() {
+					fw.delConfirm = true
+					a.invalidate()
+				})
+			} else {
+				// The command and 确认 are on the pane's strip below the page.
+				ui.Text(c, tr("确认条在页面底部：点「确认」才会改主机。")).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+			}
+		}
+	})
 }
 
 func fwNftRows(c *ui.Context, t *ui.Theme, r firewall.Rules) {

@@ -34,7 +34,7 @@ func init() {
 		"没有规则":             "No rules",
 		"编号":               "No.",
 		"动作":               "Action",
-		"来源":               "From",
+		"来源":               "Source",
 
 		// The write form (firewalld / ufw).
 		"修改端口规则":                     "Change a port rule",
@@ -62,6 +62,27 @@ func init() {
 
 		// Read-only backends.
 		"本版本不提供 %s 的直接写入（规则复杂，误写会断连）；启停防火墙服务请到『服务』页。": "This version does not write %s rules directly (the syntax is complex and a wrong rule cuts the connection); start or stop the firewall service in the Services sub view.",
+
+		// The rules table: one row per rule, opened under itself.
+		"原始规则（只读）":    "Raw rules (read-only)",
+		"端口或目标":       "Port or target",
+		"备注":          "Note",
+		"任意":          "any",
+		"（见原文）":       "(see the rule text)",
+		"规则原文":        "Rule text",
+		" · 点击展开规则原文": " · click to show the rule text",
+		" · 只读：":      " · read-only: ",
+		"删除这条规则":      "Delete this rule",
+		"先生成删除这条规则的计划，确认后才会改主机": "Builds the delete plan first; nothing changes on the host until you confirm",
+		"删除防火墙规则":                 "Delete a firewall rule",
+		"删除计划已失效，请重新生成":           "The delete plan is no longer valid; build it again",
+		"无法生成删除计划：":               "Cannot build the delete plan: ",
+		"%s 不能在这里删除：本版本不改这个后端的规则": "%s rules cannot be deleted here: this version does not write that backend",
+		"这条规则不能安全删除：%q 对不上可重建的字段": "This rule cannot be deleted safely: %q does not map to fields a command can be rebuilt from",
+		"这个防火墙后端只读，本版本不改它的规则":     "This firewall backend is read-only: this version does not change its rules",
+		"ufw 的转发（FWD）规则不在这里删除":    "A ufw forward (FWD) rule is not deleted here",
+		"这条规则对不上可安全重建的字段，只展示原文":   "This rule does not map to fields a command can be rebuilt from; its text is shown only",
+		"这条规则只读":                  "This rule is read-only",
 	}
 	for zh, en := range catalog {
 		if _, ok := enCatalog[zh]; !ok {
