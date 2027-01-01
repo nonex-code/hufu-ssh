@@ -613,8 +613,9 @@ into the model's context, so dozens of tools are pure overhead):
     result as the separate tool had. The names are unchanged: `ssh_health`,
     `ssh_sample`, `monitor_history`, `facts_get`, `check_run`, `runbook_list` /
     `runbook_show` / `runbook_run`, the 16 `ssh_safe_*` write wrappers
-    (arguments are validated before anything runs), the 3 read-only
-    `ssh_container_*`, `ssh_k8s_*`, the 6 `ssh_compose_*`, and the 35 changing
+    (arguments are validated before anything runs), the 7
+    `ssh_container_*` (3 read-only: list / images / logs; 4 writes: start / stop /
+    restart / rm), `ssh_k8s_*`, the 6 `ssh_compose_*`, and the 35 changing
     operations — `ssh_service_*` / `ssh_timer_*` / `ssh_crontab_write`
     (`system` 12), `ssh_firewall_write` (`firewall` 1), `ssh_container_create` /
     `import` / `upgrade` / `edit` / `commit` / `export` plus
