@@ -548,3 +548,410 @@ func TestClusterMonitorConcurrencyLimit(t *testing.T) {
 		t.Fatalf("the default concurrency read the three members one by one (max in flight %d)", got)
 	}
 }
+
+// --- cluster run -----------------------------------------------------------------
+
+// runOut is the `cluster run` JSON: the batch report flattened plus cluster
+// and task_id.
+type runOut struct {
+	Cluster        string   `json:"cluster"`
+	TaskID         string   `json:"task_id"`
+	OK             bool     `json:"ok"`
+	Op             string   `json:"op"`
+	Command        string   `json:"command"`
+	BatchSize      int      `json:"batch_size"`
+	PauseBetweenMs int64    `json:"pause_between_ms"`
+	Targets        []string `json:"targets"`
+	Results        []struct {
+		Host      string `json:"host"`
+		Status    string `json:"status"`
+		Stdout    string `json:"stdout"`
+		Stderr    string `json:"stderr"`
+		ErrorCode string `json:"error_code"`
+		Error     string `json:"error"`
+		ExitCode  *int   `json:"exit_code"`
+	} `json:"results"`
+	Error *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// runDaemon is the fake agent of the run tests: OpHosts answers with the
+// clusters, OpExec answers from execOf(host, command) and records the requests.
+func runDaemon(t *testing.T, clusters []proto.ClusterInfo, execOf func(host, command string) proto.Response) (string, func() []proto.Request) {
+	t.Helper()
+	ep, requests := clusterAgent(t, func(req proto.Request) proto.Response {
+		switch req.Op {
+		case proto.OpHosts:
+			return proto.Response{OK: true, Action: req.Op, Clusters: clusters}
+		case proto.OpExec:
+			return execOf(req.Host, strings.Join(req.Command, " "))
+		}
+		return proto.Response{OK: true, Action: req.Op, Host: req.Host}
+	})
+	return ep.Addr, requests
+}
+
+// --cmd and --runbook are exclusive, both are required, and a bad flag value
+// is a usage error with exit 1.
+func TestClusterRunUsageErrors(t *testing.T) {
+	ep, _ := runDaemon(t, []proto.ClusterInfo{{Name: "web", Members: []string{"web1"}}},
+		func(string, string) proto.Response { return proto.Response{OK: true} })
+	for _, tc := range [][]string{
+		{"cluster", "run"},
+		{"cluster", "run", "web", "--endpoint", ep},
+		{"cluster", "run", "web", "--cmd", "id", "--runbook", "rb", "--endpoint", ep},
+		{"cluster", "run", "web", "--cmd", "id", "--dry-run", "--endpoint", ep},
+		{"cluster", "run", "web", "--cmd", "id", "--batch-size", "-1", "--endpoint", ep},
+		{"cluster", "run", "web", "--cmd", "id", "--pause", "-1", "--endpoint", ep},
+		{"cluster", "run", "web", "--cmd", "id", "--pause", "soon", "--endpoint", ep},
+		{"cluster", "run", "web", "--cmd", "id", "--timeout", "0", "--endpoint", ep},
+		{"cluster", "run", "web", "--cmd", "id", "--concurrency", "abc", "--endpoint", ep},
+		{"cluster", "run", "web", "--cmd", "id", "--bogus", "--endpoint", ep},
+	} {
+		code, out := captureStdout(t, func() int { return run(tc) })
+		if code != 1 {
+			t.Fatalf("%v: exit = %d, want 1; out = %s", tc, code, out)
+		}
+		var got runOut
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+			t.Fatalf("%v: stdout is not one JSON object: %v (%q)", tc, err, out)
+		}
+		if got.OK || got.Error == nil || got.Error.Code != "usage" {
+			t.Fatalf("%v: answer = %+v", tc, got)
+		}
+	}
+}
+
+// A command run on a cluster prints the batch matrix in member order, tags
+// every request with the task id, and exits 3 when a host failed.
+func TestClusterRunCommandMatrix(t *testing.T) {
+	clusters := []proto.ClusterInfo{{Name: "web", Members: []string{"web1", "web2", "bad"}}}
+	ep, requests := runDaemon(t, clusters, func(host, command string) proto.Response {
+		code0, code2 := 0, 2
+		switch host {
+		case "web1":
+			return proto.Response{OK: true, Host: host, ExitCode: &code0, Stdout: "up 3 days\n"}
+		case "web2":
+			return proto.Response{OK: true, Host: host, ExitCode: &code2, Stderr: "boom\n"}
+		}
+		return proto.Response{OK: false, Host: host,
+			Error: &proto.Error{Code: proto.ErrConnect, Message: "dial failed"}}
+	})
+	code, out := captureStdout(t, func() int {
+		return run([]string{"cluster", "run", "web", "--cmd", "uptime", "--concurrency", "1", "--endpoint", ep})
+	})
+	if code != proto.ExitRemote {
+		t.Fatalf("exit = %d, want %d (a host failed); out = %s", code, proto.ExitRemote, out)
+	}
+	var got runOut
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+	}
+	if got.Cluster != "web" || got.TaskID == "" {
+		t.Fatalf("answer = %+v", got)
+	}
+	// task_id = cluster-<name>-<YYYYMMDD-HHMMSS>
+	if parts := strings.Split(got.TaskID, "-"); len(parts) != 4 || parts[0] != "cluster" || parts[1] != "web" || len(parts[2]) != 8 || len(parts[3]) != 6 {
+		t.Fatalf("task_id = %q", got.TaskID)
+	}
+	if got.OK || got.Op != proto.OpExec || got.Command != "uptime" {
+		t.Fatalf("answer = %+v", got)
+	}
+	if strings.Join(got.Targets, ",") != "web1,web2,bad" || len(got.Results) != 3 {
+		t.Fatalf("targets/results = %v / %d", got.Targets, len(got.Results))
+	}
+	for i, want := range []string{"ok", "failed", "failed"} {
+		if got.Results[i].Status != want {
+			t.Fatalf("row %d = %+v, want %s", i, got.Results[i], want)
+		}
+	}
+	if got.Results[1].ExitCode == nil || *got.Results[1].ExitCode != 2 || got.Results[1].Stderr != "boom\n" {
+		t.Fatalf("web2 row = %+v", got.Results[1])
+	}
+	if got.Results[2].ErrorCode != proto.ErrConnect || got.Results[2].Error != "dial failed" {
+		t.Fatalf("bad row = %+v", got.Results[2])
+	}
+	// Every exec request carries the task id and the cluster_run label.
+	execs := 0
+	for _, req := range requests() {
+		if req.Op == proto.OpHosts {
+			continue
+		}
+		execs++
+		if req.Op != proto.OpExec || req.Source != proto.SourceCLI || req.Tool != "cluster_run" ||
+			req.SessionID != got.TaskID || len(req.Command) != 1 || req.Command[0] != "uptime" {
+			t.Fatalf("request = %+v", req)
+		}
+	}
+	if execs != 3 {
+		t.Fatalf("exec requests = %d, want 3", execs)
+	}
+}
+
+// A clean run exits 0, and a run where every failure is a denial exits 5
+// (ExitBlocked), the same reading `hufu-ssh run` has for a blocked runbook.
+func TestClusterRunExitCodes(t *testing.T) {
+	clusters := []proto.ClusterInfo{{Name: "web", Members: []string{"web1", "web2"}}}
+	t.Run("all ok", func(t *testing.T) {
+		ep, _ := runDaemon(t, clusters, func(host, command string) proto.Response {
+			code := 0
+			return proto.Response{OK: true, Host: host, ExitCode: &code, Stdout: "ok\n"}
+		})
+		code, out := captureStdout(t, func() int {
+			return run([]string{"cluster", "run", "web", "--cmd", "id", "--endpoint", ep})
+		})
+		if code != 0 {
+			t.Fatalf("exit = %d, want 0; out = %s", code, out)
+		}
+		var got runOut
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+			t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+		}
+		if !got.OK {
+			t.Fatalf("answer = %+v", got)
+		}
+	})
+	t.Run("every failure blocked", func(t *testing.T) {
+		ep, _ := runDaemon(t, clusters, func(host, command string) proto.Response {
+			return proto.Response{OK: false, Host: host,
+				Error: &proto.Error{Code: proto.ErrBlocked, Message: "deny rule"}}
+		})
+		code, out := captureStdout(t, func() int {
+			return run([]string{"cluster", "run", "web", "--cmd", "reboot", "--endpoint", ep})
+		})
+		if code != proto.ExitBlocked {
+			t.Fatalf("exit = %d, want %d (blocked); out = %s", code, proto.ExitBlocked, out)
+		}
+		var got runOut
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+			t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+		}
+		if got.OK || len(got.Results) != 2 || got.Results[0].ErrorCode != proto.ErrBlocked {
+			t.Fatalf("answer = %+v", got)
+		}
+	})
+	t.Run("a real failure beats a denied one", func(t *testing.T) {
+		code0, code1 := 0, 1
+		ep, _ := runDaemon(t, clusters, func(host, command string) proto.Response {
+			if host == "web1" {
+				return proto.Response{OK: false, Host: host,
+					Error: &proto.Error{Code: proto.ErrBlocked, Message: "deny rule"}}
+			}
+			return proto.Response{OK: true, Host: host, ExitCode: &code1}
+		})
+		_ = code0
+		code, out := captureStdout(t, func() int {
+			return run([]string{"cluster", "run", "web", "--cmd", "false", "--endpoint", ep})
+		})
+		if code != proto.ExitRemote {
+			t.Fatalf("exit = %d, want %d (a host ran and failed); out = %s", code, proto.ExitRemote, out)
+		}
+	})
+}
+
+// An unknown cluster is a usage error; an empty cluster runs nothing and exits
+// 0 with an empty matrix (the same reading `cluster monitor` has).
+func TestClusterRunUnknownAndEmptyCluster(t *testing.T) {
+	clusters := []proto.ClusterInfo{
+		{Name: "empty", Members: []string{}},
+		{Name: "web", Members: []string{"web1"}},
+	}
+	ep, requests := runDaemon(t, clusters, func(host, command string) proto.Response {
+		t.Fatalf("no exec may be sent for an empty cluster (host %q)", host)
+		return proto.Response{}
+	})
+	code, out := captureStdout(t, func() int {
+		return run([]string{"cluster", "run", "empty", "--cmd", "id", "--endpoint", ep})
+	})
+	if code != 0 {
+		t.Fatalf("empty cluster exit = %d, want 0; out = %s", code, out)
+	}
+	var got runOut
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+	}
+	if !got.OK || got.Cluster != "empty" || len(got.Targets) != 0 || len(got.Results) != 0 {
+		t.Fatalf("answer = %+v", got)
+	}
+	if !strings.Contains(out, `"targets":[]`) || !strings.Contains(out, `"results":[]`) {
+		t.Fatalf("empty matrix = %s", out)
+	}
+	for _, req := range requests() {
+		if req.Op == proto.OpExec {
+			t.Fatalf("an empty cluster sent an exec: %+v", req)
+		}
+	}
+
+	code, out = captureStdout(t, func() int {
+		return run([]string{"cluster", "run", "nope", "--cmd", "id", "--endpoint", ep})
+	})
+	if code != 1 {
+		t.Fatalf("unknown cluster exit = %d, want 1; out = %s", code, out)
+	}
+	var bad runOut
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &bad); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+	}
+	if bad.OK || bad.Error == nil || bad.Error.Code != "usage" || !strings.Contains(bad.Error.Message, "unknown cluster") {
+		t.Fatalf("answer = %+v", bad)
+	}
+}
+
+// --fail-fast leaves the later hosts skipped (not failed), and --batch-size
+// with --pause rolls the waves and reports the settings in the matrix.
+func TestClusterRunFailFastAndBatches(t *testing.T) {
+	clusters := []proto.ClusterInfo{{Name: "web", Members: []string{"h1", "h2", "h3"}}}
+	t.Run("fail-fast", func(t *testing.T) {
+		ep, requests := runDaemon(t, clusters, func(host, command string) proto.Response {
+			code := 1
+			return proto.Response{OK: true, Host: host, ExitCode: &code}
+		})
+		code, out := captureStdout(t, func() int {
+			return run([]string{"cluster", "run", "web", "--cmd", "false", "--fail-fast", "--concurrency", "1", "--endpoint", ep})
+		})
+		if code != proto.ExitRemote {
+			t.Fatalf("exit = %d, want %d; out = %s", code, proto.ExitRemote, out)
+		}
+		var got runOut
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+			t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+		}
+		if len(got.Results) != 3 || got.Results[0].Status != "failed" {
+			t.Fatalf("answer = %+v", got)
+		}
+		for _, row := range got.Results[1:] {
+			if row.Status != "skipped" {
+				t.Fatalf("row %+v should be skipped", row)
+			}
+		}
+		execs := 0
+		for _, req := range requests() {
+			if req.Op == proto.OpExec {
+				execs++
+			}
+		}
+		if execs != 1 {
+			t.Fatalf("exec requests = %d, want only the first host", execs)
+		}
+	})
+	t.Run("batches and pause", func(t *testing.T) {
+		ep, _ := runDaemon(t, clusters, func(host, command string) proto.Response {
+			code := 0
+			return proto.Response{OK: true, Host: host, ExitCode: &code}
+		})
+		start := time.Now()
+		code, out := captureStdout(t, func() int {
+			return run([]string{"cluster", "run", "web", "--cmd", "id", "--batch-size", "2", "--pause", "0.12", "--endpoint", ep})
+		})
+		if code != 0 {
+			t.Fatalf("exit = %d, want 0; out = %s", code, out)
+		}
+		if elapsed := time.Since(start); elapsed < 100*time.Millisecond {
+			t.Fatalf("the pause between the two waves did not happen: %v", elapsed)
+		}
+		var got runOut
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+			t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+		}
+		if got.BatchSize != 2 || got.PauseBetweenMs != 120 {
+			t.Fatalf("batch settings = %d / %d ms", got.BatchSize, got.PauseBetweenMs)
+		}
+	})
+}
+
+// A runbook runs once per host through the cluster engine: the row is ok with
+// the short summary, every request carries the per-host SessionID, and the
+// report dir receives one file per host.
+func TestClusterRunRunbook(t *testing.T) {
+	rbPath := filepath.Join(t.TempDir(), "rb.json")
+	content := `{"schema":1,"id":"m2run","steps":[{"name":"collect","facts":["os"]}]}`
+	if err := os.WriteFile(rbPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clusters := []proto.ClusterInfo{{Name: "web", Members: []string{"web1", "web2"}}}
+	const golden = "## hufu-facts:os\nid=ubuntu\nversion_id=24.04\n## hufu-facts:end\n"
+	ep, requests := runDaemon(t, clusters, func(host, command string) proto.Response {
+		if !strings.Contains(command, "hufu-facts") {
+			t.Fatalf("unexpected runbook command on %s: %q", host, command)
+		}
+		code := 0
+		return proto.Response{OK: true, Host: host, ExitCode: &code, Stdout: golden}
+	})
+	reportDir := t.TempDir()
+	code, out := captureStdout(t, func() int {
+		return run([]string{"cluster", "run", "web", "--runbook", rbPath, "--dry-run", "--concurrency", "1", "--report-dir", reportDir, "--endpoint", ep})
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; out = %s", code, out)
+	}
+	var got runOut
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+	}
+	if !got.OK || len(got.Results) != 2 {
+		t.Fatalf("answer = %+v", got)
+	}
+	for i, host := range []string{"web1", "web2"} {
+		row := got.Results[i]
+		if row.Host != host || row.Status != "ok" || !strings.Contains(row.Stdout, "结果：ok") || !strings.Contains(row.Stdout, "#1 collect ok") {
+			t.Fatalf("row %d = %+v", i, row)
+		}
+	}
+	for _, req := range requests() {
+		if req.Op == proto.OpHosts {
+			continue
+		}
+		if req.Op != proto.OpExec || req.Source != proto.SourceCLI || req.SessionID != got.TaskID+"-"+req.Host {
+			t.Fatalf("request = %+v", req)
+		}
+	}
+	entries, err := os.ReadDir(reportDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("report files = %d, want one per host", len(entries))
+	}
+}
+
+func TestClusterRunFlagReaders(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int
+		bad  bool
+	}{
+		{"", 0, false}, {"0", 0, false}, {"4", 4, false}, {"-1", 0, true}, {"abc", 0, true},
+	} {
+		got, err := clusterBatchSize(tc.in)
+		if tc.bad {
+			if err == nil {
+				t.Errorf("clusterBatchSize(%q) should fail", tc.in)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("clusterBatchSize(%q) = %d, %v; want %d", tc.in, got, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		in   string
+		want time.Duration
+		bad  bool
+	}{
+		{"", 0, false}, {"0", 0, false}, {"2", 2 * time.Second, false}, {"0.5", 500 * time.Millisecond, false},
+		{"-1", 0, true}, {"soon", 0, true},
+	} {
+		got, err := clusterPause(tc.in)
+		if tc.bad {
+			if err == nil {
+				t.Errorf("clusterPause(%q) should fail", tc.in)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("clusterPause(%q) = %v, %v; want %v", tc.in, got, err, tc.want)
+		}
+	}
+}

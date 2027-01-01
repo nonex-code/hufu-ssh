@@ -163,6 +163,12 @@ func usage(w *os.File) {
         monitor reads one health snapshot per member concurrently
         (--concurrency, default 5, at most 32; --timeout seconds per host,
         default 20) and prints the cluster monitor matrix as JSON.
+  hufu-ssh cluster run <cluster> (--cmd "<command>" | --runbook <id|file>) [--dry-run]
+                          [--concurrency N] [--fail-fast] [--batch-size N] [--pause S]
+                          [--timeout S] [--report-dir DIR] [--endpoint ADDR]
+        Run one task on every member of a cluster: a shell command or a runbook
+        (one run per host, through the same OpExec path, approval gate and
+        audit trail as a hand-run command). Prints the batch matrix as JSON.
   hufu-ssh container ps <host> [--all] [--backend docker|podman] [--endpoint ADDR]
   hufu-ssh container logs <host> <name> [--tail 200] [--backend docker|podman]
                           [--endpoint ADDR]
