@@ -408,6 +408,41 @@ func TestK8sScaleInputOpensUnderItsRow(t *testing.T) {
 	if ex.k8sDetailFor != "deployments · prod/web" {
 		t.Fatalf("after 确定: %q, want the form folded and the row open", ex.k8sDetailFor)
 	}
+
+	// A replica count that is not a number builds no command: the form keeps
+	// its input and states the reason in the row's own panel, not at the top of
+	// the page (#516 P1-5⑯).
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("click 取消: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("扩缩容"); err != nil {
+		t.Fatalf("click 扩缩容 again: %v", err)
+	}
+	tt.Frame()
+	ex.k8sReplicas = "many"
+	if err := tt.Click("确定"); err != nil {
+		t.Fatalf("click 确定: %v", err)
+	}
+	tt.Frame()
+	const badReplicas = "replicas must be a number"
+	if ex.k8sDetail != badReplicas {
+		t.Fatalf("the reason = %q, want %q in the row's own panel", ex.k8sDetail, badReplicas)
+	}
+	if got := tb.containerPane.err; got != "" {
+		t.Fatalf("the reason is still the page-level error: %q", got)
+	}
+	if ex.k8sDetailFor != "deployments · prod/web · "+k8sScaleView {
+		t.Fatalf("after a refused 确定: %q, want the form still open", ex.k8sDetailFor)
+	}
+	errRect := mustFind(t, tt, badReplicas)
+	labelRect := mustFind(t, tt, "副本数")
+	if errRect.Y <= labelRect.Y {
+		t.Errorf("the reason (y=%.0f) is not under the input (y=%.0f)", errRect.Y, labelRect.Y)
+	}
+	if errRect.Y <= row.Y {
+		t.Errorf("the reason (y=%.0f) is not inside the row's panel (row y=%.0f)", errRect.Y, row.Y)
+	}
 }
 
 // #516 P1-5⑯: a 日志 / describe read that failed said so in one line at the top of

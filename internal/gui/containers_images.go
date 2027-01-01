@@ -74,6 +74,13 @@ type imagesState struct {
 	savePath string
 	tagDst   string
 
+	// formErr is the tool card's own error line: a form that armed nothing
+	// says why under its own row of inputs (#516 P1-5⑯).
+	formErr string
+	// rowErr is the open row's own error line: an action of that row that
+	// built no command says why in the row's panel, under its buttons.
+	rowErr string
+
 	// importErr is the import form's own error line (#516 P1-5⑯): what 开始导入
 	// / 上传并导入 refused is stated in the form card, not at the top of the
 	// page.
@@ -128,45 +135,49 @@ func imageRowActions() []containerRowAction {
 }
 
 // armImageWrite arms the page's confirmation strip with a command this tab
-// built. Every changing action of the tab goes through here.
-func (a *App) armImageWrite(tb *terminalTab, build func(container.Backend) (string, error)) {
-	a.armPendingWrite(tb, &guiPendingWrite{kind: "image", build: build})
+// built. Every changing action of the tab goes through here; the reason a
+// builder refused lands in errOut — the tool form's own line (formErr) or the
+// open row's (rowErr), never in a page-level error at the top (#516 P1-5⑯).
+func (a *App) armImageWrite(tb *terminalTab, errOut *string, build func(container.Backend) (string, error)) {
+	a.armPendingWriteFor(tb, &guiPendingWrite{kind: "image", build: build}, errOut)
 }
 
 // armImagePull arms `pull <ref>`: the 拉取 button and the 更新 of one image are
 // the same command, which is what an update means in docker and podman.
-func (a *App) armImagePull(tb *terminalTab, ref string) {
+func (a *App) armImagePull(tb *terminalTab, errOut *string, ref string) {
 	ref = strings.TrimSpace(ref)
-	a.armImageWrite(tb, func(b container.Backend) (string, error) {
+	a.armImageWrite(tb, errOut, func(b container.Backend) (string, error) {
 		return container.PullImageCommand(b, ref)
 	})
 }
 
 // imageRowWrite arms the action of one image row. The targets 导出 and 标签
 // need (a path, a new tag) are read once, here, so an edit of the form after
-// the click cannot change the command the human confirmed.
+// the click cannot change the command the human confirmed. A reason the
+// builder gives is stated in the row's own panel (st.rowErr).
 func (a *App) imageRowWrite(tb *terminalTab, st *imagesState, ref, action string) {
 	ref = strings.TrimSpace(ref)
+	errOut := &st.rowErr
 	switch action {
 	case "push":
-		a.armImageWrite(tb, func(b container.Backend) (string, error) {
+		a.armImageWrite(tb, errOut, func(b container.Backend) (string, error) {
 			return container.PushImageCommand(b, ref)
 		})
 	case "update":
-		a.armImagePull(tb, ref)
+		a.armImagePull(tb, errOut, ref)
 	case "save":
 		path := strings.TrimSpace(st.savePath)
-		a.armImageWrite(tb, func(b container.Backend) (string, error) {
+		a.armImageWrite(tb, errOut, func(b container.Backend) (string, error) {
 			return container.SaveImageCommand(b, ref, path)
 		})
 	case "tag":
 		dst := strings.TrimSpace(st.tagDst)
-		a.armImageWrite(tb, func(b container.Backend) (string, error) {
+		a.armImageWrite(tb, errOut, func(b container.Backend) (string, error) {
 			return container.TagImageCommand(b, ref, dst)
 		})
 	case "rmi":
 		force := st.forceRm
-		a.armImageWrite(tb, func(b container.Backend) (string, error) {
+		a.armImageWrite(tb, errOut, func(b container.Backend) (string, error) {
 			return container.RemoveImageCommand(b, ref, force)
 		})
 	}
@@ -202,7 +213,7 @@ func (a *App) searchImages(tb *terminalTab) {
 	st.searched = true
 	st.searchFor = term
 	st.searchErr = ""
-	cp.err = ""
+	st.formErr = ""
 	host := tb.host
 	hooks := a.containerHooks(tb)
 	a.invalidate()
@@ -386,8 +397,9 @@ func (a *App) imageToolCard(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *con
 						// that leaves the screen takes its arming with it.
 						cp.setPendingWrite(nil)
 						st.tool = ch.tool
-						cp.err = ""
+						st.formErr = ""
 						st.importErr = ""
+						st.rowErr = ""
 					}
 				}
 			})
@@ -411,6 +423,14 @@ func (a *App) imageToolCard(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *con
 		case imagesToolPrune:
 			a.imagePruneForm(c, t, tb, st)
 		}
+		// A form whose button built no command says why under its own inputs
+		// (#516 P1-5⑯).
+		if st.formErr != "" {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.Danger)
+				ui.Text(c, st.formErr).FontSize(fontSmall).TextColor(t.Danger).Grow(1).Shrink(1)
+			})
+		}
 	})
 }
 
@@ -420,7 +440,7 @@ func (a *App) imagePullForm(c *ui.Context, t *ui.Theme, tb *terminalTab, st *ima
 		ui.TextInput(c.Key("ct:img:pull"), &st.pullRef).
 			Placeholder(tr("例如 nginx:1.25 或 registry:5000/team/app:v2")).Grow(1)
 		ctButton(c, t, "ct:img:pull:go", tr("开始拉取"), ctButtonPrimary, tr("先在下方的确认条显示完整命令"), func() {
-			a.armImagePull(tb, st.pullRef)
+			a.armImagePull(tb, &st.formErr, st.pullRef)
 		})
 	})
 }
@@ -445,7 +465,7 @@ func (a *App) imageImportForm(c *ui.Context, t *ui.Theme, tb *terminalTab, cp *c
 			Placeholder(tr("主机上已有的 tar，例如 /root/nginx.tar")).Grow(1)
 		ctButton(c, t, "ct:img:load:go", tr("开始导入"), ctButtonPrimary, tr("load -i <主机文件>"), func() {
 			path := strings.TrimSpace(st.loadPath)
-			a.armImageWrite(tb, func(b container.Backend) (string, error) {
+			a.armImageWrite(tb, &st.formErr, func(b container.Backend) (string, error) {
 				return container.LoadImageCommand(b, path)
 			})
 		})
@@ -495,7 +515,7 @@ func (a *App) imageBuildForm(c *ui.Context, t *ui.Theme, tb *terminalTab, st *im
 			Placeholder(tr("主机上的目录，例如 /srv/app")).Grow(1)
 		ctButton(c, t, "ct:img:build:go", tr("开始构建"), ctButtonPrimary, tr("build -t <标签> <上下文>"), func() {
 			tag, file, dir := strings.TrimSpace(st.buildTag), strings.TrimSpace(st.buildFile), strings.TrimSpace(st.buildCtx)
-			a.armImageWrite(tb, func(b container.Backend) (string, error) {
+			a.armImageWrite(tb, &st.formErr, func(b container.Backend) (string, error) {
 				return container.BuildImageCommand(b, tag, file, dir)
 			})
 		})
@@ -506,7 +526,7 @@ func (a *App) imagePruneForm(c *ui.Context, t *ui.Theme, tb *terminalTab, st *im
 	ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tr("构建缓存")).FontSize(fontMicro).TextColor(t.TextMuted)
 		ctButton(c, t, "ct:img:prune:builder", tr("清理构建缓存"), ctButtonPlain, tr("builder prune -f"), func() {
-			a.armImageWrite(tb, func(b container.Backend) (string, error) {
+			a.armImageWrite(tb, &st.formErr, func(b container.Backend) (string, error) {
 				return container.BuilderPruneCommand(b)
 			})
 		})
@@ -514,7 +534,7 @@ func (a *App) imagePruneForm(c *ui.Context, t *ui.Theme, tb *terminalTab, st *im
 		ui.Checkbox(c.Key("ct:img:prune:all"), &st.pruneAll, tr("含全部未使用镜像（-a）"))
 		ctButton(c, t, "ct:img:prune:images", tr("清理镜像"), ctButtonRowDanger, tr("image prune -f [-a]"), func() {
 			all := st.pruneAll
-			a.armImageWrite(tb, func(b container.Backend) (string, error) {
+			a.armImageWrite(tb, &st.formErr, func(b container.Backend) (string, error) {
 				return container.ImagePruneCommand(b, all)
 			})
 		})
@@ -601,7 +621,7 @@ func (a *App) imageSearchTable(c *ui.Context, t *ui.Theme, tb *terminalTab, st *
 					panelsActions(c, func() {
 						ctButton(c, t, "ct:img:search:pull:"+row.Name, tr("拉取镜像"), ctButtonRow,
 							tr("拉取这个镜像"), func() {
-								a.armImagePull(tb, row.Name)
+								a.armImagePull(tb, &st.rowErr, row.Name)
 							})
 					})
 				})
@@ -667,6 +687,7 @@ func (a *App) imageRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *imagesSt
 	if clicked {
 		st.expanded = ""
 		st.rowForm = ""
+		st.rowErr = ""
 		if !open {
 			st.expanded = key
 		}
@@ -715,6 +736,14 @@ func (a *App) imageRow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *imagesSt
 		if st.rowForm != "" {
 			a.imageRowForm(c, t, tb, st, ref, st.rowForm)
 		}
+		// A reason the row's action built no command is stated in this panel,
+		// under its buttons (#516 P1-5⑯).
+		if st.rowErr != "" {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icon("alert")).Size(iconSize, iconSize).TextColor(t.Danger)
+				ui.Text(c, st.rowErr).FontSize(fontSmall).TextColor(t.Danger).Grow(1).Shrink(1)
+			})
+		}
 	})
 }
 
@@ -734,12 +763,10 @@ func (a *App) imageRowForm(c *ui.Context, t *ui.Theme, tb *terminalTab, st *imag
 		ui.TextInput(c.Key(key), target).Placeholder(placeholder).Grow(1)
 		ctButton(c, t, "ct:img:"+ref+":"+action+":go", tr("确定"), ctButtonPrimary,
 			tr("用这里的输入执行这一条动作"), func() {
-				prev := tb.containerPane.pendingWrite()
 				a.imageRowWrite(tb, st, ref, action)
-				// A target that builds no command leaves the input where it is:
-				// the builder's own reason is in the pane's error line and the
-				// human fills the rest of it in.
-				if p := tb.containerPane.pendingWrite(); p != nil && p != prev {
+				// A target that builds no command leaves the input where it is
+				// and says why in the row's own panel (st.rowErr).
+				if st.rowErr == "" {
 					st.rowForm = ""
 				}
 				a.invalidate()

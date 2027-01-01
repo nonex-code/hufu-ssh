@@ -142,7 +142,8 @@ func TestImagesTabPullIsPlanFirst(t *testing.T) {
 }
 
 // A reference that is not an image reference is refused before the strip is
-// armed: the reason is on the page and no command exists to confirm.
+// armed: the reason is stated in the form that asked (not at the top of the
+// page) and no command exists to confirm.
 func TestImagesTabRefusesAHostileReference(t *testing.T) {
 	h := newImageTab(t)
 	h.st().pullRef = "nginx; rm -rf /"
@@ -151,8 +152,19 @@ func TestImagesTabRefusesAHostileReference(t *testing.T) {
 	if h.tb.containerPane.pendingWrite() != nil {
 		t.Fatalf("a refused command must not arm the strip: %+v", h.tb.containerPane.pendingWrite())
 	}
-	if !strings.Contains(h.tb.containerPane.err, "refusing") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(h.st().formErr, "refusing") {
+		t.Fatalf("formErr = %q", h.st().formErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the refusal is still the page-level error: %q", h.tb.containerPane.err)
+	}
+	r, ok := h.tt.Find(h.st().formErr)
+	if !ok {
+		t.Fatalf("the reason is not on screen: %v", h.tt.Texts())
+	}
+	btn := mustFind(t, h.tt, "开始拉取")
+	if r.Y <= btn.Y {
+		t.Errorf("the reason (y=%.0f) is not under the button that asked (y=%.0f)", r.Y, btn.Y)
 	}
 	if h.tt.HasText("确认执行：") {
 		t.Fatalf("no confirm strip may show: %v", h.tt.Texts())
@@ -305,7 +317,7 @@ func TestImagesRowActionsArmTheirCommands(t *testing.T) {
 
 // 导出 and 标签 without their target say what is missing instead of arming a
 // command that could only fail on the host: the input stays where it is and
-// the pane states the reason.
+// the reason is stated in the row's own panel, under the input.
 func TestImagesRowTargetsAreRequired(t *testing.T) {
 	h := newImageTab(t)
 	st := h.st()
@@ -317,8 +329,24 @@ func TestImagesRowTargetsAreRequired(t *testing.T) {
 	if h.tb.containerPane.pendingWrite() != nil {
 		t.Fatalf("save without a path armed the strip: %+v", h.tb.containerPane.pendingWrite())
 	}
-	if !strings.Contains(h.tb.containerPane.err, "path on the host is required") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(st.rowErr, "path on the host is required") {
+		t.Fatalf("rowErr = %q", st.rowErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the refusal is still the page-level error: %q", h.tb.containerPane.err)
+	}
+	// The reason is drawn in the row's panel, under the input it is about.
+	r, ok := h.tt.Find(st.rowErr)
+	if !ok {
+		t.Fatalf("the reason is not on screen: %v", h.tt.Texts())
+	}
+	label := mustFind(t, h.tt, "导出路径")
+	row := mustFind(t, h.tt, "nginx:1.25")
+	if r.Y <= label.Y {
+		t.Errorf("the reason (y=%.0f) is not under the input (y=%.0f)", r.Y, label.Y)
+	}
+	if r.Y <= row.Y || r.Y >= 900 {
+		t.Errorf("the reason (y=%.0f) is not inside the row's panel (row y=%.0f)", r.Y, row.Y)
 	}
 	if st.rowForm != "save" {
 		t.Fatalf("rowForm = %q, the input closed although nothing was armed", st.rowForm)
@@ -328,8 +356,11 @@ func TestImagesRowTargetsAreRequired(t *testing.T) {
 	if h.tb.containerPane.pendingWrite() != nil {
 		t.Fatalf("tag without a target armed the strip: %+v", h.tb.containerPane.pendingWrite())
 	}
-	if !strings.Contains(h.tb.containerPane.err, "image reference is required") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(st.rowErr, "image reference is required") {
+		t.Fatalf("rowErr = %q", st.rowErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the refusal is still the page-level error: %q", h.tb.containerPane.err)
 	}
 	if len(h.writes) != 0 {
 		t.Fatalf("writes = %v", h.writes)
@@ -519,8 +550,11 @@ func TestImagesBuildCommand(t *testing.T) {
 	if h.tb.containerPane.pendingWrite() != nil {
 		t.Fatal("a build without a context must not arm the strip")
 	}
-	if !strings.Contains(h.tb.containerPane.err, "path on the host is required") {
-		t.Fatalf("err = %q", h.tb.containerPane.err)
+	if !strings.Contains(st.formErr, "path on the host is required") {
+		t.Fatalf("formErr = %q", st.formErr)
+	}
+	if h.tb.containerPane.err != "" {
+		t.Fatalf("the refusal is still the page-level error: %q", h.tb.containerPane.err)
 	}
 	if len(h.writes) != 0 {
 		t.Fatalf("writes = %v", h.writes)
