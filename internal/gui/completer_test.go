@@ -429,3 +429,136 @@ func TestCompleterPanelPauseToggle(t *testing.T) {
 		t.Fatalf("no confirmation shown: %v", tt.Texts())
 	}
 }
+
+// completerPanelApp opens the 命令补全 page with one recorded line, one
+// abbreviation and a session on prod, so both sections have something to show.
+func completerPanelApp(t *testing.T) (*App, *terminalTab, *ui.Tester) {
+	t.Helper()
+	a := completerTestApp(t)
+	if err := a.complete.Append(completer.Record{
+		Text: "kubectl get pods", K: "kubectl get", T: time.Now().UnixMilli(), H: "prod",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.complete.SetAbbr([]completer.Abbr{{K: "kl", V: "kubectl logs"}}); err != nil {
+		t.Fatal(err)
+	}
+	tb := &terminalTab{id: 1, host: "prod"}
+	a.tabs = []*terminalTab{tb}
+	a.activeTab = 0
+	tt := ui.NewTester(a.completerPanelView, 760, 800)
+	tt.Frame()
+	return a, tb, tt
+}
+
+// #507 P1-2⑧: the page's feedback said what happened in the fixed header, away
+// from the button that did it. Each section now states its own answer where the
+// press was: the abbreviation table under its rows, the data block under its
+// 清空 row.
+func TestCompleterPanelFeedbackStaysInItsSection(t *testing.T) {
+	a, _, tt := completerPanelApp(t)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+		tt.Frame()
+	}
+
+	abbrTop := mustFind(t, tt, "缩写")
+
+	// 添加 with an empty form: the reason is stated in the abbreviation table.
+	click("添加")
+	note := mustFind(t, tt, "缩写键不能为空或含空格，右边也不能为空")
+	if note.Y <= abbrTop.Y || note.Y >= mustFind(t, tt, "数据").Y {
+		t.Errorf("the abbreviation answer (y=%.0f) is not inside the 缩写 section (y=%.0f..%.0f)",
+			note.Y, abbrTop.Y, mustFind(t, tt, "数据").Y)
+	}
+
+	// A real add states itself in the same section.
+	a.completerUI.abbrK, a.completerUI.abbrV = "ll", "ls -l"
+	tt.Frame()
+	click("添加")
+	added := mustFind(t, tt, "已添加缩写")
+	if added.Y <= mustFind(t, tt, "缩写").Y || added.Y >= mustFind(t, tt, "数据").Y {
+		t.Errorf("已添加缩写 (y=%.0f) is not inside the 缩写 section (y=%.0f..%.0f)",
+			added.Y, mustFind(t, tt, "缩写").Y, mustFind(t, tt, "数据").Y)
+	}
+	if len(a.complete.Prefs().Abbr) != 2 {
+		t.Fatalf("abbreviations = %+v", a.complete.Prefs().Abbr)
+	}
+
+	// 清空 asks once more in its own row, and the answer lands in the data
+	// block, not in the header.
+	click("清空")
+	dataTop := mustFind(t, tt, "数据")
+	armed := mustFind(t, tt, "确认清空？")
+	if armed.Y <= dataTop.Y {
+		t.Errorf("the 清空 confirmation (y=%.0f) is not inside the 数据 section (y=%.0f)",
+			armed.Y, dataTop.Y)
+	}
+	if keys := a.complete.TopKeys("prod", 10); len(keys) == 0 {
+		t.Fatal("one press already cleared the history")
+	}
+	click("确认清空")
+	cleared := mustFind(t, tt, "已清空 prod")
+	if cleared.Y <= mustFind(t, tt, "数据").Y {
+		t.Errorf("已清空 (y=%.0f) is not inside the 数据 section (y=%.0f)", cleared.Y, mustFind(t, tt, "数据").Y)
+	}
+	if keys := a.complete.TopKeys("prod", 10); len(keys) != 0 {
+		t.Fatalf("the history was not cleared: %+v", keys)
+	}
+}
+
+// #510 P2-4: 删除 (an abbreviation) and 清空 (a host's whole history) ask once
+// more in the row they act on; 取消 leaves everything as it was.
+func TestCompleterPanelDeleteAndClearAskOnceMore(t *testing.T) {
+	a, _, tt := completerPanelApp(t)
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v (texts: %v)", label, err, tt.Texts())
+		}
+		tt.Frame()
+	}
+
+	// 删除 arms the row; nothing is dropped yet.
+	click("删除")
+	if _, ok := tt.Find("确认删除？"); !ok {
+		t.Fatalf("删除 did not ask once more: %v", tt.Texts())
+	}
+	if got := a.complete.Prefs().Abbr; len(got) != 1 || got[0].K != "kl" {
+		t.Fatalf("删除 dropped the abbreviation without a second press: %+v", got)
+	}
+	// 取消 drops the arming and keeps the abbreviation.
+	click("取消")
+	if _, ok := tt.Find("确认删除？"); ok {
+		t.Fatalf("取消 left the confirmation open: %v", tt.Texts())
+	}
+	if got := a.complete.Prefs().Abbr; len(got) != 1 {
+		t.Fatalf("取消 dropped the abbreviation: %+v", got)
+	}
+	// A second 删除 and its 确认删除 remove it.
+	click("删除")
+	click("确认删除")
+	if got := a.complete.Prefs().Abbr; len(got) != 0 {
+		t.Fatalf("确认删除 left the abbreviation: %+v", got)
+	}
+	removed := mustFind(t, tt, "已删除缩写")
+	if removed.Y <= mustFind(t, tt, "缩写").Y || removed.Y >= mustFind(t, tt, "数据").Y {
+		t.Errorf("已删除缩写 (y=%.0f) is not inside the 缩写 section (y=%.0f..%.0f)",
+			removed.Y, mustFind(t, tt, "缩写").Y, mustFind(t, tt, "数据").Y)
+	}
+
+	// 清空 history: 取消 keeps the lines, 确认清空 drops them.
+	click("清空")
+	click("取消")
+	if keys := a.complete.TopKeys("prod", 10); len(keys) == 0 {
+		t.Fatal("取消 cleared the history anyway")
+	}
+	click("清空")
+	click("确认清空")
+	if keys := a.complete.TopKeys("prod", 10); len(keys) != 0 {
+		t.Fatalf("确认清空 left the history: %+v", keys)
+	}
+}

@@ -74,8 +74,30 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 	models := aiCfg.Models
 	activeModel := aiCfg.ActiveModel
 
-	// Render each model row.
-	toDelete := -1
+	// Render each model row. deleteModel removes one model once its card asked
+	// once more (the second confirmation sits in that card).
+	deleteModel := func(idx int) {
+		if idx < 0 || idx >= len(models) {
+			return
+		}
+		newModels := make([]config.AIModel, 0, len(models)-1)
+		for i, m := range models {
+			if i != idx {
+				newModels = append(newModels, m)
+			}
+		}
+		newActive := activeModel
+		if models[idx].ID == activeModel {
+			newActive = ""
+			if len(newModels) > 0 {
+				newActive = newModels[0].ID
+			}
+		}
+		a.updateAIConfig(func(cfg *AIConfigUpdate) {
+			cfg.Models = newModels
+			cfg.ActiveModel = newActive
+		})
+	}
 	for i := range models {
 		m := &models[i]
 		isActive := m.ID == activeModel
@@ -112,7 +134,9 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 					})
 				}
 
-				// Delete button.
+				// Delete button. A model carries its id, its parameters and
+				// possibly the active choice: the card asks once more before
+				// it is removed (#510 P2-4).
 				delBtn := ui.ButtonBase(c.Key("ai:model:del:" + m.ID)).
 					Width(controlH).Height(controlH).Radius(radiusTab)
 				delBtn.Children(func() {
@@ -122,9 +146,24 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 					delBtn.Background(t.SurfaceHover)
 				}
 				if delBtn.Clicked() {
-					toDelete = i
+					a.modelDelFor = m.ID
+					a.invalidate()
 				}
 			})
+			if a.modelDelFor == m.ID {
+				ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, fmt.Sprintf(tr("确认删除模型 %s？"), m.ID)).
+						FontSize(fontSmall).Bold().TextColor(t.Warning)
+					if ui.PrimaryButton(c.Key("ai:model:del:yes:"+m.ID), tr("确认删除")).Clicked() {
+						a.modelDelFor = ""
+						deleteModel(i)
+					}
+					if ui.Button(c.Key("ai:model:del:no:"+m.ID), tr("取消")).Clicked() {
+						a.modelDelFor = ""
+						a.invalidate()
+					}
+				})
+			}
 
 			// Row 2: Temperature + MaxTokens.
 			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
@@ -182,27 +221,6 @@ func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
 					})
 				}
 			})
-		})
-	}
-
-	// Handle deletion after rendering all rows.
-	if toDelete >= 0 {
-		newModels := make([]config.AIModel, 0, len(models)-1)
-		for i, m := range models {
-			if i != toDelete {
-				newModels = append(newModels, m)
-			}
-		}
-		newActive := activeModel
-		if models[toDelete].ID == activeModel {
-			newActive = ""
-			if len(newModels) > 0 {
-				newActive = newModels[0].ID
-			}
-		}
-		a.updateAIConfig(func(cfg *AIConfigUpdate) {
-			cfg.Models = newModels
-			cfg.ActiveModel = newActive
 		})
 	}
 
