@@ -404,6 +404,29 @@ func panelsActions(c *ui.Context, fn func()) {
 	ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(fn)
 }
 
+// panelsFold is one foldable block in the tables' language: a trigger row —
+// the same row panelsRow draws, with the 22-DIP ▸/▾ marker at its end — and,
+// while it is open, the block under it (panelsExpand: its own ground, a
+// hairline above and below, the 2-DIP accent bar, the 14-DIP indent).
+//
+// It is what the places that used the themed collapsible widget draw now, so a
+// fold looks the same wherever it is: the AI panel's thought, tool and event
+// groups, the connection failure's raw error and the connection form's
+// optional sections. A click on the row toggles *open, as a collapsible's
+// trigger did; the label is the row's own text, so a test that finds or clicks
+// the label lands on the row.
+func panelsFold(c *ui.Context, t *ui.Theme, key, label string, open *bool, content func()) {
+	clicked := panelsRow(c, t, key, *open, func() {
+		ui.Text(c, label).FontSize(fontSmall).TextColor(t.Text).SingleLine().Grow(1)
+	})
+	if clicked {
+		*open = !*open
+	}
+	if *open {
+		panelsExpand(c, t, content)
+	}
+}
+
 // panelsDetail is the read-only block an open row shows on demand (a volume's
 // inspect summary): a title and the text in a bounded scroll.
 func panelsDetail(c *ui.Context, t *ui.Theme, title, text string) {

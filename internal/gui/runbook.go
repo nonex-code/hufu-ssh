@@ -213,23 +213,20 @@ func (p *runbookPanel) view(c *ui.Context, t *ui.Theme, key string) {
 			case "error":
 				statusColor = t.Danger
 			}
-			chevron := "chevron-right"
-			if card.open {
-				chevron = "chevron-down"
-			}
 			ui.Column(c).Background(t.SurfaceHover).Border(1, t.Border).
 				Radius(radiusTab).Children(func() {
 				head := ui.ButtonBase(c.Key(fmt.Sprintf("%s:step:%d", key, sr.Index))).
 					Label(runbookStepTitle(sr)).Tooltip(runbookStepTitle(sr)).Padding(9, 10)
 				head.Children(func() {
 					ui.Row(c).FillWidth().Justify(ui.Start).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
-						ui.Icon(c, icon(chevron)).Size(12, 12).TextColor(t.TextMuted)
 						ui.Icon(c, icon(statusIcon)).Size(iconSize, iconSize).TextColor(statusColor)
 						ui.Text(c, runbookStepTitle(sr)).Font(mono).FontSize(fontSmall).Bold().TextColor(t.Text)
 						ui.Spacer(c)
 						if sr.DurationMs > 0 {
 							ui.Text(c, fmt.Sprintf("%dms", sr.DurationMs)).FontSize(fontMicro).TextColor(t.TextMuted)
 						}
+						// The same ▸/▾ marker the tables use, at the end of the head.
+						panelsChevron(c, t, card.open)
 					})
 				})
 				if head.Hovered() {
@@ -239,8 +236,7 @@ func (p *runbookPanel) view(c *ui.Context, t *ui.Theme, key string) {
 					card.open = !card.open
 				}
 				if card.open {
-					ui.Column(c).Padding(9, 10).Gap(6).BorderWidth(1, 0, 0, 0).
-						BorderColor(t.Border).Children(func() {
+					panelsExpand(c, t, func() {
 						if args := runbookStepArgs(sr); args != "" {
 							aiToolField(c, t, tr("参数"), args)
 						}

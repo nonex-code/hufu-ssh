@@ -34,13 +34,11 @@ func (a *App) filesQueueView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				fold := ui.ButtonBase(c.Key("f:queue:fold")).
 					Label(tr("展开或折叠传输队列")).Tooltip(tr("展开或折叠传输队列")).
 					Height(22).Padding(4, 2).Radius(5)
-				chev := "chevron-down"
-				if a.filesUI.folded {
-					chev = "chevron-right"
-				}
 				fold.Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icon(chev)).Size(11, 11).TextColor(t.TextMuted)
+						// The same 22-DIP ▸/▾ marker the tables use, ▾ while the
+						// queue is open.
+						panelsChevron(c, t, !a.filesUI.folded)
 						ui.Text(c, tr("传输队列")).FontSize(fontSmall).Bold().TextColor(t.Text)
 						if active > 0 {
 							ui.Textf(c, tr("%d 个进行中"), active).FontSize(fontMicro).TextColor(t.Accent)

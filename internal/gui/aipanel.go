@@ -424,10 +424,10 @@ func (a *App) aiMessageRow(c *ui.Context, t *ui.Theme, i int) {
 						markdown.Stream(c, part.text, &p.mdOpts)
 					}
 				case "reasoning":
-					a.aiReasoningView(c, t, part, msg.done || pi != len(msg.parts)-1)
+					a.aiReasoningView(c, t, part, msg.done || pi != len(msg.parts)-1, fmt.Sprintf("aipanel:fold:reasoning:%d:%d", i, pi))
 				case "tools":
 					label := fmt.Sprintf("%s · %d", tr("工具调用"), len(part.tools))
-					ui.Collapsible(c, label, part.openState(), func() {
+					panelsFold(c, t, fmt.Sprintf("aipanel:fold:tools:%d:%d", i, pi), label, part.openState(), func() {
 						ui.Column(c).Gap(gapSmall).Children(func() {
 							for ti := range part.tools {
 								a.aiToolCardView(c, t, &part.tools[ti],
@@ -437,7 +437,7 @@ func (a *App) aiMessageRow(c *ui.Context, t *ui.Theme, i int) {
 					})
 				case "events":
 					label := fmt.Sprintf("%s · %d", tr("其他事件"), len(part.events))
-					ui.Collapsible(c, label, part.openState(), func() {
+					panelsFold(c, t, fmt.Sprintf("aipanel:fold:events:%d:%d", i, pi), label, part.openState(), func() {
 						ui.Column(c).Gap(gapTight).Children(func() {
 							for _, ev := range part.events {
 								ui.Text(c, aiEventLine(ev)).FontSize(fontMicro).
@@ -458,12 +458,12 @@ func (a *App) aiMessageRow(c *ui.Context, t *ui.Theme, i int) {
 
 // aiReasoningView folds the model's thinking: the answer stays the loud part
 // of the message, while the thought is one line until the reader asks for it.
-func (a *App) aiReasoningView(c *ui.Context, t *ui.Theme, part *aiPanelPart, done bool) {
+func (a *App) aiReasoningView(c *ui.Context, t *ui.Theme, part *aiPanelPart, done bool, key string) {
 	label := tr("思考过程")
 	if !done {
 		label = tr("思考中…")
 	}
-	ui.Collapsible(c, label, part.openState(), func() {
+	panelsFold(c, t, key, label, part.openState(), func() {
 		ui.Text(c, part.text).Selectable().FontSize(fontSmall).
 			TextColor(t.TextMuted).LineHeight(1.5)
 	})
@@ -495,17 +495,11 @@ func (a *App) aiToolCardView(c *ui.Context, t *ui.Theme, tc *aiToolCard, key str
 	case "error":
 		statusIcon, statusColor = "x", t.Danger
 	}
-	chevron := "chevron-right"
-	if tc.open {
-		chevron = "chevron-down"
-	}
-
 	ui.Column(c).Background(t.SurfaceHover).Border(1, t.Border).
 		Radius(radiusTab).Children(func() {
 		head := ui.ButtonBase(c.Key(key)).Label(tc.name).Tooltip(tc.name).Padding(9, 10)
 		head.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(gapSmall).Children(func() {
-				ui.Icon(c, icon(chevron)).Size(12, 12).TextColor(t.TextMuted)
 				ui.Icon(c, icon(statusIcon)).Size(iconSize, iconSize).TextColor(statusColor)
 				ui.Text(c, tc.name).Font(mono).FontSize(fontSmall).Bold().TextColor(t.Text)
 				if badge := aiTerminalToolBadge(tc); badge != "" {
@@ -515,6 +509,8 @@ func (a *App) aiToolCardView(c *ui.Context, t *ui.Theme, tc *aiToolCard, key str
 				if tc.duration != "" {
 					ui.Text(c, tc.duration).FontSize(fontMicro).TextColor(t.TextMuted)
 				}
+				// The same ▸/▾ marker the tables use, at the end of the card's head.
+				panelsChevron(c, t, tc.open)
 			})
 		})
 		if head.Hovered() {
@@ -524,8 +520,7 @@ func (a *App) aiToolCardView(c *ui.Context, t *ui.Theme, tc *aiToolCard, key str
 			tc.open = !tc.open
 		}
 		if tc.open {
-			ui.Column(c).Padding(9, 10).Gap(6).BorderWidth(1, 0, 0, 0).
-				BorderColor(t.Border).Children(func() {
+			panelsExpand(c, t, func() {
 				if tc.args != "" {
 					aiToolField(c, t, tr("参数"), tc.args)
 				}

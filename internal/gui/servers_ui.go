@@ -65,50 +65,22 @@ func lastConnected(recent []recentConn, alias string) (time.Time, bool) {
 // instead of a bare glyph: 连接 and 运维… are the two things one does with a
 // server, and a row full of identical icons hides which one is the main act.
 // The accessible name still carries the alias (连接 prod), so screen readers and
-// tests tell the rows apart.
+// tests tell the rows apart. It is the window's own button with an icon
+// (ctButtonAt): the plain kind, or the primary one for the main act.
 func serversActionButton(c *ui.Context, t *ui.Theme, key, label, iconName, text string, primary bool, on func()) ui.Element {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
-		Height(controlH).Padding(0, 9).Radius(radiusTab).Gap(gapTight).
-		Border(1, t.Border).Background(t.Surface)
-	color, hover := t.Text, t.SurfaceHover
+	kind := ctButtonPlain
 	if primary {
-		color, hover = t.AccentText, t.AccentHover
-		el = el.Background(t.Accent).BorderColor(t.Accent)
+		kind = ctButtonPrimary
 	}
-	el.Children(func() {
-		ui.Icon(c, icon(iconName)).Size(iconSize-2, iconSize-2).TextColor(color)
-		ui.Text(c, text).FontSize(fontSmall).TextColor(color).SingleLine()
-	})
-	if el.Hovered() {
-		el.Background(hover)
-	}
-	if el.Clicked() && on != nil {
-		on()
-	}
-	return el
+	return ctButtonAt(c, t, key, label, text, iconName, kind, label, true, on)
 }
 
 // serversRowButton is the compact button of the selection row: the small type
 // and tight padding keep six actions and the counter on one line even at the
-// manager's 560px minimum width. It draws the same pill as ctButton's row kind
-// and adds the disabled look ctButton has not got, which 批量执行/批量传输 need
-// while nothing is selected.
+// manager's 560px minimum width. It is the window's row kind (ctButtonRow) with
+// the disabled state 批量执行 / 批量传输 need while nothing is selected.
 func serversRowButton(c *ui.Context, t *ui.Theme, key, label string, enabled bool, on func()) {
-	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).Height(controlH-6).Padding(0, 8).
-		Radius(radiusTab).Border(1, t.Border).Background(t.Surface)
-	color := t.Text
-	if !enabled {
-		color = t.TextMuted.Alpha(0.6)
-		el = el.BorderColor(t.Border.Alpha(0.5)).Disabled(true)
-	} else if el.Hovered() {
-		el = el.Background(t.SurfaceHover)
-	}
-	el.Children(func() {
-		ui.Text(c, label).FontSize(fontMicro).TextColor(color).SingleLine()
-	})
-	if el.Clicked() && enabled && on != nil {
-		on()
-	}
+	ctButtonOn(c, t, key, label, ctButtonRow, label, enabled, on)
 }
 
 // serversBadge is a small state pill in the manager's header (筛选中): no

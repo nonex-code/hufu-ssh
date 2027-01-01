@@ -263,7 +263,9 @@ func (a *App) paneToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab, s side) {
 			a.touchSide(s)
 			a.filesRenameSide(tb, s)
 		})
-		a.textButton(c, t, prefix+"delete", tr("删除"), t.Danger, p.count() > 0, func() {
+		// The destructive action is the window's own danger button, the same
+		// look as 停止 in a forward row or 删除 in a table row (audit P2-3).
+		ctButtonOn(c, t, prefix+"delete", tr("删除"), ctButtonRowDanger, tr("删除选中的条目"), p.count() > 0, func() {
 			a.touchSide(s)
 			a.paneDelete(tb, s)
 		})
@@ -391,6 +393,11 @@ func (a *App) navButton(c *ui.Context, t *ui.Theme, key, name, label string, ena
 // textButton is a flat text control in a pane's toolbar. The words are painted
 // through buttonText (a ButtonBase draws only its children), so the action is
 // legible without hovering; a disabled one fades to the muted color.
+//
+// It is the toolbar's flat control, not an inline button of a panel: the four
+// states of ctButton are for the actions inside panels (audit P2-3 boundary).
+// A destructive toolbar action still uses the one danger look —
+// ctButtonOn(…, ctButtonRowDanger, …), as 删除 in the file pane does.
 func (a *App) textButton(c *ui.Context, t *ui.Theme, key, label string, color ui.Color, enabled bool, on func()) {
 	el := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).
 		Height(22).Padding(6, 2).Radius(5)
@@ -450,15 +457,13 @@ func (a *App) dirRow(c *ui.Context, t *ui.Theme, tb *terminalTab, s side, e agen
 			ui.Box(c).Width(float32(depth) * 12).Shrink(0)
 		}
 		if e.Dir {
-			ch := "chevron-right"
-			if p.expanded[e.Path] {
-				ch = "chevron-down"
-			}
 			btn := ui.ButtonBase(c.Key(prefix + "expand:" + e.Path)).
 				Label(tr("展开或折叠 ") + e.Name).Tooltip(tr("展开或折叠")).
-				Width(14).Height(14).Radius(3)
+				Width(panelsChevronW).Height(14).Radius(3)
 			btn.Children(func() {
-				ui.Icon(c, icon(ch)).Size(11, 11).TextColor(t.TextMuted)
+				// The same 22-DIP ▸/▾ marker the tables use; the tree's own
+				// disclosure, so a folder opens the way a table row does.
+				panelsChevron(c, t, p.expanded[e.Path])
 			})
 			if btn.Hovered() {
 				btn.Background(t.SurfacePressed)
