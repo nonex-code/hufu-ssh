@@ -408,6 +408,130 @@ func TestRunRunbookReportsPerHostHaveSafeNames(t *testing.T) {
 	}
 }
 
+// The per-host budget also travels to the daemon as req.Timeout: the daemon's
+// handleExec only honours req.Timeout, and it runs every request on
+// context.Background(), so a client context alone would leave the remote
+// command running after the row already says timeout.
+func TestRunCommandTimeoutTravelsAsRequestTimeout(t *testing.T) {
+	call := func(req proto.Request) proto.Response {
+		code := 0
+		return proto.Response{OK: true, Host: req.Host, ExitCode: &code}
+	}
+
+	rec := &recorder{}
+	Run(context.Background(), []string{"web1"}, Task{Kind: KindCommand, Command: "sleep 120"},
+		rec.call(call), Options{Timeout: 5 * time.Second, Source: proto.SourceCLI})
+	reqs := rec.requests()
+	if len(reqs) != 1 || reqs[0].Timeout != 5 {
+		t.Fatalf("req.Timeout = %+v, want 5 seconds", reqs)
+	}
+
+	rec = &recorder{}
+	Run(context.Background(), []string{"web1"}, Task{Kind: KindCommand, Command: "id"},
+		rec.call(call), Options{Source: proto.SourceCLI})
+	reqs = rec.requests()
+	if len(reqs) != 1 || reqs[0].Timeout != 0 {
+		t.Fatalf("req.Timeout = %+v, want 0 when no budget was set", reqs)
+	}
+}
+
+// The runbook requests carry the daemon timeout too, computed from what is
+// left of the host's budget when the step starts (rounded up), and leave it 0
+// when no budget was set.
+func TestRunRunbookTimeoutTravelsAsRequestTimeout(t *testing.T) {
+	factsPath := writeRunbook(t, `{"schema":1,"id":"m2t1","steps":[{"name":"collect","facts":["os"]}]}`)
+	safePath := writeRunbook(t, `{"schema":1,"id":"m2t2","steps":[`+
+		`{"name":"first","safe":"ssh_safe_chmod","args":{"path":"/tmp/a","mode":"0644"}},`+
+		`{"name":"second","safe":"ssh_safe_chmod","args":{"path":"/tmp/b","mode":"0644"}}]}`)
+
+	t.Run("collect carries the budget", func(t *testing.T) {
+		rec := &recorder{}
+		call := rec.call(func(req proto.Request) proto.Response {
+			code := 0
+			return proto.Response{OK: true, Host: req.Host, ExitCode: &code, Stdout: factsGolden}
+		})
+		Run(context.Background(), []string{"web1"}, Task{Kind: KindRunbook, Runbook: factsPath}, call,
+			Options{Timeout: 10 * time.Second, Source: proto.SourceCLI, SessionID: "t"})
+		reqs := rec.requests()
+		if len(reqs) != 1 || reqs[0].Timeout <= 0 || reqs[0].Timeout > 10 {
+			t.Fatalf("collect req.Timeout = %+v, want 1..10 seconds", reqs)
+		}
+	})
+
+	t.Run("no budget leaves the timeout 0", func(t *testing.T) {
+		rec := &recorder{}
+		call := rec.call(func(req proto.Request) proto.Response {
+			code := 0
+			return proto.Response{OK: true, Host: req.Host, ExitCode: &code, Stdout: factsGolden}
+		})
+		Run(context.Background(), []string{"web1"}, Task{Kind: KindRunbook, Runbook: factsPath}, call,
+			Options{Source: proto.SourceCLI, SessionID: "t"})
+		reqs := rec.requests()
+		if len(reqs) != 1 || reqs[0].Timeout != 0 {
+			t.Fatalf("collect req.Timeout = %+v, want 0 with no budget", reqs)
+		}
+	})
+
+	t.Run("each step gets what is left of the budget", func(t *testing.T) {
+		rec := &recorder{}
+		calls := 0
+		call := rec.call(func(req proto.Request) proto.Response {
+			calls++
+			if calls == 1 {
+				// The first step eats half the budget; the second request must
+				// ask the daemon for the remainder, not the original number.
+				time.Sleep(1500 * time.Millisecond)
+			}
+			code := 0
+			return proto.Response{OK: true, Host: req.Host, ExitCode: &code}
+		})
+		report := Run(context.Background(), []string{"web1"},
+			Task{Kind: KindRunbook, Runbook: safePath, DryRun: true}, call,
+			Options{Timeout: 3 * time.Second, Source: proto.SourceCLI, SessionID: "t"})
+		if !report.OK {
+			t.Fatalf("report = %+v", report)
+		}
+		reqs := rec.requests()
+		if len(reqs) != 2 {
+			t.Fatalf("requests = %d, want one per safe step: %+v", len(reqs), reqs)
+		}
+		if reqs[0].Timeout != 3 {
+			t.Fatalf("first step req.Timeout = %d, want 3", reqs[0].Timeout)
+		}
+		if reqs[1].Timeout < 1 || reqs[1].Timeout > 2 {
+			t.Fatalf("second step req.Timeout = %d, want 1 or 2 (what is left of 3s after ~1.5s)", reqs[1].Timeout)
+		}
+	})
+}
+
+// requestTimeout rounds the remaining deadline up to whole seconds, and sends
+// nothing (0) when the context has no deadline.
+func TestRequestTimeoutRounding(t *testing.T) {
+	if got := requestTimeout(context.Background()); got != 0 {
+		t.Fatalf("no deadline = %d, want 0", got)
+	}
+	for _, tc := range []struct {
+		budget time.Duration
+		want   int
+	}{
+		{5 * time.Second, 5},
+		{10 * time.Second, 10},
+		{2*time.Second + 500*time.Millisecond, 3}, // rounded up
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), tc.budget)
+		if got := requestTimeout(ctx); got != tc.want {
+			t.Errorf("requestTimeout(%v) = %d, want %d", tc.budget, got, tc.want)
+		}
+		cancel()
+	}
+	// An already expired context still asks the daemon to stop at once.
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if got := requestTimeout(ctx); got != 1 {
+		t.Fatalf("expired deadline = %d, want 1", got)
+	}
+}
+
 // The row summary is capped: a runbook with many steps cannot push a huge
 // report into the matrix, and the cut keeps the text valid UTF-8.
 func TestRunbookRowSummaryIsCapped(t *testing.T) {

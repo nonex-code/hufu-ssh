@@ -11,6 +11,7 @@ package cluster
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -156,9 +157,37 @@ func runCommand(ctx context.Context, host string, t Task, call Call, opts Option
 			Tool:      ToolCommand,
 			SessionID: opts.SessionID,
 			Command:   []string{t.Command},
+			Timeout:   requestTimeout(ctx),
 		})
 	}
 	return daemon.ExecTask(perHost)(ctx, host)
+}
+
+// requestTimeout turns the host's remaining deadline into the daemon's own
+// Timeout (whole seconds, rounded up).
+//
+// The daemon's handleExec only honours req.Timeout, and it runs each request on
+// context.Background(): a client context that expires stops us waiting but
+// leaves the remote command running (and a runbook step's script too). So the
+// per-host budget has to travel to the daemon, exactly as `exec --hosts
+// --timeout S` already does. Without a deadline there is nothing to send (0
+// keeps the daemon's own default).
+func requestTimeout(ctx context.Context) int {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		// Already expired: ask the daemon to stop the command at once rather
+		// than letting it run unbounded.
+		return 1
+	}
+	secs := int(math.Ceil(remaining.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	return secs
 }
 
 // runRunbook runs one runbook against one host through runbook.Executor, the
@@ -185,6 +214,10 @@ func runRunbook(ctx context.Context, host string, rb runbook.Runbook, t Task, ca
 			SessionID:       session,
 			Command:         []string{script},
 			RequireApproval: execute,
+			// The daemon stops a step that runs past the host's remaining
+			// budget: a client context alone would leave the remote script
+			// running (see requestTimeout).
+			Timeout: requestTimeout(ctx),
 		})
 		return stepOutput(resp)
 	}
@@ -196,7 +229,7 @@ func runRunbook(ctx context.Context, host string, rb runbook.Runbook, t Task, ca
 			Tool:      tool,
 			SessionID: session,
 			Command:   []string{facts.CollectCommand},
-			Timeout:   60,
+			Timeout:   requestTimeout(ctx),
 		})
 		out := stepOutput(resp)
 		if out.ErrorCode != "" || out.ExitCode != 0 {

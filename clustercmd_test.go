@@ -916,6 +916,43 @@ func TestClusterRunRunbook(t *testing.T) {
 	}
 }
 
+// --timeout is both the client's per-host budget and the daemon's own Timeout
+// on every request: the CLI default is 20 seconds, an explicit --timeout 7
+// sends 7, and the row that runs past it is a timeout row.
+func TestClusterRunTimeoutReachesTheDaemon(t *testing.T) {
+	clusters := []proto.ClusterInfo{{Name: "web", Members: []string{"web1"}}}
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"cluster", "run", "web", "--cmd", "id", "--timeout", "7"}, 7},
+		{[]string{"cluster", "run", "web", "--cmd", "id"}, 20},
+	} {
+		ep, requests := runDaemon(t, clusters, func(host, command string) proto.Response {
+			code := 0
+			return proto.Response{OK: true, Host: host, ExitCode: &code}
+		})
+		full := append(append([]string{}, tc.args...), "--endpoint", ep)
+		code, out := captureStdout(t, func() int { return run(full) })
+		if code != 0 {
+			t.Fatalf("%v: exit = %d; out = %s", tc.args, code, out)
+		}
+		found := false
+		for _, req := range requests() {
+			if req.Op != proto.OpExec {
+				continue
+			}
+			found = true
+			if req.Timeout != tc.want {
+				t.Fatalf("%v: req.Timeout = %d, want %d", tc.args, req.Timeout, tc.want)
+			}
+		}
+		if !found {
+			t.Fatalf("%v: no exec request was sent", tc.args)
+		}
+	}
+}
+
 func TestClusterRunFlagReaders(t *testing.T) {
 	for _, tc := range []struct {
 		in   string
