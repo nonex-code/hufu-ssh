@@ -199,17 +199,22 @@ func TestShortcutGlobalActions(t *testing.T) {
 		}
 	}
 
-	// Ctrl+Shift+A toggles the AI panel, as it always did.
+	// Ctrl+Shift+A opens the AI Copilot page tab, as the menu row's button does
+	// (singleton, like every page). The sidebar beside the sessions is the
+	// page's own 停靠为侧栏 switch now, not a second meaning for this key.
 	if a.aiPanel.open {
-		t.Fatal("the AI panel starts open")
+		t.Fatal("the AI sidebar starts open")
 	}
 	press(tt, ui.Ctrl|ui.Shift, ui.KeyA)
-	if !a.aiPanel.open {
-		t.Fatal("Ctrl+Shift+A did not open the AI panel")
+	if !a.pageOpen(pageCopilot) || a.activePage != pageCopilot {
+		t.Fatalf("Ctrl+Shift+A did not open the AI Copilot page: pages=%v active=%q", a.pages, a.activePage)
+	}
+	if a.aiPanel.open {
+		t.Fatal("Ctrl+Shift+A opened the sidebar too; the page's dock switch owns that")
 	}
 	press(tt, ui.Ctrl|ui.Shift, ui.KeyA)
-	if a.aiPanel.open {
-		t.Fatal("Ctrl+Shift+A did not close the AI panel")
+	if len(a.pages) != 1 || a.activePage != pageCopilot {
+		t.Fatalf("a second Ctrl+Shift+A changed the page tabs: pages=%v active=%q", a.pages, a.activePage)
 	}
 }
 

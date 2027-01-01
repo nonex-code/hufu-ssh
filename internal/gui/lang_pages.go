@@ -1,13 +1,18 @@
 package gui
 
-// The English text of the page tabs (pages.go) and of the windows a tab is
-// torn out into (detached.go). The page titles themselves are the ones the
-// menu row already uses, so they are already in the catalogue.
+// The English text of the page tabs (pages.go), of the windows a tab is torn
+// out into (detached.go), and of the AI Copilot page's own controls (the dock
+// switch and the empty state, aipanel.go). The page titles themselves are the
+// ones the menu row already uses, so they are already in the catalogue.
 func init() {
 	for zh, en := range map[string]string{
 		"关闭窗口":  "Close window",
 		"关闭页面 ": "Close page ",
 		"单击切换到该页面；拖出窗口可拆成独立窗口": "Click for this page; drag the tab out into a window of its own",
+		"作为标签页打开":  "Open as a tab",
+		"停靠为侧栏":    "Dock as sidebar",
+		"取消侧栏":     "Undock sidebar",
+		"打开 AI 设置": "Open AI settings",
 	} {
 		if _, ok := enCatalog[zh]; !ok {
 			enCatalog[zh] = en

@@ -176,9 +176,9 @@ func TestSessionTabClickLeavesAPage(t *testing.T) {
 	}
 }
 
-// TestAllSixPagesOpenAsTabs: each of the six pages opens its own place on the
-// strip and draws itself in the content area — not in a window of its own.
-func TestAllSixPagesOpenAsTabs(t *testing.T) {
+// TestAllSevenPagesOpenAsTabs: each of the seven pages opens its own place on
+// the strip and draws itself in the content area — not in a window of its own.
+func TestAllSevenPagesOpenAsTabs(t *testing.T) {
 	cases := []struct {
 		id     string
 		open   func(a *App)
@@ -191,6 +191,9 @@ func TestAllSixPagesOpenAsTabs(t *testing.T) {
 		{pageActivity, func(a *App) { a.openActivity() }, "活动日志", "活动日志 · "},
 		{pageCompleter, func(a *App) { a.openCompleterPanel() }, "命令补全", "最常用命令"},
 		{pageHelp, func(a *App) { a.openHelp() }, "帮助", "快速开始"},
+		// The copilot page with no engine behind it (this app has none) says
+		// AI is off — see copilot_page_test.go for the page with an engine.
+		{pageCopilot, func(a *App) { a.openCopilot() }, "AI Copilot", "AI 未启用"},
 	}
 	for _, tc := range cases {
 		a := readyApp(demoHosts...)
