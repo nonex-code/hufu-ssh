@@ -210,15 +210,18 @@ func TestClusterSectionsInTheServerManager(t *testing.T) {
 	}
 
 	// Opening prod reads its matrix and lists its members as server rows: the
-	// member is in the cluster section and in its host group, so the row's
-	// action is drawn twice.
+	// member is in the cluster section and in its host group, so its row is
+	// drawn twice (a row is an entry: its 连接 is in the panel it opens).
 	clusterExpand(t, tt, "prod")
 	clusterWaitRead(t, a, tt, "prod", 2)
 	if !tt.HasText("监控矩阵 · prod") {
 		t.Fatalf("the matrix did not open with the section: %v", tt.Texts())
 	}
-	if got := countExactLabel(tt, "连接 web-1"); got != 2 {
-		t.Fatalf("连接 web-1 is drawn %d times, want 2 (its host group and its cluster): %v", got, tt.Texts())
+	if got := countExactLabel(tt, "选择 web-1"); got != 2 {
+		t.Fatalf("the web-1 row is drawn %d times, want 2 (its host group and its cluster): %v", got, tt.Texts())
+	}
+	if tt.HasText("连接 web-1") {
+		t.Fatalf("a folded member row shows its actions: %v", tt.Texts())
 	}
 	if !tt.HasText("正常 1 · 警告 1") {
 		t.Fatalf("the section's health summary does not count the members: %v", tt.Texts())
@@ -236,8 +239,8 @@ func TestClusterSectionsInTheServerManager(t *testing.T) {
 	if _, ok := tt.Find("db-1"); !ok {
 		t.Fatalf("stage's member db-1 is not on the page: %v", tt.Texts())
 	}
-	if got := countExactLabel(tt, "连接 web-1"); got != 1 {
-		t.Fatalf("连接 web-1 is drawn %d times, want 1 (its host group only): %v", got, tt.Texts())
+	if got := countExactLabel(tt, "选择 web-1"); got != 1 {
+		t.Fatalf("the web-1 row is drawn %d times, want 1 (its host group only): %v", got, tt.Texts())
 	}
 	if a.ensureCluster().sel != "stage" {
 		t.Fatalf("sel = %q, want stage", a.ensureCluster().sel)
@@ -273,11 +276,20 @@ func TestClusterSectionHoldsMatrixAndRunPanel(t *testing.T) {
 			head, matrix, run, next)
 	}
 	// The member hosts are the manager's own rows inside the section too.
-	for _, want := range []string{"连接 web-1", "编辑 web-1", "连接 web-2"} {
+	for _, want := range []string{"选择 web-1", "选择 web-2"} {
 		if _, ok := tt.Find(want); !ok {
 			t.Fatalf("the open cluster does not list its member as a server row (%q): %v", want, tt.Texts())
 		}
 	}
+	// A member row opens its actions like every other row: the cluster's own
+	// row (its key carries the cluster's name), one row at a time.
+	a.hostsUI.openRow = "srv:cl:prod:row:web-1"
+	tt.Frame()
+	if _, ok := tt.Find("连接 web-1"); !ok {
+		t.Fatalf("the member row does not open its actions: %v", tt.Texts())
+	}
+	a.hostsUI.openRow = ""
+	tt.Frame()
 	// The host groups are still there, below the clusters.
 	ungrouped := line(tr("未分组"))
 	if ungrouped < next {
@@ -335,10 +347,10 @@ func TestClusterSectionsFollowTheFilter(t *testing.T) {
 	}
 	// Only the matching member is listed as a row of the open cluster, and the
 	// matrix (what the operator is reading) is still there.
-	if got := countExactLabel(tt, "连接 web-1"); got != 2 {
-		t.Fatalf("连接 web-1 is drawn %d times, want 2 (its group and the open cluster): %v", got, tt.Texts())
+	if got := countExactLabel(tt, "选择 web-1"); got != 2 {
+		t.Fatalf("the web-1 row is drawn %d times, want 2 (its group and the open cluster): %v", got, tt.Texts())
 	}
-	if got := countExactLabel(tt, "连接 web-2"); got != 0 {
+	if got := countExactLabel(tt, "选择 web-2"); got != 0 {
 		t.Fatalf("the filter kept a non-matching member row: %v", tt.Texts())
 	}
 	if !tt.HasText("监控矩阵 · prod") {
@@ -618,8 +630,8 @@ func TestClusterWindowSwitchCancelsTheReadInFlight(t *testing.T) {
 	}
 	if _, ok := tt.Find("slow-1"); ok {
 		// slow-1 is still listed under its host group, but it is no longer a
-		// member row of an open cluster: one 连接 slow-1, not two.
-		if got := countExactLabel(tt, "连接 slow-1"); got != 1 {
+		// member row of an open cluster: one row, not two.
+		if got := countExactLabel(tt, "选择 slow-1"); got != 1 {
 			t.Fatalf("the old cluster's member stayed in the open section: %v", tt.Texts())
 		}
 	}

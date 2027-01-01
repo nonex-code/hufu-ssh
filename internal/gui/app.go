@@ -267,6 +267,17 @@ type App struct {
 
 	// copyText is swapped in tests so no system clipboard is needed.
 	copyText func(string)
+
+	// The settings pages' per-row state, main thread only: which MCP server
+	// card the last 测试连接 answer belongs to and what it said (mcpTestFor /
+	// mcpTestNote), and which server of the MCP list / which AI model is one
+	// press away from being deleted (mcpDelFor / modelDelFor). Each answer and
+	// each second confirmation is drawn in the card of the row it is about
+	// (#507 P1-2⑦, #510 P2-4).
+	mcpTestFor  string
+	mcpTestNote string
+	mcpDelFor   string
+	modelDelFor string
 }
 
 // Run opens the window and blocks until the app quits.

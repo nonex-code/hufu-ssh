@@ -103,6 +103,7 @@ func (a *App) scriptSafeFlow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *sc
 	if st.safeSel == "" {
 		opsEmpty(c, t, tr("先选择一个安全动作"),
 			tr("按「直接做」挑一个 ssh_safe_* 安全动作：它先生成计划并跑只读预检，确认后才会改主机。"))
+		scriptErrLine(c, t, st, scriptErrSafe)
 		return
 	}
 	a.scriptSafeFormView(c, t, tb, st)
@@ -173,6 +174,9 @@ func (a *App) scriptSafeFormView(c *ui.Context, t *ui.Theme, tb *terminalTab, st
 				opsButton(c, t, "script:safe:ask", tr("准备执行"), func() { a.scriptSafeAskReal(tb) })
 			}
 		})
+		// The form's own errors (a missing argument, a plan built from other
+		// arguments) are stated under the buttons of this very card.
+		scriptErrLine(c, t, st, scriptErrSafe)
 	})
 }
 
@@ -295,6 +299,7 @@ func (a *App) scriptRunbookFlow(c *ui.Context, t *ui.Theme, tb *terminalTab, st 
 	if st.rb == nil {
 		ui.Text(c, tr("选一个处置流程（Runbook）预览它的步骤，先试运行（dry-run）再决定是否真跑。")).
 			FontSize(fontSmall).TextColor(t.TextMuted)
+		scriptErrLine(c, t, st, scriptErrRunbook)
 		return
 	}
 	info := st.runbookInfo(st.rbSel)
@@ -335,6 +340,8 @@ func (a *App) scriptRunbookFlow(c *ui.Context, t *ui.Theme, tb *terminalTab, st 
 			opsPrimary(c, t, "script:rb:dry", tr("试运行（dry-run）"), func() { a.scriptRunbookStart(tb, true) })
 			opsButton(c, t, "script:rb:real", tr("真实运行"), func() { a.scriptRunbookAskReal(tb) })
 		})
+		// A runbook that would not load or start says so under these buttons.
+		scriptErrLine(c, t, st, scriptErrRunbook)
 	})
 	if st.rbPanel == nil {
 		ui.Text(c, tr("还没有处置流程运行记录")).FontSize(fontSmall).TextColor(t.TextMuted)

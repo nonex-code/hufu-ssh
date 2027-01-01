@@ -366,13 +366,27 @@ func TestForwardStopDropsTheRow(t *testing.T) {
 	tb := &terminalTab{id: 1, host: "prod", forwardPane: newForwardPane()}
 	a := forwardUXApp(tb)
 	tb.forwardPane.open = true
-	// A zero-value Forward is enough for the row: the badge, status and stop
-	// button draw, and Close is safe on it.
+	// A zero-value Forward is enough for the row: the badge, status and the
+	// panel open, and Close is safe on it.
 	tb.forwardPane.list = []*agent.Forward{{}}
 	tt := ui.NewTester(a.view, 1200, 900)
 	tt.Frame()
 	if !tt.HasText("运行中") {
 		t.Fatalf("live row has no status: %v", tt.Texts())
+	}
+	// A rule is a list entry only: 停止 lives in the panel the row opens
+	// (#533 原则 2).
+	if tt.HasText("停止") {
+		t.Fatalf("a folded rule already shows 停止: %v", tt.Texts())
+	}
+	row := mustFind(t, tt, "运行中")
+	if err := tt.Click("运行中"); err != nil {
+		t.Fatalf("open the rule's panel: %v", err)
+	}
+	tt.Frame()
+	stop := mustFind(t, tt, "停止")
+	if stop.Y <= row.Y {
+		t.Errorf("停止 (y=%.0f) is not under its rule (y=%.0f)", stop.Y, row.Y)
 	}
 	if err := tt.Click("停止"); err != nil {
 		t.Fatalf("click 停止: %v", err)

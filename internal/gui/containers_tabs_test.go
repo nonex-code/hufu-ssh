@@ -474,12 +474,20 @@ func TestK8sTabListsReadsAndWrites(t *testing.T) {
 	}
 
 	// scale arms the strip with the replicas input; 确认 sends it with
-	// RequireApproval. The deployments row opens first, as every row does.
+	// RequireApproval. The deployments row opens first, as every row does, and
+	// 扩缩容 opens its input under the row: 确定 arms the command it holds.
 	ex.k8sReplicas = "3"
 	tt.Frame()
 	openRowInTable(t, tt, "web")
 	if err := tt.Click("扩缩容"); err != nil {
 		t.Fatalf("click 扩缩容: %v", err)
+	}
+	tt.Frame()
+	if p := tb.containerPane.pendingWrite(); p != nil {
+		t.Fatalf("扩缩容 armed the strip before 确定: %+v", p)
+	}
+	if err := tt.Click("确定"); err != nil {
+		t.Fatalf("click 确定: %v", err)
 	}
 	tt.Frame()
 	p := tb.containerPane.pendingWrite()

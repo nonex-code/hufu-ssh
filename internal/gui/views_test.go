@@ -1137,12 +1137,28 @@ func TestServersWindow(t *testing.T) {
 	tt := ui.NewTester(a.serversView, 760, 560)
 
 	for _, want := range []string{
-		"服务器 · 2", "prod", "staging", "deploy@10.0.0.5:22", "key",
-		"连接 prod", "编辑 prod", "删除 prod",
-		"连接 staging", "编辑 staging", "添加服务器",
+		"服务器 · 2", "prod", "staging", "deploy@10.0.0.5:22", "key", "添加服务器",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
+		}
+	}
+	// A row is a list entry only: its 连接 / 编辑 / 删除 are in the panel under
+	// it (#533 原则 2).
+	for _, gone := range []string{"连接 prod", "编辑 prod", "删除 prod", "连接 staging"} {
+		if tt.HasText(gone) {
+			t.Fatalf("a folded row shows %q: %v", gone, tt.Texts())
+		}
+	}
+	for _, alias := range []string{"prod", "staging"} {
+		if err := tt.Click(alias); err != nil {
+			t.Fatalf("open row %s: %v", alias, err)
+		}
+		tt.Frame()
+		for _, want := range []string{"连接 " + alias, "编辑 " + alias, "删除 " + alias} {
+			if !tt.HasText(want) {
+				t.Fatalf("missing %q under row %s in %v", want, alias, tt.Texts())
+			}
 		}
 	}
 
@@ -1152,7 +1168,7 @@ func TestServersWindow(t *testing.T) {
 	if !tt.HasText("staging") {
 		t.Fatalf("filtered host missing: %v", tt.Texts())
 	}
-	if tt.HasText("编辑 prod") {
+	if tt.HasText("连接 prod") || tt.HasText("编辑 prod") {
 		t.Fatalf("prod should be filtered out: %v", tt.Texts())
 	}
 }
@@ -1520,12 +1536,31 @@ func TestServersViewShowsGroups(t *testing.T) {
 	tt := ui.NewTester(a.serversView, 760, 620)
 	for _, want := range []string{
 		"生产", "测试", "未分组", "web1", "web2", "db1", "loose",
-		"在 生产 中添加服务器", "重命名分组 生产", "解散分组 生产",
-		"把 loose 移到分组",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %v", want, tt.Texts())
 		}
+	}
+	// The group actions and the row's 移到分组 live in the panels the headers
+	// and rows open (#533 原则 2).
+	if tt.HasText("在 生产 中添加服务器") || tt.HasText("把 loose 移到分组") {
+		t.Fatalf("a folded group or row shows its actions: %v", tt.Texts())
+	}
+	if err := tt.Click("生产"); err != nil {
+		t.Fatalf("open the 生产 group panel: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"在 生产 中添加服务器", "重命名分组 生产", "解散分组 生产"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in the group panel: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("loose"); err != nil {
+		t.Fatalf("open the loose row: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("把 loose 移到分组") {
+		t.Fatalf("the row panel has no 移到分组: %v", tt.Texts())
 	}
 }
 
