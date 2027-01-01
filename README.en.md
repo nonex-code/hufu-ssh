@@ -562,13 +562,15 @@ with an 「打开 AI 设置」 button.
   (`completer_abbr_add` / `completer_abbr_delete` / `completer_prefs` (`paused` /
   `sanitize` / `retention_days` 1..3650, only the fields given) /
   `completer_clear_host` (irreversible; the dry run counts the entries, bytes
-  and the `<hash>.jsonl` file), writing `~/.hufu-ssh/complete/`), settings
+  and the `<hash>.jsonl` file), writing `~/.hufu-ssh/complete/`; while the completion page is open in the window,
+  any switch on it writes the whole prefs.json back and may overwrite an outside
+  change — close that page or reopen the window for it to take effect), settings
   allow-list 2 (`settings_get` read-only; `settings_set` changes only `theme` =
   `system|light|dark|paper|mint|navy|charcoal|forest|night`, `terminal_theme` =
   `window|catppuccin|tokyonight|onedark|solarized`, `language` = `system|zh|en`,
   keeping every other gui.json key as it was; a running window writes its whole
   in-memory copy back when it closes, so closing the window first is safest),
-  AI sessions 2 (`ai_session_list` read-only; `ai_session_delete` deletes one or
+  AI sessions 2 (`ai_session_list` read-only, newest `updated` first; `ai_session_delete` deletes one or
   several conversation files and rewrites the index under
   `~/.hufu-ssh/ai-sessions/`) — those 6 writes never reach the daemon either.
   These same 65 named tools are also the
