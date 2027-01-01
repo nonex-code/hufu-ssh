@@ -35,7 +35,7 @@ func (s *Server) handleConfigEdit(ctx context.Context, req proto.Request) proto.
 	}
 	if s.onConfigWrite == nil {
 		return fail(proto.ErrUnsupported,
-			"this daemon has no catalogue writer: only the window (which holds the vault key) can change hosts, groups, clusters and forwards", req.Host)
+			"no catalogue writer in this daemon: hosts, groups, clusters and forwards can only be changed by the window process that holds the vault master key (agent.UpdateConfig) — open hufu-ssh and edit the catalogue there", req.Host)
 	}
 	// A human approves a catalogue edit (the gate never lowers a policy: it
 	// only adds the RequireApproval reason on top of the configured ones).

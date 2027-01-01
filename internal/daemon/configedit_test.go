@@ -75,6 +75,11 @@ func TestConfigEditWithoutWriterIsUnsupported(t *testing.T) {
 	if resp.Error == nil || resp.Error.Code != proto.ErrUnsupported {
 		t.Fatalf("resp = %+v, want unsupported", resp)
 	}
+	for _, want := range []string{"vault master key", "window"} {
+		if !strings.Contains(resp.Error.Message, want) {
+			t.Fatalf("message %q does not tell the caller who can change the catalogue (want %q)", resp.Error.Message, want)
+		}
+	}
 }
 
 // A catalogue edit from a model-facing front end carries RequireApproval, so
