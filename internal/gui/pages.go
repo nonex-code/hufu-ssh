@@ -5,18 +5,24 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The seven standalone pages (settings, the server manager, the script
-// library, the activity log, the completion panel, the cluster window and the
-// help) are not windows of their own any more: each one is a page tab in the
-// main window's tab strip, beside the home tab and the sessions. A page tab
-// can be dragged out into a window of its own again (detached.go), and a
-// second click on the menu button only brings the page tab that is already
-// open to the front.
+// The standalone pages (settings, the server manager, the script library, the
+// activity log, the completion panel, the cluster window, the help — and the
+// AI Copilot) are not windows of their own: each one is a page tab in the main
+// window's tab strip, beside the home tab and the sessions. A page tab can be
+// dragged out into a window of its own again (detached.go), and a second click
+// on the menu button only brings the page tab that is already open to the
+// front.
+//
+// The AI Copilot is the one page that also has a second form: the sidebar
+// beside the sessions (a.aiPanel.open, ui.SplitPercent in views.go). The page
+// tab is what the menu button and Ctrl+Shift+A open; the sidebar is switched
+// from the page's own header (停靠为侧栏 / 取消侧栏), so no button does two
+// different things.
 //
 // The page's own state stays on the App (a.settingsTab, a.ops, a.clusterSt,
-// a.completerUI, a.hostsUI, the activity filter, the help state), so closing
-// the tab and opening it again — or tearing it out and closing that window —
-// loses nothing but the tab.
+// a.completerUI, a.hostsUI, the activity filter, the help state, a.aiPanel), so
+// closing the tab and opening it again — or tearing it out and closing that
+// window — loses nothing but the tab.
 const (
 	pageSettings  = "settings"
 	pageServers   = "servers"
@@ -25,6 +31,7 @@ const (
 	pageCompleter = "completer"
 	pageCluster   = "cluster"
 	pageHelp      = "help"
+	pageCopilot   = "copilot"
 )
 
 // pageTitle is the name a page goes by: the tab label, the window title while
@@ -45,6 +52,8 @@ func pageTitle(id string) string {
 		return tr("集群")
 	case pageHelp:
 		return tr("帮助")
+	case pageCopilot:
+		return tr("AI Copilot")
 	}
 	return id
 }
@@ -67,6 +76,8 @@ func pageIcon(id string) string {
 		return "server"
 	case pageHelp:
 		return "help"
+	case pageCopilot:
+		return "log"
 	}
 	return "file"
 }
@@ -230,5 +241,7 @@ func (a *App) pageView(c *ui.Context, t *ui.Theme, id string) {
 		a.clusterWindowView(c)
 	case pageHelp:
 		a.helpView(c)
+	case pageCopilot:
+		a.aiPageView(c, t)
 	}
 }
