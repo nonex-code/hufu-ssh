@@ -257,12 +257,31 @@ output it had — not merely a client that stopped waiting.
   `internal/gui/help/help.html`.
 - **System**: the 「系统」 (System) button on the session toolbar (not on local
   shell tabs) reads this session's host and has three sub views: 定时任务
-  (schedules — read `crontab -l`; adding or deleting an entry writes the whole
-  crontab back as base64 after showing the new content and the exact command;
-  also lists `systemctl list-timers` and can start / stop / enable / disable a
-  timer or trigger its service now), 防火墙 (firewall — read-only probe of
-  firewalld / ufw / nftables / iptables and their rules; only firewalld and ufw
-  get an open / close port form, nftables and iptables are read-only), 服务
+  (schedules — the add form comes first, with its write plan and result right
+  under it, then **one 定时任务 list**: the user's crontab entries (`crontab -l`)
+  followed by the `systemctl list-timers` timers, columns 来源 / 计划或下次触发 /
+  命令或 unit / 状态, a fold marker ▸/▾ at the end of each row; a click opens that
+  row's panel right under it, one row at a time. A crontab row's panel explains
+  that deleting writes the whole crontab back without that line (comments and
+  SHELL/PATH kept) and offers a danger-coloured 删除 — the new crontab and the
+  exact command are shown on the page's confirmation strip and the whole file
+  goes back as base64 on confirm; after a failed re-read the row says 只读 and
+  offers no button. A timer row's panel is that `list-timers` row (NEXT / LEFT /
+  LAST / PASSED / UNIT / ACTIVATES) with 启动 / 停止 / 启用 / 禁用 / 立即触发
+  <service> (stop and disable are danger-coloured) and the last 执行结果;
+  folding the row, opening another row, refreshing or re-reading drops an armed
+  systemctl action with its confirmation strip (another sub view simply does not
+  draw that strip)), 防火墙 (firewall — read-only
+  probe of firewalld / ufw / nftables / iptables; **firewalld and ufw rules are
+  a table, one row per rule** (动作 / 端口或目标 / 来源 / 备注, fold marker ▸/▾), a
+  click opens the rule text and a danger-coloured **删除这条规则** under the row:
+  the delete plan's command is shown first (firewalld `--remove-port` /
+  `--remove-service` / `--remove-interface` / `--remove-rich-rule` plus
+  `--reload`; ufw `ufw delete …`), then 准备执行 arms the confirmation strip and
+  确认 sends it through approval; a ufw forward (FWD) rule and a rule that does
+  not map to fields a command can be rebuilt from are shown read-only with the
+  reason. Only these two backends also get an open / close port form; nftables
+  and iptables are read-only), 服务
   (services — `systemctl list-units` list with a filter; a row is a list entry only and ends in a fold marker
   (折叠 ▸ / 展开 ▾); a click opens that unit's panel right under the row, a
   second click folding it again, one row open at a time; the panel holds
@@ -277,7 +296,7 @@ output it had — not merely a client that stopped waiting.
   nftables / iptables, auditd: the open panel draws no write buttons and no
   --now switch and only says 关键系统服务不在此处操作，请在终端自行处理 (查看详情 and 日志
   stay — they only read), and the function that builds the command refuses too). Writes again
-  go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab, stopping / disabling a timer, changing firewall rules, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维脚本」 section
+  go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab and deleting an entry, deleting a firewall rule, changing a port rule, stopping / disabling a timer, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维脚本」 section
   of `internal/gui/help/help.html`.
 - **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and a second press steps back to the session area without closing the tab; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
 - **Clusters and cluster monitoring**: the 集群 (Clusters) button on the title
@@ -901,7 +920,8 @@ packaging/              Linux desktop files, macOS Info.plist
 - an upgrade refuses settings it cannot restore exactly and lists the reasons
   (healthcheck, compose-managed containers, built from an image ID, privileged /
   custom network / resource limits / log driver, ...), never guessing;
-- firewall writes cover firewalld and ufw only; nftables and iptables are
+- firewall writes cover firewalld and ufw only — one rule deleted at a time and
+  the open / close port form, both plan-first; nftables and iptables are
   read-only and this version does not write them;
 - the service list runs `systemctl list-units --type=service --all --no-pager
   --plain --no-legend`; on an old systemd that does not know `--plain` no state
