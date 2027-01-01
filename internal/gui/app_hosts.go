@@ -63,6 +63,11 @@ type hostAssets struct {
 	selected    map[string]bool
 	batch       batchState
 	batchWin    *mygo.Window
+	// openRow is the one row whose panel is open under it on the server
+	// manager page ("srv:row:<alias>", "srv:grphdr:<group>",
+	// "srv:grpempty:<group>"; "" for none): the list lists entries only and a
+	// click opens what belongs to one (#533 原则 2).
+	openRow string
 
 	// Tests replace these; nil means the real agent/client.
 	execFn   func(ctx context.Context, host, command string) proto.Response
