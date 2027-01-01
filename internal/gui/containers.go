@@ -775,13 +775,14 @@ func (a *App) containerView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 const ctShortFormH = 780
 
 // containerOpsFormTakesPage reports whether the open form of the 容器 tab is the
-// page for this frame: it is, for the two tall forms (创建容器 and the per
-// container card) in a window shorter than ctShortFormH. The form card itself is
-// capped at ctFormMaxPct and scrolls inside, so neither the form nor the page
-// runs past the bottom of the window.
+// page for this frame: it is, for the 创建容器 and 导入容器 forms in a window
+// shorter than ctShortFormH. The form card itself is capped at ctFormMaxPct and
+// scrolls inside, so neither the form nor the page runs past the bottom of the
+// window. The per container operations card (更多) is not one of these: it is
+// drawn inside the row's own panel, so it never takes the page from the table.
 func containerOpsFormTakesPage(c *ui.Context, cp *containerPane) bool {
 	ops := cp.opsState()
-	if !ops.create && ops.forName == "" {
+	if !ops.create && !ops.importOpen {
 		return false
 	}
 	_, h := c.Size()
@@ -1027,15 +1028,12 @@ func (a *App) containerListCard(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	})
 }
 
-// The open row's panel: how far it is set in from the table's edge, the accent
-// bar that marks it as belonging to the row above, and how tall the log inside
-// it may get before it scrolls in its own box (a long log must not push the
-// rows below it out of the window).
-const (
-	ctExpandIndent float32 = 14
-	ctExpandBarW   float32 = 2
-	ctExpandLogH   float32 = 180
-)
+// The open row's panel: how tall the log inside it may get before it scrolls
+// in its own box (a long log must not push the rows below it out of the
+// window). Its ground, its hairlines, its accent bar and its indent are the
+// shared ones of every expandable table (panelsExpand in
+// containers_netvolcfg.go).
+const ctExpandLogH float32 = 180
 
 // expandFor is the ID of the container row whose panel is open under the
 // table, "" when every row is folded.
@@ -1052,8 +1050,9 @@ func (cp *containerPane) containerExpanded(id string) bool {
 }
 
 // toggleContainerRow opens that row's panel and folds whatever was open: one
-// row at a time, and the sub views (the log) belong to the row that opened
-// them, so they close with it.
+// row at a time. The sub views belong to the row that opened them, so they
+// close with it: its log, and its operations card (更多) with the command it
+// armed and the fields it held.
 func (a *App) toggleContainerRow(tb *terminalTab, id string) {
 	cp := &tb.containerPane
 	ex := cp.extraState()
@@ -1062,6 +1061,7 @@ func (a *App) toggleContainerRow(tb *terminalTab, id string) {
 	} else {
 		ex.expandFor = id
 	}
+	cp.clearContainerOps()
 	cp.closeContainerLog()
 	a.invalidate()
 }
@@ -1076,11 +1076,12 @@ func (cp *containerPane) closeContainerLog() {
 }
 
 // closeContainerRow folds the open row with its sub views: leaving the tab or
-// reprobing takes the panel with it.
+// reprobing takes the panel and the operations card with it.
 func (cp *containerPane) closeContainerRow() {
 	if cp.extra != nil {
 		cp.extra.expandFor = ""
 	}
+	cp.clearContainerOps()
 	cp.closeContainerLog()
 }
 
@@ -1139,53 +1140,60 @@ func (a *App) containerRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ct conta
 	}
 }
 
-// containerExpandPanel is what a clicked row opens under itself: an accent bar
-// on the left, the container's actions, and its log once 日志 is pressed. The
-// actions are the ones the row used to carry (启动 / 停止 / 重启 / 删除 and 更多,
-// which opens the container's card above the list) with their labels, kinds,
-// key ids and confirmation unchanged: a click only arms the in-pane
+// containerExpandPanel is what a clicked row opens under itself: the block
+// every expandable table of this pane draws (panelsExpand: its own ground, a
+// hairline above and below, the accent bar on the left tying it to the row
+// above), the container's actions, the container's own operations card once
+// 更多 is pressed, and its log once 日志 is pressed. The actions are the ones
+// the row used to carry (启动 / 停止 / 重启 / 删除 and 更多) with their labels,
+// kinds, key ids and confirmation unchanged: a click only arms the in-pane
 // confirmation, and the write itself carries RequireApproval (plan-12 §4.7).
+//
+// The operations card (编辑 / 升级 / 制作镜像 / 备份) is drawn here, under the
+// row it belongs to, and not at the top of the page where 更多 used to send it:
+// the card acts on this one container, and a user who pressed 更多 on a row
+// looks for it under that row.
 func (a *App) containerExpandPanel(c *ui.Context, t *ui.Theme, tb *terminalTab, ct container.Container) {
 	cp := &tb.containerPane
+	ops := cp.opsState()
 	openLog := cp.logsName == ct.Name
-	ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(gapSmall).
-		Padding(0, 4, gapSmall, ctExpandIndent).Children(func() {
-		ui.Box(c).Width(ctExpandBarW).Shrink(0).FillHeight().Background(t.Accent)
-		ui.Column(c).Grow(1).Gap(gapSmall).Children(func() {
-			ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
-				for _, act := range containerRowActions() {
-					act := act
-					kind := ctButtonRow
-					if act.action == "rm" {
-						kind = ctButtonRowDanger
-					}
-					ctButton(c, t, "ct:act:"+ct.ID+":"+act.action, tr(act.label), kind, tr(act.label), func() {
-						a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
-					})
+	panelsExpand(c, t, func() {
+		panelsActions(c, func() {
+			for _, act := range containerRowActions() {
+				act := act
+				kind := ctButtonRow
+				if act.action == "rm" {
+					kind = ctButtonRowDanger
 				}
-				a.containerRowExtra(c, t, tb, ct)
-				logKind := ctButtonRow
-				if openLog {
-					logKind = ctButtonPrimary
-				}
-				ctButton(c, t, "ct:log:"+ct.ID, tr("日志"), logKind, tr("查看最近日志"), func() {
-					if cp.logsName == ct.Name {
-						cp.closeContainerLog()
-						return
-					}
-					a.loadContainerLogs(tb, ct.Name)
+				ctButton(c, t, "ct:act:"+ct.ID+":"+act.action, tr(act.label), kind, tr(act.label), func() {
+					a.armPendingWrite(tb, &guiPendingWrite{kind: "container", action: act.action, name: ct.Name})
 				})
-			})
-			if openLog {
-				a.containerLogPanel(c, t, cp)
 			}
-			// The exec note belongs where the actions are: it says why there is
-			// no exec button here (issue #29 — an interactive `docker exec -it`
-			// needs a bidirectional stdin that OpExec does not have), instead of
-			// reading as a line of noise at the top of the page.
-			ui.Text(c, tr("容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）")).
-				FontSize(fontMicro).TextColor(t.TextMuted)
+			a.containerRowExtra(c, t, tb, ct)
+			logKind := ctButtonRow
+			if openLog {
+				logKind = ctButtonPrimary
+			}
+			ctButton(c, t, "ct:log:"+ct.ID, tr("日志"), logKind, tr("查看最近日志"), func() {
+				if cp.logsName == ct.Name {
+					cp.closeContainerLog()
+					return
+				}
+				a.loadContainerLogs(tb, ct.Name)
+			})
 		})
+		if ops.forName == ct.Name {
+			a.containerOpsPanel(c, t, tb)
+		}
+		if openLog {
+			a.containerLogPanel(c, t, cp)
+		}
+		// The exec note belongs where the actions are: it says why there is
+		// no exec button here (issue #29 — an interactive `docker exec -it`
+		// needs a bidirectional stdin that OpExec does not have), instead of
+		// reading as a line of noise at the top of the page.
+		ui.Text(c, tr("容器 exec 需要交互终端，本版本不提供（一次性命令可在终端里 docker exec，或用 ssh_exec）")).
+			FontSize(fontMicro).TextColor(t.TextMuted)
 	})
 }
 
