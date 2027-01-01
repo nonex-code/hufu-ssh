@@ -235,13 +235,15 @@ func TestTearOffSessionClosesTheOtherSplitPanes(t *testing.T) {
 }
 
 // TestClosingDetachedPageRunsItsCleanup: the page a torn-out window held runs
-// the same cleanup closing its tab runs — the cluster page cancels the read and
-// the run in flight, the settings page drops the half-typed master password.
+// the same cleanup closing its tab runs — the server page cancels the cluster
+// read and run in flight, the settings page drops the half-typed master
+// password.
 func TestClosingDetachedPageRunsItsCleanup(t *testing.T) {
-	// 集群: the read and the run in flight belong to the page being gone.
+	// 服务器 (where the clusters live): the read and the run in flight belong
+	// to the page being gone.
 	a := readyApp(demoHosts...)
 	a.newWindowFn = (&windowSpy{}).newWindow
-	a.pages = []string{pageCluster}
+	a.pages = []string{pageServers}
 	st := a.ensureCluster()
 	st.open = true
 	st.loading = true
@@ -253,16 +255,16 @@ func TestClosingDetachedPageRunsItsCleanup(t *testing.T) {
 	st.runCancel = func() { cancels++ }
 	readJob, runJob := st.job, st.runJob
 
-	a.tearOffPage(pageCluster, ui.Point{X: 1200, Y: 100})
+	a.tearOffPage(pageServers, ui.Point{X: 1200, Y: 100})
 	if cancels != 0 {
-		t.Fatalf("tearing the 集群 page off ran its cleanup early: %d cancels", cancels)
+		t.Fatalf("tearing the 服务器 page off ran its cleanup early: %d cancels", cancels)
 	}
 	a.closeDetachedWindow(a.detached[0])
 	if cancels != 2 {
-		t.Fatalf("closing the torn-out 集群 window cancelled %d reads/runs, want 2 (one each)", cancels)
+		t.Fatalf("closing the torn-out 服务器 window cancelled %d reads/runs, want 2 (one each)", cancels)
 	}
 	if st.open || st.loading {
-		t.Fatalf("the 集群 page is still open/loading after its window closed: open=%v loading=%v", st.open, st.loading)
+		t.Fatalf("the 服务器 page is still open/loading after its window closed: open=%v loading=%v", st.open, st.loading)
 	}
 	if st.job != readJob+1 || st.runJob != runJob+1 {
 		t.Fatalf("the in-flight read/run were not invalidated: job %d→%d, runJob %d→%d", readJob, st.job, runJob, st.runJob)

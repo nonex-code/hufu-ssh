@@ -35,6 +35,7 @@ func (a *App) refreshCompose(tb *terminalTab) {
 	// belongs to the list read before, so it closes here (the row itself stays
 	// open if the project is still there).
 	composeCloseView(ex)
+	ex.composeErr = ""
 	cmd, err := container.ComposeLSCommand(cp.backend)
 	if err != nil {
 		ex.composeNote = err.Error()
@@ -119,10 +120,13 @@ func (a *App) runComposeRead(tb *terminalTab, action, project string) {
 	ex := cp.extraState()
 	cmd, err := container.ComposeCommand(cp.backend, action, project, ex.composeDir, 0)
 	if err != nil {
-		cp.err = err.Error()
+		// The read of this one project was refused: the reason belongs to
+		// that project's panel under its row.
+		ex.composeErr = err.Error()
 		a.invalidate()
 		return
 	}
+	ex.composeErr = ""
 	ex.composeDetail = ""
 	ex.composeDetailFor = project + " · " + action
 	host := tb.host
@@ -135,11 +139,11 @@ func (a *App) runComposeRead(tb *terminalTab, action, project string) {
 	a.invalidate()
 	apply := func(out string, err error) {
 		if err != nil {
-			cp.err = err.Error()
+			ex.composeErr = err.Error()
 			a.invalidate()
 			return
 		}
-		cp.err = ""
+		ex.composeErr = ""
 		ex.composeDetail = out
 		a.invalidate()
 	}
@@ -332,8 +336,10 @@ func (a *App) composeRow(c *ui.Context, t *ui.Theme, tb *terminalTab, pr compose
 	})
 	if clicked {
 		// One row open at a time: opening this one closes the row before it
-		// and its ps / logs view.
+		// and its ps / logs view. The error line belongs to the row it was
+		// raised for.
 		ex.composeDetail = ""
+		ex.composeErr = ""
 		if open {
 			ex.composeDetailFor = ""
 		} else {
@@ -357,9 +363,9 @@ func (a *App) composeRow(c *ui.Context, t *ui.Theme, tb *terminalTab, pr compose
 				shown := view == act.action
 				ctButton(c, t, "ct:compose:"+pr.Name+":"+act.action, tr(act.label), kind, tr(act.label), func() {
 					if composeWriteAction(act.action) {
-						a.armPendingWrite(tb, &guiPendingWrite{
+						a.armPendingWriteFor(tb, &guiPendingWrite{
 							kind: "compose", action: act.action, name: pr.Name, dir: ex.composeDir,
-						})
+						}, &ex.composeErr)
 						return
 					}
 					if shown {
@@ -373,6 +379,11 @@ func (a *App) composeRow(c *ui.Context, t *ui.Theme, tb *terminalTab, pr compose
 				})
 			}
 		})
+		if ex.composeErr != "" {
+			// A refused read or write of this project says why here, in its
+			// own panel.
+			ui.Text(c, ex.composeErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
 		if view != "" {
 			panelsDetail(c, t, tr("输出 · ")+pr.Name+" · "+view,
 				strings.Join(containerTextLines(ex.composeDetail, containerLogLines), "\n"))

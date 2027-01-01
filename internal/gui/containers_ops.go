@@ -82,6 +82,17 @@ type containerOpsState struct {
 
 	commitTag  string
 	backupPath string
+
+	// The error line of each form. A form that refuses its input says why in
+	// its own card, next to the fields that were refused; the page's own
+	// containerError line is for a read that failed for the whole page.
+	createErr  string
+	importErr  string
+	rowErr     string
+	editErr    string
+	upgradeErr string
+	commitErr  string
+	backupErr  string
 }
 
 // opsChoice is one segment of a choice row: value is what reaches the runtime,
@@ -116,12 +127,13 @@ func opsEditRestart() []opsChoice {
 }
 
 // containerOpsBar is the operations region above the container list: the two
-// entry points that are not about one existing row (create, import) and, once a
-// row asked for it, that container's own card.
+// entry points that are not about one existing row — 创建容器 (run -d) and
+// 导入容器 (import). The card of one existing container is drawn under that
+// container's own row (containerExpandPanel → containerOpsPanel), not here.
 func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ops := cp.opsState()
-	open := ops.create || ops.importOpen || ops.forName != ""
+	open := ops.create || ops.importOpen
 	card := ctCard(c, t, 0).Gap(gapSmall)
 	if open {
 		// An open form is capped at ctFormMaxPct of the page and scrolls inside
@@ -134,22 +146,14 @@ func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ctButton(c, t, "ct:ops:create-toggle", tr("创建容器"), ctButtonPlain,
 				tr("run -d：填镜像和选项，确认后执行"), func() {
 					ops.create = !ops.create
-					cp.err = ""
+					ops.createErr = ""
 				})
 			ctButton(c, t, "ct:ops:import-toggle", tr("导入容器"), ctButtonPlain,
 				tr("import：把主机上的 tar 恢复成镜像"), func() {
 					ops.importOpen = !ops.importOpen
-					cp.err = ""
+					ops.importErr = ""
 				})
 			ui.Spacer(c)
-			if ops.forName != "" {
-				ui.Text(c, tr("操作 · ")+ops.forName).FontSize(fontSmall).Bold().SingleLine()
-				ctButton(c, t, "ct:ops:close", tr("关闭"), ctButtonPlain, tr("收起这个容器的操作"), func() {
-					cp.setPendingWrite(nil)
-					ops.forName = ""
-					ops.upgradeOut = ""
-				})
-			}
 		})
 		if !open {
 			return
@@ -161,35 +165,49 @@ func (a *App) containerOpsBar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			if ops.importOpen {
 				a.containerImportForm(c, t, tb)
 			}
-			if ops.forName != "" {
-				a.containerOpsPanel(c, t, tb)
-			}
 		})
 	})
 }
 
+// clearContainerOps drops the per container operations card and everything
+// that belongs to it: the container it was opened for, the armed confirmation,
+// the upgrade answer and the fields typed into it, and the error line. Folding
+// the row — or opening another — takes the card with it, so nothing typed for
+// one container can be sent against another.
+func (cp *containerPane) clearContainerOps() {
+	ops := cp.opsState()
+	cp.setPendingWrite(nil)
+	cp.err = ""
+	ops.forName = ""
+	ops.mode = opsModeEdit
+	ops.upgradeOut = ""
+	ops.upgradeBusy = false
+	ops.editRestart, ops.editCPUs, ops.editMemory, ops.editName = "", "", "", ""
+	ops.commitTag, ops.backupPath = "", ""
+	ops.rowErr, ops.editErr, ops.upgradeErr, ops.commitErr, ops.backupErr = "", "", "", "", ""
+}
+
 // containerRowExtra is the way into the operations that act on one container:
-// one compact button that opens that container's card above the list. The card
-// is too tall for a table row, and its fields must be reachable without
-// scrolling a row sideways, so the row only carries the way in — and it carries
-// it in the panel a click opens under the row (containerExpandPanel in
-// containers.go: the table itself lists entries only). (A row only exists once
-// a backend answered, so there is nothing to guard here.)
+// one compact button in the row's own panel that opens that container's card
+// right under the row (containerExpandPanel draws containerOpsPanel while
+// ops.forName is this container), lit like 日志 while the card is open. The
+// card is too tall for a table row, and its fields must be reachable without
+// scrolling a row sideways. (A row only exists once a backend answered, so
+// there is nothing to guard here.)
 func (a *App) containerRowExtra(c *ui.Context, t *ui.Theme, tb *terminalTab, ct container.Container) {
 	cp := &tb.containerPane
 	ops := cp.opsState()
 	open := ops.forName == ct.Name
-	ctButton(c, t, "ct:ops:more:"+ct.ID, tr("更多"), ctButtonRow,
+	kind := ctButtonRow
+	if open {
+		kind = ctButtonPrimary
+	}
+	ctButton(c, t, "ct:ops:more:"+ct.ID, tr("更多"), kind,
 		tr("编辑 / 升级 / 制作镜像 / 备份"), func() {
-			// The strip belongs to the container that armed it: opening another
-			// card drops it instead of letting 确认 act on the previous one.
-			cp.setPendingWrite(nil)
-			cp.err = ""
-			ops.upgradeOut = ""
-			ops.editRestart, ops.editCPUs, ops.editMemory, ops.editName = "", "", "", ""
-			ops.commitTag, ops.backupPath = "", ""
+			// The strip belongs to the container that armed it: opening the
+			// card starts from an empty one, and closing it drops what it held.
+			cp.clearContainerOps()
 			if open {
-				ops.forName = ""
 				return
 			}
 			ops.forName = ct.Name
@@ -259,19 +277,24 @@ func (a *App) containerCreateForm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			ops.create = false
 		})
 	})
-	ui.Text(c, tr("端口 / 环境变量 / 挂载每行一条；任何一项不合法都不会生成命令，原因显示在页面顶部")).
+	if ops.createErr != "" {
+		// The reason the last click on 创建并启动 was refused: in this card,
+		// under the fields that were refused.
+		ui.Text(c, ops.createErr).FontSize(fontSmall).TextColor(t.Danger)
+	}
+	ui.Text(c, tr("端口 / 环境变量 / 挂载每行一条；任何一项不合法都不会生成命令，原因显示在这个表单里")).
 		FontSize(fontMicro).TextColor(t.TextMuted)
 }
 
 // armCreate builds the run command from the form and arms the confirmation. A
-// field internal/container refuses never reaches the strip: armPendingWrite
-// puts the reason in the pane's error line instead.
+// field internal/container refuses never reaches the strip: its own form says
+// why, in the line under the fields (ops.createErr).
 func (a *App) armCreate(tb *terminalTab) {
 	cp := &tb.containerPane
 	ops := cp.opsState()
 	args, err := container.SplitCommandArgs(ops.command)
 	if err != nil {
-		cp.err = err.Error()
+		ops.createErr = err.Error()
 		a.invalidate()
 		return
 	}
@@ -284,10 +307,10 @@ func (a *App) armCreate(tb *terminalTab) {
 		Restart: ops.restart,
 		Command: args,
 	}
-	a.armPendingWrite(tb, &guiPendingWrite{
+	a.armPendingWriteFor(tb, &guiPendingWrite{
 		kind: "container", action: "run", name: ops.name,
 		build: func(b container.Backend) (string, error) { return container.RunCommand(b, spec) },
-	})
+	}, &ops.createErr)
 }
 
 // containerImportForm is the 导入容器 form. The tar is a file on the target
@@ -311,12 +334,12 @@ func (a *App) containerImportForm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ctButton(c, t, "ct:ops:import-arm", tr("导入"), ctButtonPrimary,
 			tr("import：先出确认条"), func() {
 				path, name := ops.importPath, ops.importName
-				a.armPendingWrite(tb, &guiPendingWrite{
+				a.armPendingWriteFor(tb, &guiPendingWrite{
 					kind: "container", action: "import", name: name,
 					build: func(b container.Backend) (string, error) {
 						return container.ImportCommand(b, path, name)
 					},
-				})
+				}, &ops.importErr)
 			})
 		ctButton(c, t, "ct:ops:import-hide", tr("收起"), ctButtonPlain, tr("收起这个表单"), func() {
 			ops.importOpen = false
@@ -324,14 +347,18 @@ func (a *App) containerImportForm(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ui.Text(c, tr("本地文件请先在文件页上传到主机，这里填主机上的路径（import 读的是主机文件）")).
 			FontSize(fontMicro).TextColor(t.TextMuted)
 	})
+	if ops.importErr != "" {
+		ui.Text(c, ops.importErr).FontSize(fontSmall).TextColor(t.Danger)
+	}
 }
 
 // containerOpsPanel is one container's card: the four operations as a
-// segmented control and the fields of the chosen one.
+// segmented control and the fields of the chosen one. It is drawn inside the
+// open row's panel, right under that row (containerExpandPanel), and the
+// block's ground and hairlines set it apart from the table.
 func (a *App) containerOpsPanel(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	cp := &tb.containerPane
 	ops := cp.opsState()
-	ui.Divider(c)
 	ctSegmented(c, t, func() {
 		for _, m := range []struct {
 			mode  opsMode
@@ -347,9 +374,10 @@ func (a *App) containerOpsPanel(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 			active := ops.mode == m.mode
 			el := ctSegment(c, t, "ct:ops:mode:"+m.key, m.label, active)
 			if el.Clicked() && !active {
-				// The armed command belongs to the panel that armed it.
+				// The armed command belongs to the panel that armed it, and so
+				// does the refusal line of the panel being left.
 				cp.setPendingWrite(nil)
-				cp.err = ""
+				ops.rowErr, ops.editErr, ops.upgradeErr, ops.commitErr, ops.backupErr = "", "", "", "", ""
 				ops.mode = m.mode
 				if m.mode != opsModeUpgrade {
 					ops.upgradeOut = ""
@@ -410,12 +438,12 @@ func (a *App) containerEditPanel(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				spec := container.UpdateSpec{
 					Restart: ops.editRestart, CPUs: ops.editCPUs, Memory: ops.editMemory,
 				}
-				a.armPendingWrite(tb, &guiPendingWrite{
+				a.armPendingWriteFor(tb, &guiPendingWrite{
 					kind: "container", action: "update", name: name,
 					build: func(b container.Backend) (string, error) {
 						return container.UpdateCommand(b, name, spec)
 					},
-				})
+				}, &ops.editErr)
 			})
 	})
 	ui.Divider(c)
@@ -426,15 +454,19 @@ func (a *App) containerEditPanel(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 		ctButton(c, t, "ct:ops:rename-arm", tr("改名"), ctButtonPlain,
 			tr("docker rename：把容器改成新名字"), func() {
 				name, to := ops.forName, ops.editName
-				a.armPendingWrite(tb, &guiPendingWrite{
+				a.armPendingWriteFor(tb, &guiPendingWrite{
 					kind: "container", action: "rename", name: name,
 					build: func(b container.Backend) (string, error) {
 						return container.RenameCommand(b, name, to)
 					},
-				})
+				}, &ops.editErr)
 			})
 		ui.Spacer(c)
 	})
+	if ops.editErr != "" {
+		// 应用更新 / 改名 refused: the reason shows in this panel, under them.
+		ui.Text(c, ops.editErr).FontSize(fontSmall).TextColor(t.Danger)
+	}
 }
 
 // containerUpgradePanel is 升级: read the container back with `inspect`, build
@@ -461,6 +493,11 @@ func (a *App) containerUpgradePanel(c *ui.Context, t *ui.Theme, tb *terminalTab)
 				SingleLine().Tooltip(line)
 		}
 	}
+	if ops.upgradeErr != "" {
+		// The inspect read failed, or the rebuild could not restore the
+		// container: the reason shows in the panel that asked for it.
+		ui.Text(c, ops.upgradeErr).FontSize(fontSmall).TextColor(t.Danger)
+	}
 }
 
 // prepareUpgrade reads one container back (read-only) and arms the rebuild. It
@@ -475,13 +512,13 @@ func (a *App) prepareUpgrade(tb *terminalTab) {
 	// reason the error line can show.
 	cmd, err := container.InspectCommand(cp.backend, name)
 	if err != nil {
-		cp.err = err.Error()
+		ops.upgradeErr = err.Error()
 		a.invalidate()
 		return
 	}
 	ops.upgradeOut = ""
+	ops.upgradeErr = ""
 	ops.upgradeBusy = true
-	cp.err = ""
 	host := tb.host
 	hooks := a.containerHooks(tb)
 	a.invalidate()
@@ -496,28 +533,29 @@ func (a *App) prepareUpgrade(tb *terminalTab) {
 	apply := func(ins container.InspectContainer, err error) {
 		ops.upgradeBusy = false
 		if err != nil {
-			cp.err = err.Error()
+			ops.upgradeErr = err.Error()
 			ops.upgradeOut = ""
 			a.invalidate()
 			return
 		}
+		ops.upgradeErr = ""
 		if _, rerr := container.RebuildSpec(ins); rerr != nil {
 			// A refusal is the answer: the panel says why and the strip stays
 			// empty, so a 确认 can never rebuild a container this page cannot
 			// describe exactly.
 			cp.setPendingWrite(nil)
-			cp.err = ""
+			ops.upgradeErr = ""
 			ops.upgradeOut = rerr.Error()
 			a.invalidate()
 			return
 		}
 		ops.upgradeOut = strings.Join(container.RebuildPlan(ins), "\n")
-		a.armPendingWrite(tb, &guiPendingWrite{
+		a.armPendingWriteFor(tb, &guiPendingWrite{
 			kind: "container", action: "upgrade", name: name,
 			build: func(b container.Backend) (string, error) {
 				return container.UpgradeCommand(b, ins)
 			},
-		})
+		}, &ops.upgradeErr)
 		a.invalidate()
 	}
 	if a.window() == nil {
@@ -544,14 +582,17 @@ func (a *App) containerCommitPanel(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 		ctButton(c, t, "ct:ops:commit-arm", tr("提交镜像"), ctButtonPrimary,
 			tr("commit：先出确认条"), func() {
 				name, tag := ops.forName, ops.commitTag
-				a.armPendingWrite(tb, &guiPendingWrite{
+				a.armPendingWriteFor(tb, &guiPendingWrite{
 					kind: "container", action: "commit", name: name,
 					build: func(b container.Backend) (string, error) {
 						return container.CommitCommand(b, name, tag)
 					},
-				})
+				}, &ops.commitErr)
 			})
 	})
+	if ops.commitErr != "" {
+		ui.Text(c, ops.commitErr).FontSize(fontSmall).TextColor(t.Danger)
+	}
 }
 
 // containerBackupPanel is 备份: `export <ref> -o <host path>`.
@@ -567,12 +608,15 @@ func (a *App) containerBackupPanel(c *ui.Context, t *ui.Theme, tb *terminalTab) 
 		ctButton(c, t, "ct:ops:backup-arm", tr("导出备份"), ctButtonPrimary,
 			tr("export：先出确认条"), func() {
 				name, path := ops.forName, ops.backupPath
-				a.armPendingWrite(tb, &guiPendingWrite{
+				a.armPendingWriteFor(tb, &guiPendingWrite{
 					kind: "container", action: "export", name: name,
 					build: func(b container.Backend) (string, error) {
 						return container.ExportCommand(b, name, path)
 					},
-				})
+				}, &ops.backupErr)
 			})
 	})
+	if ops.backupErr != "" {
+		ui.Text(c, ops.backupErr).FontSize(fontSmall).TextColor(t.Danger)
+	}
 }

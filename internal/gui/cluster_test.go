@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,6 +64,23 @@ func clusterTestApp(t *testing.T, hosts map[string]*config.Host, clusters map[st
 		t.Fatal(err)
 	}
 	a.clusterFetch = fetch
+	// The 服务器 page lists the catalogue's hosts: the clusters' members are
+	// drawn as that page's own server rows, so the test app carries the host
+	// list the config was just given.
+	aliases := make([]string, 0, len(hosts))
+	for alias := range hosts {
+		aliases = append(aliases, alias)
+	}
+	sort.Strings(aliases)
+	a.mu.Lock()
+	for _, alias := range aliases {
+		h := hosts[alias]
+		a.hosts = append(a.hosts, proto.HostInfo{
+			Alias: alias, Addr: h.Addr, User: h.User, Group: h.Group,
+			Tags: h.Tags, Auth: string(h.Auth.Type),
+		})
+	}
+	a.mu.Unlock()
 	return a
 }
 
@@ -110,26 +128,50 @@ func clusterWaitRead(t *testing.T, a *App, tt *ui.Tester, name string, rows int)
 	tt.Frame()
 }
 
-// TestClusterWindowEmptyState: a config without clusters says so and points at
-// the config; no matrix header is drawn.
-func TestClusterWindowEmptyState(t *testing.T) {
-	a := clusterTestApp(t, clusterTestHosts("web-1"), nil, nil)
-	tt := ui.NewTester(a.clusterWindowView, 900, 600)
+// clusterTester renders the 服务器 page — where the clusters are sections now
+// — with one cluster's section opened, and returns the tester. name "" leaves
+// every section folded.
+func clusterTester(t *testing.T, a *App, name string, w, h int) *ui.Tester {
+	t.Helper()
+	tt := ui.NewTester(a.serversView, w, h)
 	tt.Frame()
-	for _, want := range []string{"集群", "还没有集群", "在配置里定义 clusters 后这里会列出"} {
-		if !tt.HasText(want) {
-			t.Fatalf("the empty window is missing %q: %v", want, tt.Texts())
+	if name != "" {
+		clusterExpand(t, tt, name)
+	}
+	return tt
+}
+
+// clusterExpand clicks a cluster's section header to open or fold it.
+func clusterExpand(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	if err := tt.Click(name); err != nil {
+		t.Fatalf("click the %s cluster section: %v", name, err)
+	}
+	tt.Frame()
+}
+
+// TestClusterNoSectionWithoutClusters: a config without clusters draws no
+// cluster section on the 服务器 page: no heading, no matrix, and the hosts are
+// still listed under their own group.
+func TestClusterNoSectionWithoutClusters(t *testing.T) {
+	a := clusterTestApp(t, clusterTestHosts("web-1"), nil, nil)
+	tt := ui.NewTester(a.serversView, 900, 600)
+	tt.Frame()
+	for _, gone := range []string{"集群", "监控矩阵 · ", "未读取"} {
+		if tt.HasText(gone) {
+			t.Fatalf("a config without clusters drew %q: %v", gone, tt.Texts())
 		}
 	}
-	if _, ok := tt.Find("主机"); ok {
-		t.Fatalf("an empty window drew the matrix header: %v", tt.Texts())
+	if _, ok := tt.Find("web-1"); !ok {
+		t.Fatalf("the server list lost its host: %v", tt.Texts())
 	}
 }
 
-// TestClusterWindowListsClustersAndPicksTheFirst: the list is the config's
-// clusters in name order with member counts and roles; the first is picked
-// until another one is clicked.
-func TestClusterWindowListsClustersAndPicksTheFirst(t *testing.T) {
+// TestClusterSectionsInTheServerManager: the configured clusters are sections
+// of the 服务器 page in name order, each with its member count, its roles and a
+// health summary; all folded at first (nothing is read), and opening one reads
+// its matrix, lists its members as server rows, and folds the one before it.
+func TestClusterSectionsInTheServerManager(t *testing.T) {
 	clusters := map[string]config.Cluster{
 		"prod":  {Members: []string{"web-1", "web-2"}, Roles: map[string]string{"web-1": "primary", "web-2": "replica"}},
 		"stage": {Tags: []string{"staging"}},
@@ -137,46 +179,176 @@ func TestClusterWindowListsClustersAndPicksTheFirst(t *testing.T) {
 	hosts := clusterTestHosts("web-1", "web-2", "db-1")
 	hosts["db-1"].Tags = []string{"staging"}
 	a := clusterTestApp(t, hosts, clusters, clusterTestFetch(t))
-	tt := ui.NewTester(a.clusterWindowView, 1000, 700)
+	a.openServers()
+	tt := ui.NewTester(a.serversView, 1000, 700)
 	tt.Frame()
-	clusterWaitRead(t, a, tt, "prod", 2)
 
-	for _, want := range []string{"prod", "stage", "2 个成员", "1 个成员",
-		"角色：web-1=primary、web-2=replica", "监控矩阵 · prod"} {
+	for _, want := range []string{"集群", "prod", "stage", "2 个成员", "1 个成员",
+		"角色：web-1=primary、web-2=replica", "未读取"} {
 		if !tt.HasText(want) {
-			t.Fatalf("the window is missing %q: %v", want, tt.Texts())
+			t.Fatalf("the server page is missing %q: %v", want, tt.Texts())
 		}
 	}
-	// prod is listed before stage (name order) and is picked by default.
+	// Every section is folded: nothing was read and no matrix is drawn.
+	if st := a.ensureCluster(); st.sel != "" || st.loadedFor != "" || st.loading {
+		t.Fatalf("a cluster section opened on its own: sel=%q loadedFor=%q loading=%v", st.sel, st.loadedFor, st.loading)
+	}
+	if tt.HasText("监控矩阵 · prod") {
+		t.Fatalf("a folded cluster drew its matrix: %v", tt.Texts())
+	}
+	// prod is listed before stage (name order).
 	prod, ok := tt.Find("prod")
 	if !ok {
-		t.Fatalf("no prod in the list: %v", tt.Texts())
+		t.Fatalf("no prod section: %v", tt.Texts())
 	}
 	stage, ok := tt.Find("stage")
 	if !ok {
-		t.Fatalf("no stage in the list: %v", tt.Texts())
+		t.Fatalf("no stage section: %v", tt.Texts())
 	}
 	if prod.Y >= stage.Y {
 		t.Fatalf("the clusters are not in name order: prod y=%.0f stage y=%.0f", prod.Y, stage.Y)
 	}
-	if a.ensureCluster().sel != "prod" {
-		t.Fatalf("sel = %q, want prod", a.ensureCluster().sel)
+
+	// Opening prod reads its matrix and lists its members as server rows: the
+	// member is in the cluster section and in its host group, so the row's
+	// action is drawn twice.
+	clusterExpand(t, tt, "prod")
+	clusterWaitRead(t, a, tt, "prod", 2)
+	if !tt.HasText("监控矩阵 · prod") {
+		t.Fatalf("the matrix did not open with the section: %v", tt.Texts())
+	}
+	if got := countExactLabel(tt, "连接 web-1"); got != 2 {
+		t.Fatalf("连接 web-1 is drawn %d times, want 2 (its host group and its cluster): %v", got, tt.Texts())
+	}
+	if !tt.HasText("正常 1 · 警告 1") {
+		t.Fatalf("the section's health summary does not count the members: %v", tt.Texts())
 	}
 
-	// Picking stage switches the matrix to its members (the selector's match).
-	if err := tt.Click("stage"); err != nil {
-		t.Fatalf("click stage: %v", err)
-	}
-	tt.Frame()
+	// Opening stage folds prod: one section at a time.
+	clusterExpand(t, tt, "stage")
 	clusterWaitRead(t, a, tt, "stage", 1)
 	if !tt.HasText("监控矩阵 · stage") {
-		t.Fatalf("the matrix did not follow the pick: %v", tt.Texts())
+		t.Fatalf("the matrix did not follow the section: %v", tt.Texts())
+	}
+	if tt.HasText("监控矩阵 · prod") {
+		t.Fatalf("the previous cluster's matrix stayed: %v", tt.Texts())
 	}
 	if _, ok := tt.Find("db-1"); !ok {
-		t.Fatalf("stage's member db-1 is not in the matrix: %v", tt.Texts())
+		t.Fatalf("stage's member db-1 is not on the page: %v", tt.Texts())
 	}
-	if _, ok := tt.Find("web-1"); ok {
-		t.Fatalf("the previous cluster's member stayed in the matrix: %v", tt.Texts())
+	if got := countExactLabel(tt, "连接 web-1"); got != 1 {
+		t.Fatalf("连接 web-1 is drawn %d times, want 1 (its host group only): %v", got, tt.Texts())
+	}
+	if a.ensureCluster().sel != "stage" {
+		t.Fatalf("sel = %q, want stage", a.ensureCluster().sel)
+	}
+}
+
+// TestClusterSectionHoldsMatrixAndRunPanel: an open cluster's section holds
+// its monitor matrix, its member rows and the 运行 panel, all between its
+// header and the next cluster's header, inside the 服务器 page's own list.
+func TestClusterSectionHoldsMatrixAndRunPanel(t *testing.T) {
+	clusters := map[string]config.Cluster{
+		"prod":  {Members: []string{"web-1", "web-2"}},
+		"stage": {Members: []string{"web-1"}},
+	}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2"), clusters, clusterTestFetch(t))
+	a.openServers()
+	tt := clusterTester(t, a, "prod", 1200, 1000)
+	clusterWaitRead(t, a, tt, "prod", 2)
+
+	line := func(label string) float32 {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("%q is not on the server page: %v", label, tt.Texts())
+		}
+		return r.Y
+	}
+	head := line(tr("展开或收起集群 ") + "prod")
+	matrix := line("监控矩阵 · prod")
+	run := line("运行 · prod")
+	next := line(tr("展开或收起集群 ") + "stage")
+	if !(head < matrix && matrix < run && run < next) {
+		t.Fatalf("the section does not hold the matrix and the run panel in order: header=%.0f matrix=%.0f run=%.0f next section=%.0f",
+			head, matrix, run, next)
+	}
+	// The member hosts are the manager's own rows inside the section too.
+	for _, want := range []string{"连接 web-1", "编辑 web-1", "连接 web-2"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("the open cluster does not list its member as a server row (%q): %v", want, tt.Texts())
+		}
+	}
+	// The host groups are still there, below the clusters.
+	ungrouped := line(tr("未分组"))
+	if ungrouped < next {
+		t.Fatalf("the host groups are not below the cluster sections: 未分组=%.0f, stage=%.0f", ungrouped, next)
+	}
+}
+
+// TestClusterSectionFitsANarrowWindow: the section header and the open
+// section fit the 720-DIP window the main window allows, with the role and
+// notes text elided instead of pushing the row sideways.
+func TestClusterSectionFitsANarrowWindow(t *testing.T) {
+	clusters := map[string]config.Cluster{
+		"prod": {Members: []string{"web-1", "web-2"},
+			Roles: map[string]string{"web-1": "primary", "web-2": "replica"},
+			Notes: "生产集群，改动需要双人确认"},
+	}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2"), clusters, clusterTestFetch(t))
+	a.openServers()
+	tt := clusterTester(t, a, "prod", 720, 620)
+	clusterWaitRead(t, a, tt, "prod", 2)
+	for _, txt := range tt.Texts() {
+		r, ok := tt.Find(txt)
+		if !ok || strings.TrimSpace(txt) == "" {
+			continue
+		}
+		if r.X+r.W > 721 {
+			t.Errorf("%q runs past the right edge at 720 wide: x=%.0f..%.0f", txt, r.X, r.X+r.W)
+		}
+	}
+}
+
+// TestClusterSectionsFollowTheFilter: a search that matches no member of a
+// cluster hides its section too, and the open section stays (its matrix is
+// what the operator is looking at). Clearing the filter brings them back.
+func TestClusterSectionsFollowTheFilter(t *testing.T) {
+	clusters := map[string]config.Cluster{
+		"prod":  {Members: []string{"web-1", "web-2"}},
+		"stage": {Members: []string{"db-1"}},
+	}
+	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-1"), clusters, clusterTestFetch(t))
+	a.openServers()
+	tt := ui.NewTester(a.serversView, 1000, 800)
+	tt.Frame()
+	clusterExpand(t, tt, "prod")
+	clusterWaitRead(t, a, tt, "prod", 2)
+
+	a.serverQuery = "web-1"
+	tt.Frame()
+	if !tt.HasText("展开或收起集群 prod") {
+		t.Fatalf("the filter hid the cluster that has a matching member: %v", tt.Texts())
+	}
+	// stage has no member matching web-1: its section is hidden.
+	if tt.HasText("展开或收起集群 stage") {
+		t.Fatalf("the filter kept a cluster without a matching member: %v", tt.Texts())
+	}
+	// Only the matching member is listed as a row of the open cluster, and the
+	// matrix (what the operator is reading) is still there.
+	if got := countExactLabel(tt, "连接 web-1"); got != 2 {
+		t.Fatalf("连接 web-1 is drawn %d times, want 2 (its group and the open cluster): %v", got, tt.Texts())
+	}
+	if got := countExactLabel(tt, "连接 web-2"); got != 0 {
+		t.Fatalf("the filter kept a non-matching member row: %v", tt.Texts())
+	}
+	if !tt.HasText("监控矩阵 · prod") {
+		t.Fatalf("the filter hid the open cluster's matrix: %v", tt.Texts())
+	}
+
+	a.serverQuery = ""
+	tt.Frame()
+	if !tt.HasText("展开或收起集群 stage") {
+		t.Fatalf("clearing the filter did not bring the hidden cluster back: %v", tt.Texts())
 	}
 }
 
@@ -191,9 +363,10 @@ func TestClusterWindowMatrixStates(t *testing.T) {
 	var theme *ui.Theme
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme = a.applyTheme(c)
-		a.clusterWindowView(c)
+		a.serversView(c)
 	}, 1100, 700)
 	tt.Frame()
+	clusterExpand(t, tt, "prod")
 	clusterWaitRead(t, a, tt, "prod", 4)
 
 	st := a.ensureCluster()
@@ -278,8 +451,7 @@ func TestClusterWindowRowExpandsOneAtATime(t *testing.T) {
 		"prod": {Members: []string{"web-1", "web-2", "db-1", "db-2"}},
 	}
 	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-1", "db-2"), clusters, clusterTestFetch(t))
-	tt := ui.NewTester(a.clusterWindowView, 1100, 700)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1100, 700)
 	clusterWaitRead(t, a, tt, "prod", 4)
 
 	// Default: nothing is open.
@@ -371,8 +543,7 @@ func TestClusterWindowFetchIsBoundedAndIsolated(t *testing.T) {
 	}
 	a := clusterTestApp(t, clusterTestHosts(members...),
 		map[string]config.Cluster{"big": {Members: members}}, fetch)
-	tt := ui.NewTester(a.clusterWindowView, 1100, 700)
-	tt.Frame()
+	tt := clusterTester(t, a, "big", 1100, 700)
 	clusterWaitRead(t, a, tt, "big", 20)
 
 	if got := atomic.LoadInt32(&peak); got > clusterFetchConcurrency {
@@ -411,17 +582,18 @@ func TestClusterWindowSwitchCancelsTheReadInFlight(t *testing.T) {
 		}
 		return health.Snapshot{Host: host, TS: time.Now(), Current: &health.Sample{CPUPct: 5}}, nil
 	}
-	// The names sort alpha, beta: alpha is picked first, so its read (the slow
-	// one) is the one in flight when beta is clicked.
+	// Opening alpha starts its read (the slow one); clicking beta then folds
+	// alpha and opens beta, so the read in flight when beta is clicked is
+	// alpha's.
 	clusters := map[string]config.Cluster{
 		"alpha": {Members: []string{"slow-1"}},
 		"beta":  {Members: []string{"quick-1"}},
 	}
 	a := clusterTestApp(t, clusterTestHosts("slow-1", "quick-1"), clusters, fetch)
-	tt := ui.NewTester(a.clusterWindowView, 1000, 700)
-	tt.Frame()
+	tt := clusterTester(t, a, "", 1000, 700)
+	clusterExpand(t, tt, "alpha")
 
-	// alpha is picked first and its read blocks until the context ends.
+	// alpha is open and its read blocks until the context ends.
 	st := a.ensureCluster()
 	if st.sel != "alpha" || !st.loading {
 		t.Fatalf("the first read did not start: sel=%q loading=%v", st.sel, st.loading)
@@ -445,7 +617,11 @@ func TestClusterWindowSwitchCancelsTheReadInFlight(t *testing.T) {
 		t.Fatalf("the cancelled read landed on screen: loadedFor=%q rows=%+v", st.loadedFor, st.rows)
 	}
 	if _, ok := tt.Find("slow-1"); ok {
-		t.Fatalf("the old cluster's member is still in the matrix: %v", tt.Texts())
+		// slow-1 is still listed under its host group, but it is no longer a
+		// member row of an open cluster: one 连接 slow-1, not two.
+		if got := countExactLabel(tt, "连接 slow-1"); got != 1 {
+			t.Fatalf("the old cluster's member stayed in the open section: %v", tt.Texts())
+		}
 	}
 }
 
@@ -456,8 +632,7 @@ func TestClusterWindowExportJSONAndCSV(t *testing.T) {
 		"prod": {Members: []string{"web-1", "web-2", "db-2"}},
 	}
 	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-2"), clusters, clusterTestFetch(t))
-	tt := ui.NewTester(a.clusterWindowView, 1000, 700)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1000, 700)
 	clusterWaitRead(t, a, tt, "prod", 3)
 
 	st := a.ensureCluster()
@@ -533,8 +708,7 @@ func TestClusterWindowInEnglishHasNoChinese(t *testing.T) {
 	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-1", "db-2"), clusters, clusterTestFetch(t))
 	// readyApp pins the language to zh, so the switch comes after the app.
 	setLanguage("en")
-	tt := ui.NewTester(a.clusterWindowView, 1100, 700)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1100, 700)
 	clusterWaitRead(t, a, tt, "prod", 4)
 	// Open every row's detail in turn so its labels are rendered too.
 	for _, host := range []string{"web-1", "web-2", "db-1", "db-2"} {
@@ -548,41 +722,39 @@ func TestClusterWindowInEnglishHasNoChinese(t *testing.T) {
 			}
 		}
 	}
-	// The empty state too.
+	// The server page without any cluster too.
 	empty := clusterTestApp(t, nil, nil, nil)
 	setLanguage("en")
-	tt2 := ui.NewTester(empty.clusterWindowView, 900, 600)
+	tt2 := ui.NewTester(empty.serversView, 900, 600)
 	tt2.Frame()
 	for _, text := range tt2.Texts() {
 		if containsHan(text) {
-			t.Fatalf("the empty cluster window leaked Chinese: %q", text)
+			t.Fatalf("the server page without clusters leaked Chinese: %q", text)
 		}
 	}
 }
 
-// TestClusterStripButtonOpensTheWindow: the entry sits on the menu row beside
-// the other window-wide tools, and a click opens the cluster window without
-// creating one headless.
-func TestClusterStripButtonOpensTheWindow(t *testing.T) {
+// TestClusterHasNoPageOfItsOwn: 集群 is not a page any more — no menu button,
+// no page tab — because the clusters are sections of the 服务器 page.
+func TestClusterHasNoPageOfItsOwn(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tt := ui.NewTester(a.view, 1200, 700)
 	tt.Frame()
-	r, ok := tt.Find(tr("集群"))
-	if !ok {
-		t.Fatalf("no 集群 button on the strip: %v", tt.Texts())
+	if _, ok := tt.Find(tr("集群")); ok {
+		t.Fatalf("the menu row still offers a 集群 button: %v", tt.Texts())
 	}
-	if r.Y+r.H > titleBarH {
-		t.Fatalf("the 集群 button is at y=%.0f..%.0f, not on the menu row (%.0f)", r.Y, r.Y+r.H, titleBarH)
+	for _, id := range pageIDs {
+		if id == "cluster" {
+			t.Fatalf("pageIDs still lists a cluster page: %v", pageIDs)
+		}
 	}
-	if err := tt.Click(tr("集群")); err != nil {
-		t.Fatalf("click 集群: %v", err)
-	}
+	a.openServers()
 	tt.Frame()
-	if a.clusterSt == nil || !a.clusterSt.open {
-		t.Fatal("clicking the strip 集群 button did not open the page")
+	if a.activePage != pageServers || !a.pageOpen(pageServers) {
+		t.Fatalf("the 服务器 page is not in front as a tab: active=%q pages=%v", a.activePage, a.pages)
 	}
-	if a.activePage != pageCluster || !a.pageOpen(pageCluster) {
-		t.Fatalf("the 集群 page is not in front as a tab: active=%q pages=%v", a.activePage, a.pages)
+	if _, ok := tt.Find("切换到 " + tr("集群")); ok {
+		t.Fatalf("the strip carries a 集群 page tab: %v", tt.Texts())
 	}
 }
 
@@ -619,12 +791,12 @@ func TestClusterWindowCloseCancelsTheReadInFlight(t *testing.T) {
 	}
 	clusters := map[string]config.Cluster{"alpha": {Members: []string{"slow-1"}}}
 	a := clusterTestApp(t, clusterTestHosts("slow-1"), clusters, fetch)
-	tt := ui.NewTester(a.clusterWindowView, 1000, 700)
-	tt.Frame()
+	a.openServers()
+	clusterTester(t, a, "alpha", 1000, 700)
 	if !a.ensureCluster().loading {
 		t.Fatal("the read did not start")
 	}
-	a.closeClusterWindow()
+	a.closeServers()
 	select {
 	case <-cancelled:
 	case <-time.After(3 * time.Second):
@@ -723,10 +895,10 @@ func clusterRunWait(t *testing.T, a *App, tt *ui.Tester, rows int) {
 func TestClusterRunPanelIsDisabledUntilThereIsATask(t *testing.T) {
 	// No cluster at all: no 运行 panel.
 	empty := clusterTestApp(t, clusterTestHosts("web-1"), nil, nil)
-	tt0 := ui.NewTester(empty.clusterWindowView, 1000, 700)
+	tt0 := ui.NewTester(empty.serversView, 1000, 700)
 	tt0.Frame()
 	if _, ok := tt0.Find("运行"); ok {
-		t.Fatalf("the empty window drew a 运行 button: %v", tt0.Texts())
+		t.Fatalf("a page without clusters drew a 运行 button: %v", tt0.Texts())
 	}
 
 	clusters := map[string]config.Cluster{"prod": {Members: []string{"web-1", "web-2"}}}
@@ -738,8 +910,7 @@ func TestClusterRunPanelIsDisabledUntilThereIsATask(t *testing.T) {
 		)
 	}}
 	a.clusterRun = fake.fn()
-	tt := ui.NewTester(a.clusterWindowView, 1100, 900)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1100, 900)
 	clusterWaitRead(t, a, tt, "prod", 2)
 
 	for _, want := range []string{"运行 · prod", "命令行", "脚本库脚本", "失败策略", "继续", "立刻停", "并发上限"} {
@@ -785,9 +956,10 @@ func TestClusterRunCommandAndResultMatrix(t *testing.T) {
 	var theme *ui.Theme
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme = a.applyTheme(c)
-		a.clusterWindowView(c)
+		a.serversView(c)
 	}, 1100, 900)
 	tt.Frame()
+	clusterExpand(t, tt, "prod")
 	clusterWaitRead(t, a, tt, "prod", 3)
 
 	// 继续 is the default; 立刻停 switches the failure policy.
@@ -910,8 +1082,7 @@ func TestClusterRunRunbookDryRunByDefault(t *testing.T) {
 		{ID: "demo-rb", Title: "Demo runbook"},
 		{ID: "other-rb", Title: "Other runbook"},
 	}
-	tt := ui.NewTester(a.clusterWindowView, 1100, 960)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1100, 960)
 	clusterWaitRead(t, a, tt, "prod", 2)
 
 	// In command mode there is no runbook picker and no dry-run box.
@@ -992,8 +1163,7 @@ func TestClusterRunResultRowExpandsOneAtATime(t *testing.T) {
 		)
 	}}
 	a.clusterRun = fake.fn()
-	tt := ui.NewTester(a.clusterWindowView, 1100, 1000)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1100, 1000)
 	clusterWaitRead(t, a, tt, "prod", 3)
 	if err := tt.Click(tr("要运行的命令")); err != nil {
 		t.Fatalf("click the command box: %v", err)
@@ -1079,8 +1249,7 @@ func TestClusterRunRetrySendsOnlyFailedHostsAndMerges(t *testing.T) {
 		return clusterRunReport(c.Targets, clusterRunRow("web-2", daemon.BatchOK, 0, "retry ok", "", ""))
 	}
 	a.clusterRun = fake.fn()
-	tt := ui.NewTester(a.clusterWindowView, 1100, 1000)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1100, 1000)
 	clusterWaitRead(t, a, tt, "prod", 3)
 	if err := tt.Click(tr("要运行的命令")); err != nil {
 		t.Fatalf("click the command box: %v", err)
@@ -1168,8 +1337,7 @@ func TestClusterRunCancelCancelsTheContext(t *testing.T) {
 		return clusterRunReport(c.Targets, rows...)
 	}}
 	a.clusterRun = fake.fn()
-	tt := ui.NewTester(a.clusterWindowView, 1100, 900)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1100, 900)
 	clusterWaitRead(t, a, tt, "prod", 2)
 	if err := tt.Click(tr("要运行的命令")); err != nil {
 		t.Fatalf("click the command box: %v", err)
@@ -1239,8 +1407,8 @@ func TestClusterRunWindowCloseCancelsTheRun(t *testing.T) {
 		return clusterRunReport(c.Targets, clusterRunRow("web-1", daemon.BatchCancelled, 0, "", "", ""))
 	}}
 	a.clusterRun = fake.fn()
-	tt := ui.NewTester(a.clusterWindowView, 1000, 800)
-	tt.Frame()
+	a.openServers()
+	tt := clusterTester(t, a, "prod", 1000, 800)
 	clusterWaitRead(t, a, tt, "prod", 1)
 	if err := tt.Click(tr("要运行的命令")); err != nil {
 		t.Fatalf("click the command box: %v", err)
@@ -1255,11 +1423,11 @@ func TestClusterRunWindowCloseCancelsTheRun(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the run did not start")
 	}
-	a.closeClusterWindow()
+	a.closeServers()
 	select {
 	case <-cancelled:
 	case <-time.After(3 * time.Second):
-		t.Fatal("closing the window did not cancel the run in flight")
+		t.Fatal("closing the page did not cancel the run in flight")
 	}
 	time.Sleep(20 * time.Millisecond)
 	st := a.ensureCluster()
@@ -1283,8 +1451,7 @@ func TestClusterRunExportJSONAndCSV(t *testing.T) {
 		)
 	}}
 	a.clusterRun = fake.fn()
-	tt := ui.NewTester(a.clusterWindowView, 1100, 1000)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1100, 1000)
 	clusterWaitRead(t, a, tt, "prod", 3)
 
 	// Nothing to export before a run landed: the buttons are there and clicking
@@ -1313,8 +1480,7 @@ func TestClusterRunExportJSONAndCSV(t *testing.T) {
 	}
 	a = clusterTestApp(t, clusterTestHosts("web-1", "web-2", "db-2"), clusters, clusterTestFetch(t))
 	a.clusterRun = fake.fn()
-	tt = ui.NewTester(a.clusterWindowView, 1100, 1000)
-	tt.Frame()
+	tt = clusterTester(t, a, "prod", 1100, 1000)
 	clusterWaitRead(t, a, tt, "prod", 3)
 	if err := tt.Click(tr("要运行的命令")); err != nil {
 		t.Fatalf("click the command box: %v", err)
@@ -1402,8 +1568,7 @@ func TestClusterRunInEnglishHasNoChinese(t *testing.T) {
 	st.runbooks = []runbook.Entry{{ID: "demo-rb", Title: "Demo runbook"}}
 	// readyApp pins the language to zh, so the switch comes after the app.
 	setLanguage("en")
-	tt := ui.NewTester(a.clusterWindowView, 1200, 1000)
-	tt.Frame()
+	tt := clusterTester(t, a, "prod", 1200, 1000)
 	clusterWaitRead(t, a, tt, "prod", 2)
 
 	if err := tt.Click(tr("要运行的命令")); err != nil {
