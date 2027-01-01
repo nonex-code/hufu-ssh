@@ -172,16 +172,27 @@ output it had — not merely a client that stopped waiting.
   is that page and the window title reads `hufu-ssh — <page>` (the AI side panel
   belongs to the session side and is not drawn then). `Esc` steps back to the
   sessions and leaves the page tab open (the server manager clears its filters
-  first); `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Ctrl+Alt+digit` and `Ctrl+Shift+W`
-  only know session tabs. The ✕ closes the page tab; the page's own state stays
-  on the app, so opening it again shows what it showed before.
+  first). `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle the start page and the session
+  tabs and `Ctrl+Alt+digit` picks session n (page tabs are not in the loop; with
+  a page in front they leave it and show that session first); with a page in
+  front `Ctrl+Shift+W` closes that page tab. The ✕ closes the page tab; the
+  page's own state stays on the app, so opening it again shows what it showed
+  before (closing the last place showing it runs the page's own cleanup, see
+  the next bullet).
 - **Tearing a tab out**: drag a session tab or a page tab out of the main
   window (let go outside it) and a window of its own opens with that one tab —
   a session window shows only that terminal (no split panes and no files /
   forwards / monitor / containers / system / script panes), a page window that
   page — and the tab leaves the main window. The detached window's header is
-  the tab's name and a ✕: closing it closes the session as a tab would, or just
-  drops the page tab. A torn-out tab cannot be dragged back to merge; closing
+  the tab's name and a ✕: closing it closes the session as a tab would.
+  Closing a page window runs the page's own cleanup, as closing its tab does,
+  when the page is shown nowhere else (the snapshot read and the run in flight
+  are cancelled, the half-typed master password form is dropped, the help view is destroyed);
+  the page's own state (current settings page, filters, the picked cluster or
+  script) stays, and opening it from the menu again is a new tab. A page torn
+  out and then opened again from the menu is in two places at once: closing one
+  of them keeps its state, and the last one runs the cleanup. A torn-out tab
+  cannot be dragged back to merge; closing
   the main window closes them too, and a detached session is invisible to the
   main window's `Ctrl+Tab`, `Ctrl+Alt+digit` and `F5`. Letting go inside the
   window is a drag that dropped nothing.
@@ -268,7 +279,9 @@ output it had — not merely a client that stopped waiting.
 - **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and a second press steps back to the session area without closing the tab; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
 - **Clusters and cluster monitoring**: the 集群 (Clusters) button on the title
   bar's menu row opens a 集群 page tab in the main window's tab strip (always
-  there, no session needed; one tab only, and closing that tab cancels the
+  there, no session needed; one tab only, and closing it — the tab, or the
+  window it was torn out into, when that was the last place showing the page —
+  cancels the
   snapshot read in flight and the run in progress).
   Clusters come from the vault's `clusters` (explicit members plus the
   `tags` / `group` / `keyword` selector — see the configuration section); the
@@ -281,8 +294,9 @@ output it had — not merely a client that stopped waiting.
   level, alerts and their list, read time); one row at a time, a second click
   folds it. The window header carries 刷新, 导出 JSON / 导出 CSV (written as
   `cluster-<name>-<time>.json|csv`: `{cluster, rows}` or one CSV line per host)
-  and 上次刷新 HH:MM:SS; picking another cluster or closing that page tab cancels
-  the read in flight. Once a cluster with members is picked, a 运行 · <cluster>
+  and 上次刷新 HH:MM:SS; picking another cluster or closing this page (its tab,
+  or the window it was torn out into) cancels the read in flight. Once a cluster
+  with members is picked, a 运行 · <cluster>
   panel sits under the monitor matrix: the task is either 命令行 (a single-line
   input) or 脚本库脚本 (picked from the runbook library, title and id shown);
   runbook mode adds a `dry-run（只跑只读守卫）` checkbox, checked by default;
@@ -293,8 +307,8 @@ output it had — not merely a client that stopped waiting.
   waiting for this run only, the requests already sent are aborted on the daemon
   side by each host's 20-second `Request.Timeout`, and the hosts that never
   started or were still in flight come back as 已取消 (cancelled, not failed)
-  while finished rows stay on screen; switching clusters or closing that page
-  tab cancels too. The result matrix has host / status (成功 / 失败 / 跳过 / 已取消,
+  while finished rows stay on screen; switching clusters or closing this page
+  cancels too. The result matrix has host / status (成功 / 失败 / 跳过 / 已取消,
   green / red / grey) / exit code / summary; a click opens stdout, stderr, the
   error and the duration under that row, one row at a time. Above the rows sit
   the summary line N 台：x 成功，y 失败 (plus ，z 跳过 when anything was skipped
@@ -333,11 +347,13 @@ output it had — not merely a client that stopped waiting.
   editors, scrolling on its own; a click on a row selects it and the definition
   appears beside it at once (there is no 查看完整定义 / 收起 button any more), and
   the actions (导出 JSON / 复制为自定义 / 编辑 / 删除) sit above the definition so
-  they stay in sight. Below that width (the library opens at 720×480) it falls
-  back to one column with the selected definition right under its row (an
+  they stay in sight. Below that width it falls back to one column with the
+  selected definition right under its row (an
   editor opened from the definition sits in front of it; with no script
   selected, an import-JSON or new editor opened from the header sits above the
-  list). The rows come from the
+  list). The page has no window or minimum size of its own; torn out into a
+  window of its own the smallest is 560×420, which is still the one column.
+  The rows come from the
   packs, profiles and runbooks on this machine (one row per object, no hardcoded
   list; a pack wins over a profile of the same id, and a `*-post` pack is a
   runbook's closing re-check with no row of its own — still selectable under

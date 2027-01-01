@@ -456,10 +456,10 @@
     <ul>
       <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）。</li>
       <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开。状态点：灰=连接中，绿=在线，红=失败。</li>
-      <li><strong>页面标签</strong>：设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 / 帮助七个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样。</li>
-      <li><strong>Esc 与 Ctrl+Tab</strong>：页面标签在前时 <code>Esc</code> 回到会话区（<strong>不关</strong>页面标签；服务器管理页有筛选时先清筛选，再按一次才回会话区）；关页面标签用它的 <code>✕</code>。<code>Ctrl</code>+<code>Tab</code> / <code>Ctrl</code>+<code>Shift</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Alt</code>+数字、<code>Ctrl</code>+<code>Shift</code>+<code>W</code> 只认会话标签，页面标签不在里面。点一个会话标签（或主页标签）同样离开页面，回到会话区并把键盘焦点交给终端。</li>
+      <li><strong>页面标签</strong>：设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 / 帮助七个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样（关掉最后一处展示时会跑页面自己的清理，见下条）。</li>
+      <li><strong>Esc 与标签快捷键</strong>：页面标签在前时 <code>Esc</code> 回到会话区（<strong>不关</strong>页面标签；服务器管理页有筛选时先清筛选，再按一次才回会话区）；关页面标签用它标签上的 <code>✕</code> 或 <code>Ctrl</code>+<code>Shift</code>+<code>W</code>（页面在前时关的就是这个页面标签）。<code>Ctrl</code>+<code>Tab</code> / <code>Ctrl</code>+<code>Shift</code>+<code>Tab</code> 循环的是主页与会话标签（页面标签不在循环里），<code>Ctrl</code>+<code>Alt</code>+数字选中第 n 个会话标签；<strong>页面在前时按它们会先切回会话区</strong>并显示对应的会话（编号超出会话数时什么也不做）。点一个会话标签（或主页标签）同样离开页面，回到会话区并把键盘焦点交给终端。</li>
       <li><strong>拖出成独立窗口</strong>：把会话标签或页面标签拖出主窗口（松手在窗口外）→ 新开一个独立窗口，一窗一标签：会话窗口只显示这一个终端（没有主窗口的分屏、工具栏和 文件 / 转发 / 详情 / 容器 / 系统 / 脚本 面板），页面窗口就是那一个页面本身；主窗口里这条标签同时消失。在窗口内松手只是没拖动，标签留在原处。</li>
-      <li><strong>独立窗口的关闭</strong>：窗口顶部一行是标签名字与一个 <code>✕</code>（关闭窗口）；关它，会话走和关标签一样的断开流程，页面标签只是丢掉（页面状态还在，从菜单再开是一个新标签）。拖出去的标签<strong>不能拖回主窗口</strong>合并；关主窗口时拆出去的窗口一起关。拆出去的会话不算主窗口的标签：<code>Ctrl</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Alt</code>+数字、<code>F5</code>、工具栏和标题同步都看不到它；从会话标签拆出时，新窗口带走这个标签的活动分屏，同一标签里其余分屏跟着关掉；帮助页拆出去时用内置的文本视图（网页视图属于主窗口）。</li>
+      <li><strong>独立窗口的关闭</strong>：窗口顶部一行是标签名字与一个 <code>✕</code>（关闭窗口）；关它，会话走和关标签一样的断开流程。页面窗口关掉时，如果这个页面没有开在别处，会像关页面标签一样跑页面自己的清理（取消在途的快照读取与正在跑的那次运行、清掉设置页已输入一半的主密码表单、销毁帮助页的视图），页面自己的状态（当前页签、筛选、选中的集群或脚本）还在，从菜单再开是一个新标签。<strong>同一个页面可以同时在两处</strong>（拖出成窗口后再从菜单打开，就是一个窗口加一个标签）：关掉其中一处不清任何状态，最后一处关掉才清理。拖出去的标签<strong>不能拖回主窗口</strong>合并；关主窗口时拆出去的窗口一起关。拆出去的会话不算主窗口的标签：<code>Ctrl</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Alt</code>+数字、<code>F5</code>、工具栏和标题同步都看不到它；从会话标签拆出时，新窗口带走这个标签的活动分屏，同一标签里其余分屏跟着关掉；帮助页拆出去时用内置的文本视图（网页视图属于主窗口）。</li>
       <li><strong>拖动排序</strong>：拖到另一个标签的左 / 右半边，决定插在它前面还是后面；拖到 <code>+</code> 移到末尾。</li>
       <li><strong>右键菜单</strong>：新会话（复制标签）、保存为配置…（仅临时连接）、断开。活动标签右侧带 <code>×</code> 直接断开。</li>
       <li><code>+</code> 菜单：已保存的服务器（按分组分子菜单）、本地 shell 列表、添加服务器…、管理服务器…、导入 ~/.ssh/config、设置…。</li>
@@ -828,7 +828,7 @@
 
     <h3>集群页面：集群与监控矩阵</h3>
     <ul>
-      <li><strong>入口</strong>：标题栏菜单行的「集群」按钮（全局常驻，没开会话也能点）在主窗口标签栏里打开「集群」页面标签（单例：重复点击只把已开的标签切到前面）；点标签的 <code>✕</code> 关掉它，关掉会取消还在读的快照和还在跑的那次运行。拖出主窗口就是一个独立窗口，页面不变。</li>
+      <li><strong>入口</strong>：标题栏菜单行的「集群」按钮（全局常驻，没开会话也能点）在主窗口标签栏里打开「集群」页面标签（单例：重复点击只把已开的标签切到前面）；点标签的 <code>✕</code>（或页面在前时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>）关掉它：关掉这个页面的最后一处展示（页面标签，或拖出的那个窗口）会取消还在读的快照和还在跑的那次运行。拖出主窗口就是一个独立窗口，页面不变。</li>
       <li><strong>集群从哪来</strong>：vault 里的 <code>clusters</code>（显式成员 + 选择器，见第 19 节配置速查）。列出集群只读配置、不额外探测主机；下面的监控矩阵才向 agent 读每台成员的健康快照；配置里没有 <code>clusters</code> 时写「还没有集群」；一个集群一个成员也没有时写「这个集群还没有成员：在配置里的 members、tags、group 或 keyword 加主机」。</li>
       <li><strong>集群列表</strong>：一条一个集群——名字、<code>N 个成员</code>、角色（<code>别名=角色</code> 一行）、备注；点一条选中它（选中行高亮），下面矩阵跟着换；没选的时候默认显示第一个集群。</li>
       <li><strong>监控矩阵</strong>（选中的集群）：列是 主机 / 状态 / CPU% / 内存% / 磁盘% / load1 / 告警 / 折叠标记；每台成员一行，状态徽标是 正常 / 警告 / 告警 / 错误；状态徽标按状态着色（正常绿 / 警告琥珀 / 告警与错误红），告警数也随该行状态着色；百分比与 load1 用弱化色。</li>
@@ -837,7 +837,7 @@
       <li><strong>怎么读</strong>：打开这个页面 / 点选集群 / 点「刷新」时，对选中集群的每台成员并发各读一次健康快照（同时最多 5 台、整次 20 秒超时；一台读不到不会拖住别的行）；读取中写「读取中…」，读完写「上次刷新 HH:MM:SS」；切到另一个集群会取消上一份还在读的请求（晚到的答案不会画到当前矩阵上）。</li>
       <li><strong>导出</strong>：「导出 JSON」（<code>{cluster, rows}</code>）与「导出 CSV」（每台成员一行）弹保存对话框，默认文件名 <code>cluster-&lt;集群&gt;-&lt;时间&gt;.json|csv</code>，导出后写「已导出到 …」；还没读到矩阵时写「还没有可导出的行」。</li>
       <li><strong>运行区</strong>（选中的集群有成员时，在监控矩阵下面）：标题行 <code>运行 · &lt;集群&gt;</code>；任务二选一——<strong>命令行</strong>（单行输入框）或<strong>脚本库脚本</strong>（从脚本库里选，显示标题与 id，空库里没有脚本时写「脚本库里还没有可用的脚本」）；脚本库模式下多一个 <code>dry-run（只跑只读守卫）</code> 复选，<strong>默认勾上</strong>；「并发上限」1..32（默认 5）、失败策略 <code>继续 | 立刻停</code>（默认继续）与主按钮「运行」（任务为空、集群一个成员也没有、或正在跑时禁用）。没有集群，或选中的集群没有成员时，页面里没有「运行」按钮。</li>
-      <li><strong>跑的时候</strong>：标题行写「运行中 n/m…」（n 是已派发的主机数，不是实时输出流）并出现「取消」（点下后变「正在取消…」）。取消只停掉本次任务的等待：已经发出的请求由每台 20 秒的 <code>Request.Timeout</code> 在 daemon 侧到点中止（不承诺立刻杀掉远端进程），未开始和还在飞的台记「已取消」（不是失败），已完成的台留在屏幕上；切换集群或关掉这个标签页也会取消并清掉这次运行的结果。</li>
+      <li><strong>跑的时候</strong>：标题行写「运行中 n/m…」（n 是已派发的主机数，不是实时输出流）并出现「取消」（点下后变「正在取消…」）。取消只停掉本次任务的等待：已经发出的请求由每台 20 秒的 <code>Request.Timeout</code> 在 daemon 侧到点中止（不承诺立刻杀掉远端进程），未开始和还在飞的台记「已取消」（不是失败），已完成的台留在屏幕上；切换集群或关掉这个页面（页面标签或拖出的那个窗口）也会取消并清掉这次运行的结果。</li>
       <li><strong>结果矩阵</strong>：列是 主机 / 状态 / 退出码 / 摘要，状态徽章是 成功（绿）/ 失败（红）/ 跳过、已取消（灰），没有退出码的行显示 <code>—</code>；点一行在它正下方展开这台主机的 stdout、stderr、错误码、错误与耗时，一次只展开一条，再点收起。上面一行是汇总「N 台：x 成功，y 失败」（有跳过或已取消时再写「，z 跳过」），以及「重试失败的」（只重跑真正失败的台，跳过与已取消的不算失败、不重跑；沿用屏幕上这次运行的任务与设置并重新生成任务 id，重试结果按主机就地并回原位置，主机顺序不变）、「导出结果 JSON」（报告本体）与「导出结果 CSV」（八列 <code>host,status,exit_code,error_code,error,duration_ms,stdout,stderr</code>），文件名 <code>cluster-run-&lt;集群&gt;-&lt;时间&gt;.json|csv</code>。</li>
       <li><strong>审计与审批</strong>：运行走的是和 CLI、终端一样的 <code>OpExec</code> 路径：命令任务的 <code>Tool</code> 是 <code>cluster_run</code>，runbook 的步骤是 <code>runbook_step</code>、facts 采集是 <code>runbook_facts</code>，来源记 <code>gui</code>，任务 id 是 <code>cluster-&lt;集群&gt;-&lt;时间&gt;</code>（runbook 每台是 <code>&lt;task_id&gt;-&lt;host&gt;</code>），审计日志里整轮是一条 trace；runbook 的真跑步骤照样弹人工审批，dry-run 只跑只读守卫。这个页面占主窗口的内容区；拖出成独立窗口时默认 980×680、最小 560×420。</li>
       <li><strong>命令行</strong>：<code>hufu-ssh cluster run &lt;cluster&gt; (--cmd "&lt;命令&gt;" | --runbook &lt;id|文件&gt;)</code>（完整选项见第 19 节）。<code>--cmd</code> 与 <code>--runbook</code> 恰好给一个；<code>--dry-run</code> 只能配 <code>--runbook</code>（配 <code>--cmd</code> 是用法错）；<code>--concurrency</code> 默认 5（≤0 取默认，>32 夹到 32）；<code>--fail-fast</code> 第一台失败后不再派发新主机；<code>--batch-size N</code> 分批（0 = 不分批，>0 是每批台数）与 <code>--pause S</code> 批间停顿秒数（可小数）；<code>--timeout S</code> 是每台预算，默认 20 秒（≤0 或 >300 用法错，同时随请求下发给 daemon，到点由 daemon 中止远端命令并返回带已有输出的超时行）；<code>--report-dir DIR</code> 存 runbook 每台的报告。输出是展平的 <code>cluster</code> / <code>task_id</code> 加批量报告（<code>targets</code>、<code>results</code> 每行 <code>host/status/exit_code/stdout/stderr/error_code/error/duration_ms</code>、<code>duration_ms</code>，用了分批时还有 <code>batch_size</code> / <code>pause_between_ms</code>）。退出码：无失败 0；失败全是拒绝（审批/策略/路径/提升） 5；其它失败 3；未知集群或用法错 1；没有成员的集群不是错，空数组 + 0。</li>
@@ -1002,7 +1002,7 @@
       <tbody>
         <tr><td>左栏（列表）</td><td>宽窗时在左侧固定 300 宽、自己滚动：一条一行（标题、一句说明、分类 / 来源 / AI 状态三个 pill、规模 <code>N 条检查</code> / <code>N 个策略包</code> / <code>N 步</code>）。整行点一下选中它（右栏立刻显示它的定义），再点已选中的行不变；<strong>没有「查看完整定义 / 收起」按钮</strong>了，选中哪一条，定义就在旁边。</td></tr>
         <tr><td>右栏（定义）</td><td>宽窗时在右侧、自己滚动：选中脚本的完整定义 —— 分类、来源（内置·只读 / 自定义 / 工作区·只读）、AI 状态、id、规模、一句说明，以及可选的标签、适用系统（<code>applies_to.os</code>）与依赖（<code>applies_to.requires</code>），然后是定义本身。操作按钮（「导出 JSON」「复制为自定义」「编辑」「删除」）排在定义<strong>之前</strong>，定义再长也先看到按钮。没有选中时写「还没有选中脚本」与下一步提示。</td></tr>
-        <tr><td>窄窗（单栏）</td><td>行宽不足 720（约等于窗口宽不足 760，脚本库最小 720×480）时回到单栏：一条条列脚本，选中的脚本的定义就展开在它那一行<strong>正下方</strong>（在详情里点开的编辑器也在它前面）；没有选中脚本时，从顶栏打开的导入 JSON / 新建编辑器放在列表上面。</td></tr>
+        <tr><td>窄窗（单栏）</td><td>行宽不足 720（约等于窗口宽不足 760）时回到单栏：一条条列脚本，选中的脚本的定义就展开在它那一行<strong>正下方</strong>（在详情里点开的编辑器也在它前面）；没有选中脚本时，从顶栏打开的导入 JSON / 新建编辑器放在列表上面。脚本库没有自己的窗口与最小尺寸；拖出成独立窗口时最小 560×420，那样的宽度下仍是单栏。</td></tr>
         <tr><td>策略包定义</td><td>每条检查的 id 与标题、级别（severity）、<code>path 比较符 值</code>；组合检查（<code>all</code> / <code>any</code>）把子项缩进列在下面；最后是原始 JSON。</td></tr>
         <tr><td>配置档定义</td><td>合跑的每个策略包（中文标题加 id）与原始 JSON。</td></tr>
         <tr><td>Runbook 定义</td><td>与「脚本」面板的「查看完整定义」共用同一个渲染函数：每一步的类型、目标与参数（<code>args</code> 格式化后的 JSON）；<code>safe</code> 步骤的计划行、试运行会执行的脚本、真实运行会执行的脚本、备份与回滚；<code>check</code> 步骤列出该检查包的每一条检查；<code>facts</code> 步骤列出采集段（一次往返采集全部段）；最后是失败处理（<code>on_failure</code>）与原始 JSON。两处共用同一批函数，看到的定义不会和运行时的计划漂移。</td></tr>
@@ -1525,10 +1525,10 @@
     <table class="keys">
       <thead><tr><th>分组</th><th>动作</th><th>键</th></tr></thead>
       <tbody>
-        <tr><td rowspan="4">标签</td><td>下一个 / 上一个会话标签（页面标签不在循环里）</td><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td></tr>
+        <tr><td rowspan="4">标签</td><td>下一个 / 上一个会话标签（循环主页与会话标签，页面标签不在循环里；页面在前时先切回会话区）</td><td><kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd></td></tr>
         <tr><td>新建标签页（回首页）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td></tr>
-        <tr><td>关闭当前会话标签</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd></td></tr>
-        <tr><td>按序号切换会话标签</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td></tr>
+        <tr><td>关闭当前标签（页面标签在前时关的就是这个页面标签）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd></td></tr>
+        <tr><td>按序号切换会话标签（页面在前时先切回会话区）</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td></tr>
         <tr><td rowspan="5">分屏</td><td>左右分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd></td></tr>
         <tr><td>上下分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd></td></tr>
         <tr><td>焦点移到相邻分屏</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>方向键</kbd></td></tr>
