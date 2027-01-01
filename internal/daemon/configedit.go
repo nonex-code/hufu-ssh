@@ -1,0 +1,425 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+)
+
+// OpConfigEdit changes the vault catalogue (hosts, groups, clusters, forwards)
+// on behalf of a model-facing front end (the MCP server, the in-app AI engine).
+//
+// The daemon never holds the vault key, so it cannot re-seal the vault itself:
+// the agent that owns the key hands this server a writer (Options.OnConfigWrite
+// = agent.UpdateConfig), which applies the edit to a fresh copy of the
+// catalogue, re-seals the vault and swaps the live catalogue in — serialised,
+// so two edits cannot lose one. A daemon built without a writer (the credential-
+// free MCP-side server, a unit test) refuses the edit with a clear message.
+//
+// A catalogue edit changes the user's saved servers, so it passes the same
+// approval gate as every other changing op (RequireApproval puts a human in
+// front of it) and the call is written to the audit trail by record().
+
+// handleConfigEdit answers OpConfigEdit.
+func (s *Server) handleConfigEdit(ctx context.Context, req proto.Request) proto.Response {
+	edit := req.Config
+	if edit == nil {
+		return fail(proto.ErrUsage, "config_edit needs a config payload", req.Host)
+	}
+	if strings.TrimSpace(edit.Action) == "" {
+		return fail(proto.ErrUsage, "config_edit needs an action (one of "+proto.ConfigActionsAll+")", req.Host)
+	}
+	if s.onConfigWrite == nil {
+		return fail(proto.ErrUnsupported,
+			"no catalogue writer in this daemon: hosts, groups, clusters and forwards can only be changed by the window process that holds the vault master key (agent.UpdateConfig) — open hufu-ssh and edit the catalogue there", req.Host)
+	}
+	// A human approves a catalogue edit (the gate never lowers a policy: it
+	// only adds the RequireApproval reason on top of the configured ones).
+	target := configEditTarget(edit)
+	approval, denied := s.gate(ctx, &config.Host{Alias: target}, proto.Approval{
+		Op:      proto.OpConfigEdit,
+		Command: configEditSummary(edit),
+		Source:  req.SourceOrDefault(),
+	}, gateForce(req, false), req.SourceOrDefault())
+	if denied != nil {
+		return *denied
+	}
+	var summary string
+	err := s.onConfigWrite(func(cfg *config.Config) error {
+		var e error
+		summary, e = applyConfigEdit(cfg, edit)
+		return e
+	})
+	if err != nil {
+		code := proto.ErrConfig
+		if errors.Is(err, errConfigUsage) {
+			code = proto.ErrUsage
+		}
+		return fail(code, err.Error(), req.Host)
+	}
+	return proto.Response{
+		OK:       true,
+		Host:     req.Host,
+		Approval: approval,
+		Config:   &proto.ConfigEditResult{Action: edit.Action, Summary: summary},
+	}
+}
+
+// errConfigUsage marks a malformed edit (the caller's mistake) as opposed to a
+// catalogue that refused the change (an invalid host, a name clash).
+var errConfigUsage = errors.New("config edit usage")
+
+func usageErr(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", errConfigUsage, fmt.Sprintf(format, args...))
+}
+
+// configEditTarget names what an edit touches, for the approval dialog: the
+// host alias when there is one, else the group / cluster name.
+func configEditTarget(e *proto.ConfigEdit) string {
+	switch e.Action {
+	case proto.ConfigHostSave:
+		if a := strings.TrimSpace(e.Alias); a != "" {
+			return a
+		}
+		return strings.TrimSpace(e.From)
+	case proto.ConfigHostDelete, proto.ConfigHostMoveGroup,
+		proto.ConfigForwardSave, proto.ConfigForwardDelete:
+		return strings.TrimSpace(e.Alias)
+	case proto.ConfigGroupSave:
+		if n := strings.TrimSpace(e.Name); n != "" {
+			return n
+		}
+		return strings.TrimSpace(e.From)
+	case proto.ConfigGroupDelete:
+		return strings.TrimSpace(e.Name)
+	case proto.ConfigClusterSave, proto.ConfigClusterDelete:
+		return strings.TrimSpace(e.Name)
+	}
+	return "catalogue"
+}
+
+// configEditSummary is the one line the approval dialog shows.
+func configEditSummary(e *proto.ConfigEdit) string {
+	switch e.Action {
+	case proto.ConfigHostSave:
+		if strings.TrimSpace(e.From) == "" {
+			return "新增主机 " + strings.TrimSpace(e.Alias)
+		}
+		return "编辑主机 " + strings.TrimSpace(e.From) + " → " + strings.TrimSpace(e.Alias)
+	case proto.ConfigHostDelete:
+		return "删除主机 " + strings.TrimSpace(e.Alias)
+	case proto.ConfigGroupSave:
+		if strings.TrimSpace(e.From) != "" {
+			return "重命名分组 " + strings.TrimSpace(e.From) + " → " + strings.TrimSpace(e.Name)
+		}
+		return "新增分组 " + strings.TrimSpace(e.Name)
+	case proto.ConfigGroupDelete:
+		return "删除分组 " + strings.TrimSpace(e.Name)
+	case proto.ConfigHostMoveGroup:
+		dst := strings.TrimSpace(e.Group)
+		if dst == "" {
+			dst = "未分组"
+		}
+		return "把主机 " + strings.TrimSpace(e.Alias) + " 移到分组 " + dst
+	case proto.ConfigForwardSave:
+		return "保存主机 " + strings.TrimSpace(e.Alias) + " 的端口转发"
+	case proto.ConfigForwardDelete:
+		return "删除主机 " + strings.TrimSpace(e.Alias) + " 的端口转发"
+	case proto.ConfigClusterSave:
+		return "保存集群 " + strings.TrimSpace(e.Name)
+	case proto.ConfigClusterDelete:
+		return "删除集群 " + strings.TrimSpace(e.Name)
+	}
+	return e.Action
+}
+
+// applyConfigEdit applies one edit to a copy of the catalogue. The caller
+// (the agent) re-seals the vault and parses the document again, so a host that
+// is not valid fails there with the parser's own words.
+func applyConfigEdit(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	if cfg.Hosts == nil {
+		cfg.Hosts = map[string]*config.Host{}
+	}
+	switch e.Action {
+	case proto.ConfigHostSave:
+		return applyHostSave(cfg, e)
+	case proto.ConfigHostDelete:
+		return applyHostDelete(cfg, e)
+	case proto.ConfigGroupSave:
+		return applyGroupSave(cfg, e)
+	case proto.ConfigGroupDelete:
+		return applyGroupDelete(cfg, e)
+	case proto.ConfigHostMoveGroup:
+		return applyHostMoveGroup(cfg, e)
+	case proto.ConfigForwardSave:
+		return applyForwardSave(cfg, e)
+	case proto.ConfigForwardDelete:
+		return applyForwardDelete(cfg, e)
+	case proto.ConfigClusterSave:
+		return applyClusterSave(cfg, e)
+	case proto.ConfigClusterDelete:
+		return applyClusterDelete(cfg, e)
+	}
+	return "", usageErr("unknown config edit action %q (one of %s)", e.Action, proto.ConfigActionsAll)
+}
+
+// applyHostSave creates or edits one host. Only the fields the edit carries are
+// applied: everything else on an existing host stays exactly as it was.
+func applyHostSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	alias := strings.TrimSpace(e.Alias)
+	if alias == "" {
+		return "", usageErr("alias is required")
+	}
+	from := strings.TrimSpace(e.From)
+	var h *config.Host
+	if from == "" {
+		if cfg.Hosts[alias] != nil {
+			return "", usageErr("host %q already exists", alias)
+		}
+		h = &config.Host{}
+	} else {
+		h = cfg.Hosts[from]
+		if h == nil {
+			return "", usageErr("unknown host %q", from)
+		}
+		if alias != from && cfg.Hosts[alias] != nil {
+			return "", usageErr("host %q already exists", alias)
+		}
+	}
+	if h.Auth.Type == "" {
+		h.Auth.Type = "key"
+	}
+	if ed := e.Host; ed != nil {
+		if strings.TrimSpace(ed.Addr) != "" {
+			h.Addr = strings.TrimSpace(ed.Addr)
+		}
+		if ed.Port != 0 {
+			h.Port = ed.Port
+		}
+		if strings.TrimSpace(ed.User) != "" {
+			h.User = strings.TrimSpace(ed.User)
+		}
+		if t := strings.TrimSpace(ed.AuthType); t != "" {
+			h.Auth.Type = t
+		}
+		if ed.Key != "" {
+			h.Auth.Key = ed.Key
+		}
+		if ref := strings.TrimSpace(ed.PasswordRef); ref != "" {
+			if !config.IsSecretRef(ref) {
+				return "", usageErr("password_ref must be an env:NAME or file:PATH reference, never a literal password")
+			}
+			h.Auth.Password = ref
+		}
+		if ed.Group != nil {
+			h.Group = strings.TrimSpace(*ed.Group)
+		}
+		if ed.Tags != nil {
+			h.Tags = append([]string(nil), (*ed.Tags)...)
+		}
+		if ed.Notes != nil {
+			h.Notes = *ed.Notes
+		}
+		if ed.Favorite != nil {
+			h.Favorite = *ed.Favorite
+		}
+		if ed.Workdir != nil {
+			h.Workdir = strings.TrimSpace(*ed.Workdir)
+		}
+	}
+	if from != "" && alias != from {
+		delete(cfg.Hosts, from)
+	}
+	cfg.Hosts[alias] = h
+	if h.Group != "" {
+		cfg.AddGroup(h.Group)
+	}
+	if from == "" {
+		return "saved host " + alias + " (created)", nil
+	}
+	if alias != from {
+		return "saved host " + alias + " (renamed from " + from + ")", nil
+	}
+	return "saved host " + alias, nil
+}
+
+// applyHostDelete removes one host. Its group and other hosts are untouched.
+func applyHostDelete(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	alias := strings.TrimSpace(e.Alias)
+	if alias == "" {
+		return "", usageErr("alias is required")
+	}
+	if cfg.Hosts[alias] == nil {
+		return "", usageErr("unknown host %q", alias)
+	}
+	delete(cfg.Hosts, alias)
+	return "deleted host " + alias, nil
+}
+
+// applyGroupSave creates a group (From empty) or renames one (From → Name).
+func applyGroupSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	name := strings.TrimSpace(e.Name)
+	if name == "" {
+		return "", usageErr("name is required")
+	}
+	from := strings.TrimSpace(e.From)
+	if from == "" {
+		if cfg.GroupExists(name) {
+			return "", usageErr("group %q already exists", name)
+		}
+		cfg.AddGroup(name)
+		return "created group " + name, nil
+	}
+	if err := cfg.RenameGroup(from, name); err != nil {
+		return "", usageErr("%s", err.Error())
+	}
+	return "renamed group " + from + " → " + name, nil
+}
+
+// applyGroupDelete removes a group and leaves its hosts ungrouped.
+func applyGroupDelete(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	name := strings.TrimSpace(e.Name)
+	if name == "" {
+		return "", usageErr("name is required")
+	}
+	if !cfg.GroupExists(name) {
+		return "", usageErr("unknown group %q", name)
+	}
+	cfg.DeleteGroup(name)
+	return "deleted group " + name + " (its hosts are ungrouped)", nil
+}
+
+// applyHostMoveGroup moves one host into a group ("" = ungrouped).
+func applyHostMoveGroup(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	alias := strings.TrimSpace(e.Alias)
+	if alias == "" {
+		return "", usageErr("alias is required")
+	}
+	h := cfg.Hosts[alias]
+	if h == nil {
+		return "", usageErr("unknown host %q", alias)
+	}
+	dst := strings.TrimSpace(e.Group)
+	h.Group = dst
+	if dst != "" {
+		cfg.AddGroup(dst)
+		return "moved host " + alias + " to group " + dst, nil
+	}
+	return "moved host " + alias + " to ungrouped", nil
+}
+
+// applyForwardSave adds (or replaces) one tunnel line of a host.
+func applyForwardSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	alias := strings.TrimSpace(e.Alias)
+	if alias == "" {
+		return "", usageErr("alias is required")
+	}
+	h := cfg.Hosts[alias]
+	if h == nil {
+		return "", usageErr("unknown host %q", alias)
+	}
+	if e.Forward == nil {
+		return "", usageErr("forward is required")
+	}
+	fw := config.Forward{
+		Kind:   strings.ToLower(strings.TrimSpace(e.Forward.Kind)),
+		Listen: strings.TrimSpace(e.Forward.Listen),
+		Target: strings.TrimSpace(e.Forward.Target),
+	}
+	if fw.Kind == "" {
+		fw.Kind = "local"
+	}
+	if fw.Listen == "" {
+		return "", usageErr("forward.listen is required")
+	}
+	replaced := false
+	for i := range h.Forwards {
+		if h.Forwards[i].Kind == fw.Kind && h.Forwards[i].Listen == fw.Listen {
+			h.Forwards[i] = fw
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		h.Forwards = append(h.Forwards, fw)
+	}
+	if replaced {
+		return "updated forward " + fw.Kind + " " + fw.Listen + " on " + alias, nil
+	}
+	return "added forward " + fw.Kind + " " + fw.Listen + " on " + alias, nil
+}
+
+// applyForwardDelete removes one tunnel line of a host.
+func applyForwardDelete(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	alias := strings.TrimSpace(e.Alias)
+	if alias == "" {
+		return "", usageErr("alias is required")
+	}
+	h := cfg.Hosts[alias]
+	if h == nil {
+		return "", usageErr("unknown host %q", alias)
+	}
+	if e.Forward == nil {
+		return "", usageErr("forward is required")
+	}
+	kind := strings.ToLower(strings.TrimSpace(e.Forward.Kind))
+	listen := strings.TrimSpace(e.Forward.Listen)
+	if listen == "" {
+		return "", usageErr("forward.listen is required")
+	}
+	kept := h.Forwards[:0]
+	removed := false
+	for _, fw := range h.Forwards {
+		if fw.Listen == listen && (kind == "" || fw.Kind == kind) {
+			removed = true
+			continue
+		}
+		kept = append(kept, fw)
+	}
+	if !removed {
+		return "", usageErr("host %q has no forward %s %s", alias, kind, listen)
+	}
+	h.Forwards = kept
+	return "deleted forward " + listen + " on " + alias, nil
+}
+
+// applyClusterSave stores (or replaces) one cluster's declaration.
+func applyClusterSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	name := strings.TrimSpace(e.Name)
+	if name == "" {
+		return "", usageErr("name is required")
+	}
+	if e.Cluster == nil {
+		return "", usageErr("cluster is required")
+	}
+	if cfg.Clusters == nil {
+		cfg.Clusters = map[string]config.Cluster{}
+	}
+	cl := e.Cluster
+	cfg.Clusters[name] = config.Cluster{
+		Members: append([]string(nil), cl.Members...),
+		Tags:    append([]string(nil), cl.Tags...),
+		Group:   strings.TrimSpace(cl.Group),
+		Keyword: strings.TrimSpace(cl.Keyword),
+		Roles:   cl.Roles,
+		Notes:   strings.TrimSpace(cl.Notes),
+	}
+	return "saved cluster " + name, nil
+}
+
+// applyClusterDelete removes one cluster declaration.
+func applyClusterDelete(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	name := strings.TrimSpace(e.Name)
+	if name == "" {
+		return "", usageErr("name is required")
+	}
+	if _, ok := cfg.Clusters[name]; !ok {
+		return "", usageErr("unknown cluster %q", name)
+	}
+	delete(cfg.Clusters, name)
+	return "deleted cluster " + name, nil
+}

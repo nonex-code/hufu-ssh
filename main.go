@@ -157,12 +157,18 @@ func usage(w *os.File) {
   hufu-ssh cluster ls [--endpoint ADDR]
   hufu-ssh cluster show <name> [--endpoint ADDR]
   hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+  hufu-ssh cluster diff <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
         Clusters are named sets of hosts kept in the vault's catalogue (explicit
         members plus a selector on tags / group / keyword). ls prints every
         cluster with its resolved members, show prints one cluster in full, and
         monitor reads one health snapshot per member concurrently
         (--concurrency, default 5, at most 32; --timeout seconds per host,
-        default 20) and prints the cluster monitor matrix as JSON.
+        default 20) and prints the cluster monitor matrix as JSON. diff
+        collects the facts of every member the same way (--concurrency default
+        5, at most 32; --timeout seconds per host, default 60) and prints the
+        cross-host comparison as JSON: os.id, os.version_id, os.kernel,
+        os.arch and sshd.version, the value of each host and whether they
+        agree (ok is false when a member could not report).
   hufu-ssh cluster run <cluster> (--cmd "<command>" | --runbook <id|file>) [--dry-run]
                           [--concurrency N] [--fail-fast] [--batch-size N] [--pause S]
                           [--timeout S] [--report-dir DIR] [--endpoint ADDR]

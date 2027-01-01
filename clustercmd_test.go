@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/cluster"
+	"github.com/nonex-code/hufu-ssh/internal/facts"
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -989,6 +991,275 @@ func TestClusterRunFlagReaders(t *testing.T) {
 		}
 		if err != nil || got != tc.want {
 			t.Errorf("clusterPause(%q) = %v, %v; want %v", tc.in, got, err, tc.want)
+		}
+	}
+}
+
+// --- cluster diff ─────────────────────────────────────────────────────────
+
+// diffOut is the `cluster diff` JSON: ok and cluster, then the DiffReport
+// fields flattened beside them.
+type diffOut struct {
+	OK         bool                `json:"ok"`
+	Cluster    string              `json:"cluster"`
+	Hosts      []string            `json:"hosts"`
+	Failed     map[string]string   `json:"failed"`
+	Fields     []cluster.FieldDiff `json:"fields"`
+	StartedAt  string              `json:"started_at"`
+	DurationMs int64               `json:"duration_ms"`
+	Error      *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// cliFacts is one host's collector output for the diff tests.
+func cliFacts(id, versionID, kernel, arch, sshd string) string {
+	return fmt.Sprintf("%sos\nid=%s\nversion_id=%s\nkernel=%s\narch=%s\n%ssshd-ver\n%s\n%send\n",
+		facts.Marker, id, versionID, kernel, arch, facts.Marker, sshd, facts.Marker)
+}
+
+// diffField returns the field row with that name from the CLI answer.
+func diffField(t *testing.T, out diffOut, name string) cluster.FieldDiff {
+	t.Helper()
+	for _, f := range out.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	t.Fatalf("no field %q in %+v", name, out.Fields)
+	return cluster.FieldDiff{}
+}
+
+// cluster diff collects one facts snapshot per member, prints the five fields
+// in a fixed order with each host's value, and exits 0: the comparison itself
+// is the answer, even when a field differs.
+func TestClusterDiffComparesFacts(t *testing.T) {
+	clusters := []proto.ClusterInfo{{Name: "web", Members: []string{"web1", "web2", "web3"}}}
+	ep, requests := runDaemon(t, clusters, func(host, command string) proto.Response {
+		code := 0
+		if host == "web3" {
+			return proto.Response{OK: true, Host: host, ExitCode: &code,
+				Stdout: cliFacts("ubuntu", "24.04", "6.5", "x86_64", "OpenSSH_9.6p1")}
+		}
+		return proto.Response{OK: true, Host: host, ExitCode: &code,
+			Stdout: cliFacts("ubuntu", "24.04", "6.8", "x86_64", "OpenSSH_9.6p1")}
+	})
+	code, out := captureStdout(t, func() int {
+		return run([]string{"cluster", "diff", "web", "--endpoint", ep})
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0; out = %s", code, out)
+	}
+	var got diffOut
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+	}
+	if !got.OK || got.Cluster != "web" {
+		t.Fatalf("answer = %+v", got)
+	}
+	if strings.Join(got.Hosts, ",") != "web1,web2,web3" {
+		t.Fatalf("hosts = %v", got.Hosts)
+	}
+	if got.Failed != nil {
+		t.Fatalf("failed = %+v, want omitted", got.Failed)
+	}
+	if got.StartedAt == "" {
+		t.Fatalf("answer = %+v", got)
+	}
+	wantNames := []string{"os.id", "os.version_id", "os.kernel", "os.arch", "sshd.version"}
+	if len(got.Fields) != len(wantNames) {
+		t.Fatalf("fields = %+v", got.Fields)
+	}
+	for i, name := range wantNames {
+		if got.Fields[i].Name != name {
+			t.Fatalf("field %d = %q, want %q", i, got.Fields[i].Name, name)
+		}
+	}
+	if f := diffField(t, got, "os.id"); !f.Same || f.Values["web3"] != "ubuntu" {
+		t.Fatalf("os.id = %+v", f)
+	}
+	if f := diffField(t, got, "sshd.version"); !f.Same || f.Values["web1"] != "OpenSSH_9.6p1" {
+		t.Fatalf("sshd.version = %+v", f)
+	}
+	if f := diffField(t, got, "os.kernel"); f.Same || f.Values["web1"] != "6.8" || f.Values["web3"] != "6.5" {
+		t.Fatalf("os.kernel = %+v", f)
+	}
+
+	// One facts collection per member, tagged with the task id.
+	execs := 0
+	for _, req := range requests() {
+		if req.Op != proto.OpExec {
+			continue
+		}
+		execs++
+		if req.Tool != "cluster_diff_facts" || req.Source != proto.SourceCLI ||
+			len(req.Command) != 1 || req.Command[0] != facts.CollectCommand {
+			t.Fatalf("request = %+v", req)
+		}
+		// session = cluster-web-<YYYYMMDD-HHMMSS>-<host>
+		sid := req.SessionID
+		if !strings.HasPrefix(sid, "cluster-web-") || !strings.HasSuffix(sid, "-"+req.Host) {
+			t.Fatalf("session id = %q, want cluster-web-YYYYMMDD-HHMMSS-%s", sid, req.Host)
+		}
+		stamp := strings.TrimSuffix(strings.TrimPrefix(sid, "cluster-web-"), "-"+req.Host)
+		if len(stamp) != 15 || stamp[8] != '-' {
+			t.Fatalf("session id = %q, want a YYYYMMDD-HHMMSS stamp", sid)
+		}
+		for i, r := range stamp {
+			if i != 8 && (r < '0' || r > '9') {
+				t.Fatalf("session id = %q, want a YYYYMMDD-HHMMSS stamp", sid)
+			}
+		}
+		if req.Timeout != 60 {
+			t.Fatalf("default timeout = %d, want 60", req.Timeout)
+		}
+	}
+	if execs != 3 {
+		t.Fatalf("exec requests = %d, want 3", execs)
+	}
+}
+
+// A member that cannot report is listed in failed and turns ok false, but the
+// command still exits 0 — the reading `cluster monitor` has of an error row:
+// ok reflects the failures, the exit code says the command answered.
+func TestClusterDiffFailedMemberStillExitsZero(t *testing.T) {
+	clusters := []proto.ClusterInfo{{Name: "web", Members: []string{"web1", "bad"}}}
+	ep, _ := runDaemon(t, clusters, func(host, command string) proto.Response {
+		if host == "bad" {
+			return proto.Response{OK: false, Host: host,
+				Error: &proto.Error{Code: proto.ErrConnect, Message: "dial failed"}}
+		}
+		code := 0
+		return proto.Response{OK: true, Host: host, ExitCode: &code,
+			Stdout: cliFacts("ubuntu", "24.04", "6.8", "x86_64", "OpenSSH_9.6p1")}
+	})
+	code, out := captureStdout(t, func() int {
+		return run([]string{"cluster", "diff", "web", "--concurrency", "1", "--endpoint", ep})
+	})
+	if code != 0 {
+		t.Fatalf("exit = %d, want 0 (failures live in the answer); out = %s", code, out)
+	}
+	var got diffOut
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+	}
+	if got.OK {
+		t.Fatalf("ok = true with a failed member: %+v", got)
+	}
+	if got.Failed["bad"] != "dial failed" || len(got.Failed) != 1 {
+		t.Fatalf("failed = %+v", got.Failed)
+	}
+	if strings.Join(got.Hosts, ",") != "web1,bad" {
+		t.Fatalf("hosts = %v", got.Hosts)
+	}
+	f := diffField(t, got, "os.id")
+	if !f.Same || f.Values["web1"] != "ubuntu" || f.Values["bad"] != "" {
+		t.Fatalf("os.id = %+v", f)
+	}
+}
+
+// An empty cluster is ok with no hosts and the five field names; an unknown
+// name and a bad flag are usage errors with exit 1.
+func TestClusterDiffEmptyUnknownAndUsage(t *testing.T) {
+	clusters := []proto.ClusterInfo{
+		{Name: "empty"},
+		{Name: "web", Members: []string{"web1"}},
+	}
+	ep, requests := runDaemon(t, clusters, func(host, command string) proto.Response {
+		t.Fatalf("nothing should be collected: %s %s", host, command)
+		return proto.Response{}
+	})
+	code, out := captureStdout(t, func() int {
+		return run([]string{"cluster", "diff", "empty", "--endpoint", ep})
+	})
+	if code != 0 {
+		t.Fatalf("empty cluster exit = %d; out = %s", code, out)
+	}
+	var got diffOut
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v (%q)", err, out)
+	}
+	if !got.OK || got.Hosts == nil || len(got.Hosts) != 0 {
+		t.Fatalf("empty answer = %+v", got)
+	}
+	if !strings.Contains(out, `"hosts":[]`) || len(got.Fields) != 5 {
+		t.Fatalf("empty answer = %s", out)
+	}
+	for _, f := range got.Fields {
+		if f.Same || len(f.Values) != 0 {
+			t.Fatalf("empty field = %+v", f)
+		}
+	}
+	for _, req := range requests() {
+		if req.Op == proto.OpExec {
+			t.Fatalf("an empty cluster must not collect anything: %+v", req)
+		}
+	}
+
+	code, out = captureStdout(t, func() int {
+		return run([]string{"cluster", "diff", "nope", "--endpoint", ep})
+	})
+	if code != 1 || !strings.Contains(out, `"code":"usage"`) || !strings.Contains(out, `unknown cluster \"nope\"`) {
+		t.Fatalf("unknown cluster: exit=%d out=%s", code, out)
+	}
+
+	for _, args := range [][]string{
+		{"cluster", "diff"},
+		{"cluster", "diff", "web", "--timeout", "0"},
+		{"cluster", "diff", "web", "--timeout", "301"},
+		{"cluster", "diff", "web", "--timeout", "abc"},
+		{"cluster", "diff", "web", "--concurrency", "abc"},
+		{"cluster", "diff", "web", "--bogus"},
+	} {
+		full := append(append([]string{}, args...), "--endpoint", ep)
+		code, out := captureStdout(t, func() int { return run(full) })
+		if code != 1 {
+			t.Fatalf("%v: exit = %d, want 1; out = %s", args, code, out)
+		}
+		var bad diffOut
+		if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &bad); err != nil {
+			t.Fatalf("%v: stdout is not one JSON object: %v (%q)", args, err, out)
+		}
+		if bad.OK || bad.Error == nil || bad.Error.Code != "usage" {
+			t.Fatalf("%v: answer = %+v", args, bad)
+		}
+	}
+}
+
+// --timeout is the per-host budget and travels to the daemon as the request
+// Timeout: 60 seconds by default, an explicit --timeout 7 sends 7.
+func TestClusterDiffTimeoutReachesTheDaemon(t *testing.T) {
+	clusters := []proto.ClusterInfo{{Name: "web", Members: []string{"web1"}}}
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"cluster", "diff", "web", "--timeout", "7"}, 7},
+		{[]string{"cluster", "diff", "web"}, 60},
+	} {
+		ep, requests := runDaemon(t, clusters, func(host, command string) proto.Response {
+			code := 0
+			return proto.Response{OK: true, Host: host, ExitCode: &code,
+				Stdout: cliFacts("ubuntu", "24.04", "6.8", "x86_64", "OpenSSH_9.6p1")}
+		})
+		full := append(append([]string{}, tc.args...), "--endpoint", ep)
+		code, out := captureStdout(t, func() int { return run(full) })
+		if code != 0 {
+			t.Fatalf("%v: exit = %d; out = %s", tc.args, code, out)
+		}
+		found := false
+		for _, req := range requests() {
+			if req.Op != proto.OpExec {
+				continue
+			}
+			found = true
+			if req.Timeout != tc.want {
+				t.Fatalf("%v: req.Timeout = %d, want %d", tc.args, req.Timeout, tc.want)
+			}
+		}
+		if !found {
+			t.Fatalf("%v: no exec request was sent", tc.args)
 		}
 	}
 }

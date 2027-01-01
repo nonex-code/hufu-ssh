@@ -20,6 +20,8 @@ import (
 //	hufu-ssh cluster ls [--endpoint ADDR]
 //	hufu-ssh cluster show <name> [--endpoint ADDR]
 //	hufu-ssh cluster monitor <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+//	hufu-ssh cluster diff <name> [--concurrency N] [--timeout S] [--endpoint ADDR]
+//	hufu-ssh cluster run <cluster> (--cmd "<command>" | --runbook <id|file>) ...
 //
 // A cluster is a named set of hosts kept in the vault's catalogue (explicit
 // members plus a selector on tags / group / keyword). This process is
@@ -30,7 +32,7 @@ import (
 func cmdCluster(args []string) int {
 	if len(args) == 0 {
 		return failResp(proto.OpHosts, proto.ErrUsage,
-			"usage: hufu-ssh cluster ls|show|monitor ... [--endpoint ADDR]")
+			"usage: hufu-ssh cluster ls|show|monitor|diff|run ... [--endpoint ADDR]")
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
@@ -40,11 +42,13 @@ func cmdCluster(args []string) int {
 		return cmdClusterShow(rest)
 	case "monitor":
 		return cmdClusterMonitor(rest)
+	case "diff":
+		return cmdClusterDiff(rest)
 	case "run":
 		return cmdClusterRun(rest)
 	}
 	return failResp(proto.OpHosts, proto.ErrUsage,
-		fmt.Sprintf("unknown cluster subcommand %q (want ls, show, monitor or run)", sub))
+		fmt.Sprintf("unknown cluster subcommand %q (want ls, show, monitor, diff or run)", sub))
 }
 
 // clusterSummary is one line of `cluster ls`: the name, the members the agent
@@ -252,9 +256,16 @@ func clusterConcurrency(raw string) (int, error) {
 // matrix would otherwise wait forever on one host, or accept a value that is
 // no timeout at all.
 func clusterTimeout(raw string) (time.Duration, error) {
+	return clusterTimeoutWithDefault(raw, defaultClusterTimeoutS)
+}
+
+// clusterTimeoutWithDefault is clusterTimeout with an explicit default, so a
+// subcommand whose per-host work is longer (cluster diff collects facts, 60
+// seconds) can keep the same parsing and limits while defaulting higher.
+func clusterTimeoutWithDefault(raw string, defS int) (time.Duration, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return time.Duration(defaultClusterTimeoutS) * time.Second, nil
+		return time.Duration(defS) * time.Second, nil
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil {
@@ -317,6 +328,84 @@ type clusterMonitorJSON struct {
 	TS      string              `json:"ts"`
 	Count   int                 `json:"count"`
 	Matrix  []health.ClusterRow `json:"matrix"`
+}
+
+// --- cluster diff ─────────────────────────────────────────────────────────
+
+// defaultDiffTimeoutS is the per-host facts budget of `cluster diff`: the
+// collector is one round trip of a few commands, longer than a health read
+// (20 seconds) but still bounded.
+const defaultDiffTimeoutS = 60
+
+// clusterDiffJSON is the `cluster diff` answer: ok and the cluster's name
+// first, then the DiffReport's own fields flattened beside them (hosts,
+// failed, fields, started_at, duration_ms). The outer OK and Cluster shadow
+// the embedded ones, which carry the same values.
+//
+// ok is true when no member failed to report — the same reading
+// `cluster monitor` gives its matrix (ok=false as soon as one row is in the
+// error state, and the command still exits 0: the failures are in the answer,
+// not a reason the program failed). Only a usage error, an unknown cluster, a
+// broken config or a daemon error exits non-zero.
+type clusterDiffJSON struct {
+	OK      bool   `json:"ok"`
+	Cluster string `json:"cluster,omitempty"`
+	cluster.DiffReport
+}
+
+// cmdClusterDiff compares the facts of every member of a cluster:
+//
+//	hufu-ssh cluster diff <cluster> [--concurrency N] [--timeout S] [--endpoint ADDR]
+//
+// Each member is read with one OpExec of facts.CollectCommand through
+// internal/cluster.Diff (Tool cluster_diff_facts, Source CLI, session id
+// cluster-<name>-<YYYYMMDD-HHMMSS>-<host>), and the five compared fields are
+// printed in a fixed order with the value each host reported. --concurrency
+// defaults to 5 and is clamped to 32; --timeout is the per-host budget,
+// default 60 seconds (1..300).
+func cmdClusterDiff(args []string) int {
+	f, err := parseFlags(args, map[string]bool{"endpoint": true, "concurrency": true, "timeout": true})
+	if err != nil {
+		return failResp(proto.OpHosts, proto.ErrUsage, err.Error())
+	}
+	if len(f.pos) != 1 {
+		return failResp(proto.OpHosts, proto.ErrUsage,
+			"usage: hufu-ssh cluster diff <name> [--concurrency N] [--timeout S] [--endpoint ADDR]")
+	}
+	concurrency, err := clusterConcurrency(f.str("concurrency", ""))
+	if err != nil {
+		return failResp(proto.OpHosts, proto.ErrUsage, err.Error())
+	}
+	timeout, err := clusterTimeoutWithDefault(f.str("timeout", ""), defaultDiffTimeoutS)
+	if err != nil {
+		return failResp(proto.OpHosts, proto.ErrUsage, err.Error())
+	}
+	ep, err := endpointFor(f)
+	if err != nil {
+		return failResp(proto.OpHosts, proto.ErrConfig, err.Error())
+	}
+	name := strings.TrimSpace(f.pos[0])
+	c, ok, failed := clusterFind(context.Background(), ep, name)
+	if failed != nil {
+		return emit(*failed)
+	}
+	if !ok {
+		return failResp(proto.OpHosts, proto.ErrUsage, fmt.Sprintf("unknown cluster %q", name))
+	}
+	taskID := fmt.Sprintf("cluster-%s-%s", name, time.Now().UTC().Format("20060102-150405"))
+	call := func(ctx context.Context, req proto.Request) proto.Response {
+		return callAgent(ctx, ep, req)
+	}
+	// An empty cluster goes through Diff too: no request is sent, and the
+	// answer is ok with no hosts and the five field names (values {}).
+	rep := cluster.Diff(context.Background(), c.Members, call, cluster.Options{
+		Concurrency: concurrency,
+		Timeout:     timeout,
+		Source:      proto.SourceCLI,
+		SessionID:   taskID,
+	})
+	rep.Cluster = name
+	return writeJSONLine(clusterDiffJSON{OK: rep.OK, Cluster: name, DiffReport: rep})
 }
 
 // --- cluster run ──────────────────────────────────────────────────────────

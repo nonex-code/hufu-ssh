@@ -92,6 +92,10 @@ type Request struct {
 	SinceS int64  `json:"since_s,omitempty"`
 	UntilS int64  `json:"until_s,omitempty"`
 	StepS  int    `json:"step_s,omitempty"`
+
+	// Config is the payload of OpConfigEdit: one catalogue edit (a host, a
+	// group, a cluster or a forward). Nothing else reads it.
+	Config *ConfigEdit `json:"config,omitempty"`
 }
 
 // SourceOrDefault maps an empty source to cli.
@@ -238,6 +242,9 @@ type Response struct {
 	// Monitor is the answer to OpMonitorHistory and OpMonitorPurge only;
 	// other ops leave it nil.
 	Monitor *MonitorHistory `json:"monitor,omitempty"`
+	// Config is the answer to OpConfigEdit: the action applied and a one-line
+	// summary of what changed.
+	Config *ConfigEditResult `json:"config,omitempty"`
 
 	DurationMs int64  `json:"duration_ms"`
 	Error      *Error `json:"error,omitempty"`

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/facts"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
@@ -87,13 +86,13 @@ func TestRunCommandMapsRowsAndTagsRequests(t *testing.T) {
 			t.Fatalf("row %d host = %q, want %q", i, report.Results[i].Host, want)
 		}
 	}
-	if r := report.Results[0]; r.Status != daemon.BatchOK || r.Stdout != "up 3 days\n" || r.ExitCode == nil || *r.ExitCode != 0 {
+	if r := report.Results[0]; r.Status != BatchOK || r.Stdout != "up 3 days\n" || r.ExitCode == nil || *r.ExitCode != 0 {
 		t.Fatalf("row a = %+v", r)
 	}
-	if r := report.Results[1]; r.Status != daemon.BatchFailed || r.ExitCode == nil || *r.ExitCode != 2 || r.Stderr != "boom\n" {
+	if r := report.Results[1]; r.Status != BatchFailed || r.ExitCode == nil || *r.ExitCode != 2 || r.Stderr != "boom\n" {
 		t.Fatalf("row b = %+v", r)
 	}
-	if r := report.Results[2]; r.Status != daemon.BatchFailed || r.ErrorCode != proto.ErrConnect || r.Error != "dial failed" {
+	if r := report.Results[2]; r.Status != BatchFailed || r.ErrorCode != proto.ErrConnect || r.Error != "dial failed" {
 		t.Fatalf("row c = %+v", r)
 	}
 	if got := report.FailedHosts(); strings.Join(got, ",") != "b,c" {
@@ -137,15 +136,15 @@ func TestRunTimeoutIsPerHost(t *testing.T) {
 	if len(report.Results) != 2 {
 		t.Fatalf("results = %+v", report.Results)
 	}
-	if r := report.Results[0]; r.Host != "slow" || r.Status != daemon.BatchFailed {
+	if r := report.Results[0]; r.Host != "slow" || r.Status != BatchFailed {
 		t.Fatalf("slow row = %+v", r)
 	}
-	if r := report.Results[1]; r.Host != "fast" || r.Status != daemon.BatchOK {
+	if r := report.Results[1]; r.Host != "fast" || r.Status != BatchOK {
 		t.Fatalf("fast row = %+v", r)
 	}
 }
 
-// The rolling-batch settings are handed to daemon.RunTasks: the waves really
+// The rolling-batch settings are handed to RunTasks: the waves really
 // pause between them and the report carries the settings for the JSON export.
 func TestRunForwardsBatchOptions(t *testing.T) {
 	const pause = 30 * time.Millisecond
@@ -181,11 +180,11 @@ func TestRunFailFastStopsTheRest(t *testing.T) {
 	if len(rec.requests()) != 1 {
 		t.Fatalf("requests = %d, want only the first host", len(rec.requests()))
 	}
-	if report.Results[0].Status != daemon.BatchFailed {
+	if report.Results[0].Status != BatchFailed {
 		t.Fatalf("first row = %+v", report.Results[0])
 	}
 	for _, row := range report.Results[1:] {
-		if row.Status != daemon.BatchSkipped {
+		if row.Status != BatchSkipped {
 			t.Fatalf("row %+v should be skipped", row)
 		}
 	}
@@ -218,7 +217,7 @@ func TestRunUnrunnableTaskFailsEveryHost(t *testing.T) {
 				t.Fatalf("results = %+v", report.Results)
 			}
 			for _, row := range report.Results {
-				if row.Status != daemon.BatchFailed || !strings.Contains(row.Error, tc.want) {
+				if row.Status != BatchFailed || !strings.Contains(row.Error, tc.want) {
 					t.Fatalf("row = %+v, want failed with %q", row, tc.want)
 				}
 			}
@@ -263,7 +262,7 @@ func TestRunRunbookFactsStepPerHost(t *testing.T) {
 	}
 	for i, host := range []string{"web1", "web2"} {
 		row := report.Results[i]
-		if row.Host != host || row.Status != daemon.BatchOK || row.Error != "" {
+		if row.Host != host || row.Status != BatchOK || row.Error != "" {
 			t.Fatalf("row %d = %+v", i, row)
 		}
 		if !strings.Contains(row.Stdout, "结果：ok") || !strings.Contains(row.Stdout, "#1 collect ok") {
@@ -305,7 +304,7 @@ func TestRunRunbookSafeStepApprovalAndBlocked(t *testing.T) {
 		report := Run(context.Background(), []string{"web1"},
 			Task{Kind: KindRunbook, Runbook: path, DryRun: false}, call,
 			Options{Source: proto.SourceCLI, SessionID: "task-3"})
-		if !report.OK || report.Results[0].Status != daemon.BatchOK {
+		if !report.OK || report.Results[0].Status != BatchOK {
 			t.Fatalf("report = %+v", report)
 		}
 		reqs := rec.requests()
@@ -351,7 +350,7 @@ func TestRunRunbookSafeStepApprovalAndBlocked(t *testing.T) {
 			t.Fatalf("a blocked runbook is not OK: %+v", report)
 		}
 		for _, row := range report.Results {
-			if row.Status != daemon.BatchFailed {
+			if row.Status != BatchFailed {
 				t.Fatalf("row = %+v, want failed", row)
 			}
 			if !strings.Contains(row.Stdout, "结果：blocked") {

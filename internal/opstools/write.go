@@ -307,7 +307,45 @@ var writeOpNames = []string{
 	"ssh_container_config_create", "ssh_container_config_rm",
 	// compose
 	"ssh_compose_create",
+	// script library (local files: runbooks, policy packs, exports)
+	"script_list", "script_save", "script_delete", "script_import", "script_export",
+	// clusters (list/monitor/diff read-only, run changing)
+	"cluster_list", "cluster_monitor", "cluster_diff", "cluster_run",
+	// remaining gaps: monitor history, remote files, batch upload
+	"monitor_purge", "file_mkdir", "file_rename", "batch_upload",
+	// host catalogue (vault config: hosts, groups, forwards, clusters)
+	"host_save", "host_delete", "group_save", "group_delete", "host_move_group",
+	"forward_save", "forward_delete", "cluster_save", "cluster_delete",
 }
+
+// writeNoExecOps are the shared operations that send no remote command at all
+// (the local file operations and the read-only cluster views). They carry no
+// EffectExec on the AI callable.
+var writeNoExecOps = map[string]bool{
+	"script_list": true, "script_save": true, "script_delete": true,
+	"script_import": true, "script_export": true,
+	"cluster_list": true, "cluster_monitor": true,
+	"monitor_purge": true,
+	"host_save":     true, "host_delete": true, "group_save": true, "group_delete": true,
+	"host_move_group": true, "forward_save": true, "forward_delete": true,
+	"cluster_save": true, "cluster_delete": true,
+}
+
+// writeReadOnlyOps are the shared operations that change nothing at all: they
+// skip the participation gate and carry no confirm/dry_run arguments.
+var writeReadOnlyOps = map[string]bool{
+	"script_list":  true,
+	"cluster_list": true, "cluster_monitor": true, "cluster_diff": true,
+}
+
+// WriteChanges reports whether the named shared operation changes anything
+// (and so goes through the participation gate and plan-first). Read-only
+// operations (script_list, cluster_list/monitor/diff, …) do not.
+func WriteChanges(name string) bool { return !writeReadOnlyOps[name] }
+
+// WriteExec reports whether the named shared operation runs a remote command
+// (EffectExec on the AI callable).
+func WriteExec(name string) bool { return !writeNoExecOps[name] }
 
 // WriteNames returns every changing operation name, sorted.
 func WriteNames() []string {
@@ -358,6 +396,77 @@ func writeDescription(name string) string {
 			"默认 dry-run：不带 confirm 只返回计划并在远端做一次只读的 compose ls 检查（项目是否已存在），不改动主机；" +
 			"真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" +
 			"目录必须已存在；project 只接受小写字母、数字、- 和 _。" + writeParticipationNote
+	case "script_list":
+		return "列出本机的脚本库：自定义与内置的流程（runbook）、策略包（pack）与策略包组合（profile），带来源层级（embedded / project / user）和是否可自定义（custom，只有 ~/.hufu-ssh 下的自定义流程与策略包能改）。只读，可选 kind=runbook|pack|profile 过滤。"
+	case "script_save":
+		return "新建或编辑一个自定义流程（kind=runbook）或自定义策略包（kind=pack）：document 是整份 JSON 文档（或把 JSON 文本放在 content 里），" +
+			"按窗口编辑器同一套校验（runbook.Validate / checks.SavePack）校验后写入用户目录 ~/.hufu-ssh/runbooks 或 ~/.hufu-ssh/policies（覆盖同名自定义项；内置与项目级不会被改）。" +
+			"会写入本机文件（不是远端主机）。默认 dry-run：不带 confirm 只返回将写入的路径与摘要，不写任何文件；" +
+			"真正执行必须 confirm=true 且 dry_run=false。本机文件的写入没有 daemon 审批弹窗，人工同意就是 AI 参与程度设为 allow；写入不进入 daemon 审计（未向 daemon 发请求）。" + writeParticipationNote
+	case "script_delete":
+		return "删除一个自定义流程（kind=runbook）或自定义策略包（kind=pack）：只删 ~/.hufu-ssh/runbooks 或 ~/.hufu-ssh/policies 里的用户文件；" +
+			"内置的、项目级（./.hufu/…）的、或目录形态的策略包一律拒绝（与窗口一致）。会删除本机文件且不可恢复。默认 dry-run：不带 confirm 只返回将删除的路径；" +
+			"真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "script_import":
+		return "导入一个 JSON 文档到脚本库：带 \"steps\" 的当流程（runbook），否则当策略包（pack）——与窗口的「导入 JSON」同一判定；" +
+			"校验后写入用户目录 ~/.hufu-ssh/runbooks 或 ~/.hufu-ssh/policies。会写入本机文件。默认 dry-run：只返回判定结果、路径与摘要，不写任何文件；" +
+			"真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "script_export":
+		return "导出一个脚本（kind=runbook|pack|profile，缺省按 id 判断）的 JSON 文档到 ~/.hufu-ssh/exports/script-<id>-<UTC时间>.json（与窗口的「导出 JSON」同一目录）。" +
+			"会写入本机文件。默认 dry-run：返回文档本身与将写入的路径，不写文件；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "cluster_list":
+		return "列出配置好的集群（服务器管理页的集群段）：名字、解析后的成员（显式成员在前，再是选择器匹配的主机）、声明的成员、标签/分组/关键字/角色/备注。只读（读 daemon 的 OpHosts，不发任何远端命令）；可选 name 只看一个集群。"
+	case "cluster_monitor":
+		return "看一个集群（或显式主机列表）的监控矩阵：对每个成员做一次只读的 OpHealth 读取，返回每台主机的状态（ok/warn/alert/error）、CPU/内存/磁盘/负载与告警数——与窗口的监控矩阵同一份数据。只读（不改任何主机，不发命令）。"
+	case "cluster_diff":
+		return "跨主机对比一个集群（或显式主机列表）的运维事实：每台主机做一次只读的 facts 采集（OpExec of facts.CollectCommand），比较 os.id / os.version_id / os.kernel / os.arch / sshd.version 五个字段，返回每台主机的值与是否一致（same）。只读（不改任何主机）。"
+	case "host_save":
+		return "新增或编辑一台主机（服务器管理页的「添加服务器 / 编辑」）：alias、addr、port、user、auth 引用（auth_type=key + key 私钥路径，或 auth_type=password + password_ref=env:NAME|file:PATH）、group、tags、notes、favorite、workdir。" +
+			"编辑时用 from=现有别名（alias 与 from 不同即改名），只改本次给出的字段，其余字段保持原样（旧字段不动）；from 留空 = 新增主机（需要 addr 与 user）。" +
+			"会修改本机的连接目录（vault 配置里的 hosts）。默认 dry-run：不带 confirm 只返回计划，不发送任何请求；真正执行必须 confirm=true 且 dry_run=false，" +
+			"届时发 proto.OpConfigEdit（daemon 的审批闸门 + 审计），由持有 vault 主密码的 agent 做一次串行的读改写并重新封存 vault（与窗口编辑器同一个 UpdateConfig）。" +
+			"口令只接受 env:/file: 引用，明文口令不由工具写入。" + writeParticipationNote
+	case "host_delete":
+		return "从连接目录里删除一台主机（服务器管理页的「删除」）：它的认证、提权口令与隧道配置一起消失，不可恢复；正在运行的会话不会断开。" +
+			"会修改本机的连接目录（vault 配置里的 hosts），走 proto.OpConfigEdit（审批 + 审计）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "group_save":
+		return "新增一个分组（不给 from）或重命名一个分组（from=现有名，name=新名字；分组顺序与组内主机的 group 字段一起改）。" +
+			"会修改本机的连接目录（vault 配置里的 groups），走 proto.OpConfigEdit（审批 + 审计）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "group_delete":
+		return "删除一个分组：组内主机不会被删除，只是变成未分组（与窗口的「删除分组」一致）。" +
+			"会修改本机的连接目录（vault 配置里的 groups），走 proto.OpConfigEdit（审批 + 审计）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "host_move_group":
+		return "把一台主机移到某个分组（group 给空字符串 = 移出分组；目标分组不存在时会同时加进分组顺序）。" +
+			"会修改本机的连接目录（vault 配置里主机的 group），走 proto.OpConfigEdit（审批 + 审计）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "forward_save":
+		return "保存一台主机的一条隧道配置（forwards 里的 kind/listen/target；同 kind+listen 已存在则替换）。只改 vault 里的配置，**不会**现在打开隧道——端口转发由窗口打开，请求协议按设计不提供开隧道。" +
+			"会修改本机的连接目录（vault 配置里主机的 forwards），走 proto.OpConfigEdit（审批 + 审计）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "forward_delete":
+		return "删除一台主机的一条隧道配置（按 kind+listen 或只按 listen 匹配）。只改 vault 里的 forwards 配置。" +
+			"会修改本机的连接目录（vault 配置里主机的 forwards），走 proto.OpConfigEdit（审批 + 审计）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "cluster_save":
+		return "保存（新增或整份替换）一个集群声明：显式 members 与选择器 tags/group/keyword（选择器命中的主机自动成为成员）、可选的 roles 与 notes——与配置 clusters: 段同一份定义。" +
+			"会修改本机的连接目录（vault 配置里的 clusters），走 proto.OpConfigEdit（审批 + 审计）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "cluster_delete":
+		return "删除一个集群声明（只删 clusters: 里的这一条，主机本身不受影响）。" +
+			"会修改本机的连接目录（vault 配置里的 clusters），走 proto.OpConfigEdit（审批 + 审计）。默认 dry-run 只返回计划；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "monitor_purge":
+		return "清空一台主机保存在本机的监控历史（monitor.save 存下的采样，不可恢复）：走 daemon 的 OpMonitorPurge——" +
+			"与窗口的「清理监控历史」同一个 op，它会走自己的审批闸门并写入审计。会删除数据。" +
+			"默认 dry-run：不带 confirm 只返回将删除的对象；真正执行必须 confirm=true 且 dry_run=false（真跑带 RequireApproval）。" + writeParticipationNote
+	case "file_mkdir":
+		return "在一台主机上新建目录（mkdir -p -- <path>，路径按 shell 单引号转义，空格/引号不会变成第二条命令）。会修改主机状态。" +
+			"默认 dry-run：不带 confirm 只返回将执行的命令与计划，不改动主机；真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" + writeParticipationNote
+	case "file_rename":
+		return "在一台主机上重命名（移动）一个路径（mv -- <from> <to>，两个路径都按 shell 单引号转义）。会修改主机状态。" +
+			"默认 dry-run：不带 confirm 只返回将执行的命令与计划，不改动主机；真正执行必须 confirm=true 且 dry_run=false，届时走 OpExec + RequireApproval，会先弹出人工审批并写入审计。" + writeParticipationNote
+	case "batch_upload":
+		return "批量上传：把本机的一个文件上传到多台主机（一个集群或显式主机列表）的同一远端路径——每台主机一次普通的 OpUpload（与 ssh_transfer 的 upload 同一通道：upload_roots 限制、vault 与 ~/.ssh 永远被拒、重试与断点续传），带 RequireApproval。" +
+			"会修改主机状态（在远端写入文件）。默认 dry-run：不带 confirm 只返回目标与计划，不上传任何文件；真正执行必须 confirm=true 且 dry_run=false。" + writeParticipationNote
+	case "cluster_run":
+		return "在一个集群（或显式主机列表）的多台主机上执行同一个任务：kind=command 跑一条 shell 命令（每台一次 OpExec），kind=runbook 对每台跑一个 runbook（与窗口的集群运行同一套调度：并发、fail_fast、每台超时）。会修改主机状态。" +
+			"默认 dry-run：kind=command 不带 confirm 只返回目标与计划，不发任何请求；kind=runbook 的 dry-run 在每台主机上跑只读守卫（不改动主机）；" +
+			"真正执行必须 confirm=true 且 dry_run=false，届时每台主机的改动请求都带 RequireApproval，逐一弹出人工审批并写入审计；runbook 还受它自己的 ai 声明约束。" + writeParticipationNote
 	}
 	if verb, ok := serviceVerbOf(name); ok {
 		base := serviceWriteWhat(verb) + "（会修改主机状态，属于写操作）。"
@@ -397,6 +506,19 @@ func writeDescription(name string) string {
 
 // writeSchema is the one input schema of each changing operation.
 func writeSchema(name string) map[string]any {
+	if strings.HasPrefix(name, "script_") {
+		return scriptSchema(name)
+	}
+	switch name {
+	case "monitor_purge", "file_mkdir", "file_rename", "batch_upload":
+		return miscSchema(name)
+	case "host_save", "host_delete", "group_save", "group_delete", "host_move_group",
+		"forward_save", "forward_delete", "cluster_save", "cluster_delete":
+		return hostSchema(name)
+	}
+	if strings.HasPrefix(name, "cluster_") {
+		return clusterSchema(name)
+	}
 	if verb, ok := serviceVerbOf(name); ok {
 		props := map[string]any{
 			"host":    map[string]any{"type": "string", "description": "主机别名"},
@@ -725,6 +847,20 @@ func WriteOp(ctx context.Context, d Deps, name string, args json.RawMessage) Res
 		return Usage("invalid arguments: not a JSON object")
 	}
 	switch {
+	case strings.HasPrefix(name, "script_"):
+		return scriptOp(ctx, d, name, []byte(raw))
+	case name == "host_save", name == "host_delete", name == "group_save", name == "group_delete",
+		name == "host_move_group", name == "forward_save", name == "forward_delete",
+		name == "cluster_save", name == "cluster_delete":
+		return hostOp(ctx, d, name, []byte(raw))
+	case strings.HasPrefix(name, "cluster_"):
+		return clusterOp(ctx, d, name, []byte(raw))
+	case name == "monitor_purge", name == "file_mkdir", name == "file_rename", name == "batch_upload":
+		return miscOp(ctx, d, name, []byte(raw))
+	case name == "host_save", name == "host_delete", name == "group_save", name == "group_delete",
+		name == "host_move_group", name == "forward_save", name == "forward_delete",
+		name == "cluster_save", name == "cluster_delete":
+		return hostOp(ctx, d, name, []byte(raw))
 	case name == "ssh_firewall_write":
 		return firewallWrite(ctx, d, name, []byte(raw))
 	case name == "ssh_crontab_write":

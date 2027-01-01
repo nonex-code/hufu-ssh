@@ -23,13 +23,13 @@ func writeValue(t *testing.T, res Result) map[string]any {
 	return v
 }
 
-// Every changing operation has one description and one schema here, and both
-// faces hand them out verbatim: the description says it changes the host and
-// is dry-run first, and names the AI participation gate.
+// Every shared operation has one description and one schema here, and both
+// faces hand them out verbatim: a changing one says it is dry-run first and
+// names the AI participation gate; a remote one says it changes the host.
 func TestWriteOpsCatalog(t *testing.T) {
 	names := WriteNames()
-	if len(names) != 35 {
-		t.Fatalf("WriteNames has %d operations, want 35", len(names))
+	if len(names) != 57 {
+		t.Fatalf("WriteNames has %d operations, want 57 (35 remote + 5 script + 4 cluster + 4 misc + 9 catalogue)", len(names))
 	}
 	seen := map[string]bool{}
 	for _, n := range names {
@@ -44,17 +44,20 @@ func TestWriteOpsCatalog(t *testing.T) {
 		if !ok {
 			t.Fatalf("no spec for %q", n)
 		}
-		if strings.Contains(desc, writeParticipationNote) == false || strings.Contains(desc, "参与程度") == false {
+		if schema["type"] != "object" {
+			t.Errorf("%s schema type = %v", n, schema["type"])
+		}
+		if !WriteChanges(n) {
+			continue
+		}
+		if strings.Contains(desc, "参与程度") == false {
 			t.Errorf("%s description does not mention the participation gate", n)
 		}
 		if !strings.Contains(desc, "dry-run") || !strings.Contains(desc, "confirm=true") {
 			t.Errorf("%s description does not explain dry-run/confirm", n)
 		}
-		if !strings.Contains(desc, "会修改主机") {
+		if WriteExec(n) && !strings.Contains(desc, "会修改主机") && !strings.Contains(desc, "会写入本机文件") && !strings.Contains(desc, "会删除本机文件") {
 			t.Errorf("%s description does not say it changes the host", n)
-		}
-		if schema["type"] != "object" {
-			t.Errorf("%s schema type = %v", n, schema["type"])
 		}
 		props, _ := schema["properties"].(map[string]any)
 		for _, p := range []string{"confirm", "dry_run"} {

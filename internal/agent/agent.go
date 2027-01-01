@@ -120,7 +120,12 @@ func Open(opts Options) (*Agent, error) {
 		// A host the AI reaches with no window in the loop is trusted on
 		// first use; the pin belongs in the vault, not in a plaintext file.
 		OnHostKeyPinned: a.pinHostKey,
-		OnListen:        func() { a.readyOnce.Do(func() { close(a.ready) }) },
+		// A catalogue edit a model-facing front end asked for (OpConfigEdit:
+		// hosts, groups, forwards, clusters) is applied through the same
+		// serialised read-modify-write the window's editors use, so the vault
+		// is re-sealed by the only process that holds the key.
+		OnConfigWrite: a.UpdateConfig,
+		OnListen:      func() { a.readyOnce.Do(func() { close(a.ready) }) },
 	})
 	if err != nil {
 		return nil, err

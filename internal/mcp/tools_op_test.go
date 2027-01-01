@@ -51,12 +51,12 @@ func TestToolDefsDefaultFive(t *testing.T) {
 }
 
 // --flat-tools restores the old flat list: the five top-level file/command
-// tools with ssh_upload / ssh_download still separate, plus the 78 catalog
-// operations as top-level tools (83 in total).
+// tools with ssh_upload / ssh_download still separate, plus the 100 catalog
+// operations as top-level tools (105 in total).
 func TestFlatToolDefsIsLegacyFortyEight(t *testing.T) {
 	defs := flatToolDefs()
-	if len(defs) != 83 {
-		t.Fatalf("flatToolDefs returned %d tools, want 83", len(defs))
+	if len(defs) != 105 {
+		t.Fatalf("flatToolDefs returned %d tools, want 105", len(defs))
 	}
 	got := map[string]bool{}
 	for _, d := range defs {
@@ -87,8 +87,8 @@ func TestListToolsHonoursFlatFlag(t *testing.T) {
 	if n := len(New(Config{}).listTools()); n != 5 {
 		t.Fatalf("default listTools = %d, want 5", n)
 	}
-	if n := len(New(Config{FlatTools: true}).listTools()); n != 83 {
-		t.Fatalf("flat listTools = %d, want 83", n)
+	if n := len(New(Config{FlatTools: true}).listTools()); n != 105 {
+		t.Fatalf("flat listTools = %d, want 105", n)
 	}
 }
 
@@ -97,8 +97,8 @@ func TestListToolsHonoursFlatFlag(t *testing.T) {
 func TestOpDirectoryMatchesToolDefs(t *testing.T) {
 	defs := opCatalogDefs()
 	entries := opDirectory()
-	if len(defs) != 78 {
-		t.Fatalf("catalog has %d definitions, want 78", len(defs))
+	if len(defs) != 100 {
+		t.Fatalf("catalog has %d definitions, want 100", len(defs))
 	}
 	if len(entries) != len(defs) {
 		t.Fatalf("opDirectory has %d entries, catalog has %d definitions", len(entries), len(defs))
@@ -137,7 +137,7 @@ func TestOpDirectoryMatchesToolDefs(t *testing.T) {
 		t.Fatalf("opGroups has %d entries, the catalog has %d tools: the two drifted apart", got, len(defs))
 	}
 	wantCounts := map[string]int{
-		"health": 2, "monitor": 1, "safe": 16, "ops": 5,
+		"health": 2, "monitor": 2, "safe": 16, "ops": 5, "script": 5, "cluster": 6, "host": 5, "forward": 2, "file": 2, "batch": 1,
 		"system": 12, "firewall": 1, "container": 20, "image": 8, "k8s": 6, "compose": 7,
 	}
 	for g, want := range wantCounts {
@@ -227,8 +227,8 @@ func TestOpListAndGroupFilter(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &listed); err != nil {
 		t.Fatalf("list is not JSON: %v (%s)", err, text)
 	}
-	if listed.Count != 78 || len(listed.Ops) != 78 {
-		t.Fatalf("list count = %d (%d ops), want 78", listed.Count, len(listed.Ops))
+	if listed.Count != 100 || len(listed.Ops) != 100 {
+		t.Fatalf("list count = %d (%d ops), want 100", listed.Count, len(listed.Ops))
 	}
 	if !sort.SliceIsSorted(listed.Ops, func(i, j int) bool { return listed.Ops[i].Name < listed.Ops[j].Name }) {
 		t.Fatal("ops are not sorted by name")

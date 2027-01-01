@@ -17,7 +17,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/facts"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
@@ -53,7 +52,7 @@ type Task struct {
 
 // Options tunes a cluster run.
 type Options struct {
-	Concurrency  int // 0 = daemon.DefaultBatchConcurrency
+	Concurrency  int // 0 = DefaultBatchConcurrency
 	FailFast     bool
 	BatchSize    int // >0: waves of this many hosts
 	PauseBetween time.Duration
@@ -61,6 +60,13 @@ type Options struct {
 	Source       string        // proto.SourceCLI / SourceGUI / SourceAI / SourceMCP
 	SessionID    string        // cluster task id, carried on every request (audit trace)
 	ReportDir    string        // runbook report dir (optional)
+	// RequireApproval asks the daemon to put a human in front of every
+	// changing request of this run (a command exec; a runbook step that
+	// executes), even when the host and AI approval policies are quiet. It is
+	// what a model-driven run (cluster_run) sets so "confirm=true" can never
+	// mean "no approval needed"; a human-driven CLI run leaves it false and
+	// keeps the host policy. It can never lower the policy.
+	RequireApproval bool
 }
 
 // Call sends one proto.Request to the daemon (client.Call with the endpoint
@@ -70,7 +76,7 @@ type Call func(ctx context.Context, req proto.Request) proto.Response
 
 // Run executes t on every target and returns one row per host, in selection
 // order. The scheduling — concurrency, fail-fast, rolling batches and the
-// pause between them — is daemon.RunTasks, the same runner `exec --hosts`
+// pause between them — is RunTasks, the same runner `exec --hosts`
 // uses, so the two matrices agree on every status.
 //
 // Run does not Ensure the agent or unlock the vault: the Call the caller hands
@@ -81,8 +87,8 @@ type Call func(ctx context.Context, req proto.Request) proto.Response
 // that does not resolve) is not an early error: every target gets a failed row
 // carrying the reason, so the matrix has the same shape as any other run and
 // the caller reports the mistake per host rather than as an empty result.
-func Run(ctx context.Context, targets []string, t Task, call Call, opts Options) daemon.BatchReport {
-	batchOpts := daemon.BatchOptions{
+func Run(ctx context.Context, targets []string, t Task, call Call, opts Options) BatchReport {
+	batchOpts := BatchOptions{
 		Concurrency:  opts.Concurrency,
 		FailFast:     opts.FailFast,
 		BatchSize:    opts.BatchSize,
@@ -111,8 +117,8 @@ func Run(ctx context.Context, targets []string, t Task, call Call, opts Options)
 		reason = fmt.Sprintf("cluster run: unknown task kind %q (want %q or %q)", t.Kind, KindCommand, KindRunbook)
 	}
 	if reason != "" {
-		report, _ := daemon.RunTasks(ctx, targets, batchOpts, func(_ context.Context, host string) daemon.BatchResult {
-			return daemon.BatchResult{Host: host, Status: daemon.BatchFailed, Error: reason}
+		report, _ := RunTasks(ctx, targets, batchOpts, func(_ context.Context, host string) BatchResult {
+			return BatchResult{Host: host, Status: BatchFailed, Error: reason}
 		})
 		return report
 	}
@@ -125,7 +131,7 @@ func Run(ctx context.Context, targets []string, t Task, call Call, opts Options)
 		base = "cluster"
 	}
 
-	task := func(hctx context.Context, host string) daemon.BatchResult {
+	task := func(hctx context.Context, host string) BatchResult {
 		// opts.Timeout is a per-host budget: one slow host must not cut the
 		// others short, so the deadline is put on this host's context (it
 		// bounds the command, or the whole runbook that runs on the host).
@@ -140,27 +146,28 @@ func Run(ctx context.Context, targets []string, t Task, call Call, opts Options)
 		return runCommand(hctx, host, t, call, opts)
 	}
 
-	report, _ := daemon.RunTasks(ctx, targets, batchOpts, task)
+	report, _ := RunTasks(ctx, targets, batchOpts, task)
 	return report
 }
 
 // runCommand runs the shell line on one host through OpExec. The response
-// mapping is daemon.ExecTask — the one `exec --hosts` uses — so a non-zero
+// mapping is ExecTask — the one `exec --hosts` uses — so a non-zero
 // remote exit code is a failed row and a transport or policy error keeps its
 // code and message.
-func runCommand(ctx context.Context, host string, t Task, call Call, opts Options) daemon.BatchResult {
+func runCommand(ctx context.Context, host string, t Task, call Call, opts Options) BatchResult {
 	perHost := func(ctx context.Context, _ string) proto.Response {
 		return call(ctx, proto.Request{
-			Op:        proto.OpExec,
-			Host:      host,
-			Source:    opts.Source,
-			Tool:      ToolCommand,
-			SessionID: opts.SessionID,
-			Command:   []string{t.Command},
-			Timeout:   requestTimeout(ctx),
+			Op:              proto.OpExec,
+			Host:            host,
+			Source:          opts.Source,
+			Tool:            ToolCommand,
+			SessionID:       opts.SessionID,
+			Command:         []string{t.Command},
+			Timeout:         requestTimeout(ctx),
+			RequireApproval: opts.RequireApproval,
 		})
 	}
-	return daemon.ExecTask(perHost)(ctx, host)
+	return ExecTask(perHost)(ctx, host)
 }
 
 // requestTimeout turns the host's remaining deadline into the daemon's own
@@ -202,7 +209,7 @@ func requestTimeout(ctx context.Context) int {
 //   - the row is failed when the report's Result is failed or blocked, ok
 //     otherwise; its Error is the report's error and its Stdout is the short
 //     summary (the result line plus one line per step).
-func runRunbook(ctx context.Context, host string, rb runbook.Runbook, t Task, call Call, opts Options, base string) daemon.BatchResult {
+func runRunbook(ctx context.Context, host string, rb runbook.Runbook, t Task, call Call, opts Options, base string) BatchResult {
 	session := base + "-" + host
 	runID := runIDFor(base, rb.ID, host)
 	exec := func(ctx context.Context, host, script string, execute bool, _ string, _ string) runbook.StepOutput {
@@ -213,7 +220,7 @@ func runRunbook(ctx context.Context, host string, rb runbook.Runbook, t Task, ca
 			Tool:            ToolRunbookStep,
 			SessionID:       session,
 			Command:         []string{script},
-			RequireApproval: execute,
+			RequireApproval: execute || opts.RequireApproval,
 			// The daemon stops a step that runs past the host's remaining
 			// budget: a client context alone would leave the remote script
 			// running (see requestTimeout).
@@ -241,12 +248,12 @@ func runRunbook(ctx context.Context, host string, rb runbook.Runbook, t Task, ca
 	}
 	ex := &runbook.Executor{Host: host, RunID: runID, Exec: exec, Collect: collect}
 	rep := ex.Run(ctx, rb, runbook.Options{DryRun: t.DryRun, ReportDir: opts.ReportDir})
-	status := daemon.BatchOK
+	status := BatchOK
 	switch rep.Result {
 	case runbook.ResultFailed, runbook.ResultBlocked:
-		status = daemon.BatchFailed
+		status = BatchFailed
 	}
-	return daemon.BatchResult{
+	return BatchResult{
 		Host:   host,
 		Status: status,
 		Stdout: runbookRowSummary(rep),

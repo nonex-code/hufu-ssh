@@ -43,6 +43,12 @@ type Options struct {
 	// reaches without a window in the loop). nil keeps the pin in this process
 	// only.
 	OnHostKeyPinned func(alias, fingerprint string) error
+	// OnConfigWrite applies one catalogue edit (OpConfigEdit) through the
+	// agent that owns the vault: it calls fn with a fresh copy of the
+	// catalogue, re-seals the vault and swaps the live catalogue in — the very
+	// read-modify-write the window's editors use, serialised. A daemon without
+	// it (a test server, a credential-free front end) refuses the edit.
+	OnConfigWrite func(fn func(*config.Config) error) error
 	// OnListen runs once the endpoint is accepting connections.
 	OnListen func()
 	// RedactTokens also masks well-known token shapes (Bearer creds, AWS
@@ -70,13 +76,14 @@ type Server struct {
 	hub      *approvalHub
 	// sessionInit adds the ls alias to an interactive shell when it starts;
 	// the probe's answer is cached per host.
-	sessionInit bool
-	initMu      sync.Mutex
-	initCache   map[string]string
-	onListen    func()
-	pinHostKey  func(alias, fingerprint string) error
-	mfaPrompt   MFAPrompt
-	pool        *connPool
+	sessionInit   bool
+	initMu        sync.Mutex
+	initCache     map[string]string
+	onListen      func()
+	pinHostKey    func(alias, fingerprint string) error
+	onConfigWrite func(fn func(*config.Config) error) error
+	mfaPrompt     MFAPrompt
+	pool          *connPool
 
 	hostDialMu   sync.Mutex
 	hostDialSems map[string]chan struct{}
@@ -137,17 +144,18 @@ func New(opts Options) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:          opts.Config,
-		onListen:     opts.OnListen,
-		pinHostKey:   opts.OnHostKeyPinned,
-		ep:           opts.Endpoint,
-		log:          opts.Logger,
-		logFile:      logFile,
-		idle:         opts.Config.Defaults.IdleLock.Or(config.DefaultIdleLock),
-		sem:          make(chan struct{}, max),
-		closed:       make(chan struct{}),
-		secrets:      append([]string{}, opts.Config.Secrets()...),
-		redactTokens: opts.RedactTokens || envBool("HUFU_REDACT_TOKENS", false),
+		cfg:           opts.Config,
+		onListen:      opts.OnListen,
+		pinHostKey:    opts.OnHostKeyPinned,
+		onConfigWrite: opts.OnConfigWrite,
+		ep:            opts.Endpoint,
+		log:           opts.Logger,
+		logFile:       logFile,
+		idle:          opts.Config.Defaults.IdleLock.Or(config.DefaultIdleLock),
+		sem:           make(chan struct{}, max),
+		closed:        make(chan struct{}),
+		secrets:       append([]string{}, opts.Config.Secrets()...),
+		redactTokens:  opts.RedactTokens || envBool("HUFU_REDACT_TOKENS", false),
 	}
 
 	auditPath := opts.AuditPath
@@ -550,6 +558,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleMonitorHistory(ctx, req)
 	case proto.OpMonitorPurge:
 		return s.handleMonitorPurge(ctx, req)
+	case proto.OpConfigEdit:
+		return s.handleConfigEdit(ctx, req)
 	case proto.OpSample:
 		return s.handleSample(ctx, req)
 	case proto.OpLock:

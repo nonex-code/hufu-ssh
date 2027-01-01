@@ -31,7 +31,7 @@ import (
 
 // opGroupOrder is the fixed group vocabulary: list order and the value of
 // args.group. Anything else is refused.
-var opGroupOrder = []string{"health", "monitor", "safe", "ops", "system", "firewall", "container", "image", "k8s", "compose"}
+var opGroupOrder = []string{"health", "monitor", "safe", "ops", "script", "cluster", "host", "forward", "system", "firewall", "container", "image", "file", "k8s", "compose", "batch"}
 
 // opGroups maps each catalog operation name to its group. Names are the
 // original tool names, never renamed.
@@ -41,6 +41,7 @@ var opGroups = map[string]string{
 	"ssh_sample": "health",
 	// monitor
 	"monitor_history": "monitor",
+	"monitor_purge":   "monitor",
 	// safe wrappers (internal/safeops registry)
 	"ssh_safe_account":    "safe",
 	"ssh_safe_chmod":      "safe",
@@ -64,6 +65,28 @@ var opGroups = map[string]string{
 	"runbook_list": "ops",
 	"runbook_show": "ops",
 	"runbook_run":  "ops",
+	// script library (local files: runbooks, policy packs, exports)
+	"script_list":   "script",
+	"script_save":   "script",
+	"script_delete": "script",
+	"script_import": "script",
+	"script_export": "script",
+	// clusters
+	"cluster_list":    "cluster",
+	"cluster_monitor": "cluster",
+	"cluster_diff":    "cluster",
+	"cluster_run":     "cluster",
+	"cluster_save":    "cluster",
+	"cluster_delete":  "cluster",
+	// host catalogue (vault config)
+	"host_save":       "host",
+	"host_delete":     "host",
+	"group_save":      "host",
+	"group_delete":    "host",
+	"host_move_group": "host",
+	// host forwards (vault config lines, not an open tunnel)
+	"forward_save":   "forward",
+	"forward_delete": "forward",
 	// system: services, timers, crontab (internal/opstools write ops)
 	"ssh_service_start":   "system",
 	"ssh_service_stop":    "system",
@@ -118,6 +141,11 @@ var opGroups = map[string]string{
 	"ssh_k8s_scale":           "k8s",
 	"ssh_k8s_rollout_restart": "k8s",
 	"ssh_k8s_delete":          "k8s",
+	// remote files
+	"file_mkdir":  "file",
+	"file_rename": "file",
+	// batch
+	"batch_upload": "batch",
 	// docker-compose
 	"ssh_compose_ls":      "compose",
 	"ssh_compose_ps":      "compose",
@@ -230,7 +258,8 @@ func hufuOpDef() tool {
 			"(ssh_safe_*), the operations platform (facts_get, check_run, runbook_list/show/run), the changing " +
 			"system/firewall/container/image/compose operations shared with the AI copilot (services, timers, crontab, " +
 			"firewall, container actions, images, networks/volumes/configs, compose create — all plan-first and gated by " +
-			"the AI participation setting), containers, Kubernetes and docker-compose. With no op (or op \"list\") it " +
+			"the AI participation setting), the script library (script_list/save/delete/import/export), clusters " +
+			"(cluster_list/monitor/diff/run), containers, Kubernetes and docker-compose. With no op (or op \"list\") it " +
 			"returns {count, ops:[{name, group, summary}]} sorted by name, optionally filtered with args {group}; with " +
 			"op \"help\" and args {name} it returns that operation's full description and input schema " +
 			"{name, description, input_schema}; with any other op it runs the operation named, with args exactly as the " +
@@ -240,7 +269,7 @@ func hufuOpDef() tool {
 			"op": str("Operation name. Omit or use \"list\" for the catalog; \"help\" (with args {name}) for one operation's full description and input schema."),
 			"args": map[string]any{
 				"type": "object",
-				"description": "Arguments for the operation. For list: {group: \"health|monitor|safe|ops|system|firewall|container|image|k8s|compose\"} to filter. " +
+				"description": "Arguments for the operation. For list: {group: \"health|monitor|safe|ops|script|cluster|system|firewall|container|image|k8s|compose\"} to filter. " +
 					"For help: {name: \"<operation>\"}.",
 			},
 		}),
