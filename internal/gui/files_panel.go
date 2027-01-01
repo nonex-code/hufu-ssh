@@ -679,6 +679,8 @@ func (a *App) selectAllIn(tb *terminalTab, s side) {
 	for _, e := range vis {
 		p.sel[e.Path] = true
 	}
+	// A new selection drops the delete confirmation armed on the old one (#513).
+	p.delAsk = false
 	if p.focus == "" {
 		p.focus = vis[0].Path
 	}
@@ -740,6 +742,8 @@ func (p *dirPane) rangeTo(path string) {
 	for i := from; i <= to; i++ {
 		p.sel[vis[i].Path] = true
 	}
+	// A new selection drops the delete confirmation armed on the old one (#513).
+	p.delAsk = false
 }
 
 // focusedEntry is the entry a keyboard action applies to: the last clicked

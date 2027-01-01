@@ -165,6 +165,35 @@ func TestGroupDissolveAsksInPlace(t *testing.T) {
 	})
 }
 
+// TestGroupFoldDropsItsArmedConfirm: folding the group takes the armed 解散分组
+// with it, as folding a row does (#513 review).
+func TestGroupFoldDropsItsArmedConfirm(t *testing.T) {
+	a := readyApp(proto.HostInfo{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key", Group: "生产"})
+	tt := ui.NewTester(a.serversView, 900, 700)
+	tt.Frame()
+	if err := tt.Click("生产"); err != nil {
+		t.Fatalf("open the group panel: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("解散分组 生产"); err != nil {
+		t.Fatalf("click 解散分组: %v", err)
+	}
+	tt.Frame()
+	if a.hostsUI.delGroup != "生产" {
+		t.Fatalf("delGroup = %q, want 生产 armed", a.hostsUI.delGroup)
+	}
+	if err := tt.Click("折叠或展开分组 生产"); err != nil {
+		t.Fatalf("fold the group: %v", err)
+	}
+	tt.Frame()
+	if a.hostsUI.delGroup != "" {
+		t.Fatalf("folding the group left delGroup = %q armed", a.hostsUI.delGroup)
+	}
+	if _, ok := tt.Find("将执行：解散分组 生产"); ok {
+		t.Fatalf("the confirmation survived the fold: %v", tt.Texts())
+	}
+}
+
 // TestEditorDeleteAsksInPlace: 删除连接 in the connection form asks inside the
 // form, above its buttons.
 func TestEditorDeleteAsksInPlace(t *testing.T) {
@@ -366,7 +395,25 @@ func TestFilePaneDeleteAsksInPlace(t *testing.T) {
 		t.Fatalf("取消 deleted the file: %v", err)
 	}
 
+	// A new selection (Ctrl+A) drops the armed confirmation: 确认 would otherwise
+	// delete a set the human never saw confirmed (#513 review).
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("click 删除 (arm again): %v", err)
+	}
+	tt.Frame()
+	if !fp.local.delAsk {
+		t.Fatal("删除 did not arm its confirmation")
+	}
+	a.selectAllIn(a.tabs[0], sideLocal)
+	if fp.local.delAsk {
+		t.Fatalf("selecting everything left the confirmation armed: %v", fp.local.delAsk)
+	}
+
 	// 删除 then 确认删除 removes it.
+	if err := tt.Click("victim.txt"); err != nil {
+		t.Fatalf("click victim.txt again: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("删除"); err != nil {
 		t.Fatalf("click 删除 again: %v", err)
 	}

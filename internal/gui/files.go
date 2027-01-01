@@ -432,9 +432,11 @@ func (a *App) paneRenameTo(tb *terminalTab, s side, from, name string) {
 
 // paneDelete asks before deleting the selection of one pane: the confirmation
 // strip is drawn under that pane's toolbar (#513) and 确认 runs paneDeleteNow.
+// The check is the same one the strip and paneDeleteNow use — the paths among
+// the entries that are loaded — so an armed strip always has something to show.
 func (a *App) paneDelete(tb *terminalTab, s side) {
 	p := tb.filesPane.pane(s)
-	if p.count() == 0 {
+	if len(p.selected()) == 0 {
 		return
 	}
 	p.delAsk = true

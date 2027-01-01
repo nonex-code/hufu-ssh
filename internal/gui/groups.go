@@ -97,6 +97,9 @@ func (a *App) toggleGroup(name string) {
 		a.collapsedGroups = map[string]bool{}
 	}
 	a.collapsedGroups[name] = !a.collapsedGroups[name]
+	// Folding the group takes the confirmation armed in its header with it
+	// (#513), as folding a row does.
+	a.hostsUI.delGroup = ""
 }
 
 // --- group operations --------------------------------------------------------
