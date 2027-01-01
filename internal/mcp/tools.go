@@ -254,6 +254,9 @@ func (s *Server) callCatalogTool(ctx context.Context, name string, raw json.RawM
 	if content, rerr, handled := s.callOpsTool(ctx, name, raw); handled {
 		return content, rerr, true
 	}
+	if content, rerr, handled := s.callWriteOpTool(ctx, name, raw); handled {
+		return content, rerr, true
+	}
 	if content, rerr, handled := s.callContainerTool(ctx, name, raw); handled {
 		return content, rerr, true
 	}

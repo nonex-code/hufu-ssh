@@ -9,10 +9,12 @@ import (
 	"unicode"
 )
 
-// hufu_op is the directory the 43 non-everyday operations moved into when the
+// hufu_op is the directory the non-everyday operations moved into when the
 // top-level tool list was cut to five tools (mcp/tools.go): health, monitoring
 // history, the 16 safe wrappers, the operations platform (facts/check/runbook),
-// containers, Kubernetes and docker-compose.
+// the changing system/firewall/container/image/compose operations shared with
+// the AI copilot (internal/opstools), containers, Kubernetes and
+// docker-compose.
 //
 // This file only adds two things the standalone tools did not have: the group
 // label each operation belongs to (opGroups) and the directory lookup/listing
@@ -29,7 +31,7 @@ import (
 
 // opGroupOrder is the fixed group vocabulary: list order and the value of
 // args.group. Anything else is refused.
-var opGroupOrder = []string{"health", "monitor", "safe", "ops", "container", "k8s", "compose"}
+var opGroupOrder = []string{"health", "monitor", "safe", "ops", "system", "firewall", "container", "image", "k8s", "compose"}
 
 // opGroups maps each catalog operation name to its group. Names are the
 // original tool names, never renamed.
@@ -62,6 +64,21 @@ var opGroups = map[string]string{
 	"runbook_list": "ops",
 	"runbook_show": "ops",
 	"runbook_run":  "ops",
+	// system: services, timers, crontab (internal/opstools write ops)
+	"ssh_service_start":   "system",
+	"ssh_service_stop":    "system",
+	"ssh_service_restart": "system",
+	"ssh_service_reload":  "system",
+	"ssh_service_enable":  "system",
+	"ssh_service_disable": "system",
+	"ssh_timer_start":     "system",
+	"ssh_timer_stop":      "system",
+	"ssh_timer_enable":    "system",
+	"ssh_timer_disable":   "system",
+	"ssh_timer_trigger":   "system",
+	"ssh_crontab_write":   "system",
+	// firewall (internal/opstools write ops)
+	"ssh_firewall_write": "firewall",
 	// containers
 	"ssh_container_list":    "container",
 	"ssh_container_logs":    "container",
@@ -70,6 +87,30 @@ var opGroups = map[string]string{
 	"ssh_container_stop":    "container",
 	"ssh_container_restart": "container",
 	"ssh_container_rm":      "container",
+	// container operations (internal/opstools write ops)
+	"ssh_container_create":  "container",
+	"ssh_container_import":  "container",
+	"ssh_container_upgrade": "container",
+	"ssh_container_edit":    "container",
+	"ssh_container_commit":  "container",
+	"ssh_container_export":  "container",
+	// networks / volumes / configs (internal/opstools write ops)
+	"ssh_container_network_create": "container",
+	"ssh_container_network_rm":     "container",
+	"ssh_container_volume_create":  "container",
+	"ssh_container_volume_rm":      "container",
+	"ssh_container_volume_prune":   "container",
+	"ssh_container_config_create":  "container",
+	"ssh_container_config_rm":      "container",
+	// images (internal/opstools write ops)
+	"ssh_image_pull":          "image",
+	"ssh_image_build":         "image",
+	"ssh_image_prune":         "image",
+	"ssh_image_builder_prune": "image",
+	"ssh_image_push":          "image",
+	"ssh_image_tag":           "image",
+	"ssh_image_save":          "image",
+	"ssh_image_rm":            "image",
 	// kubernetes
 	"ssh_k8s_get":             "k8s",
 	"ssh_k8s_logs":            "k8s",
@@ -84,6 +125,7 @@ var opGroups = map[string]string{
 	"ssh_compose_up":      "compose",
 	"ssh_compose_down":    "compose",
 	"ssh_compose_restart": "compose",
+	"ssh_compose_create":  "compose",
 }
 
 // opSummaryMax is the longest summary the directory carries, in characters.
@@ -99,6 +141,7 @@ func opCatalogDefs() []tool {
 	defs = append(defs, monitorToolDefs()...)
 	defs = append(defs, safeToolDefs()...)
 	defs = append(defs, opsToolDefs()...)
+	defs = append(defs, writeToolDefs()...)
 	defs = append(defs, containerToolDefs()...)
 	return defs
 }
@@ -184,17 +227,20 @@ func hufuOpDef() tool {
 	return tool{
 		Name: "hufu_op",
 		Description: "The directory of the other hufu-ssh operations: server health and monitoring history, the safe wrappers " +
-			"(ssh_safe_*), the operations platform (facts_get, check_run, runbook_list/show/run), containers, Kubernetes and " +
-			"docker-compose. With no op (or op \"list\") it returns {count, ops:[{name, group, summary}]} sorted by name, " +
-			"optionally filtered with args {group}; with op \"help\" and args {name} it returns that operation's full " +
-			"description and input schema {name, description, input_schema}; with any other op it runs the operation named, " +
-			"with args exactly as the standalone tool took them and the same result. Approval, dry-run defaults, plan-first " +
-			"behaviour, audit and the AI participation gate are unchanged.",
+			"(ssh_safe_*), the operations platform (facts_get, check_run, runbook_list/show/run), the changing " +
+			"system/firewall/container/image/compose operations shared with the AI copilot (services, timers, crontab, " +
+			"firewall, container actions, images, networks/volumes/configs, compose create — all plan-first and gated by " +
+			"the AI participation setting), containers, Kubernetes and docker-compose. With no op (or op \"list\") it " +
+			"returns {count, ops:[{name, group, summary}]} sorted by name, optionally filtered with args {group}; with " +
+			"op \"help\" and args {name} it returns that operation's full description and input schema " +
+			"{name, description, input_schema}; with any other op it runs the operation named, with args exactly as the " +
+			"standalone tool took them and the same result. Approval, dry-run defaults, plan-first behaviour, audit and " +
+			"the AI participation gate are unchanged.",
 		InputSchema: object(map[string]any{
 			"op": str("Operation name. Omit or use \"list\" for the catalog; \"help\" (with args {name}) for one operation's full description and input schema."),
 			"args": map[string]any{
 				"type": "object",
-				"description": "Arguments for the operation. For list: {group: \"health|monitor|safe|ops|container|k8s|compose\"} to filter. " +
+				"description": "Arguments for the operation. For list: {group: \"health|monitor|safe|ops|system|firewall|container|image|k8s|compose\"} to filter. " +
 					"For help: {name: \"<operation>\"}.",
 			},
 		}),

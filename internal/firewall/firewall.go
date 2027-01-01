@@ -516,8 +516,9 @@ func parseIptables(out string, r *Rules) {
 type Action string
 
 const (
-	Open  Action = "open"
-	Close Action = "close"
+	Open   Action = "open"
+	Close  Action = "close"
+	Delete Action = "delete" // remove one existing rule (DeletePlan)
 )
 
 // Target is a validated port (or a-b range) and protocol.
@@ -605,12 +606,17 @@ func shellQuote(s string) string {
 
 // Plan is one validated change: the exact shell commands the window shows in
 // its confirmation strip and sends verbatim in one OpExec.
+//
+// An Open or Close plan carries the port Target it was built from; a Delete
+// plan (DeletePlan) carries the Rule row it removes instead and leaves Target
+// zero.
 type Plan struct {
 	Backend   string
 	Action    Action
 	Target    Target
 	Permanent bool
 	Commands  []string
+	Rule      Rule
 }
 
 // Script is the whole change as one shell line, what the confirm strip shows.
