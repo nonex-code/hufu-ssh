@@ -16,23 +16,6 @@ func TestTruncateContextKeepsRunes(t *testing.T) {
 	}
 }
 
-func TestTruncateTailKeepsTheNewest(t *testing.T) {
-	in := strings.Repeat("汉", 20)
-	got := TruncateTail(in, 25)
-	if !strings.HasPrefix(got, "…（较早内容已截断）\n") {
-		t.Fatalf("missing marker: %q", got)
-	}
-	if strings.Contains(got, "\ufffd") {
-		t.Fatalf("split a rune: %q", got)
-	}
-	if !strings.HasSuffix(got, "汉") {
-		t.Fatalf("the newest bytes were dropped: %q", got)
-	}
-	if short := TruncateTail("abc", 100); short != "abc" {
-		t.Fatalf("input within the budget changed: %q", short)
-	}
-}
-
 func TestSessionTurnPromptIncludesContext(t *testing.T) {
 	s := &Session{
 		systemPrompt: "base",
@@ -47,20 +30,31 @@ func TestSessionTurnPromptIncludesContext(t *testing.T) {
 // A blown context must lose the low-priority blocks whole (and say so), not
 // have the tail cut off whichever block happened to be appended last; and what
 // ContextBudget returns must survive the session's own fuse untouched.
+//
+// Every block the window supplies is named by the share table now (the old
+// "## 最近终端输出" entry went with include_recent_output), so the budget only
+// runs out once unnamed blocks — the smallest share and the lowest priority —
+// pile up. Those are the ones dropped, whole, and the named blocks keep the
+// order they were passed in.
 func TestContextBudgetDropsLowPriority(t *testing.T) {
 	huge := func(head string) string { return head + "\n" + strings.Repeat("x", 5000) }
-	got := ContextBudget(
+	blocks := []string{
 		huge("## 活跃主机"),
 		huge("## 当前终端状态"),
-		huge("## 最近终端输出（最后 50 行）"),
 		huge("## 最近一次命令"),
 		huge("## 健康摘要"),
-	)
-	if !strings.Contains(got, "## 活跃主机") {
-		t.Fatal("the highest-priority block was dropped")
 	}
-	if strings.Contains(got, "## 健康摘要") {
-		t.Fatalf("the lowest-priority block survived a blown budget")
+	for i := 0; i < 6; i++ {
+		blocks = append(blocks, huge("## 一次未知的块"))
+	}
+	got := ContextBudget(blocks...)
+	for _, want := range []string{"## 活跃主机", "## 当前终端状态", "## 最近一次命令", "## 健康摘要"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("%s was dropped although it is a named block: %d bytes", want, len(got))
+		}
+	}
+	if strings.Count(got, "## 一次未知的块") >= 6 {
+		t.Fatal("no unnamed block was dropped although the budget was blown")
 	}
 	if len(got) > MaxContextBytes-2048 {
 		t.Fatalf("budget = %d bytes, over MaxContextBytes-2048 = %d", len(got), MaxContextBytes-2048)
@@ -69,12 +63,31 @@ func TestContextBudgetDropsLowPriority(t *testing.T) {
 		t.Fatalf("the drop was not marked: %q", got)
 	}
 	// The blocks that were kept stay in the order they were passed in.
-	if a, b := strings.Index(got, "## 当前终端状态"), strings.Index(got, "## 最近终端输出"); a < 0 || b < 0 || a > b {
+	if a, b := strings.Index(got, "## 当前终端状态"), strings.Index(got, "## 最近一次命令"); a < 0 || b < 0 || a > b {
+		t.Fatalf("kept blocks are out of order or missing: %d, %d", a, b)
+	}
+	if a, b := strings.Index(got, "## 最近一次命令"), strings.Index(got, "## 健康摘要"); a < 0 || b < 0 || a > b {
 		t.Fatalf("kept blocks are out of order or missing: %d, %d", a, b)
 	}
 	joined := JoinContext("base", "## 当前上下文\n"+got)
 	if TruncateContext(joined, MaxContextBytes) != joined {
 		t.Fatal("turnPrompt's TruncateContext fired: the reserve was not kept")
+	}
+}
+
+// The share table no longer knows the "## 最近终端输出" block that
+// include_recent_output used to render: nothing produces that heading any
+// more, and a block that still carried it would be cut to the unknown block's
+// small share instead of being handed the old 8 KB one.
+func TestContextBudgetHasNoTerminalOutputShare(t *testing.T) {
+	for _, s := range contextShares {
+		if strings.Contains(s.heading, "最近终端输出") {
+			t.Fatalf("stale share in the table: %+v", s)
+		}
+	}
+	old := "## 最近终端输出（最后 50 行）\n" + strings.Repeat("x", 9000)
+	if got := ContextBudget(old); len(got) > contextOtherShare {
+		t.Fatalf("the removed heading kept a big share: %d bytes, want at most %d", len(got), contextOtherShare)
 	}
 }
 

@@ -240,11 +240,18 @@ func TestContainerPanePodmanList(t *testing.T) {
 		t.Fatalf("the image list is missing: %v", tt.Texts())
 	}
 
-	// Clicking a container name loads its log.
+	// Clicking a row opens its panel; the log is one more click (日志) inside it.
 	tb.containerPane.tab = containerTabList
 	tt.Frame()
 	if err := tt.Click("redis"); err != nil {
 		t.Fatalf("click redis: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("line one") {
+		t.Fatalf("the log opened without 日志 being pressed: %v", tt.Texts())
+	}
+	if err := tt.Click("日志"); err != nil {
+		t.Fatalf("click 日志: %v", err)
 	}
 	tt.Frame()
 	if tb.containerPane.logsName != "redis" || !strings.Contains(tb.containerPane.logs, "line one") {
@@ -401,7 +408,7 @@ func TestContainerLangEntries(t *testing.T) {
 	for _, zh := range []string{
 		"容器", "容器 · ", "镜像", "筛选", "容器名或镜像", "端口", "创建", "大小",
 		"读取中…", "已发现：", "重新探测", "日志 · ", "没有日志", "没有容器", "没有镜像",
-		"没有匹配的容器", "查看最近日志", "这台主机上没有发现 docker / podman / nerdctl / kubectl",
+		"没有匹配的容器", "查看最近日志", "点击展开操作", "这台主机上没有发现 docker / podman / nerdctl / kubectl",
 		"这台主机上有 kubectl，但容器页只支持 docker / podman / nerdctl；集群请在 K8s 页查看",
 		"运行时",
 		"在目标主机上安装后点『重新探测』",
@@ -540,6 +547,8 @@ func TestContainerWriteButtonFlow(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
 
+	// The actions live in the panel a click opens under the row.
+	ctExpandRow(t, tt, "redis")
 	for _, label := range []string{"启动", "停止", "重启", "删除"} {
 		if !tt.HasText(label) {
 			t.Fatalf("the row action %q is missing: %v", label, tt.Texts())
