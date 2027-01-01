@@ -98,6 +98,20 @@ type serviceState struct {
 	// write that succeeded should say so instead of only refreshing silently.
 	done string
 
+	// armErr is why the last click on a verb of the open row armed nothing (a
+	// critical unit, a unit name the builder refuses, --now on a verb that does
+	// not take it): it is drawn in that row's panel, under the buttons, and
+	// never on the page's error line (sp.err is for a read or a confirmed write
+	// that failed for the whole view). armErrFor names the unit it belongs to,
+	// so opening another row drops it.
+	armErr    string
+	armErrFor string
+
+	// detailErr is why `systemctl show` of the open row did not answer: the
+	// 详情 block of that row says so instead of waiting forever, and the page's
+	// error line keeps what belongs to the whole list.
+	detailErr string
+
 	// detailGen drops a late answer for a unit the cursor already left.
 	detailGen int32
 }
@@ -166,6 +180,9 @@ func (a *App) refreshSystemServices(tb *terminalTab) {
 	apply := func(out string, err error) {
 		st.busy = false
 		sp.busy = false
+		// A fresh list starts from a clean panel: a refusal of an action and
+		// the detail error of a unit were about the list read before.
+		st.armErr, st.armErrFor = "", ""
 		if err != nil {
 			st.list = nil
 			if systemd.IsNotSystemd(err.Error()) {
@@ -237,17 +254,20 @@ func (a *App) loadServiceDetail(tb *terminalTab, unit string) {
 	st := sp.serviceState()
 	showCmd, err := systemd.ShowCommand(unit)
 	if err != nil {
-		sp.err = err.Error()
+		// The read of this one unit could not even be built: the 详情 block of
+		// its row says so (#520), not the page's error line.
+		st.detailErr = err.Error()
 		a.invalidate()
 		return
 	}
 	journalCmd, err := systemd.JournalCommand(unit)
 	if err != nil {
-		sp.err = err.Error()
+		st.detailErr = err.Error()
 		a.invalidate()
 		return
 	}
 	st.detailGen++
+	st.detailErr = ""
 	gen := st.detailGen
 	st.sel = unit
 	st.detail = nil
@@ -261,10 +281,10 @@ func (a *App) loadServiceDetail(tb *terminalTab, unit string) {
 			return // the cursor moved on: this answer is for an older unit
 		}
 		if ans.showErr != nil {
-			sp.err = ans.showErr.Error()
+			st.detailErr = ans.showErr.Error()
 			st.detail = nil
 		} else {
-			sp.err = ""
+			st.detailErr = ""
 			st.detail = systemd.ParseShow(ans.showOut)
 		}
 		if ans.journalErr != nil {
@@ -293,26 +313,30 @@ func (a *App) loadServiceDetail(tb *terminalTab, unit string) {
 // armServiceAction arms the in-sub-view confirmation for one changing action
 // after checking that the command builds. An action that cannot be built (a
 // unit name outside the whitelist, a non-.service unit, --now on a verb that
-// does not take it) never arms the strip: the reason shows in the pane's error
-// banner and nothing can be sent. A critical system service is refused before
-// the command is even built: the row draws no button for it, and this is the
-// second belt for anything that calls the arm without a button.
+// does not take it) never arms the strip: the reason shows in the open row's
+// own panel (st.armErr), under the buttons that asked, and nothing can be
+// sent. A critical system service is refused before the command is even built:
+// the row draws no button for it, and this is the second belt for anything
+// that calls the arm without a button.
 func (a *App) armServiceAction(tb *terminalTab, verb systemd.Verb, unit string, now bool) {
 	sp := tb.systemPane
 	st := sp.serviceState()
 	if systemd.IsCritical(unit) {
 		// The reason in the operator's language: unlike the builder's
 		// messages below, this one is the app's own decision.
-		sp.err = tr("关键系统服务不在此处操作，请在终端自行处理") + " · " + unit
+		st.armErr = tr("关键系统服务不在此处操作，请在终端自行处理") + " · " + unit
+		st.armErrFor = unit
 		a.invalidate()
 		return
 	}
 	cmd, err := systemd.WriteCommand(verb, unit, now)
 	if err != nil {
-		sp.err = err.Error()
+		st.armErr = err.Error()
+		st.armErrFor = unit
 		a.invalidate()
 		return
 	}
+	st.armErr, st.armErrFor = "", ""
 	sp.err = ""
 	st.pending = &servicePending{verb: verb, unit: unit, now: now, cmd: cmd}
 	st.done = ""
@@ -327,6 +351,7 @@ func (st *serviceState) closeServiceReads() {
 	st.sel = ""
 	st.detail = nil
 	st.journal = ""
+	st.detailErr = ""
 }
 
 // toggleServiceRow opens the panel under one row, or folds it when unit is
@@ -346,6 +371,7 @@ func (a *App) toggleServiceRow(tb *terminalTab, unit string) {
 		st.expanded = unit
 	}
 	st.detailOpen, st.journalOpen = false, false
+	st.armErr, st.armErrFor = "", ""
 	st.closeServiceReads()
 	a.invalidate()
 }
@@ -648,12 +674,17 @@ func (a *App) servicePanel(c *ui.Context, t *ui.Theme, tb *terminalTab, s system
 			a.serviceSubViewButton(c, t, tb, s.Unit, false)
 			a.serviceSubViewButton(c, t, tb, s.Unit, true)
 		})
+		if st.armErr != "" && st.armErrFor == s.Unit {
+			// The reason the last click on a verb of this row armed nothing:
+			// in this row's panel, under the buttons that asked.
+			ui.Text(c, st.armErr).FontSize(fontSmall).TextColor(t.Danger)
+		}
 		if !critical {
 			ui.Checkbox(c.Key("sys:svc:now"), &st.now, tr("同时立即生效（--now）"))
 		}
 		serviceDoneLine(c, t, st)
 		if st.detailOpen {
-			serviceDetailBlock(c, t, s.Unit, st.detail)
+			serviceDetailBlock(c, t, s.Unit, st.detail, st.detailErr)
 		}
 		if st.journalOpen {
 			out := st.journal
@@ -687,12 +718,18 @@ func (a *App) serviceSubViewButton(c *ui.Context, t *ui.Theme, tb *terminalTab, 
 
 // serviceDetailBlock is the 详情 block of an open row's panel: the `systemctl
 // show` summary of that unit in a bounded scroll, so a long answer scrolls
-// inside its own box instead of pushing the table out of the window.
-func serviceDetailBlock(c *ui.Context, t *ui.Theme, unit string, detail map[string]string) {
+// inside its own box instead of pushing the table out of the window. detailErr
+// is why the read failed: the block says so instead of waiting for an answer
+// that is not coming (#520).
+func serviceDetailBlock(c *ui.Context, t *ui.Theme, unit string, detail map[string]string, detailErr string) {
 	ui.Column(c).FillWidth().Gap(6).Padding(8, 10).Radius(radiusTab).
 		Background(t.Surface).Border(1, t.Border).Children(func() {
 		ui.Text(c, tr("详情 · ")+unit).Font(mono).FontSize(fontSmall).Bold().SingleLine().Tooltip(unit)
 		if detail == nil {
+			if detailErr != "" {
+				ui.Text(c, detailErr).FontSize(fontSmall).TextColor(t.Danger)
+				return
+			}
 			ui.Text(c, tr("正在读取 unit 详情…")).FontSize(fontSmall).TextColor(t.TextMuted)
 			return
 		}

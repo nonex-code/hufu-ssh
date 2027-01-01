@@ -657,7 +657,8 @@ func TestSystemServicesNotSystemdFlagResetsOnAnotherError(t *testing.T) {
 
 // The pure command builder refuses a unit outside the whitelist, a non-service
 // unit and --now on a verb that has no such option; arming refuses with the
-// reason on the pane and leaves nothing armed.
+// reason in the open row's panel (st.armErr) and leaves nothing armed —
+// nothing on the page's error line (sp.err).
 func TestSystemServicesArmRefusesWhatCannotRun(t *testing.T) {
 	tb, a, _ := svcApp(t, svcFakeRun(t))
 	svcNoWrite(t, tb)
@@ -688,22 +689,43 @@ func TestSystemServicesArmRefusesWhatCannotRun(t *testing.T) {
 		if st.pending != nil {
 			t.Errorf("%s: armed %+v, want nothing armed", tc.name, st.pending)
 		}
-		if sp.err == "" || !strings.Contains(sp.err, tc.want) {
-			t.Errorf("%s: err = %q, want a reason mentioning %q", tc.name, sp.err, tc.want)
+		if st.armErr == "" || !strings.Contains(st.armErr, tc.want) {
+			t.Errorf("%s: armErr = %q, want a reason mentioning %q", tc.name, st.armErr, tc.want)
 		}
-		tt.Frame()
-		if !tt.HasText(sp.err) {
-			t.Errorf("%s: the refusal reason is not on screen: %v", tc.name, tt.Texts())
+		if st.armErrFor != tc.unit {
+			t.Errorf("%s: armErrFor = %q, want the unit that asked (%q)", tc.name, st.armErrFor, tc.unit)
+		}
+		if sp.err != "" {
+			t.Errorf("%s: the refusal went to the page's error line: %q", tc.name, sp.err)
 		}
 	}
 
-	// And a valid one still arms.
+	// The refusal of the open row is drawn in that row's panel, under the
+	// buttons that asked — not on the page's error line.
+	a.armServiceAction(tb, systemd.Restart, "nginx.service", true)
+	tt.Frame()
+	if sp.err != "" {
+		t.Fatalf("the refusal went to the page's error line: %q", sp.err)
+	}
+	msg := st.armErr
+	if !strings.Contains(msg, "--now") {
+		t.Fatalf("armErr = %q", msg)
+	}
+	if !tt.HasText(msg) {
+		t.Fatalf("the refusal reason %q is not on screen: %v", msg, tt.Texts())
+	}
+
+	// And a valid one still arms — and clears the line it raised before.
 	a.armServiceAction(tb, systemd.Restart, "nginx.service", false)
 	if st.pending == nil || st.pending.cmd != "systemctl restart 'nginx.service'" {
 		t.Fatalf("pending = %+v", st.pending)
 	}
-	if sp.err != "" {
-		t.Fatalf("err = %q after a valid arm", sp.err)
+	if st.armErr != "" || sp.err != "" {
+		t.Fatalf("after a valid arm: armErr = %q sp.err = %q", st.armErr, sp.err)
+	}
+	tt.Frame()
+	if tt.HasText(msg) {
+		t.Fatalf("the old refusal stayed after a valid arm: %v", tt.Texts())
 	}
 }
 
@@ -1357,8 +1379,9 @@ func TestSystemServicesCriticalUnitHasNoRowActions(t *testing.T) {
 }
 
 // The arm refuses a critical unit on its own: even with no button to click, a
-// caller that reaches armServiceAction cannot arm it, the reason is on screen
-// in the operator's language, and nothing is ever written.
+// caller that reaches armServiceAction cannot arm it, the reason is kept for
+// that unit (st.armErr) and shown in its row's panel when the row is open —
+// not on the page's error line — and nothing is ever written.
 func TestSystemServicesArmRefusesCriticalUnits(t *testing.T) {
 	tb, a, _ := svcApp(t, svcFakeRun(t))
 	svcNoWrite(t, tb)
@@ -1375,27 +1398,39 @@ func TestSystemServicesArmRefusesCriticalUnits(t *testing.T) {
 			if st.pending != nil {
 				t.Fatalf("%s %s armed: %+v", verb, unit, st.pending)
 			}
-			if sp.err == "" || !strings.Contains(sp.err, tr("关键系统服务不在此处操作，请在终端自行处理")) {
-				t.Fatalf("%s %s: err = %q, want the critical-service reason", verb, unit, sp.err)
+			if st.armErr == "" || !strings.Contains(st.armErr, tr("关键系统服务不在此处操作，请在终端自行处理")) {
+				t.Fatalf("%s %s: armErr = %q, want the critical-service reason", verb, unit, st.armErr)
 			}
-			if !strings.Contains(sp.err, unit) {
-				t.Errorf("%s %s: err = %q, want it to name the unit", verb, unit, sp.err)
+			if !strings.Contains(st.armErr, unit) {
+				t.Errorf("%s %s: armErr = %q, want it to name the unit", verb, unit, st.armErr)
+			}
+			if st.armErrFor != unit {
+				t.Errorf("%s %s: armErrFor = %q, want the unit that asked", verb, unit, st.armErrFor)
+			}
+			if sp.err != "" {
+				t.Fatalf("%s %s: the refusal went to the page's error line: %q", verb, unit, sp.err)
 			}
 		}
 	}
+	// The row of that critical unit, opened, states the reason in its panel.
+	svcOpenRow(t, tt, "ssh.service")
+	a.armServiceAction(tb, systemd.Start, "ssh.service", false)
 	tt.Frame()
-	if !tt.HasText(tr("关键系统服务不在此处操作，请在终端自行处理")) {
-		t.Fatalf("the refusal is not on screen: %v", tt.Texts())
+	if sp.err != "" {
+		t.Fatalf("the refusal went to the page's error line: %q", sp.err)
+	}
+	if !tt.HasText(st.armErr) {
+		t.Fatalf("the refusal is not on screen in the open row's panel: %v", tt.Texts())
 	}
 
 	// An ordinary unit still arms right after: the refusal is about the unit,
-	// not about the view.
+	// not about the view — and the line it raised there goes with it.
 	a.armServiceAction(tb, systemd.Restart, "nginx.service", false)
 	if st.pending == nil || st.pending.cmd != "systemctl restart 'nginx.service'" {
 		t.Fatalf("pending = %+v, want the ordinary unit's restart", st.pending)
 	}
-	if sp.err != "" {
-		t.Fatalf("err = %q after an ordinary arm", sp.err)
+	if st.armErr != "" || sp.err != "" {
+		t.Fatalf("after an ordinary arm: armErr = %q sp.err = %q", st.armErr, sp.err)
 	}
 }
 
@@ -1677,5 +1712,78 @@ func TestSystemServicesRowPanelSitsBetweenItsRowAndTheNext(t *testing.T) {
 		if !systemScrollPage(t, tt, label) {
 			t.Errorf("900x600: %q never came into view: %v", label, tt.Texts())
 		}
+	}
+}
+
+// A `systemctl show` that fails says so in the open row's 详情 block — the
+// place the answer would have been — and not on the page's error line (which
+// is for a read that failed for the whole list). Opening another row drops it
+// with the block.
+func TestSystemServicesDetailReadErrorShowsInItsBlock(t *testing.T) {
+	inner := svcFakeRun(t)
+	tb, a, _ := svcApp(t, func(cmd string, tail bool, maxBytes int64) (string, error) {
+		if strings.HasPrefix(cmd, "systemctl show ") {
+			return "", errors.New("Failed to get properties: Access denied")
+		}
+		return inner(cmd, tail, maxBytes)
+	})
+	sp := tb.systemPane
+	st := sp.serviceState()
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	svcOpenRow(t, tt, "nginx.service")
+	svcPanelClick(t, tt, tr("查看详情"))
+	tt.Frame()
+	if sp.err != "" {
+		t.Fatalf("a per-unit detail failure went to the page's error line: %q", sp.err)
+	}
+	if !strings.Contains(st.detailErr, "Access denied") {
+		t.Fatalf("detailErr = %q, want the host's words", st.detailErr)
+	}
+	if !tt.HasText(st.detailErr) {
+		t.Fatalf("the detail error is not drawn in the 详情 block: %v", tt.Texts())
+	}
+	if tt.HasText(tr("正在读取 unit 详情…")) {
+		t.Fatalf("the block still says it is reading after the read failed: %v", tt.Texts())
+	}
+	// Opening another row drops the line with the block it belonged to.
+	svcOpenRow(t, tt, "cron.service")
+	if st.detailErr != "" {
+		t.Fatalf("opening another row kept the detail error: %q", st.detailErr)
+	}
+}
+
+// Switching the open row (or a fresh list read) drops a verb refusal: it
+// belonged to the row that asked, and the next row must not inherit it.
+func TestSystemServicesArmRefusalGoesWithItsRow(t *testing.T) {
+	tb, a, _ := svcApp(t, svcFakeRun(t))
+	svcNoWrite(t, tb)
+	st := tb.systemPane.serviceState()
+	tt := ui.NewTester(a.view, 1200, 900)
+	tt.Frame()
+	svcOpenRow(t, tt, "nginx.service")
+	a.armServiceAction(tb, systemd.Restart, "nginx.service", true) // --now on restart: refused
+	tt.Frame()
+	msg := st.armErr
+	if msg == "" || !tt.HasText(msg) {
+		t.Fatalf("the refusal of the open row is not drawn: %q %v", msg, tt.Texts())
+	}
+	svcOpenRow(t, tt, "cron.service")
+	if st.armErr != "" || st.armErrFor != "" {
+		t.Fatalf("opening another row kept the refusal: %q for %q", st.armErr, st.armErrFor)
+	}
+	if tt.HasText(msg) {
+		t.Fatalf("the refusal is still on screen for another row: %v", tt.Texts())
+	}
+	// A refresh of the list clears it too.
+	svcOpenRow(t, tt, "nginx.service")
+	a.armServiceAction(tb, systemd.Restart, "nginx.service", true)
+	if st.armErr == "" {
+		t.Fatal("expected a refusal to clear")
+	}
+	a.refreshSystemServices(tb)
+	tt.Frame()
+	if st.armErr != "" || st.armErrFor != "" {
+		t.Fatalf("a refresh kept the refusal: %q for %q", st.armErr, st.armErrFor)
 	}
 }
