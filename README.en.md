@@ -33,7 +33,7 @@ encrypted vault.
   scrollback. Every release embeds the native library for its platform.
 - **Desktop workflow**: draggable tabs that can also be torn out into windows
   of their own, page tabs (settings / servers / script library / activity log /
-  command completion / clusters / help), session groups, local shells
+  command completion / help / AI Copilot), session groups, local shells
   (PowerShell / cmd / WSL / Git Bash / `$SHELL`), dual-pane SFTP, port
   forwarding and a host monitor.
 - **Auditable**: actions and results go to an audit log; AI actions can require
@@ -165,7 +165,7 @@ output it had — not merely a client that stopped waiting.
 
 - **Tabs**: several sessions per host; drag to reorder, drop on the left/right
   half of another tab to insert before/after, drop on `+` to move to the end.
-- **Page tabs**: the eight tools — 设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 集群 /
+- **Page tabs**: the seven tools — 设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 /
   帮助 / AI Copilot (the last one sits on the menu row only when AI is
   configured) — are page tabs of the main window (icon + title + ✕), after the session
   tabs; they no longer each open a window of their own. A menu-row button or its
@@ -255,7 +255,7 @@ output it had — not merely a client that stopped waiting.
   `inspect` and then does pull + stop + rm + run, and settings that cannot be
   restored exactly (healthcheck, compose-managed containers, containers created
   by image ID, privileged / custom network / resource limits / log driver, ...)
-  are refused with the reasons listed. The header's 「更新于」 (updated) stamp follows each sub view's own read clock; it says 读取中… while reading and 执行中… while a confirmed write is on its way; the containers table's 创建 (created) column shows the date only (the full stamp is in the tooltip); a row is a list entry only and ends in a fold marker (折叠 ▸ / 展开 ▾); a click opens its action panel right under the row (启动 / 停止 / 重启 / 删除 / 更多 plus 日志), a second click folding it again, one row open at a time; the K8s table is list entries only too — a click opens the panel under the row, with buttons per kind (pods: 日志 / describe / 删除; services: describe / 删除; daemonsets adds 滚动重启; deployments / statefulsets also 扩缩容; 日志 and describe draw their output in the panel on demand); the Compose project table is entries only as well — a click opens the panel under the row (ps / 日志 / up -d / down / 重启, with ps and 日志 drawing their output there on demand); 新建编排 (new stack) and 按目录操作 (operate by directory) are one card; an open form is capped at 55% of the page and scrolls inside itself (below 780px tall it takes the page and the list steps aside); a long confirm-strip command wraps up to three lines; the log appears inside that panel only after 日志 is pressed (capped height, scrolls inside itself) and there is no log card at the bottom of the page any more; a resource card says 读取中… once, in its head. See the 「容器与集群」 section of
+  are refused with the reasons listed. The header's 「更新于」 (updated) stamp follows each sub view's own read clock; it says 读取中… while reading and 执行中… while a confirmed write is on its way; the containers table's 创建 (created) column shows the date only (the full stamp is in the tooltip); a row is a list entry only and ends in a fold marker (折叠 ▸ / 展开 ▾); a click opens its action panel right under the row (启动 / 停止 / 重启 / 删除 / 更多 plus 日志 — the same expand style as schedules / services / firewall rules), a second click folding it again, one row open at a time; 更多 opens that container's operations card (edit / upgrade / commit / back up) inside the panel, so it no longer takes the page; the K8s table is list entries only too — a click opens the panel under the row, with buttons per kind (pods: 日志 / describe / 删除; services: describe / 删除; daemonsets adds 滚动重启; deployments / statefulsets also 扩缩容; 日志 and describe draw their output in the panel on demand); the Compose project table is entries only as well — a click opens the panel under the row (ps / 日志 / up -d / down / 重启, with ps and 日志 drawing their output there on demand); 新建编排 (new stack) and 按目录操作 (operate by directory) are one card; the 创建容器 / 导入容器 forms are capped at 55% of the page and scroll inside themselves (below 780px tall they take the page and the list steps aside); a long confirm-strip command wraps up to three lines; the log appears inside that panel only after 日志 is pressed (capped height, scrolls inside itself) and there is no log card at the bottom of the page any more; an error shows where it happened — an invalid form in its own form card, a container operations card error in that card, a failed log read in that row's log block, a refused Compose project in that project's panel — and the header error line is left to a read that failed for the whole page; a resource card says 读取中… once, in its head. See the 「容器与集群」 section of
   `internal/gui/help/help.html`.
 - **System**: the 「系统」 (System) button on the session toolbar (not on local
   shell tabs) reads this session's host and has three sub views: 定时任务
@@ -300,39 +300,45 @@ output it had — not merely a client that stopped waiting.
   stay — they only read), and the function that builds the command refuses too). Writes again
   go "show the exact command → confirm → approve → run". The header carries one summary line per sub view (schedules `crontab N 条 · timers M 个`, firewall `当前生效的：…`, services `共 N 个服务 · 失败 M 个`), the page scrolls as one layer, the three sub views share one confirmation strip pinned under the page (switching sub views never shows another one's strip), destructive actions (writing the whole crontab and deleting an entry, deleting a firewall rule, changing a port rule, stopping / disabling a timer, stopping / disabling a service) are drawn in the danger colour, the confirm button is disabled and says 执行中… while the command is in flight, and a finished action reports 写入结果 / 执行结果 / 已执行：命令; the header says 读取中… while a read is in flight; long host names and unit names elide with the full text in a tooltip. See the 「运维脚本」 section
   of `internal/gui/help/help.html`.
-- **Servers**: grouped list; each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and a second press steps back to the session area without closing the tab; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
-- **Clusters and cluster monitoring**: the 集群 (Clusters) button on the title
-  bar's menu row opens a 集群 page tab in the main window's tab strip (always
-  there, no session needed; one tab only, and closing it — the tab, or the
-  window it was torn out into, when that was the last place showing the page —
-  cancels the
-  snapshot read in flight and the run in progress).
-  Clusters come from the vault's `clusters` (explicit members plus the
-  `tags` / `group` / `keyword` selector — see the configuration section); the
-  list shows each cluster's name, member count, roles and notes, and picking one
-  shows its monitor matrix below: host / status (正常 / 警告 / 告警 / 错误) / CPU% /
-  memory% / disk% / load1 / alert count. Every member's health snapshot is read
-  concurrently (at most 5 at a time, 20 s for the whole read; a member that
-  cannot be read gets the 错误 row with its reason and does not hold the others
-  up). A click opens that host's detail under its row (status, most severe
-  level, alerts and their list, read time); one row at a time, a second click
-  folds it. The window header carries 刷新, 导出 JSON / 导出 CSV (written as
-  `cluster-<name>-<time>.json|csv`: `{cluster, rows}` or one CSV line per host)
-  and 上次刷新 HH:MM:SS; picking another cluster or closing this page (its tab,
-  or the window it was torn out into) cancels the read in flight. Once a cluster
-  with members is picked, a 运行 · <cluster>
-  panel sits under the monitor matrix: the task is either 命令行 (a single-line
-  input) or 脚本库脚本 (picked from the runbook library, title and id shown);
-  runbook mode adds a `dry-run（只跑只读守卫）` checkbox, checked by default;
-  并发上限 goes 1..32 (default 5), 失败策略 is 继续 | 立刻停 (default 继续), and
-  运行 stays disabled while the task is empty, the cluster has no members or a
-  run is in flight. A run in flight shows 运行中 n/m… — n counts the hosts
-  dispatched so far, there is no live output stream — and 取消: cancelling stops
-  waiting for this run only, the requests already sent are aborted on the daemon
-  side by each host's 20-second `Request.Timeout`, and the hosts that never
-  started or were still in flight come back as 已取消 (cancelled, not failed)
-  while finished rows stay on screen; switching clusters or closing this page
-  cancels too. The result matrix has host / status (成功 / 失败 / 跳过 / 已取消,
+- **Servers**: grouped list (the cluster sections sit at the top of the list — see the next bullet); each host is two lines (alias + ★ + auth pill + 已连接 / `user@addr` + tags + notes + 上次连接 X) with graded row actions (连接 is the one filled primary button, then edit, move to group, delete); filters and selection each take their own row (the search box takes the free width and Enter connects when exactly one host is left; `Esc` clears filters first and a second press steps back to the session area without closing the tab; 批量执行 / 批量传输 are disabled while nothing is selected); the error banner can be dismissed with 关闭提示, the empty state names the next step, and a folded group says 已折叠. Groups can be renamed or dissolved, empty groups stay, and the group order lives in `defaults.groups`.
+- **Clusters and cluster monitoring**: a cluster is not a page of its own and has
+  no menu button: each cluster the vault's `clusters` define is a **cluster
+  section** at the top of the 「服务器」 (Servers) page tab (opened from the menu
+  row's 服务器管理 button), above the host groups. Under a small 集群 heading the
+  line reads 成员来自配置的 clusters；展开一个集群看它的监控矩阵与运行; each cluster has
+  one header row (the whole row clicks): a chevron, the cluster name, a count
+  pill with `N 个成员`, a health summary badge (未读取 / 读取中… / 正常 n · 警告 n ·
+  告警 n · 错误 n, coloured by the worst state), the roles and the notes. All
+  sections start folded and only one is open at a time; opening another (or
+  folding this one) cancels the snapshot read and the run in flight and drops
+  what was read. An open section shows, in order, the monitor matrix, the
+  cluster's member hosts as the manager's own rows (连接 / 编辑 / 移到分组 / 删除 and
+  the selection box; the same host also stands in its host group, each row on
+  its own), and — when it has members — the 运行 · <cluster> panel. Clusters come
+  from the vault's `clusters` (explicit members plus the `tags` / `group` /
+  `keyword` selector — see the configuration section); while a filter is active
+  a cluster with no matching member hides its section, except the one that is
+  open. The matrix header carries 「监控矩阵 · <cluster>」, the member count,
+  上次刷新 HH:MM:SS and 刷新 / 导出 JSON / 导出 CSV (written as
+  `cluster-<name>-<time>.json|csv`: `{cluster, rows}` or one CSV line per host);
+  the columns are host / status (正常 / 警告 / 告警 / 错误) / CPU% / memory% / disk% /
+  load1 / alert count. Every member's health snapshot is read concurrently (at
+  most 5 at a time, 20 s for the whole read; a member that cannot be read gets
+  the 错误 row with its reason and does not hold the others up). A click opens
+  that host's detail under its row (status, most severe level, alerts and their
+  list, read time); one row at a time, a second click folds it. The 运行 panel:
+  the task is either 命令行 (a single-line input) or 脚本库脚本 (picked from the
+  runbook library, title and id shown); runbook mode adds a
+  `dry-run（只跑只读守卫）` checkbox, checked by default; 并发上限 goes 1..32
+  (default 5), 失败策略 is 继续 | 立刻停 (default 继续), and 运行 stays disabled while
+  the task is empty, the cluster has no members or a run is in flight. A run in
+  flight shows 运行中 n/m… — n counts the hosts dispatched so far, there is no
+  live output stream — and 取消: cancelling stops waiting for this run only, the
+  requests already sent are aborted on the daemon side by each host's 20-second
+  `Request.Timeout`, and the hosts that never started or were still in flight
+  come back as 已取消 (cancelled, not failed) while finished rows stay on
+  screen; folding the cluster, opening another one or closing the 「服务器」 page
+  tab cancels too. The result matrix has host / status (成功 / 失败 / 跳过 / 已取消,
   green / red / grey) / exit code / summary; a click opens stdout, stderr, the
   error and the duration under that row, one row at a time. Above the rows sit
   the summary line N 台：x 成功，y 失败 (plus ，z 跳过 when anything was skipped
@@ -342,10 +348,9 @@ output it had — not merely a client that stopped waiting.
   host,status,exit_code,error_code,error,duration_ms,stdout,stderr), written as
   `cluster-run-<name>-<time>.json|csv`. A run goes through the same `OpExec`
   path, approval gate and audit trail as the CLI (source `gui`), so a runbook's
-  real step asks for human approval here too. The page fills the main window's
-  content area; torn out into a window of its own it opens at 980×680 (minimum
-  560×420). On the command line:
-  `hufu-ssh cluster ls|show|monitor|run`.
+  real step asks for human approval here too. The sections live inside the
+  「服务器」 page (its tab, or the window it was torn out into). On the command
+  line: `hufu-ssh cluster ls|show|monitor|run`.
 - **Files**: dual-pane SFTP with upload/download, mkdir, rename, delete,
   permissions and a transfer queue.
 - **Forwarding**: local/remote/dynamic tunnels, started with a session and
