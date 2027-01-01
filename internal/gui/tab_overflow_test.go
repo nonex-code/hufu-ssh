@@ -134,7 +134,7 @@ func activeVisible(t *testing.T, tt *ui.Tester, a *App, i, width int) {
 func TestTabRowOverflowWithPageTabs(t *testing.T) {
 	const width = 900
 	a := overflowTabs(10)
-	a.pages = []string{pageSettings, pageServers, pageOps, pageActivity, pageCompleter, pageCluster, pageHelp}
+	a.pages = []string{pageSettings, pageServers, pageOps, pageActivity, pageCompleter, pageHelp}
 	a.activePage = pageHelp // the last tab of the row
 	tt := ui.NewTester(a.view, width, 700)
 	tt.Frame()
@@ -142,7 +142,7 @@ func TestTabRowOverflowWithPageTabs(t *testing.T) {
 	l := a.tabRow
 	n := len(a.tabs) + len(a.pages)
 	if !l.overflow {
-		t.Fatalf("10 sessions and 7 pages do not overflow at %d px (tabW=%.1f)", width, l.tabW)
+		t.Fatalf("10 sessions and 6 pages do not overflow at %d px (tabW=%.1f)", width, l.tabW)
 	}
 	if l.tabW < tabMinW || l.tabW > tabMaxW {
 		t.Fatalf("tab width %.1f outside [%.0f, %.0f]", l.tabW, tabMinW, tabMaxW)

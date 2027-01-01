@@ -176,9 +176,9 @@ func TestSessionTabClickLeavesAPage(t *testing.T) {
 	}
 }
 
-// TestAllSevenPagesOpenAsTabs: each of the seven pages opens its own place on
-// the strip and draws itself in the content area — not in a window of its own.
-func TestAllSevenPagesOpenAsTabs(t *testing.T) {
+// TestAllSixPagesOpenAsTabs: each of the six pages opens its own place on the
+// strip and draws itself in the content area — not in a window of its own.
+func TestAllSixPagesOpenAsTabs(t *testing.T) {
 	cases := []struct {
 		id     string
 		open   func(a *App)
@@ -190,7 +190,6 @@ func TestAllSevenPagesOpenAsTabs(t *testing.T) {
 		{pageOps, func(a *App) { a.openOps() }, "脚本库", "脚本库"},
 		{pageActivity, func(a *App) { a.openActivity() }, "活动日志", "活动日志 · "},
 		{pageCompleter, func(a *App) { a.openCompleterPanel() }, "命令补全", "最常用命令"},
-		{pageCluster, func(a *App) { a.openClusterWindow() }, "集群", "还没有集群"},
 		{pageHelp, func(a *App) { a.openHelp() }, "帮助", "快速开始"},
 	}
 	for _, tc := range cases {
@@ -396,7 +395,7 @@ func TestOpsPageEscDoesNotCloseItsTab(t *testing.T) {
 // TestPageTitlesAndIcons pins the page list itself: every page has a title and
 // an icon, and no two pages share an id.
 func TestPageTitlesAndIcons(t *testing.T) {
-	ids := []string{pageSettings, pageServers, pageOps, pageActivity, pageCompleter, pageCluster, pageHelp}
+	ids := append([]string(nil), pageIDs...)
 	seen := map[string]bool{}
 	for _, id := range ids {
 		if seen[id] {
@@ -489,7 +488,7 @@ func TestPageTabOverflowLayout(t *testing.T) {
 // as a tab (the narrowest the main window gets) — the page's own body is what
 // scrolls, not the window.
 func TestPageTabsRenderInNarrowWindow(t *testing.T) {
-	for _, id := range []string{pageSettings, pageServers, pageActivity, pageCompleter, pageCluster} {
+	for _, id := range []string{pageSettings, pageServers, pageActivity, pageCompleter} {
 		a := readyApp(demoHosts...)
 		a.pages = []string{id}
 		a.activePage = id

@@ -5,13 +5,16 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The seven standalone pages (settings, the server manager, the script
-// library, the activity log, the completion panel, the cluster window and the
-// help) are not windows of their own any more: each one is a page tab in the
-// main window's tab strip, beside the home tab and the sessions. A page tab
-// can be dragged out into a window of its own again (detached.go), and a
-// second click on the menu button only brings the page tab that is already
-// open to the front.
+// The six standalone pages (settings, the server manager, the script library,
+// the activity log, the completion panel and the help) are not windows of
+// their own any more: each one is a page tab in the main window's tab strip,
+// beside the home tab and the sessions. A page tab can be dragged out into a
+// window of its own again (detached.go), and a second click on the menu button
+// only brings the page tab that is already open to the front.
+//
+// The clusters are not a page of their own: a cluster is a group of servers, so
+// its section lives in the server manager page (servers.go: serverClusterSection)
+// and its state stays on the App (a.clusterSt).
 //
 // The page's own state stays on the App (a.settingsTab, a.ops, a.clusterSt,
 // a.completerUI, a.hostsUI, the activity filter, the help state), so closing
@@ -23,9 +26,11 @@ const (
 	pageOps       = "ops"
 	pageActivity  = "activity"
 	pageCompleter = "completer"
-	pageCluster   = "cluster"
 	pageHelp      = "help"
 )
+
+// pageIDs is every page a tab can show, in the order the tab tests walk them.
+var pageIDs = []string{pageSettings, pageServers, pageOps, pageActivity, pageCompleter, pageHelp}
 
 // pageTitle is the name a page goes by: the tab label, the window title while
 // it is in front, and the title of a window it is torn out into.
@@ -41,8 +46,6 @@ func pageTitle(id string) string {
 		return tr("活动日志")
 	case pageCompleter:
 		return tr("命令补全")
-	case pageCluster:
-		return tr("集群")
 	case pageHelp:
 		return tr("帮助")
 	}
@@ -63,8 +66,6 @@ func pageIcon(id string) string {
 		return "audit"
 	case pageCompleter:
 		return "history"
-	case pageCluster:
-		return "server"
 	case pageHelp:
 		return "help"
 	}
@@ -144,16 +145,17 @@ func (a *App) pageClosed(id string) {
 	switch id {
 	case pageSettings:
 		a.resetPasswd()
-	case pageOps:
-		a.ensureOps().open = false
-	case pageCompleter:
-		a.completerUI.loaded = false
-	case pageCluster:
-		// The read and the run in flight belong to the page being gone.
+	case pageServers:
+		// The cluster sections live on this page: the matrix read and the run
+		// in flight belong to the page being gone.
 		st := a.ensureCluster()
 		st.open = false
 		st.cancelRead()
 		st.cancelRun()
+	case pageOps:
+		a.ensureOps().open = false
+	case pageCompleter:
+		a.completerUI.loaded = false
 	case pageHelp:
 		a.closeHelpView()
 	}
@@ -226,8 +228,6 @@ func (a *App) pageView(c *ui.Context, t *ui.Theme, id string) {
 		a.activityView(c)
 	case pageCompleter:
 		a.completerPanelView(c)
-	case pageCluster:
-		a.clusterWindowView(c)
 	case pageHelp:
 		a.helpView(c)
 	}
