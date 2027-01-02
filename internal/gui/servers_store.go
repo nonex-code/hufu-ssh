@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/pairing"
@@ -137,12 +138,12 @@ func (a *App) selectServer(id string) {
 	if a.serverIndex(id) < 0 {
 		return
 	}
-	a.curServer = id
-	// A paired remote server is dialed when it becomes the current one; the
-	// embedded server needs no dial (its local IPC path is the attach stream).
-	if e := a.currentServer(); e != nil {
-		a.connectRemote(*e)
+	if a.curServer != id {
+		// Where the server we are leaving was: its tab, its page, its open
+		// rows stay with it (workspace.go).
+		a.saveWorkspace()
 	}
+	a.curServer = id
 	// A page the new server's capabilities do not allow leaves the strip: a
 	// tab for a page that can only show a refusal is not a tab.
 	kept := a.pages[:0]
@@ -156,6 +157,14 @@ func (a *App) selectServer(id string) {
 		}
 	}
 	a.pages = kept
+	// To where this server was the last time; a server never visited starts on
+	// its first session tab, or its home page.
+	a.restoreWorkspace(id)
+	// A paired remote server is dialed when it becomes the current one; the
+	// embedded server needs no dial (its local IPC path is the attach stream).
+	if e := a.currentServer(); e != nil {
+		a.connectRemote(*e)
+	}
 	a.invalidate()
 }
 
@@ -177,7 +186,21 @@ func (a *App) connectRemote(e serverEntry) {
 	if !ok {
 		return
 	}
-	if st := rc.State(); st == ConnConnected || st == ConnLocked {
+	if st := rc.State(); st == ConnConnected || st == ConnLocked || st == ConnReconnecting {
+		return
+	}
+	// An explicit retry (the band's 重连, a server switch, startup) starts the
+	// backoff over: the human asked, so the first pause is the short one again.
+	rc.resetRetry()
+	a.dialRemote(e)
+}
+
+// dialRemote is one dial attempt. When it ends offline the connection retries
+// itself after the backoff (2s, 5s, then 15s) for as long as the server is the
+// one in front — a server the human is not looking at is not dialed in a loop.
+func (a *App) dialRemote(e serverEntry) {
+	rc, ok := e.conn.(*remoteConn)
+	if !ok {
 		return
 	}
 	rc.set(ConnReconnecting, "", nil, "", false)
@@ -185,9 +208,26 @@ func (a *App) connectRemote(e serverEntry) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), remoteDialTimeout)
 		defer cancel()
-		_ = rc.Connect(ctx, a)
-		a.onMain(func() { a.invalidate() })
+		err := rc.Connect(ctx, a)
+		a.onMain(func() {
+			if err != nil && rc.State() == ConnOffline && e.ID == a.curServerID() {
+				rc.scheduleRetry(func() { a.dialRemote(e) })
+			}
+			a.invalidate()
+		})
 	}()
+}
+
+// backoffFor is the pause before the n-th retry (0-based): 2s, 5s, then 15s
+// for as long as it stays offline.
+func backoffFor(n int) time.Duration {
+	switch {
+	case n <= 0:
+		return 2 * time.Second
+	case n == 1:
+		return 5 * time.Second
+	}
+	return 15 * time.Second
 }
 
 // canReconnect reports whether the status band should offer a retry: a paired

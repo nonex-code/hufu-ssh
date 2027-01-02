@@ -180,22 +180,17 @@ func TestTitleBarScriptLibraryOpensAndNeverRuns(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 700)
 	tt.Frame()
 
-	// The button reads 脚本库, exactly once in the window: on the menu row.
+	// 脚本库 is a page, not a button on the menu row any more (design #109
+	// D2): it appears nowhere until a page tab carries it, and it opens from
+	// the new-tab menu's 页面 submenu.
 	n := 0
 	for _, txt := range tt.Texts() {
 		if txt == tr("脚本库") {
 			n++
 		}
 	}
-	if n != 1 {
-		t.Fatalf("脚本库 appears %d times in the window, want 1 (the title bar button): %v", n, tt.Texts())
-	}
-	r, ok := tt.Find("脚本库")
-	if !ok {
-		t.Fatalf("no 脚本库 button in the title bar menu: %v", tt.Texts())
-	}
-	if r.Y+r.H > titleBarH {
-		t.Fatalf("the 脚本库 button is at y=%.0f..%.0f, not on the menu row (%.0f)", r.Y, r.Y+r.H, titleBarH)
+	if n != 0 {
+		t.Fatalf("脚本库 appears %d times before any page is open, want 0: %v", n, tt.Texts())
 	}
 	// The session toolbar carries the 脚本 pane button beside the five modes.
 	for _, mode := range []string{"终端", "文件", "转发", "详情", "容器", "系统", "脚本"} {
@@ -209,9 +204,13 @@ func TestTitleBarScriptLibraryOpensAndNeverRuns(t *testing.T) {
 		t.Fatalf("the title bar still paints the ops status dot: %v", tt.Texts())
 	}
 
-	// A click opens the library window and leaves the tab on its terminal.
-	if err := tt.Click("脚本库"); err != nil {
-		t.Fatalf("click 脚本库: %v", err)
+	// 新建标签 → 页面 → 脚本库 opens the library page and leaves the tab on its
+	// terminal.
+	if err := tt.Click("新建标签"); err != nil {
+		t.Fatalf("click 新建标签: %v", err)
+	}
+	if err := tt.ChooseMenuItem(tr("页面"), tr("脚本库")); err != nil {
+		t.Fatalf("choose 页面 → 脚本库: %v", err)
 	}
 	tt.Frame()
 	if a.ops == nil || !a.ops.open {
@@ -273,8 +272,11 @@ func TestScriptLibraryOpensWithoutARemoteSession(t *testing.T) {
 	a.activeTab = 0
 	tt := ui.NewTester(a.view, 1200, 700)
 	tt.Frame()
-	if err := tt.Click("脚本库"); err != nil {
-		t.Fatalf("click 脚本库 from a local shell tab: %v", err)
+	if err := tt.Click("新建标签"); err != nil {
+		t.Fatalf("click 新建标签 from a local shell tab: %v", err)
+	}
+	if err := tt.ChooseMenuItem(tr("页面"), tr("脚本库")); err != nil {
+		t.Fatalf("choose 页面 → 脚本库: %v", err)
 	}
 	tt.Frame()
 	if a.ops == nil || !a.ops.open {

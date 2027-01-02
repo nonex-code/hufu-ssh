@@ -35,6 +35,11 @@ type remoteConn struct {
 
 	sess *ipc.MuxSession
 	sub  *ipc.Subscription
+
+	// The automatic re-dial: how many attempts have failed in a row, and the
+	// pending timer (nil when none). Guarded by mu.
+	attempt int
+	timer   *time.Timer
 }
 
 // newRemoteConn is a paired remote server that has not been dialed yet: the
@@ -139,6 +144,8 @@ func (rc *remoteConn) Connect(ctx context.Context, a *App) error {
 		rc.set(st, reason, nil, "", false)
 		return err
 	}
+	// The connection is up: the backoff starts over for the next failure.
+	rc.resetRetry()
 	info := sess.Info
 	caps := append([]string(nil), info.Device.Caps...)
 	rc.mu.Lock()
@@ -262,10 +269,129 @@ func (rc *remoteConn) Close() {
 	sub, sess := rc.sub, rc.sess
 	rc.sub, rc.sess = nil, nil
 	rc.mu.Unlock()
+	rc.resetRetry()
 	if sub != nil {
 		_ = sub.Close()
 	}
 	if sess != nil {
 		_ = sess.Close()
 	}
+}
+
+// scheduleRetry queues the next dial after the backoff (2s, 5s, then 15s). A
+// pending timer is replaced, never stacked.
+func (rc *remoteConn) scheduleRetry(redial func()) {
+	rc.mu.Lock()
+	if rc.timer != nil {
+		rc.timer.Stop()
+		rc.timer = nil
+	}
+	d := backoffFor(rc.attempt)
+	rc.attempt++
+	rc.timer = time.AfterFunc(d, func() {
+		rc.mu.Lock()
+		rc.timer = nil
+		rc.mu.Unlock()
+		redial()
+	})
+	rc.mu.Unlock()
+}
+
+// resetRetry stops a pending retry and starts the backoff over: the human
+// asked to dial now, so the next failure pauses for the short first step.
+func (rc *remoteConn) resetRetry() {
+	rc.mu.Lock()
+	if rc.timer != nil {
+		rc.timer.Stop()
+		rc.timer = nil
+	}
+	rc.attempt = 0
+	rc.mu.Unlock()
+}
+
+// remoteDo is the one call that sends a plain request on the mux session. It is
+// a package variable so a test can answer without a server (remoteDecide is
+// the same seam for decide).
+var remoteDo = func(ctx context.Context, sess *ipc.MuxSession, req proto.Request) (proto.Response, error) {
+	return sess.Do(ctx, req)
+}
+
+// LockVault asks the server to drop the vault key: the vault goes back to
+// locked while the process and the listener stay up (proto 2: vault_lock, admin
+// and human-only). It is a plain request, so Do carries it unchanged.
+func (rc *remoteConn) LockVault() error {
+	rc.mu.Lock()
+	sess := rc.sess
+	rc.mu.Unlock()
+	if sess == nil {
+		return errRemoteNotConnected
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), remoteAnswerTimeout)
+	defer cancel()
+	resp, err := remoteDo(ctx, sess, proto.Request{Op: "vault_lock"})
+	if err != nil {
+		return err
+	}
+	if resp.Error != nil {
+		return errors.New(resp.Error.Code + ": " + resp.Error.Message)
+	}
+	rc.set(ConnLocked, "", nil, "", false)
+	return nil
+}
+
+// errUnlockOverMux is what unlocking a remote server returns today.
+//
+// The server reads the passphrase from the raw request line ("passphrase",
+// daemon/net.go: handleUnlock). Neither proto.Request nor ipc.MuxSession can
+// put that key on the wire, so the window can show that the vault is locked
+// (and who may unlock it) but cannot type the passphrase into the server yet.
+// It never keeps the passphrase: there is nowhere to send it.
+var errUnlockOverMux = errors.New("unlock over the mux needs internal/ipc to send the passphrase")
+
+// Unlock opens the server's vault. The passphrase is passed straight to the
+// caller's seam and never stored.
+func (rc *remoteConn) Unlock(passphrase string) error {
+	return errUnlockOverMux
+}
+
+// remoteUnlock is the band's 在服务端解锁: only a device with admin may ask,
+// and only a paired remote server can be asked at all (the embedded server is
+// unlocked by the window's own vault pane).
+func (a *App) remoteUnlock() {
+	e := a.currentServer()
+	if e == nil {
+		return
+	}
+	rc, ok := e.conn.(*remoteConn)
+	if !ok {
+		return
+	}
+	err := rc.Unlock("")
+	if err != nil {
+		a.unlockNote = tr("解锁没有送到服务端：") + err.Error()
+		a.invalidate()
+		return
+	}
+	a.unlockNote = ""
+	a.invalidate()
+}
+
+// remoteLockVault is the settings page's 锁定服务端 vault: the vault goes back
+// to locked and the next hello says so (the band shows it).
+func (a *App) remoteLockVault() {
+	e := a.currentServer()
+	if e == nil {
+		return
+	}
+	rc, ok := e.conn.(*remoteConn)
+	if !ok {
+		return
+	}
+	if err := rc.LockVault(); err != nil {
+		a.unlockNote = tr("锁库没有送到服务端：") + err.Error()
+		a.invalidate()
+		return
+	}
+	a.unlockNote = ""
+	a.invalidate()
 }

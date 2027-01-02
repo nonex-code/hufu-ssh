@@ -160,6 +160,12 @@ type App struct {
 	overviewOpen string
 	inboxOpen    string
 	inboxNote    string
+	// workspaces is what each server remembers: its tab, its page, its open
+	// rows (workspace.go). Main thread only.
+	workspaces map[string]*workspace
+	// unlockNote is the last thing the band said about unlocking or locking
+	// the server's vault. Main thread only.
+	unlockNote string
 	// The 脚本库 page (issue #37). Main thread only: its state lives on the
 	// App, not on a session tab, because the page acts on the host its
 	// selector names.

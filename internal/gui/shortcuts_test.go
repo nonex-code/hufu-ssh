@@ -314,9 +314,6 @@ func TestShortcutTooltips(t *testing.T) {
 	for _, want := range []struct{ label, tip string }{
 		{"详情", "详情 (Ctrl+Shift+4)"},
 		{"终端", "终端 (Ctrl+Shift+1)"},
-		{"脚本库", "脚本库 (Ctrl+Shift+6)"},
-		{"命令补全", "命令补全 (Ctrl+Shift+H)"},
-		{"活动日志", "活动日志 (Ctrl+Shift+L)"},
 		{"设置", "设置 (Ctrl+Shift+E)"},
 		{"主页", "主页 (Ctrl+Shift+T)"},
 	} {

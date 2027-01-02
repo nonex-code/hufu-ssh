@@ -220,32 +220,10 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 		a.stripGroup(c, t, func() {
 			a.stripButton(c, t, "servers", "server", tr("服务器管理"), t.TextMuted, func() { a.openServers() })
 		})
-		a.stripGroup(c, t, func() {
-			a.stripButton(c, t, "audit", "audit", tr("活动日志"), t.TextMuted, func() { a.openActivity() })
-			// Command completion is a window-wide tool (#27): its panel works
-			// without an open session, so it lives here and not in a tab's
-			// toolbar.
-			a.stripButton(c, t, "complete", "history", tr("命令补全"), t.TextMuted, func() { a.openCompleterPanel() })
-			// 脚本库 is the script library window: it only keeps the scripts
-			// (built-in and custom) and never connects to a host, so it sits
-			// beside the other window-wide tools with a plain button.
-			a.stripButton(c, t, "ops", "wrench", tr("脚本库"), t.TextMuted, func() { a.openOps() })
-			// 命令策略 is a window-wide tool too, and it moved out of the settings
-			// window onto this row (#962): the surface the AI and scripts execute
-			// on deserves a button of its own, not a row inside a form.
-			a.stripButton(c, t, "policy", "shield", tr("命令策略"), t.TextMuted, func() { a.openPolicy() })
-			if a.aiEng != nil {
-				clr := t.TextMuted
-				if a.aiPanel.open || a.activePage == pageCopilot {
-					clr = t.Accent
-				}
-				// The button opens the AI Copilot page tab, like every other page
-				// button on this row (singleton). The panel's other form — the
-				// sidebar beside the sessions — is the page's own 停靠为侧栏
-				// switch, so this button has one meaning, not two.
-				a.stripButton(c, t, "copilot", "log", tr("AI Copilot"), clr, func() { a.openCopilot() })
-			}
-		})
+		// The pages (活动日志 / 命令补全 / 脚本库 / 命令策略 / AI Copilot) are not
+		// buttons on this row any more: the row is the window's title bar, and
+		// its jobs are the server, the theme and the window (design #109 D2).
+		// Every page is one entry of the new-tab menu (views.go newTabButton).
 		a.stripGroup(c, t, func() {
 			copyIcon := "mcp"
 			if s.copied {
@@ -284,10 +262,13 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 	}
 	// The row holds the session tabs first and the page tabs after them, so the
 	// overflow layout counts both.
-	n := len(a.tabs) + len(a.pages)
+	// Only the current server's sessions are on the strip; the other servers'
+	// stay open and are reachable from the all-tabs menu (workspace.go).
+	vis := a.visibleTabs()
+	n := len(vis) + len(a.pages)
 	cols := tabLabelMaxCols
 	maxNat := tabMinW
-	for i := range a.tabs {
+	for _, i := range vis {
 		if w := tabNaturalW(tabTitle(a.tabs[i]), cols); w > maxNat {
 			maxNat = w
 		}
@@ -301,10 +282,16 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 	a.tabRow = l
 	// pos is where the tab in front sits in the row: a session's index, or the
 	// sessions plus a page's index; -1 is the home tab.
-	pos := a.activeTab
+	pos := -1
+	for j, i := range vis {
+		if i == a.activeTab {
+			pos = j
+			break
+		}
+	}
 	if a.activePage != "" {
 		if i := a.pageIndex(a.activePage); i >= 0 {
-			pos = len(a.tabs) + i
+			pos = len(vis) + i
 		}
 	}
 	// Bring the active tab into view when what is shown changes (another tab,
@@ -334,7 +321,7 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 		tabs := ui.ScrollHorizontal(c).Grow(1).Height(controlH).Scrollbars(false).Gap(tabGap).
 			TrackScroll(&a.tabScroll)
 		tabs.Children(func() {
-			for i := range a.tabs {
+			for _, i := range vis {
 				a.sessionTab(c, t, i, l.tabW)
 			}
 			// Over a copy: closing a page tab cuts a.pages while the row is
@@ -489,6 +476,9 @@ func (a *App) allTabsButton(c *ui.Context, t *ui.Theme) {
 		btn.Background(t.SurfaceHover)
 	}
 	btn.PopoverMenuButton(func(m *ui.Menu) {
+		// The other servers' sessions stay open off the strip; picking one here
+		// switches the server (its workspace comes back first) and brings the
+		// session forward.
 		for i := range a.tabs {
 			tb := a.tabs[i]
 			if tb == nil {
@@ -496,14 +486,13 @@ func (a *App) allTabsButton(c *ui.Context, t *ui.Theme) {
 			}
 			title := tabTitle(tb)
 			text := "● " + title
-			if tb.host != "" && tb.host != title {
+			if srv := a.tabServer(tb); srv != a.curServerID() {
+				text = a.serverName(srv) + " › " + text
+			} else if tb.host != "" && tb.host != title {
 				text += " · " + tb.host
 			}
 			if m.Item(text).Checked(a.activePage == "" && a.activeTab == i).Chosen() {
-				a.activeTab = i
-				a.activePage = ""
-				a.askTerminalFocus()
-				a.invalidate()
+				a.jumpToTab(i)
 			}
 		}
 		// The page tabs come after the sessions, in the row's own order.
@@ -616,6 +605,17 @@ func (a *App) newTabButton(c *ui.Context, t *ui.Theme, s uiState) {
 				a.openLocalTerminal(sh)
 			}
 		}
+		// The pages: the menu row is the window's title bar now, so this is
+		// where a page is opened from (design #109 D2). One submenu, one entry
+		// per page, the same titles the page tabs carry.
+		m.Submenu(tr("页面"), func(sub *ui.Menu) {
+			for _, id := range a.pageMenuIDs() {
+				title := pageTitle(id)
+				if sub.Item(title).Chosen() {
+					a.openPageByID(id)
+				}
+			}
+		})
 		m.Separator()
 		if m.Item(tr("添加服务器…")).Chosen() {
 			a.openEditor("")
