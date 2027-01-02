@@ -95,6 +95,7 @@ type Server struct {
 	// The network side (C/S mode) and the vault the server form holds.
 	net           *NetworkOptions
 	netLn         net.Listener
+	netAddr       atomic.Value // string: the address the TLS listener bound
 	vaultPath     string
 	vaultMu       sync.Mutex
 	vaultSaveMu   sync.Mutex
@@ -440,6 +441,7 @@ func (s *Server) Serve(ctx context.Context) error {
 			return fmt.Errorf("listen on %s: %w", s.net.Addr, lerr)
 		}
 		s.netLn = tls.NewListener(raw, s.net.TLS)
+		s.netAddr.Store(raw.Addr().String())
 	}
 	if s.onListen != nil {
 		s.onListen()
@@ -979,4 +981,14 @@ func (s *Server) reportEndpointStolen(want, got string, present bool) {
 		OK:     false,
 	})
 	s.serverLogEvent(logWarn, "daemon", "", "endpoint stolen, stopping", "endpoint", s.ep.Addr)
+}
+
+// NetworkAddr is the address the TLS listener actually bound (host:port): with
+// ":0" in Network.Addr this is the only way to learn the port. Empty while no
+// network listener is running.
+func (s *Server) NetworkAddr() string {
+	if v, ok := s.netAddr.Load().(string); ok {
+		return v
+	}
+	return ""
 }
