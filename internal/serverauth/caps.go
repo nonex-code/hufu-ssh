@@ -61,6 +61,14 @@ const (
 	KindAgent   = "agent"
 )
 
+// AllKinds is the five paired-device kinds in canonical order. It is the one
+// list in the tree: internal/wire keeps its own strings for the hello frame
+// and a cross-package test compares them against this. The local IPC
+// connection reports a transport pseudo-kind ("local") in hello; it is not a
+// device kind, never enters the server's device ledger and is never passed to
+// ValidateCaps, so it is deliberately absent here.
+var AllKinds = []string{KindDesktop, KindCLI, KindMCP, KindAI, KindAgent}
+
 // knownKinds is the closed set of device kinds. An unknown kind is refused
 // rather than treated as human: a typo must not quietly hand out admin.
 var knownKinds = map[string]bool{
