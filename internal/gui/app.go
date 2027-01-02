@@ -149,6 +149,8 @@ type App struct {
 	// App, not on a session tab, because the page acts on the host its
 	// selector names.
 	ops *opsState
+	// The 命令策略 page's form (#962). Main thread only.
+	policyUI policyUIState
 	// The 集群 page (cluster M1): its state, and the one-host health read its
 	// monitor goes through — nil means the real client.Call, a test hands in
 	// its own.
@@ -478,7 +480,6 @@ type uiState struct {
 	serversErr string
 	recent     []recentConn
 	pending    []proto.Approval
-	policy     *config.Policy
 }
 
 func (a *App) snapshot() uiState {
@@ -487,10 +488,6 @@ func (a *App) snapshot() uiState {
 	var groups []string
 	if a.ag != nil {
 		groups = append(groups, a.ag.Config().Defaults.Groups...)
-	}
-	var policy *config.Policy
-	if a.ag != nil {
-		policy = a.ag.Config().Defaults.Policy
 	}
 	return uiState{
 		phase:      a.phase,
@@ -504,7 +501,6 @@ func (a *App) snapshot() uiState {
 		serversErr: a.serversErr,
 		recent:     append([]recentConn(nil), a.recent...),
 		pending:    append([]proto.Approval(nil), a.pending...),
-		policy:     policy,
 	}
 }
 

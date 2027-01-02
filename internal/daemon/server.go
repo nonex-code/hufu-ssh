@@ -613,8 +613,14 @@ func (s *Server) handleHosts(req proto.Request) proto.Response {
 	}
 	// Clusters travel with the host list: the catalogue's clusters in name
 	// order, each with its members resolved against the catalogue (explicit
-	// members first, then the hosts the selector matches).
-	return proto.Response{OK: true, Hosts: out, Clusters: clusterInfos(cfg)}
+	// members first, then the hosts the selector matches). AI/MCP callers see
+	// them trimmed the same way the host list is: a host they may not touch
+	// must not leak through a cluster's members, declaration or roles.
+	clusters := clusterInfos(cfg)
+	if aiFiltered {
+		clusters = filterClustersForAI(cfg, clusters)
+	}
+	return proto.Response{OK: true, Hosts: out, Clusters: clusters}
 }
 
 // clusterInfos is the wire view of the configured clusters: name order, the

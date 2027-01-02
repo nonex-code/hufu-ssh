@@ -71,6 +71,10 @@ var iconSet = map[string]*ui.SVG{
 		`<path d="M9.4 9.3a2.6 2.6 0 1 1 3.8 2.3c-.8.4-1.2 1-1.2 1.9"/>` +
 		`<circle cx="12" cy="16.9" r="1.05" fill="currentColor" stroke="none"/>`),
 
+	// Command policy (#962): a shield with a bar across it — what it does is
+	// hold a command back.
+	"shield": svg(`<path d="M12 3.2 5 6v6.1c0 4.2 2.9 7.3 7 8.7 4.1-1.4 7-4.5 7-8.7V6Z"/><path d="M8.6 12h6.8"/>`),
+
 	"terminal": svg(`<path d="M4 17l6-5-6-5"/><path d="M12 19h8"/>`),
 	"folder":   svg(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>`),
 	// A file in the file panel (#35): a page with a folded corner.

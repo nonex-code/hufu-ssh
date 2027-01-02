@@ -1607,39 +1607,3 @@ func TestGroupDialogView(t *testing.T) {
 		}
 	}
 }
-
-// The policy page must point at an entry that exists. It used to tell the
-// reader to click an “编辑 vault” button the window never had.
-func TestPolicySettingsPointsAtTheCLI(t *testing.T) {
-	a := readyApp(demoHosts...)
-	render := func() *ui.Tester {
-		return ui.NewTester(func(c *ui.Context) { a.policySettings(c, a.applyTheme(c)) }, 560, 600)
-	}
-
-	zh := render()
-	for _, want := range []string{
-		"hufu-ssh config edit",
-		"没有配置 policy 时两个列表都是空的，等于不拦截任何命令。",
-		"阻止列表", "审阅列表", "（空）",
-	} {
-		if !zh.HasText(want) {
-			t.Fatalf("zh page is missing %q: %v", want, zh.Texts())
-		}
-	}
-	if zh.HasText("编辑 vault") {
-		t.Fatalf("zh page still points at the missing 编辑 vault button: %v", zh.Texts())
-	}
-
-	old := currentLanguage()
-	t.Cleanup(func() { setLanguage(old) })
-	setLanguage("en")
-	en := render()
-	for _, want := range []string{
-		"Block list", "Review list", "(empty)", "Example: ", "How to edit",
-		"The policy cannot be edited in this window: run hufu-ssh config edit in a terminal, ",
-	} {
-		if !en.HasText(want) {
-			t.Fatalf("en page is missing %q: %v", want, en.Texts())
-		}
-	}
-}

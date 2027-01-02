@@ -32,8 +32,8 @@ encrypted vault.
   screen, mouse reporting, bracketed paste, hyperlinks, IME, zoom and
   scrollback. Every release embeds the native library for its platform.
 - **Desktop workflow**: draggable tabs that can also be torn out into windows
-  of their own, page tabs (settings / servers / script library / activity log /
-  command completion / help / AI Copilot), session groups, local shells
+  of their own, page tabs (settings / servers / script library / command policy /
+  activity log / command completion / help / AI Copilot), session groups, local shells
   (PowerShell / cmd / WSL / Git Bash / `$SHELL`), dual-pane SFTP, port
   forwarding and a host monitor.
 - **Auditable**: actions and results go to an audit log; AI actions can require
@@ -181,7 +181,7 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
 
 - **Tabs**: several sessions per host; drag to reorder, drop on the left/right
   half of another tab to insert before/after, drop on `+` to move to the end.
-- **Page tabs**: the seven tools — 设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 /
+- **Page tabs**: the eight tools — 设置 / 服务器 / 脚本库 / 命令策略 / 活动日志 / 命令补全 /
   帮助 / AI Copilot (the last one sits on the menu row only when AI is
   configured) — are page tabs of the main window (icon + title + ✕), after the session
   tabs; they no longer each open a window of their own. A menu-row button or its
@@ -426,6 +426,17 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   The JSON editors validate first and only then write atomically, with Chinese
   error messages; 导出 JSON writes the document to
   `~/.hufu-ssh/exports/script-<id>-<time>.json`.
+- **Command policy page (on the title bar, not in Settings)**: the 「命令策略」
+  button (shield icon) in the tools group of the menu row opens the 命令策略 page
+  tab (one tab only). The page has four parts: **built-in policies** grouped and
+  ticked (a tick takes effect at once; the default set is just the 4 `block`
+  ones; 「恢复默认」 writes the ticks back to the default set, i.e. `enabled`
+  empty), **your own rules** (block and review lists, each row with ✕ to
+  delete it), **add a rule** (command / argument / path inputs plus block or
+  review; all three empty is refused right on the page), and a note on **what a
+  rule matches**. Changes are written straight into the vault's
+  `defaults.policy` (a failed save is shown at the top of the page), and
+  `hufu-ssh config edit` still works too.
 - **Session 「脚本」 pane (run + result)**: the 脚本 button in the session toolbar
   (beside 文件 / 转发 / 详情 / 容器 / 系统; a local shell shows none of these mode
   buttons) runs scripts on the tab's host and shows the result on the same
@@ -622,7 +633,7 @@ The gear button (or `Ctrl+Shift+E`) opens the 设置 page tab in the main window
 | Page | Contents |
 |---|---|
 | Language | 中文 / English / Follow system; applies immediately |
-| Appearance | Follow system / Light / Dark + 6 themes (Warm Paper / Mint / Ink Navy / Warm Charcoal / Forest / Night Lights); the title-bar theme button picks any of the 9 in one click |
+| Appearance | Follow system / Light / Dark + 6 themes (Warm Paper / Mint / Ink Navy / Warm Charcoal are flat colours; Forest / Night Lights carry a background picture); the title-bar theme button picks any of the 9 in one click. A picture theme lays its picture in the main window, on every page (servers, command completion, settings, activity log, script library, help, and the Scripts panel inside a session) and in a torn-out window; only dialogs stay solid. The help page takes the selected theme's palette — it repaints on a theme switch, and the plain-text fallback follows the theme too |
 | Terminal | Palette (follows the theme by default), 16-colour preview, font notes |
 | Security | Change the vault master password in place |
 | AI Copilot | Endpoint / key / models / approval stance / terminal policy (`fill` / `execute` / `off`) / global “AI participation” (`ask 只规划` / `allow 可执行` / `deny 仅人处理`) / context / memory |
@@ -652,7 +663,9 @@ you expand on demand (hosts push every tool's name, description and JSON schema
 into the model's context, so dozens of tools are pure overhead):
 
 - **`ssh_hosts`**, **`ssh_ping`**, **`ssh_exec`**: list hosts, ping, run a
-  command (`ssh_exec` supports `sudo`, PTY, timeouts and output limits)
+  command (`ssh_exec` supports `sudo`, PTY, timeouts and output limits).
+  `ssh_hosts` lists only the hosts whose 「允许 AI 操作」 is on: a host turned off
+  for the AI is left out, and any MCP call naming it is refused by the daemon
 - **`ssh_transfer`**: send or receive a file —
   `{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}`;
   with `upload` `local` is this machine and `remote` is the host, and the other
@@ -717,8 +730,8 @@ The operations are the same `internal/opstools` implementation the panel and `ai
 use; `runbook_run`'s `dry_run` defaults to true; the MCP process never opens the
 vault and therefore defaults to `ask`, so `dry_run=false` is refused — pass
 `HUFU_AI_PARTICIPATION=allow|ask|deny` to lift it. Every action is checked
-against the host's `policy` `block`/`review`, `approval` and optional path
-roots; MCP callers can additionally set `allow` / `approval` / `deny` per
+against the global `policy` (built-in policies plus `block`/`review`), `approval`
+and optional path roots; MCP callers can additionally set `allow` / `approval` / `deny` per
 `server`, `server.tool` or `*` through `mcp.permissions`.
 
 For a host that cannot expand on demand, start with `hufu-ssh mcp --flat-tools`:
@@ -754,9 +767,10 @@ The JSON inside the vault looks like this:
     "download_roots": [],
     "audit_log": "",
     "policy": {
+      "enabled": ["rm-rf-root", "mkfs", "dd-write-device", "wipefs"],
       "block": [
         {"cmd": "reboot"}, {"cmd": "shutdown"}, {"cmd": "mkfs"},
-        {"cmd": "rm", "arg": "-rf", "path": "/"}
+        {"cmd": "rm", "arg": "-rf", "path": "=/"}
       ],
       "review": [
         {"cmd": "systemctl", "arg": "restart"}, {"cmd": "kill"}
@@ -776,6 +790,9 @@ The JSON inside the vault looks like this:
       "host_key": "tofu",
       "workdir": "/srv/app",
       "approval": "always",
+      "ai": "allow",
+      "ai_confirm": true,
+      "ai_confirm_window": "15m",
       "elevate": {
         "mode": "sudo",
         "password": "env:HUFU_PROD_SUDO"
@@ -816,6 +833,18 @@ The JSON inside the vault looks like this:
   `known_hosts` mode a missing file is treated as a first connection, not an
   error, and that file stays OpenSSH's: hufu-ssh reads it and never writes it.
 - `approval`: `auto`, `elevate` or `always`.
+- `hosts.<alias>.ai` / `ai_confirm` / `ai_confirm_window`: the per-host AI
+  switches. They bind the AI copilot and MCP only — human CLI and GUI traffic
+  is untouched. `ai` unset or `"allow"` lets the AI work on the host; `"deny"`
+  makes the host invisible to the AI (`ssh_hosts` leaves it out) and every AI
+  or MCP request naming it is refused by the daemon (「AI 不允许操作主机 <alias>…」,
+  passed through to the model verbatim). With `ai_confirm` on, the AI is asked
+  for a human's yes before it may connect; a yes covers further requests for
+  `ai_confirm_window` (inherits `ai.policy.confirm_window`, else 15 minutes;
+  must be > 0 and ≤ 24h), and the question comes back once the window expires
+  or the host's switches / window changed. A yes is audited as `ai_confirm`
+  (「AI 确认空窗期开启 <alias> N 分钟」). Both switches live in the config for
+  now (`hufu-ssh config edit`); the window has no switch for them yet.
 - `upload_roots` / `download_roots`: optional local path allow-lists. Empty means
   no directory restriction (the vault, audit log and `~/.ssh` are always
   blocked); set them to confine AI/CLI local files to those directories.
@@ -828,17 +857,44 @@ The JSON inside the vault looks like this:
   free-form role name; `notes` is free text. An explicit alias that is not in
   the catalogue is kept rather than silently dropped (the member line reports
   it); names and members are trimmed and empty names dropped.
-- `defaults.policy`: the global shell command policy, parsed from an AST.
-  Commands matching `block` are refused; commands matching `review` open an
-  approval window for a human; anything in neither list runs. Rule fields are
-  `cmd` (command name), `arg` (argument substring) and `path` (path prefix); an
-  empty field means no restriction. Commands containing variables or nested too
-  deeply for static analysis always go to review.
+- `defaults.policy`: the global shell command policy, parsed from an AST and
+  enforced by the daemon on every `OpExec` (people, AI and MCP all go through
+  the same one). What is in force is the **built-in policies** (selected by id
+  through `enabled`) plus **your own rules**: a `block` match is refused, a
+  `review` match opens an approval window for a human, and anything in neither
+  list runs. The title-bar 「命令策略」 page edits the same fields (tick built-in
+  policies, add or delete your own rules); the config form still works.
+  - `enabled`: the ids of the built-in policies that are on. **Unset (absent or
+    `null`) means the default set**; an explicit `[]` turns them all off; an
+    unknown id fails config validation. So an upgraded config starts enforcing
+    the 4 default `block` built-ins straight away.
+  - Built-in policies (only which ones you turn on; your own rules stay yours):
+    - `block`, on by default: `rm-rf-root` (`rm` + `-rf` + a path that is
+      exactly `/`), `mkfs` (`mkfs*`), `dd-write-device` (`dd` + an argument
+      containing `of=/dev/`), `wipefs`.
+    - `review`, off by default: `power-control` (`reboot` / `shutdown` /
+      `poweroff` / `halt`), `chmod-777` (`chmod` + `777`), `firewall-flush`
+      (`iptables -F` / `ufw disable`), `sshd-stop` (`systemctl` / `service` /
+      `pkill` / `killall` + `sshd`), `docker-prune` (`docker` + `prune`),
+      `kubectl-delete` (`kubectl` + `delete`), `sql-drop-table` (an argument
+      containing `DROP TABLE` / `drop table`).
+  - Rule fields: `cmd` (command name), `arg` (argument) and `path` (path
+    argument); an empty field means no restriction. Each field takes three
+    forms: a leading `=` is an **exact match** (e.g. `path: "=/"` hits only
+    the root directory); a value containing `*` is a **glob** (`path.Match`,
+    matching the whole value; `*` does not cross `/`, e.g. `cmd: "mkfs*"`);
+    anything else keeps the original fuzzy semantics (`cmd` exact, `arg` a
+    substring, `path` a prefix). `=` wins over `*`.
+  - Commands containing variables or nested too deeply for static analysis
+    always go to review.
 - `ai`: settings for the embedded Copilot. `enabled` turns the panel on;
   `endpoint` / `api_key` point at the model service (the key accepts `env:` /
   `file:` references too); `models` lists selectable models and `active_model`
   picks the current one; `ai.policy.approval` is the approval stance for AI
   actions (`auto` / `elevate` / `always`) and `max_concurrent` caps concurrency;
+  `ai.policy.confirm_window` is the confirmation window for a host's
+  `ai_confirm` (15 minutes by default, 24h at most; a host's
+  `ai_confirm_window` overrides it);
   `ai.policy.terminal` decides whether the AI may write into the active
   terminal (`fill` allows only `terminal_fill` / `execute` also allows
   `terminal_exec`, and asks first / `off`);
@@ -878,8 +934,12 @@ Implemented:
 - interactive shells exist only inside the GUI process, never on the AI
   socket;
 - AI operations are limited to specific actions (exec, upload, download, state
-  reads and safe wrappers) and checked by the host policy's `block` / `review`,
-  `ai.policy.approval`, optional path roots and approvals;
+  reads and safe wrappers) and checked by the global command policy (the
+  built-in policies plus `block` / `review`), `ai.policy.approval`, optional
+  path roots and approvals;
+- each host carries its own AI switches: `hosts.<alias>.ai: "deny"` keeps the AI
+  and MCP from seeing it at all, and `ai_confirm: true` asks a human before the
+  AI connects (once per confirmation window);
 - host key checks and approvals never pass through the AI;
 - a first connection to an unpinned host is verified by a person at the window,
   or, when nobody is there (AI, MCP, scripts), trusted once by the daemon,

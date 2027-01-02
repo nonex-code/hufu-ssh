@@ -426,7 +426,7 @@
   <!-- ─────────────────────────── 2. 标题栏与窗口 ─────────────────────────── -->
   <section>
     <h2 id="window"><span class="sec-num">2.</span> 标题栏与窗口</h2>
-    <p class="lead">窗口的标题条是自绘的，分两行：上面是<strong>菜单行</strong>（同时兼任标题条），下面是<strong>标签行</strong>。标签再多也只在自己的行里横向滚动，不会挤走菜单。标签行里既有会话标签，也有页面标签（设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 帮助 / AI Copilot）：那七个工具是主窗口里的<strong>页面标签</strong>，不再各开一个窗口；会话标签和页面标签都可以拖出主窗口，拆成独立窗口。</p>
+    <p class="lead">窗口的标题条是自绘的，分两行：上面是<strong>菜单行</strong>（同时兼任标题条），下面是<strong>标签行</strong>。标签再多也只在自己的行里横向滚动，不会挤走菜单。标签行里既有会话标签，也有页面标签（设置 / 服务器 / 脚本库 / 命令策略 / 活动日志 / 命令补全 / 帮助 / AI Copilot）：那八个工具是主窗口里的<strong>页面标签</strong>，不再各开一个窗口；会话标签和页面标签都可以拖出主窗口，拆成独立窗口。</p>
 
     <h3>菜单行（第一行）</h3>
     <ul>
@@ -440,6 +440,7 @@
         <tr><td>工具</td><td>活动日志</td><td>打开<strong>活动日志</strong>页面标签：审计记录的过滤与导出（见第 13 节）。</td></tr>
         <tr><td>工具</td><td>命令补全</td><td>补全管理页面标签：Top 命令、缩写表、数据开关（见第 6 节）。全局常驻，没有打开会话也能点。</td></tr>
         <tr><td>工具</td><td>脚本库</td><td>打开<strong>脚本库</strong>页面标签：只维护脚本（内置与自定义的策略包、配置档、Runbook），宽窗左栏是脚本列表、右栏是选中脚本的完整定义与编辑器；没有主机下拉、不连主机、不采集，也<strong>没有任何执行按钮</strong>。它是普通按钮：没有状态点，也没有右键菜单。<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd> 同一入口。执行脚本在会话标签的「脚本」面板里，详见第 9 节。</td></tr>
+        <tr><td>工具</td><td>命令策略</td><td>打开<strong>命令策略</strong>页面标签（盾形图标）：<strong>内置策略</strong>按组勾选启用（默认只开 4 条 <code>block</code>，「恢复默认」回到默认集）加上<strong>你自己加的规则</strong>（阻止 / 审阅两组，可删可加）；写的就是 <code>defaults.policy</code> 的 <code>enabled</code> / <code>block</code> / <code>review</code>（字段说明见第 19 节）。</td></tr>
         <tr><td>工具</td><td>AI Copilot</td><td>打开<strong>AI Copilot</strong> 页面标签（单例；只在 AI 已配置时出现；侧栏开着或该页面在前时按钮高亮）。面板的另一种形态是会话区右侧的侧栏，由页面顶栏的「停靠为侧栏 / 取消侧栏」切换（见第 10 节）。</td></tr>
         <tr><td>集成</td><td>复制 MCP 配置</td><td>把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变为对勾）。</td></tr>
         <tr><td>外观</td><td>主题（太阳 / 月亮）</td><td>点击弹出菜单，一次列出全部 9 个主题（基础 3 项 + 6 个主题，每项带色块预览，当前项打勾）；右键弹出同一个菜单，底部「更多主题设置…」进入 设置 → 外观。</td></tr>
@@ -449,13 +450,13 @@
         <tr><td>系统</td><td>锁定</td><td>立即锁定 vault。</td></tr>
       </tbody>
     </table>
-    <p>这七个工具（服务器管理 / 活动日志 / 命令补全 / 脚本库 / 设置 / 帮助 / AI Copilot）都是主窗口标签栏里的<strong>页面标签</strong>，不再各开一个窗口：同一页面只有一个标签，菜单按钮或快捷键再点一次只把它切到前面；页面标签的 <code>✕</code> 关掉它，页面自己的状态留在程序里，再开还是原来那样（AI Copilot 只在 AI 已配置时出现在菜单行上）。集群不是页面：它在「服务器」页面的列表最上面，见第 7、14 节。</p>
+    <p>这八个工具（服务器管理 / 活动日志 / 命令补全 / 脚本库 / 命令策略 / 设置 / 帮助 / AI Copilot）都是主窗口标签栏里的<strong>页面标签</strong>，不再各开一个窗口：同一页面只有一个标签，菜单按钮或快捷键再点一次只把它切到前面；页面标签的 <code>✕</code> 关掉它，页面自己的状态留在程序里，再开还是原来那样（AI Copilot 只在 AI 已配置时出现在菜单行上）。集群不是页面：它在「服务器」页面的列表最上面，见第 7、14 节。</p>
 
     <h3>标签行（第二行）</h3>
     <ul>
       <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）。</li>
       <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开。状态点：灰=连接中，绿=在线，红=失败。</li>
-      <li><strong>页面标签</strong>：设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 帮助 / AI Copilot（只在 AI 已配置时出现在菜单行上）七个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样（关掉最后一处展示时会跑页面自己的清理，见下条）。</li>
+      <li><strong>页面标签</strong>：设置 / 服务器 / 脚本库 / 命令策略 / 活动日志 / 命令补全 / 帮助 / AI Copilot（只在 AI 已配置时出现在菜单行上）八个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样（关掉最后一处展示时会跑页面自己的清理，见下条）。</li>
       <li><strong>Esc 与标签快捷键</strong>：页面标签在前时 <code>Esc</code> 回到会话区（<strong>不关</strong>页面标签；服务器管理页有筛选时先清筛选，再按一次才回会话区）；关页面标签用它标签上的 <code>✕</code> 或 <code>Ctrl</code>+<code>Shift</code>+<code>W</code> —— <code>Ctrl</code>+<code>Shift</code>+<code>W</code> 关的是<strong>当前标签</strong>：页面在前时关页面标签，会话在前时关会话标签。<code>Ctrl</code>+<code>Tab</code> / <code>Ctrl</code>+<code>Shift</code>+<code>Tab</code> 循环的是主页与会话标签（页面标签不在循环里），<code>Ctrl</code>+<code>Alt</code>+数字选中第 n 个会话标签；<strong>页面在前时按它们会离开页面、切回会话区</strong>，显示对应的会话并把键盘焦点交回终端（编号超出会话数时什么也不做）。<code>Ctrl</code>+<code>Shift</code>+<code>T</code>（回首页）也是标签键：页面在前时同样离开页面、切回会话区并显示首页（页面标签保留）。点一个会话标签（或主页标签）同样离开页面，回到会话区并把键盘焦点交给终端。</li>
       <li><strong>拖出成独立窗口</strong>：把会话标签或页面标签拖出主窗口（松手在窗口外）→ 新开一个独立窗口，一窗一标签：会话窗口只显示这一个终端（没有主窗口的分屏、工具栏和 文件 / 转发 / 详情 / 容器 / 系统 / 脚本 面板），页面窗口就是那一个页面本身；主窗口里这条标签同时消失。在窗口内松手只是没拖动，标签留在原处。</li>
       <li><strong>独立窗口的关闭</strong>：窗口顶部一行是标签名字与一个 <code>✕</code>（关闭窗口）；关它，会话走和关标签一样的断开流程。页面窗口关掉时，如果这个页面没有开在别处，会像关页面标签一样跑页面自己的清理（取消在途的快照读取与正在跑的那次运行、清掉设置页已输入一半的主密码表单、销毁帮助页的视图），页面自己的状态（当前页签、筛选、选中的集群或脚本）还在，从菜单再开是一个新标签。<strong>同一个页面可以同时在两处</strong>（拖出成窗口后再从菜单打开，就是一个窗口加一个标签）：关掉其中一处不清任何状态，最后一处关掉才清理。拖出去的标签<strong>不能拖回主窗口</strong>合并；关主窗口时拆出去的窗口一起关。拆出去的会话不算主窗口的标签：<code>Ctrl</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Alt</code>+数字、<code>F5</code>、工具栏和标题同步都看不到它；分屏格里的标签被拖出时那一格随之消失、另一格回整页（见上面「标签分屏」）；帮助页拆出去时用内置的文本视图（网页视图属于主窗口）。</li>
@@ -1238,8 +1239,9 @@
 
     <h3>约束</h3>
     <ul>
-      <li>主机 / 全局 <code>policy</code>：<code>block</code> 直接拒绝，<code>review</code> 弹审批，其余放行。</li>
-      <li>另有 <code>ai.policy.approval</code>、可选的 <code>upload_roots</code> / <code>download_roots</code> 本地路径白名单、<code>approval_timeout</code> 与 <code>max_concurrent</code>。</li>
+      <li>全局 <code>policy</code>（<code>defaults.policy</code>）：内置策略（<code>enabled</code> 按 id 选，默认开 4 条 <code>block</code>）加上你自己的 <code>block</code> 直接拒绝、<code>review</code> 弹审批，其余放行；规则字段认 <code>=</code> 精确匹配与 <code>*</code> 通配。</li>
+      <li>另有 <code>ai.policy.approval</code>、<code>ai.policy.confirm_window</code>（「AI 连接时需要确认」的确认空窗期，默认 15 分钟、最大 24 小时）、可选的 <code>upload_roots</code> / <code>download_roots</code> 本地路径白名单、<code>approval_timeout</code> 与 <code>max_concurrent</code>。</li>
+      <li>每台主机的 AI 开关（<code>hosts.&lt;别名&gt;</code>）：<code>ai</code> 写 <code>"deny"</code> 时这台主机对 AI 与 MCP 不可见（<code>ssh_hosts</code> 不列它），点名它的每个 AI / MCP 操作都被 daemon 拒绝（拒绝文案「AI 不允许操作主机 &lt;别名&gt;…」原样交给模型）；<code>ai_confirm: true</code> 时 AI 连接前弹审批窗让人确认，批准后 <code>ai_confirm_window</code>（缺省继承 <code>ai.policy.confirm_window</code>，再缺省 15 分钟）内不再问，到期或改了开关就重新确认。人的 CLI / GUI 不受这两个开关影响；两个开关目前只在配置里，窗口里还没有对应的开关。</li>
       <li>审批弹窗、审计日志、host key 校验都不经过 AI。AI 进程不读主密码、私钥、登录口令。</li>
       <li>AI 发起的两个执行闸门仍是原生对话框：MCP <code>mcp.permissions=approval</code> 的工具调用（approveMCPTool）与 AI 写终端（<code>terminal_exec</code>）；页内确认条（删连接、解散分组、删 AI 会话、删文件、系统页写操作）与它们不是一回事。</li>
       <li>命令策略基于 AST 解析：含变量或嵌套过深的命令无法静态分析，一律进入 review。</li>
@@ -1490,7 +1492,7 @@
     <table>
       <thead><tr><th>工具</th><th>做什么</th></tr></thead>
       <tbody>
-        <tr><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code></td><td>主机列表、连通性、执行命令（<code>ssh_exec</code> 支持 <code>sudo</code>、PTY、超时和输出截断）。</td></tr>
+        <tr><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code></td><td>主机列表、连通性、执行命令（<code>ssh_exec</code> 支持 <code>sudo</code>、PTY、超时和输出截断）。<code>ssh_hosts</code> 只列 AI 被允许操作的主机（<code>ai: "deny"</code> 的不列），点名被关掉的主机一律被 daemon 拒绝。</td></tr>
         <tr><td><code>ssh_transfer</code></td><td>收发文件：<code>{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}</code>；<code>upload</code> 时 <code>local</code> 是本机、<code>remote</code> 是远端，<code>download</code> 反之。原来的 <code>ssh_upload</code> / <code>ssh_download</code> 两个工具合成了它。</td></tr>
         <tr><td><code>hufu_op</code></td><td>一个入口包下 108 个操作，参数 <code>{op, args}</code>，用法见下表。</td></tr>
       </tbody>
@@ -1535,7 +1537,7 @@
       <li><strong>主机地址</strong>：<code>hufu-ssh mcp --expose-addr</code> 会把主机地址也放进 <code>ssh_hosts</code> 的返回里；默认关闭 —— 这些内容会进 AI 的上下文，可能发给第三方模型提供方。</li>
       <li><strong>写操作计划先行</strong>：容器 / Compose / K8s / 安全封装 / runbook 以及那 65 个同名 op 里的写操作在 <code>confirm=true</code> 且 <code>dry_run=false</code> 时才真正执行；远端命令类真执行都带 <code>RequireApproval</code>，由审批窗口里的人确认并进审计；连接目录类走 <code>OpConfigEdit</code>（同样审批 + 审计）；本机文件类（脚本库 / 命令补全 / 设置白名单 / AI 会话）不经 daemon，没有审批弹窗与审计（见第 10 节）。</li>
       <li><strong>AI 参与程度</strong>：<code>hufu-ssh mcp</code> 不读加密配置、默认 <code>ask</code>；复制出来的配置已带上 <code>env.HUFU_AI_PARTICIPATION</code>，值取窗口当前配置的「AI 参与程度」（vault 锁着时是 <code>ask</code>）。自己手写配置时用 <code>HUFU_AI_PARTICIPATION=allow|ask|deny</code> 显式指定；非法值被忽略并打日志、仍按 <code>ask</code>。默认 <code>ask</code> 下外部 MCP 调 <code>hufu_op</code> 的 <code>runbook_run</code> 只能 dry-run（见第 10 节）。</li>
-      <li>所有动作仍受主机的 <code>policy</code>（<code>block</code> / <code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
+      <li>所有动作仍受全局 <code>policy</code>（内置策略 + <code>block</code> / <code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
       <li><strong>外部工具服务器</strong>：设置 → MCP 管理 AI 可用的外部 MCP 服务器，可逐个测试启动、导入 / 导出常见的 <code>{"mcpServers":{...}}</code> JSON；测试的回答写在该服务器自己的卡片里（「&lt;名字&gt;：N 个工具」或「连接失败或没有工具（看终端日志）」），删除也要在那张卡片里再确认一次。</li>
       <li>权限 <code>mcp.permissions</code>：键可以是 <code>server</code>、<code>server.tool</code> 或 <code>*</code>，值是 <code>allow</code> / <code>approval</code> / <code>deny</code>。</li>
     </ul>
@@ -1544,15 +1546,14 @@
   <!-- ─────────────────────────── 16. 设置 ─────────────────────────── -->
   <section>
     <h2 id="settings"><span class="sec-num">16.</span> 设置</h2>
-    <p class="lead">标题栏菜单行的齿轮（或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>）在主窗口标签栏里打开「设置」页面标签：左侧导航、右侧内容；<kbd>Esc</kbd> 回到会话区，不关这个标签。共 9 页。</p>
+    <p class="lead">标题栏菜单行的齿轮（或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>）在主窗口标签栏里打开「设置」页面标签：左侧导航、右侧内容；<kbd>Esc</kbd> 回到会话区，不关这个标签。共 8 页（命令策略不在设置里：它在标题栏的「命令策略」页，见第 2 节）。</p>
     <table>
       <thead><tr><th>页面</th><th>内容</th></tr></thead>
       <tbody>
         <tr><td>语言</td><td>跟随系统 / 中文 / English，立即应用到窗口、菜单和对话框。</td></tr>
-        <tr><td>外观</td><td><strong>主题画廊</strong>：跟随系统 / 白 / 黑，以及六个主题——暖纸、薄荷、墨蓝、暖炭为纯色，树影、灯火带背景图；点一张卡片立即应用，当前主题带强调色边框。跟随系统会随系统浅色 / 深色切换，原生标题栏按钮也跟着变；带背景图的主题在主窗口、各页面和拖出的独立窗口里铺背景图，只有弹窗保持纯色。终端配色默认跟随主题（背景色、文字色、光标与选中色都取自当前主题）；在带背景图的主题下新开的终端，背景图也会透进来。</td></tr>
+        <tr><td>外观</td><td><strong>主题画廊</strong>：跟随系统 / 白 / 黑，以及六个主题——暖纸、薄荷、墨蓝、暖炭为纯色，树影、灯火带背景图；点一张卡片立即应用，当前主题带强调色边框。跟随系统会随系统浅色 / 深色切换，原生标题栏按钮也跟着变；带背景图的主题在主窗口、各页面（服务器管理 / 命令补全 / 设置 / 活动日志 / 脚本库 / 帮助，以及会话里的「脚本」面板）和拖出的独立窗口里铺背景图，只有弹窗保持纯色。帮助页的配色也跟随所选主题（切主题时立即重绘，没有 WebView 时的纯文本视图同样跟主题）；终端配色默认跟随主题（背景色、文字色、光标与选中色都取自当前主题）；在带背景图的主题下新开的终端，背景图也会透进来。</td></tr>
         <tr><td>终端</td><td>终端配色预设（默认「跟随主题」，也可选 Catppuccin / Tokyo Night / One Dark / Solarized）与 16 色预览；字体说明（界面 Inter，中文回落系统 UI 字体；终端 JetBrains Mono；两者均以 SIL OFL 随程序分发）。</td></tr>
         <tr><td>快捷键</td><td>当前全部窗口级快捷键的一览（分组列出），与按钮 tooltip 上显示的键名一致。</td></tr>
-        <tr><td>命令策略</td><td>只读展示阻止列表与审阅列表，以及「未列出的命令直接放行」。窗口里<strong>不能编辑</strong>：用 <code>hufu-ssh config edit</code> 在 <code>defaults</code> 下改 <code>policy.block</code> / <code>policy.review</code>，保存后 vault 重新加密。</td></tr>
         <tr><td>安全</td><td>用当前密码重新加密 vault（主密码只进入本机 agent）。</td></tr>
         <tr><td>AI Copilot</td><td>LLM 连接与策略（端点、密钥、模型、审批口径、终端策略（<code>fill</code> / <code>execute</code> / <code>off</code>）、<strong>AI 参与程度</strong>（<code>ask 只规划</code> / <code>allow 可执行</code> / <code>deny 仅人处理</code>）、上下文、记忆）；删模型在该模型卡片里二次确认（「确认删除模型 &lt;id&gt;？」）。</td></tr>
         <tr><td>MCP</td><td>外部 MCP 服务器列表：增删、测试、导入 / 导出；测试的回答与删除的二次确认都在那张服务器卡片里。</td></tr>
@@ -1609,7 +1610,7 @@
       <li><strong>告警只在采样时评估</strong>：阈值是百分比（默认 warn 80 / crit 90），冷却默认 5 分钟；只有应用内横幅与可选的桌面通知，没有邮件 / webhook 等外部渠道；一次采集失败不会被当成连接断开。</li>
       <li><strong>没有窗口时首次连接会被信任一次</strong>（AI / MCP / 脚本）：否则无人值守的机器无法工作；这一次信任记入审计（含指纹）并同时钉住指纹，之后的密钥变化永远报错。拥有窗口时首次连接由人核对指纹。</li>
       <li><strong>安全边界</strong>：没有硬件根签名 / TPM / Secure Enclave；运行中的进程与已解锁的 agent 内存仍可能被同用户权限的恶意程序读取；本地文件路径默认不设白名单（除 vault、审计日志和 <code>~/.ssh</code>），需要时配 <code>upload_roots</code> / <code>download_roots</code>。</li>
-      <li><strong>命令策略</strong>：窗口内只读，编辑用 <code>hufu-ssh config edit</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。</li>
+      <li><strong>命令策略</strong>：在标题栏的「命令策略」页里编辑（内置策略按组勾选 / 「恢复默认」，自定义规则增删，添加规则填命令 / 参数 / 路径选阻止或审阅），也可以照旧用 <code>hufu-ssh config edit</code> 改 <code>defaults.policy</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。<code>defaults.policy.enabled</code> 缺省（没有这个键或写 <code>null</code>）等于默认集，所以老配置升级后 <code>rm -rf /</code>、<code>mkfs*</code>、<code>dd of=/dev/…</code>、<code>wipefs</code> 立刻被全局拦下；显式写 <code>[]</code> 才是全关，写不认识的 id 会被配置校验拒绝。</li>
       <li><strong>分屏</strong>：标签分屏（内容区两格，每格一个标签）不持久化，重启回到单格；一个标签同一时刻只在一格里（选到另一格正在显示的标签时两格互换）；分屏时不画 AI 侧栏；旧版的「一个标签里多分屏」已移除。</li>
       <li><strong>本地会话</strong>：不经过 agent、不暴露给 AI；没有文件 / 转发 / 详情 / 容器 / 系统 / 脚本面板（标题栏的「脚本库」窗口仍然能开——它只维护脚本、不连主机）；<code>mdview</code> / <code>xup</code> / <code>xdn</code> 与命令补全在本地 shell 标签同样可用，但 cmd / PowerShell 读不到当前目录，相对路径会被拒绝并提示用绝对路径。</li>
       <li><strong>容器升级只做能精确还原的重建</strong>：无法安全还原的配置会被拒绝并逐条列出原因（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 能力 / 设备 / 安全选项 / 资源限额 / 日志驱动 / 自定义网络 / 多段入口点等），不会静默丢配置；拒绝时不执行任何改动，compose 管理的容器请到 Compose 子页用 <code>up -d</code> 重建。</li>
@@ -1620,7 +1621,7 @@
       <li><strong>漏洞检查只做能明确判定的比较</strong>：<code>cve-baseline</code> 不联网、没有回移（backport）与 epoch 知识。只有「已装版本严格低于清单中的修复版本」且版本能明确比较时才命中；带 epoch、字母约定不同、段数对不上、同一包多版本、没有包列表（无 <code>dpkg-query</code> / <code>rpm</code>）、清单为空、旧缓存快照（没有 <code>installed</code> / <code>cve</code> 字段）或包列表顶到 2000 行采集上限时一律 <code>SKIP</code>，既不当 PASS 也不当 FAIL；「已装 &lt; fixed」会把只影响某个版本区间（如 regreSSHion 8.5p1–9.7p1）的更老版本也标出来，发行版回移补丁后仍可能误报；内置清单是手工整理的起步清单、未联网核对，请以发行版公告为准，可在 <code>~/.hufu-ssh/cve/</code> 用同 id 条目覆盖。</li>
       <li><strong>发布与更新</strong>：发布包尚未做代码签名与 macOS notarization（系统可能提示未知开发者）；更新依赖 GitHub Releases 且受匿名 API 速率限制；安装后下次启动生效，需要对可执行文件目录有写权限。Windows 的 <code>windowsgui</code> 二进制在 PowerShell 里不会阻塞，脚本请用 <code>cmd /c</code> 或 <code>Start-Process -Wait</code>。</li>
       <li><strong>远端不注入 locale</strong>：远端会话只设置 <code>TERM</code>，不设置 <code>LANG</code> / <code>LC_ALL</code>；远端账号的 locale 不是 UTF-8 时，中文等非 ASCII 输入字节正确但回显可能显示 <code>?</code> 或乱码，请在远端 shell 的 profile 里设 <code>LANG=…UTF-8</code>。</li>
-      <li><strong>帮助页本身</strong>：这台机器没有可用的系统 WebView（或创建失败）时，帮助会降级为内置的滚动纯文本（内容相同，只是没有排版）；把帮助标签拖出主窗口时也用这个文本视图。</li>
+      <li><strong>帮助页本身</strong>：这台机器没有可用的系统 WebView（或创建失败）时，帮助会降级为内置的滚动纯文本（内容相同，只是没有排版）；把帮助标签拖出主窗口时也用这个文本视图。两种形态的配色都跟随当前主题（正文、说明、代码块都用主题色，WebView 那份的 <code>:root</code> 变量也由主题生成，切主题时重新载入）。</li>
       <li><strong>AI 参与程度默认 ask</strong>：写工具与 <code>runbook_run</code> 的真跑默认被拒，AI 只能 dry-run / 出计划，真正执行由人在界面完成；要放开必须有该脚本 / 步骤的 <code>ai: allow</code> 声明，或把全局「AI 参与程度」设为 <code>allow</code>（每次改动仍弹人工审批）。<code>hufu-ssh mcp</code> 不读加密配置、默认 <code>ask</code>，要用 <code>HUFU_AI_PARTICIPATION</code> 显式设；非法值仍按 <code>ask</code>。</li>
       <li><strong>关键系统服务任何人不可写</strong>：AI 的服务 / timer 写工具对 sshd、网络栈、logind / journald、dbus、防火墙、auditd 一律拒绝（任何 <code>ai</code> 声明与全局设置都放不开），服务子页也不提供这些 unit 的写操作——要动它们请在终端自己敲 <code>systemctl</code>。</li>
       <li><strong>AI 不碰的写操作</strong>：vault 与密钥材料、审计日志、daemon 策略与审批配置、窗口命令策略都没有 AI 工具可写（也不允许添加）；「AI 参与程度」只加在 59 个 plan-first 写工具（AI 与 <code>hufu_op</code> 两面同一道闸门）与 <code>runbook_run</code> 上，<code>ssh_exec</code> / <code>ssh_upload</code> / <code>ssh_download</code> / <code>ssh_safe_*</code> 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束。<strong>明确没有开放的操作</strong>：打开 / 停止端口转发（隧道只在窗口里开，AI 只能改 <code>forwards</code> 配置）、AI / MCP 设置本身（<code>ai.*</code> / <code>mcp.*</code>，含参与程度与 MCP 服务器——那是自我扩权，硬禁）、钉主机密钥（应由人核对指纹）、临时主机、在面板里新开 / 实时对话的 AI 会话（<code>ai_session_delete</code> 只删已保存的会话文件）。</li>
@@ -1710,12 +1711,12 @@ hufu-ssh version</code></pre>
 
     <h3>配置速查（vault 内的 JSON 结构）</h3>
     <ul>
-      <li><code>defaults</code>：<code>timeout</code>、<code>connect_timeout</code>、<code>max_output</code>、<code>idle_lock</code>、<code>known_hosts</code>、<code>approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>approval_timeout</code>、<code>upload_roots</code>、<code>download_roots</code>、<code>audit_log</code>、<code>groups</code>、<code>bookmarks</code>、<code>policy</code>（<code>block</code> / <code>review</code>）、<code>health</code>（<code>interval</code>、<code>timeout</code>、<code>retries</code>、<code>retain</code>、<code>warn</code>、<code>crit</code>、<code>cooldown</code>、<code>services</code>、<code>notify</code>、<code>monitor</code>…）。</li>
-      <li><code>hosts.&lt;别名&gt;</code>：<code>addr</code>、<code>user</code>、<code>group</code>、<code>tags</code>、<code>notes</code>、<code>auth</code>（<code>type</code> 为 <code>key</code> 或 <code>password</code>，<code>key</code>、<code>passphrase</code>、<code>password</code>）、<code>host_key</code>、<code>workdir</code>、<code>forwards</code>、<code>elevate</code>、<code>approval</code>、<code>health</code>、超时覆盖等。</li>
+      <li><code>defaults</code>：<code>timeout</code>、<code>connect_timeout</code>、<code>max_output</code>、<code>idle_lock</code>、<code>known_hosts</code>、<code>approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>approval_timeout</code>、<code>upload_roots</code>、<code>download_roots</code>、<code>audit_log</code>、<code>groups</code>、<code>bookmarks</code>、<code>policy</code>（<code>enabled</code> / <code>block</code> / <code>review</code>）、<code>health</code>（<code>interval</code>、<code>timeout</code>、<code>retries</code>、<code>retain</code>、<code>warn</code>、<code>crit</code>、<code>cooldown</code>、<code>services</code>、<code>notify</code>、<code>monitor</code>…）。</li>
+      <li><code>hosts.&lt;别名&gt;</code>：<code>addr</code>、<code>user</code>、<code>group</code>、<code>tags</code>、<code>notes</code>、<code>auth</code>（<code>type</code> 为 <code>key</code> 或 <code>password</code>，<code>key</code>、<code>passphrase</code>、<code>password</code>）、<code>host_key</code>、<code>workdir</code>、<code>forwards</code>、<code>elevate</code>、<code>approval</code>、<code>ai</code>（<code>allow</code> / <code>deny</code>）、<code>ai_confirm</code>、<code>ai_confirm_window</code>、<code>health</code>、超时覆盖等。</li>
       <li><code>clusters.&lt;名字&gt;</code>：<code>members</code>（显式成员，按声明顺序在前）、<code>tags</code> / <code>group</code> / <code>keyword</code>（选择器：设了的字段都要命中）、<code>roles</code>（别名 → 角色）、<code>notes</code>。</li>
-      <li><code>ai</code>：<code>enabled</code>、<code>endpoint</code>、<code>api_key</code>、<code>timeout</code>、<code>models</code>、<code>active_model</code>、<code>policy</code>（<code>approval</code>、<code>max_concurrent</code>、<code>terminal</code>、<code>participation</code>）、<code>context</code>、<code>memory</code>。</li>
+      <li><code>ai</code>：<code>enabled</code>、<code>endpoint</code>、<code>api_key</code>、<code>timeout</code>、<code>models</code>、<code>active_model</code>、<code>policy</code>（<code>approval</code>、<code>max_concurrent</code>、<code>terminal</code>、<code>participation</code>、<code>confirm_window</code>）、<code>context</code>、<code>memory</code>。</li>
       <li><code>mcp</code>：外部 MCP 服务器列表与 <code>permissions</code>（<code>allow</code> / <code>approval</code> / <code>deny</code>，键可为 <code>server</code>、<code>server.tool</code>、<code>*</code>）。</li>
-      <li>规则字段：<code>cmd</code>（命令名）、<code>arg</code>（参数包含匹配）、<code>path</code>（路径前缀匹配），为空即不限制。</li>
+      <li>策略规则字段：<code>cmd</code>（命令名）、<code>arg</code>（参数）、<code>path</code>（路径参数），为空即不限制；<code>=</code> 开头精确匹配、含 <code>*</code> 为通配（<code>path.Match</code> 全值匹配，<code>*</code> 不跨 <code>/</code>）、两者都不是时保持原语义（<code>cmd</code> 精确 / <code>arg</code> 参数子串 / <code>path</code> 路径前缀），<code>=</code> 优先于 <code>*</code>。<code>defaults.policy.enabled</code> 的内置 id：<code>block</code>（默认开）<code>rm-rf-root</code> / <code>mkfs</code> / <code>dd-write-device</code> / <code>wipefs</code>；<code>review</code>（默认关）<code>power-control</code> / <code>chmod-777</code> / <code>firewall-flush</code> / <code>sshd-stop</code> / <code>docker-prune</code> / <code>kubectl-delete</code> / <code>sql-drop-table</code>。</li>
     </ul>
   </section>
 
