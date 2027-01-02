@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // handleHosts answers OpHosts: besides the host list it carries the catalogue's
@@ -35,7 +37,7 @@ func TestHandleHostsCarriesClusters(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp := s.handleHosts()
+	resp := s.handleHosts(proto.Request{})
 	if !resp.OK {
 		t.Fatal("hosts list failed")
 	}
@@ -103,7 +105,7 @@ func TestHandleHostsCarriesClusters(t *testing.T) {
 	resp.Clusters[1].Members[0] = "mutated"
 	resp.Clusters[1].Declared[0] = "mutated"
 	resp.Clusters[1].Tags[0] = "mutated"
-	again := s.handleHosts()
+	again := s.handleHosts(proto.Request{})
 	if len(again.Clusters) != 2 {
 		t.Fatalf("second answer clusters = %+v", again.Clusters)
 	}
@@ -117,7 +119,7 @@ func TestHandleHostsCarriesClusters(t *testing.T) {
 // grow a clusters array for a feature nobody configured.
 func TestHandleHostsWithoutClusters(t *testing.T) {
 	s := tempTestServer(t, `{"hosts": {"prod": {"addr": "10.0.0.1:22", "user": "u", "auth": {"type": "key", "key": "/k"}}}}`)
-	resp := s.handleHosts()
+	resp := s.handleHosts(proto.Request{})
 	if !resp.OK || len(resp.Hosts) != 1 {
 		t.Fatalf("response = %+v", resp)
 	}
@@ -138,7 +140,7 @@ func TestHandleHostsWithoutClusters(t *testing.T) {
 // empty array, not null, so a client can render it without a nil check.
 func TestHandleHostsWithEmptyCluster(t *testing.T) {
 	s := tempTestServer(t, `{"hosts": {"prod": {"addr": "10.0.0.1:22", "user": "u", "auth": {"type": "key", "key": "/k"}}}, "clusters": {"empty": {}}}`)
-	resp := s.handleHosts()
+	resp := s.handleHosts(proto.Request{})
 	if len(resp.Clusters) != 1 {
 		t.Fatalf("clusters = %+v, want the empty one", resp.Clusters)
 	}

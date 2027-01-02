@@ -401,6 +401,12 @@ type harnessCfg struct {
 	// policyJSON overrides the default defaults.policy block (which blocks
 	// reboot) when non-empty.
 	policyJSON string
+	// Per-host AI switches and the global confirmation window (tests for the
+	// per-host AI policy).
+	aiConfirmWindow   string
+	hostAI            string
+	hostAIConfirm     bool
+	hostConfirmWindow string
 }
 
 func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
@@ -484,6 +490,15 @@ func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
 	if !hc.tofu {
 		hostFields = append(hostFields, fmt.Sprintf(`"host_key": %q`, hostKey))
 	}
+	if hc.hostAI != "" {
+		hostFields = append(hostFields, fmt.Sprintf(`"ai": %q`, hc.hostAI))
+	}
+	if hc.hostAIConfirm {
+		hostFields = append(hostFields, `"ai_confirm": true`)
+	}
+	if hc.hostConfirmWindow != "" {
+		hostFields = append(hostFields, fmt.Sprintf(`"ai_confirm_window": %q`, hc.hostConfirmWindow))
+	}
 	if hc.elevMode != "" {
 		elevFields := []string{fmt.Sprintf(`"mode": %q`, hc.elevMode)}
 		pw := hc.sudoPassword
@@ -508,8 +523,15 @@ func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
 
 	cfgJSON := fmt.Sprintf("{\n  \"defaults\": {%s},\n  \"hosts\": {\n    \"local\": {%s}\n  }\n}",
 		strings.Join(defaultsFields, ", "), strings.Join(hostFields, ", "))
-	if hc.aiApproval != "" {
-		cfgJSON = strings.TrimSuffix(cfgJSON, "}") + fmt.Sprintf(`, "ai": {"policy": {"approval": %q}}}`, hc.aiApproval)
+	if hc.aiApproval != "" || hc.aiConfirmWindow != "" {
+		aiFields := []string{}
+		if hc.aiApproval != "" {
+			aiFields = append(aiFields, fmt.Sprintf(`"approval": %q`, hc.aiApproval))
+		}
+		if hc.aiConfirmWindow != "" {
+			aiFields = append(aiFields, fmt.Sprintf(`"confirm_window": %q`, hc.aiConfirmWindow))
+		}
+		cfgJSON = strings.TrimSuffix(cfgJSON, "}") + fmt.Sprintf(`, "ai": {"policy": {%s}}}`, strings.Join(aiFields, ", "))
 	}
 
 	cfg, err := config.Parse([]byte(cfgJSON), tmp)

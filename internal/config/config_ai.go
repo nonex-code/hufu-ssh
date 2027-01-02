@@ -86,6 +86,9 @@ type AIPolicy struct {
 	// leaves the real run to a human; allow lets it execute (still through
 	// RequireApproval); deny keeps it out entirely.
 	Participation string `json:"participation"` // allow | ask | deny
+	// ConfirmWindow is how long a human's yes to a host's「AI 连接时需要确认」
+	// lasts. Hosts may override it with ai_confirm_window; default 15m.
+	ConfirmWindow Duration `json:"confirm_window"`
 }
 
 // AI participation modes (ai.policy.participation). They are the same three
@@ -185,6 +188,9 @@ func (c *Config) prepareAI() error {
 	if ai.Policy.MaxConcurrent <= 0 {
 		ai.Policy.MaxConcurrent = 5
 	}
+	if ai.Policy.ConfirmWindow == 0 {
+		ai.Policy.ConfirmWindow = Duration(DefaultAIConfirmWindow)
+	}
 	if ai.Memory.Path == "" || legacyMemoryPath(ai.Memory.Path) {
 		ai.Memory.Path = defaultMemoryPath()
 	}
@@ -207,7 +213,10 @@ func (c *Config) prepareAI() error {
 	if err := validateTerminal("ai.policy.terminal", ai.Policy.Terminal); err != nil {
 		return err
 	}
-	return validateParticipation("ai.policy.participation", ai.Policy.Participation)
+	if err := validateParticipation("ai.policy.participation", ai.Policy.Participation); err != nil {
+		return err
+	}
+	return validateConfirmWindow("ai.policy.confirm_window", ai.Policy.ConfirmWindow)
 }
 
 // validateParticipation mirrors validateTerminal for the global AI

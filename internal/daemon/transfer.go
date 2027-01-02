@@ -33,6 +33,9 @@ func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Resp
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}
+	if denied := s.aiHostGate(ctx, req, h); denied != nil {
+		return *denied
+	}
 	remote, err := cleanRemote(req.Remote)
 	if err != nil {
 		return fail(proto.ErrUsage, err.Error(), req.Host)
@@ -211,6 +214,9 @@ func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Re
 	h, err := s.hostFor(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
+	}
+	if denied := s.aiHostGate(ctx, req, h); denied != nil {
+		return *denied
 	}
 	remote, err := cleanRemote(req.Remote)
 	if err != nil {

@@ -432,9 +432,13 @@ func (s *Server) healthThresholds(alias string) health.Thresholds {
 	return health.Thresholds{Warn: policy.Warn, Crit: policy.Crit}
 }
 
-func (s *Server) handleHealth(_ context.Context, req proto.Request) proto.Response {
-	if _, err := s.hostFor(req.Host); err != nil {
+func (s *Server) handleHealth(ctx context.Context, req proto.Request) proto.Response {
+	h, err := s.hostFor(req.Host)
+	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
+	}
+	if denied := s.aiHostGate(ctx, req, h); denied != nil {
+		return *denied
 	}
 	hs := s.healthSamplerFor(req.Host, req.SessionID)
 	var snap proto.HealthSnapshot
@@ -455,6 +459,9 @@ func (s *Server) handleSample(ctx context.Context, req proto.Request) proto.Resp
 	h, err := s.hostFor(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
+	}
+	if denied := s.aiHostGate(ctx, req, h); denied != nil {
+		return *denied
 	}
 	policy := s.config().HealthFor(h.Alias)
 
