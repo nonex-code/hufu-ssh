@@ -69,6 +69,12 @@ type DeviceIdentity struct {
 // class (the capability rules that depend on it live in internal/serverauth);
 // DeviceLocal is the local IPC socket, whose peer credentials are its
 // authentication.
+//
+// The five device kinds below (desktop, cli, mcp, ai, agent) are also the only
+// values that may appear in server.json's devices[]. kind, and the only ones
+// ValidateCaps in internal/serverauth accepts. DeviceLocal is a transport
+// pseudo-kind for a local IPC connection's hello: it is never a ledger entry
+// and never passed to ValidateCaps.
 const (
 	DeviceDesktop = "desktop"
 	DeviceCLI     = "cli"
