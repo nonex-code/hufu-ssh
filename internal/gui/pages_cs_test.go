@@ -6,16 +6,17 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 )
 
 // pairedServer is a paired server entry carrying the given capabilities.
-func pairedServer(caps ...string) serverEntry {
+func pairedServer(caps ...serverauth.Cap) serverEntry {
 	return serverEntry{
 		ID:   "tls:10.0.0.5:7443",
 		Name: "10.0.0.5:7443",
 		Addr: "10.0.0.5:7443",
 		Kind: "tls",
-		Caps: caps,
+		Caps: capStrings(caps),
 		conn: &placeholderConn{state: ConnConnected},
 	}
 }

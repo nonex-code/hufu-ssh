@@ -63,7 +63,7 @@ func (a *App) loadServers() {
 		if err != nil {
 			log.Printf("hufu-ssh: %s: %v", pairing.ServersPath(dir), err)
 			// The window keeps working on the embedded server, and the failure
-			// is said out loud: the status band and the server manager0027s banner
+			// is said out loud: the status band and the server manager's banner
 			// both show it (statusband.go, servers.go).
 			a.serversErr = fmt.Sprintf("%s: %v", pairing.ServersPath(dir), err)
 		}

@@ -4,25 +4,40 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 )
 
-// The seven capabilities a server grants a device (design #144/#188). The
-// window degrades on them exactly as the design's table says: a page whose
-// read is missing does not open, a page that needs audit or approve opens on a
+// The seven capabilities a server grants a device are defined once, in
+// internal/serverauth (#144/#187/#213): these aliases are the same values, so
+// the window can never drift from what the server judges by. The window
+// degrades on them exactly as the design's table says: a page whose read is
+// missing does not open, a page that needs audit or approve opens on a
 // sentence naming the capability instead of an empty list (#147).
 const (
-	capRead    = "read"
-	capExec    = "exec"
-	capSession = "session"
-	capForward = "forward"
-	capApprove = "approve"
-	capAudit   = "audit"
-	capAdmin   = "admin"
+	capRead    = serverauth.CapRead
+	capExec    = serverauth.CapExec
+	capSession = serverauth.CapSession
+	capForward = serverauth.CapForward
+	capApprove = serverauth.CapApprove
+	capAudit   = serverauth.CapAudit
+	capAdmin   = serverauth.CapAdmin
 )
 
 // allCaps is what the embedded server's connection carries: on the local IPC
-// endpoint the socket's own permissions are the authentication (design #188).
-var allCaps = []string{capRead, capExec, capSession, capForward, capApprove, capAudit, capAdmin}
+// endpoint the socket's own permissions are the authentication (design #188),
+// and the local connection holds every capability (serverauth.AllCaps).
+var allCaps = capStrings(serverauth.AllCaps)
+
+// capStrings turns the one capability list into plain strings, the shape the
+// servers.json and the connection report them in.
+func capStrings(caps []serverauth.Cap) []string {
+	out := make([]string, 0, len(caps))
+	for _, c := range caps {
+		out = append(out, string(c))
+	}
+	return out
+}
 
 // serverCaps is the current server's device capabilities.
 //
@@ -46,13 +61,13 @@ func (a *App) serverCaps() []string {
 }
 
 // hasCap reports whether the current server's device may use cap.
-func (a *App) hasCap(cap string) bool {
+func (a *App) hasCap(want serverauth.Cap) bool {
 	caps := a.serverCaps()
 	if caps == nil {
 		return true // unknown: no degradation to apply (see serverCaps)
 	}
 	for _, c := range caps {
-		if c == cap {
+		if c == string(want) {
 			return true
 		}
 	}
