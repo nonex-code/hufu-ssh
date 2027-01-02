@@ -133,7 +133,6 @@ func TestSessionTabClickLeavesAPage(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tb, _, _ := focusTab(t, a, 1, "prod", true)
 	a.tabs = []*terminalTab{tb}
-	a.groups = []*tabGroup{newGroup(tb)}
 	a.activeTab = 0
 	a.openSettings()
 	tt := ui.NewTester(a.view, 1200, 760)
@@ -231,7 +230,6 @@ func TestAllSevenPagesOpenAsTabs(t *testing.T) {
 func TestCycleTabFromAPageShowsTheSession(t *testing.T) {
 	a := readyApp(demoHosts...)
 	a.tabs = []*terminalTab{{id: 1, host: "prod"}, {id: 2, host: "staging"}}
-	a.groups = []*tabGroup{newGroup(a.tabs[0]), newGroup(a.tabs[1])}
 	a.activeTab = -1
 	a.openSettings()
 	tt := ui.NewTester(a.view, 1200, 760)
@@ -314,7 +312,6 @@ func TestCycleTabFromAPageShowsTheSession(t *testing.T) {
 func TestHomeShortcutFromAPageShowsTheStartPage(t *testing.T) {
 	a := readyApp(demoHosts...)
 	a.tabs = []*terminalTab{{id: 1, host: "prod"}}
-	a.groups = []*tabGroup{newGroup(a.tabs[0])}
 	a.activeTab = 0
 	a.openSettings()
 	tt := ui.NewTester(a.view, 1200, 760)
@@ -422,7 +419,6 @@ func TestPageTabOverflowLayout(t *testing.T) {
 	for i := 1; i <= 12; i++ {
 		tb := &terminalTab{id: i, host: "host-" + string(rune('a'+i))}
 		a.tabs = append(a.tabs, tb)
-		a.groups = append(a.groups, newGroup(tb))
 	}
 	a.activeTab = 0
 	a.openSettings()

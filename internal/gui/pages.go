@@ -117,6 +117,8 @@ func (a *App) openPage(id string) {
 // page was shown: if a window it was torn out into still shows it, the page is
 // still open and nothing of its state may be dropped.
 func (a *App) closePage(id string) {
+	// A page in one pane of the tab split takes its pane with it (split.go).
+	a.dropSplitForPage(id)
 	kept := a.pages[:0]
 	for _, p := range a.pages {
 		if p != id {

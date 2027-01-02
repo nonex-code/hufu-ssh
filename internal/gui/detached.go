@@ -85,27 +85,16 @@ func outsideWindow(c *ui.Context, p ui.Point) bool {
 }
 
 // tearOffSession moves the session tab at i out into a window of its own. The
-// tab leaves a.tabs and a.groups (the activeTab is corrected as closeTab
-// corrects it); the pane itself moves to the new window rather than closing.
+// tab leaves a.tabs (the activeTab is corrected as closeTab corrects it); the
+// session itself moves to the new window rather than closing. A tab in one pane
+// of the tab split takes its pane with it: the other pane's tab fills the area.
 func (a *App) tearOffSession(i int, at ui.Point) {
 	if i < 0 || i >= len(a.tabs) {
 		return
 	}
-	a.syncGroups()
 	tb := a.tabs[i]
-	g := a.groupAt(i)
-	// The new window takes the tab's active pane; the other panes of a split
-	// belonged to the tab that is gone, so they close with it.
-	var others []*terminalTab
-	if g != nil {
-		for _, p := range g.panes() {
-			if p != tb {
-				others = append(others, p)
-			}
-		}
-	}
+	a.dropSplitFor(tb)
 	a.tabs = append(a.tabs[:i], a.tabs[i+1:]...)
-	a.groups = append(a.groups[:i], a.groups[i+1:]...)
 	switch {
 	case a.activeTab == i:
 		a.activeTab = i - 1 // the tab before it, or the home page
@@ -117,9 +106,6 @@ func (a *App) tearOffSession(i int, at ui.Point) {
 	}
 	d := &detachedWindow{tab: tb}
 	a.detached = append(a.detached, d)
-	for _, p := range others {
-		a.closePaneResources(p)
-	}
 	a.openDetachedWindow(d, at, defaultWidth, defaultHeight)
 	a.askTerminalFocus()
 	a.invalidate()
@@ -142,6 +128,8 @@ func (a *App) tearOffPage(id string, at ui.Point) {
 		// shows the native text view instead (helpDetach).
 		a.helpDetach()
 	}
+	// A page in one pane of the tab split takes its pane with it.
+	a.dropSplitForPage(id)
 	d := &detachedWindow{page: id}
 	a.detached = append(a.detached, d)
 	a.openDetachedWindow(d, at, detachedPageW, detachedPageH)

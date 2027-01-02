@@ -83,19 +83,28 @@ type App struct {
 	password string
 	confirm  string
 
-	// Terminal tabs. Main thread only. tabs holds one entry per tab: that
-	// tab's ACTIVE pane (issue #26); groups holds the same tabs' split trees,
-	// same length and order, so groups[i].active == tabs[i] always holds.
+	// Terminal tabs. Main thread only. One tab is one session: a split is
+	// between tabs (a.split, split.go), not inside one.
 	tabs      []*terminalTab
-	groups    []*tabGroup
 	activeTab int // -1 shows the start page
-	nextTab   int // id allocator for panes (and tabs: a new tab's group id is its first pane's)
+	// split is the two-pane split of the content area (split.go): nil is the
+	// single pane, and focusQuick asks the new-tab page to put the keyboard in
+	// its quick-connect field on the next frame (the pane a split just
+	// opened). Main thread only, like the tabs.
+	split      *tabSplit
+	focusQuick bool
+	nextTab    int // id allocator for tabs
 	// refocusTerm asks the frame being built to give the active tab's
 	// terminal the keyboard (issue #20): a click on a toolbar button or a
 	// tab, or the terminal coming back into view, moves or replaces the
 	// element mygo's focus was on. terminalBody consumes it and view()
 	// clears it at the end of the frame, so it never lingers.
 	refocusTerm bool
+	// refocusNext keeps a request made DURING a frame's build (a pane switch
+	// from a pointer press, split.go) alive for the next frame's build: the
+	// frame's end would otherwise clear it before the terminal was built with
+	// it (issue #20).
+	refocusNext bool
 	// Tab row overflow (issue #33): where the row is scrolled to, what the last
 	// frame showed there (to bring the active tab into view when the tab or the
 	// width changes, without fighting the user's own scrolling), and the last

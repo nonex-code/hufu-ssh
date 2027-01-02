@@ -222,11 +222,7 @@ func (a *App) trustHostKey(tb *terminalTab, fingerprint string) {
 			} else {
 				a.openTerminal(tb.host)
 			}
-			// A failed pane of a split closes alone; only a lone pane takes its
-			// tab with it (issue #26).
-			if !a.closePane(tb) {
-				a.closeTabByID(tb.id)
-			}
+			a.closeTabByID(tb.id)
 		})
 	}()
 }

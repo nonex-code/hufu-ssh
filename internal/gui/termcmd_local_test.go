@@ -278,8 +278,8 @@ func TestLocalTabEnvIsTheLocalDeps(t *testing.T) {
 	}
 }
 
-// TestStartLocalPaneWiresTheSession: the pane's own attach path (the one
-// local.go, splitPaneAt and redialPane call) builds a termcmd session over
+// TestStartLocalPaneWiresTheSession: the tab's own attach path (the one
+// local.go and redialPane call) builds a termcmd session over
 // the shell it starts, and a shell that cannot start is a failed pane with a
 // reason instead of a silent empty one.
 func TestStartLocalPaneWiresTheSession(t *testing.T) {

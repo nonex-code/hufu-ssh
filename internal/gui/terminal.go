@@ -111,7 +111,7 @@ func (a *App) openTerminalWith(alias string, temp *config.Host) {
 	// as you want, as a browser opens a page again.
 	tb := &terminalTab{id: a.nextTab, host: alias, label: alias, temp: temp, forwardPane: newForwardPane(), status: tabConnecting}
 	a.nextTab++
-	a.addTabGroup(tb)
+	a.addTab(tb)
 	a.activeTab = len(a.tabs) - 1
 	a.invalidate()
 
@@ -202,11 +202,8 @@ func (a *App) attachTerminal(tb *terminalTab, opts terminal.Options) bool {
 	}
 	opts.OnExit = func(int) {
 		a.onMain(func() {
-			// A pane's shell exiting closes that pane; only a pane that is
-			// the tab's last takes the tab with it (issue #26).
-			if !a.closePane(tb) {
-				a.closeTabByID(tb.id)
-			}
+			// The shell exiting closes its tab.
+			a.closeTabByID(tb.id)
 		})
 	}
 
@@ -240,11 +237,9 @@ func (a *App) attachTerminal(tb *terminalTab, opts terminal.Options) bool {
 func (a *App) refreshTerminalThemes() {
 	p := a.prefs.normalized()
 	look := terminalThemes(p.Terminal, p.Theme)
-	for i := range a.tabs {
-		for _, tb := range a.groupAt(i).panes() {
-			if tb != nil && tb.term != nil {
-				tb.term.SetTheme(look.Light, look.Dark)
-			}
+	for _, tb := range a.tabs {
+		if tb != nil && tb.term != nil {
+			tb.term.SetTheme(look.Light, look.Dark)
 		}
 	}
 }
@@ -279,9 +274,8 @@ func (a *App) noteRecent(alias string) {
 	a.saveGeometry()
 }
 
-// closeTabByID closes the whole tab that has this id: the group's own id or any
-// of its panes' ids (the strip's ✕ and the dial/auth failure paths pass a pane
-// id). Closing one pane inside a split is closePane, never this (issue #26).
+// closeTabByID closes the tab that has this id (the strip's ✕ and the
+// dial/auth failure paths pass it).
 func (a *App) closeTabByID(id int) {
 	if i := a.tabIndex(id); i >= 0 {
 		a.closeTab(i)
@@ -316,8 +310,8 @@ func (a *App) releasePane(tb *terminalTab) {
 	a.stopMonitor(tb)
 }
 
-// closePaneResources frees one pane's session and side resources. It leaves the
-// tab lists alone: closePane and closeTab decide what leaves the tree.
+// closePaneResources frees one tab's session and side resources. It leaves the
+// tab list alone: closeTab (and tearOffSession) decide what leaves it.
 func (a *App) closePaneResources(tb *terminalTab) {
 	if tb == nil || tb.closed {
 		return
@@ -327,23 +321,22 @@ func (a *App) closePaneResources(tb *terminalTab) {
 	a.forgetTempIfUnused(tb)
 }
 
-// closeTab closes one tab and every pane in it. Safe to call twice.
+// closeTab closes the tab at i. Safe to call twice.
+//
+// A tab that sits in one pane of the tab split takes its pane with it: the
+// other pane's tab fills the area (split.go: dropSplitFor).
 func (a *App) closeTab(i int) {
 	if i < 0 || i >= len(a.tabs) {
 		return
 	}
-	g := a.groupAt(i)
-	a.syncGroups()
-	panes := g.panes()
-	if len(panes) == 0 {
-		panes = []*terminalTab{a.tabs[i]}
-	}
-	// Both slices lose the tab first, so forgetTempIfUnused no longer counts
-	// the panes being closed.
+	tb := a.tabs[i]
+	// A tab in one pane of the tab split takes its pane with it: the other
+	// pane's tab becomes the tab in front (dropSplitFor may move activeTab).
+	a.dropSplitFor(tb)
+	wasActive := a.activeTab == i
 	a.tabs = append(a.tabs[:i], a.tabs[i+1:]...)
-	a.groups = append(a.groups[:i], a.groups[i+1:]...)
 	switch {
-	case a.activeTab == i:
+	case wasActive:
 		a.activeTab = i - 1 // the tab before it, or the home page
 	case a.activeTab > i:
 		a.activeTab--
@@ -351,326 +344,25 @@ func (a *App) closeTab(i int) {
 	if a.activeTab >= len(a.tabs) {
 		a.activeTab = len(a.tabs) - 1
 	}
-	for _, tb := range panes {
-		a.closePaneResources(tb)
-	}
+	a.closePaneResources(tb)
 	// The tab that comes forward takes the keyboard.
 	a.askTerminalFocus()
 	a.invalidate()
 }
 
-// --- split panes (issue #26) ---
+// --- tabs and the tab split ---
 //
-// A tab shows one or more panes: terminalTab is one pane, tabGroup is the tab's
-// binary split tree of them. State lives here (on the heap), never in
-// terminalTab, which stays inside its 1024-byte budget (perf_test.go).
+// One tab is one terminalTab: panes are no longer split inside a tab. The
+// split is between tabs (split.go): the content area holds two panes, each
+// showing a tab — a session, a page or the new-tab page.
 
-// splitDir is how a split lays its two children out.
+// splitDir is how the tab split lays its two panes out.
 type splitDir int
 
 const (
 	splitLR splitDir = iota // left | right (ui.SplitPercent)
 	splitTB                 // top / bottom (ui.SplitVerticalPercent)
 )
-
-// splitNode is one node of a tab's split tree: a leaf holds one pane; an inner
-// node divides its area between first and second, share being first's
-// percentage (the shape mygo's SplitPercent drags).
-type splitNode struct {
-	leaf          *terminalTab // a leaf; nil on an inner node
-	dir           splitDir     // inner nodes only
-	share         float32      // inner nodes only: first child's percentage (0..100)
-	first, second *splitNode
-}
-
-// tabGroup is one tab in the strip: the panes it shows and which of them has
-// the keyboard. active is always a leaf of root; zoom, when set, is the pane
-// drawn over the whole tab (transient, never persisted).
-type tabGroup struct {
-	id     int // stable across active-pane changes: the strip keys and drag ids use it
-	root   *splitNode
-	active *terminalTab
-	zoom   *terminalTab
-}
-
-func newGroup(tb *terminalTab) *tabGroup {
-	return &tabGroup{id: tb.id, root: &splitNode{leaf: tb}, active: tb}
-}
-
-// panes returns the group's leaves in display order.
-func (g *tabGroup) panes() []*terminalTab {
-	if g == nil || g.root == nil {
-		return nil
-	}
-	var out []*terminalTab
-	var walk func(*splitNode)
-	walk = func(n *splitNode) {
-		if n == nil {
-			return
-		}
-		if n.leaf != nil {
-			out = append(out, n.leaf)
-			return
-		}
-		walk(n.first)
-		walk(n.second)
-	}
-	walk(g.root)
-	return out
-}
-
-// contains reports whether tb is a pane of g.
-func (g *tabGroup) contains(tb *terminalTab) bool {
-	if g == nil || tb == nil {
-		return false
-	}
-	for _, p := range g.panes() {
-		if p == tb {
-			return true
-		}
-	}
-	return false
-}
-
-// containsPaneID reports whether a pane with this id is in g.
-func (g *tabGroup) containsPaneID(id int) bool {
-	for _, p := range g.panes() {
-		if p.id == id {
-			return true
-		}
-	}
-	return false
-}
-
-// locate finds tb's leaf and the inner nodes above it (root first, the leaf's
-// parent last).
-func (g *tabGroup) locate(tb *terminalTab) (leaf *splitNode, parents []*splitNode) {
-	if g == nil || g.root == nil || tb == nil {
-		return nil, nil
-	}
-	var walk func(n *splitNode, trail []*splitNode) bool
-	walk = func(n *splitNode, trail []*splitNode) bool {
-		if n == nil {
-			return false
-		}
-		if n.leaf != nil {
-			if n.leaf == tb {
-				leaf, parents = n, trail
-				return true
-			}
-			return false
-		}
-		trail = append(trail, n)
-		return walk(n.first, trail) || walk(n.second, trail)
-	}
-	if !walk(g.root, nil) {
-		return nil, nil
-	}
-	return leaf, parents
-}
-
-// split puts pane in a new leaf beside at, dividing at's area in half (dir says
-// which way). at must be a leaf of g.
-func (g *tabGroup) split(at *terminalTab, dir splitDir, pane *terminalTab) bool {
-	leaf, parents := g.locate(at)
-	if leaf == nil || pane == nil {
-		return false
-	}
-	inner := &splitNode{dir: dir, share: 50, first: leaf, second: &splitNode{leaf: pane}}
-	if len(parents) == 0 {
-		g.root = inner
-		return true
-	}
-	parent := parents[len(parents)-1]
-	if parent.first == leaf {
-		parent.first = inner
-	} else {
-		parent.second = inner
-	}
-	return true
-}
-
-// remove takes the leaf of tb out of the tree, collapsing its parent onto the
-// sibling (the sibling keeps the area the parent had). It reports false when tb
-// is the group's only pane.
-func (g *tabGroup) remove(tb *terminalTab) bool {
-	leaf, parents := g.locate(tb)
-	if leaf == nil || len(parents) == 0 {
-		return false // not here, or the only pane
-	}
-	parent := parents[len(parents)-1]
-	sibling := parent.first
-	if sibling == leaf {
-		sibling = parent.second
-	}
-	if len(parents) == 1 {
-		g.root = sibling
-	} else if grand := parents[len(parents)-2]; grand.first == parent {
-		grand.first = sibling
-	} else {
-		grand.second = sibling
-	}
-	if g.active == tb {
-		g.active = nil // the caller picks a neighbour (setActivePane)
-	}
-	if g.zoom == tb {
-		g.zoom = nil
-	}
-	return true
-}
-
-// neighbor is the leaf to move to from tb along dir: walk up to the first
-// ancestor split along dir with tb on the other side, then take that sibling's
-// first leaf (the top/left-most one, the order panes() lists them in).
-func (g *tabGroup) neighbor(tb *terminalTab, dir splitDir, forward bool) *terminalTab {
-	leaf, parents := g.locate(tb)
-	if leaf == nil {
-		return nil
-	}
-	child := leaf
-	for i := len(parents) - 1; i >= 0; i-- {
-		p := parents[i]
-		if p.dir == dir {
-			if p.first == child {
-				if forward {
-					return edgeLeaf(p.second)
-				}
-			} else if !forward {
-				return edgeLeaf(p.first)
-			}
-		}
-		child = p
-	}
-	return nil
-}
-
-// edgeLeaf is the first leaf of n (its top/left-most one).
-func edgeLeaf(n *splitNode) *terminalTab {
-	for n != nil {
-		if n.leaf != nil {
-			return n.leaf
-		}
-		n = n.first
-	}
-	return nil
-}
-
-// --- groups and the two parallel slices (issue #26) ---
-
-// syncGroups pads or trims a.groups to a.tabs' length, so the two slices stay
-// parallel. A hole is nil until groupAt fills it (a test that set a.tabs
-// alone leaves holes).
-func (a *App) syncGroups() {
-	for len(a.groups) < len(a.tabs) {
-		a.groups = append(a.groups, nil)
-	}
-	if len(a.groups) > len(a.tabs) {
-		a.groups = a.groups[:len(a.tabs)]
-	}
-}
-
-// addTabGroup appends tb as a new tab whose only pane it is: both slices grow
-// together.
-func (a *App) addTabGroup(tb *terminalTab) {
-	a.syncGroups()
-	a.tabs = append(a.tabs, tb)
-	a.groups = append(a.groups, newGroup(tb))
-}
-
-// groupAt returns tab i's group, making one from a.tabs[i] and writing it back
-// when the slot has none yet or no longer holds tabs[i]. A test that only set
-// a.tabs must not get a throwaway group per call: splitting it would vanish the
-// next frame.
-func (a *App) groupAt(i int) *tabGroup {
-	if i < 0 || i >= len(a.tabs) {
-		return nil
-	}
-	tb := a.tabs[i]
-	if i < len(a.groups) && a.groups[i] != nil && (tb == nil || a.groups[i].contains(tb)) {
-		return a.groups[i]
-	}
-	a.syncGroups()
-	g := newGroup(tb)
-	a.groups[i] = g
-	return g
-}
-
-// activeGroup is the group of the tab in front, or nil on the start page.
-func (a *App) activeGroup() *tabGroup {
-	if a.activeTab < 0 || a.activeTab >= len(a.tabs) {
-		return nil
-	}
-	return a.groupAt(a.activeTab)
-}
-
-// groupOf finds the group holding tb, as a pane (its active one or any other).
-func (a *App) groupOf(tb *terminalTab) *tabGroup {
-	if tb == nil {
-		return nil
-	}
-	for i := range a.tabs {
-		if a.tabs[i] == tb {
-			return a.groupAt(i)
-		}
-	}
-	for i := range a.tabs {
-		if g := a.groupAt(i); g.contains(tb) {
-			return g
-		}
-	}
-	return nil
-}
-
-// setActivePane makes tb the group's active pane and writes it into a.tabs, so
-// tabs[i] == groups[i].active holds after the switch. It reports whether the
-// active pane changed; the caller decides about the keyboard (a shortcut asks
-// for it, a click that focused the pane already has it).
-func (a *App) setActivePane(g *tabGroup, tb *terminalTab) bool {
-	if g == nil || tb == nil || g.active == tb || !g.contains(tb) {
-		return false
-	}
-	g.active = tb
-	if i := slices.Index(a.groups, g); i >= 0 && i < len(a.tabs) {
-		a.tabs[i] = tb
-	}
-	return true
-}
-
-// groupIndex finds a tab by its GROUP id.
-func (a *App) groupIndex(id int) int {
-	for i := range a.tabs {
-		if g := a.groupAt(i); g.id == id {
-			return i
-		}
-	}
-	return -1
-}
-
-// tabIndex finds a tab by its group id or by any of its panes' ids.
-func (a *App) tabIndex(id int) int {
-	if i := a.groupIndex(id); i >= 0 {
-		return i
-	}
-	for i := range a.tabs {
-		if g := a.groupAt(i); g.containsPaneID(id) {
-			return i
-		}
-	}
-	return -1
-}
-
-// movePair moves entry from to index to in both parallel slices, so that
-// tabs[i] == groups[i].active survives every reorder.
-func (a *App) movePair(from, to int) {
-	if from < 0 || to < 0 || from == to || from >= len(a.tabs) || to >= len(a.tabs) {
-		return
-	}
-	a.syncGroups()
-	tb := a.tabs[from]
-	a.tabs = slices.Insert(slices.Concat(a.tabs[:from], a.tabs[from+1:]), to, tb)
-	g := a.groups[from]
-	a.groups = slices.Insert(slices.Concat(a.groups[:from], a.groups[from+1:]), to, g)
-}
 
 // tabDropTarget is where a dragged tab would land: before the tab id, or
 // after it when the pointer was on its right half.
@@ -679,29 +371,41 @@ type tabDropTarget struct {
 	after bool
 }
 
+// tabIndex finds a tab by its id (the strip's ✕ and the dial/auth failure
+// paths pass that id).
+func (a *App) tabIndex(id int) int {
+	for i, tb := range a.tabs {
+		if tb != nil && tb.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// addTab appends a new session tab at the end of the strip.
+func (a *App) addTab(tb *terminalTab) {
+	a.tabs = append(a.tabs, tb)
+}
+
 // moveTab moves the dragged tab next to targetID: before it, or after it when
-// after is set. The active tab follows its group's id, so reordering never
+// after is set. The active tab follows its own tab, so reordering never
 // switches which session is on screen.
 func (a *App) moveTab(id, targetID int, after bool) {
 	from, to := a.tabIndex(id), a.tabIndex(targetID)
 	if from < 0 || to < 0 || from == to {
 		return
 	}
-	activeID := -1
-	if g := a.activeGroup(); g != nil {
-		activeID = g.id
-	}
+	active := a.activeTerminal()
 	if to > from {
 		to-- // the target shifted left when the dragged tab was taken out
 	}
 	if after {
 		to++
 	}
-	a.movePair(from, to)
-	if activeID >= 0 {
-		a.activeTab = a.groupIndex(activeID)
-	} else {
-		a.activeTab = -1
+	tb := a.tabs[from]
+	a.tabs = slices.Insert(slices.Concat(a.tabs[:from], a.tabs[from+1:]), to, tb)
+	if active != nil {
+		a.activeTab = slices.Index(a.tabs, active)
 	}
 	a.invalidate()
 }
@@ -709,128 +413,22 @@ func (a *App) moveTab(id, targetID int, after bool) {
 // moveTabToEnd is what dropping a tab on the "+" button does.
 func (a *App) moveTabToEnd(id int) {
 	from := a.tabIndex(id)
-	if from < 0 {
+	if from < 0 || from == len(a.tabs)-1 {
 		return
 	}
-	activeID := -1
-	if g := a.activeGroup(); g != nil {
-		activeID = g.id
-	}
-	a.movePair(from, len(a.tabs)-1)
-	if activeID >= 0 {
-		a.activeTab = a.groupIndex(activeID)
-	} else {
-		a.activeTab = -1
+	active := a.activeTerminal()
+	tb := a.tabs[from]
+	a.tabs = slices.Insert(slices.Concat(a.tabs[:from], a.tabs[from+1:]), len(a.tabs)-1, tb)
+	if active != nil {
+		a.activeTab = slices.Index(a.tabs, active)
 	}
 	a.invalidate()
 }
 
-// splitActivePane splits the active pane of the tab in front along dir: a
-// fresh session of the same host (or of the same local shell) opens beside it
-// and takes the keyboard (issue #26). A pane that is not connected yet has
-// nothing to divide and the shortcut does nothing; under zoom the zoomed pane
-// is the one divided and the zoom goes, so the split is seen.
-func (a *App) splitActivePane(dir splitDir) bool {
-	g := a.activeGroup()
-	if g == nil {
-		return false
-	}
-	at := g.active
-	if g.zoom != nil && g.contains(g.zoom) {
-		at = g.zoom
-	}
-	return a.splitPaneAt(g, at, dir)
-}
-
-// splitPaneAt splits pane at along dir: a fresh session of the same host (or
-// of the same local shell) opens beside it and takes the keyboard (issue #26).
-// The shortcut splits the tab's active pane; a pane's own toolbar menu passes
-// that pane, so the new pane appears beside the button that asked (issue #31).
-func (a *App) splitPaneAt(g *tabGroup, at *terminalTab, dir splitDir) bool {
-	if g == nil || at == nil || !g.contains(at) || at.term == nil || at.closed {
-		return false // not live: nothing to split
-	}
-	g.zoom = nil
-	newPane := &terminalTab{
-		id:          a.nextTab,
-		host:        at.host,
-		label:       at.host,
-		temp:        at.temp,
-		status:      tabConnecting,
-		forwardPane: newForwardPane(),
-	}
-	if at.isLocal() {
-		sh := *at.localShell
-		newPane.localShell = &sh
-	}
-	a.nextTab++
-	if !g.split(at, dir, newPane) {
-		return false
-	}
-	if !a.setActivePane(g, newPane) {
-		g.active = newPane
-	}
-	a.askTerminalFocus()
-	if newPane.isLocal() {
-		a.onMain(func() {
-			if newPane.closed {
-				return
-			}
-			a.startLocalPane(newPane)
-		})
-	} else {
-		a.dialPane(newPane)
-	}
-	a.invalidate()
-	return true
-}
-
-// closePane closes one pane of a split. The last pane of a tab is not closed
-// here: closing the tab is its own action (Ctrl+Shift+W, the strip's ✕), so a
-// stray press cannot disconnect the human's session (issue #26).
-func (a *App) closePane(tb *terminalTab) bool {
-	g := a.groupOf(tb)
-	if g == nil || len(g.panes()) < 2 {
-		return false
-	}
-	active := g.active == tb
-	var next *terminalTab
-	if active {
-		panes := g.panes()
-		for i, p := range panes {
-			if p == tb {
-				if i > 0 {
-					next = panes[i-1]
-				} else if i+1 < len(panes) {
-					next = panes[i+1]
-				}
-				break
-			}
-		}
-	}
-	if !g.remove(tb) {
-		return false
-	}
-	if active && next != nil {
-		// The slot is found by pointer, not by groupAt: a.tabs still holds the
-		// closed pane and groupAt would rebuild the slot from it.
-		if !a.setActivePane(g, next) {
-			g.active = next
-			if i := slices.Index(a.groups, g); i >= 0 && i < len(a.tabs) {
-				a.tabs[i] = next
-			}
-		}
-	}
-	a.closePaneResources(tb)
-	a.askTerminalFocus()
-	a.invalidate()
-	return true
-}
-
-// redialPane retries a failed pane where it stands: its leaf keeps its place in
-// a split and only the session is made again (issue #26). Unlike closing the
-// failed tab and opening a new one, the temporary connection the pane holds is
-// never forgotten on the way.
+// redialPane retries a failed session where it stands: the tab keeps its place
+// on the strip and only the session is made again. Unlike closing the failed
+// tab and opening a new one, the temporary connection the tab holds is never
+// forgotten on the way.
 func (a *App) redialPane(tb *terminalTab) {
 	if tb == nil || tb.closed {
 		return
@@ -841,7 +439,7 @@ func (a *App) redialPane(tb *terminalTab) {
 	tb.errOpen = false
 	tb.status = tabConnecting
 	tb.label = tb.host
-	// A retried pane starts on its terminal again, as a fresh tab did before,
+	// A retried tab starts on its terminal again, as a fresh tab did before,
 	// instead of reopening whatever mode pane the failed session left showing.
 	a.showTerminal(tb)
 	if tb.isLocal() {
@@ -855,41 +453,6 @@ func (a *App) redialPane(tb *terminalTab) {
 		return
 	}
 	a.dialPane(tb)
-	a.invalidate()
-}
-
-// focusPane moves the keyboard to the neighbouring pane in direction dir
-// (issue #26). It reports whether the active pane changed. While one pane is
-// enlarged there is no neighbouring pane on screen, so nothing moves.
-func (a *App) focusPane(dir splitDir, forward bool) bool {
-	g := a.activeGroup()
-	if g == nil || g.active == nil || g.zoom != nil {
-		return false
-	}
-	next := g.neighbor(g.active, dir, forward)
-	if next == nil || !a.setActivePane(g, next) {
-		return false
-	}
-	a.askTerminalFocus()
-	a.invalidate()
-	return true
-}
-
-// toggleZoom enlarges the active pane over the whole tab, or puts the split
-// back when one is enlarged (issue #26). A tab with one pane has nothing to
-// enlarge. Either way the tree's parents change, so the keyboard is asked for
-// again on the pane that is active.
-func (a *App) toggleZoom() {
-	g := a.activeGroup()
-	if g == nil || len(g.panes()) < 2 {
-		return
-	}
-	if g.zoom != nil {
-		g.zoom = nil
-	} else {
-		g.zoom = g.active
-	}
-	a.askTerminalFocus()
 	a.invalidate()
 }
 
@@ -928,141 +491,18 @@ func (a *App) activeTerminal() *terminalTab {
 
 // --- view --------------------------------------------------------------------
 
-// groupView draws one tab (issue #26): a single pane draws exactly as it did
-// before, no border; a split lays its tree out with mygo's split boxes (whose
-// dividers drag, and double-click resets to half); the pane with the keyboard
-// carries a 2px accent border. While one pane is zoomed, only that one is drawn.
-func (a *App) groupView(c *ui.Context, t *ui.Theme, g *tabGroup) {
-	if g == nil {
-		return
-	}
-	panes := g.panes()
-	if g.zoom != nil && g.contains(g.zoom) {
-		a.paneView(c, t, g, g.zoom)
-		return
-	}
-	switch {
-	case len(panes) == 0:
-		return
-	case len(panes) == 1:
-		a.paneView(c, t, g, panes[0])
-	default:
-		a.nodeView(c, t, g, g.root)
-	}
-}
-
-// nodeView lays out one node of the split tree: a leaf is a pane; an inner node
-// splits its area between its two children, share being the first's percentage.
-func (a *App) nodeView(c *ui.Context, t *ui.Theme, g *tabGroup, n *splitNode) {
-	if n == nil {
-		return
-	}
-	if n.leaf != nil {
-		a.paneView(c, t, g, n.leaf)
-		return
-	}
-	if n.share == 0 {
-		n.share = 50
-	}
-	first := func() { a.nodeView(c, t, g, n.first) }
-	second := func() { a.nodeView(c, t, g, n.second) }
-	if n.dir == splitTB {
-		ui.SplitVerticalPercent(c, &n.share, first, second).Grow(1).FillWidth().SplitReset(50)
-		return
-	}
-	ui.SplitPercent(c, &n.share, first, second).Grow(1).FillWidth().SplitReset(50)
-}
-
-// paneView draws one pane inside its tab: the thin title bar (only when the tab
-// is split), the toolbar (the pane's mode buttons) and the pane's body, wrapped
-// in a column that carries the active-pane border when the tab is split.
-func (a *App) paneView(c *ui.Context, t *ui.Theme, g *tabGroup, pane *terminalTab) ui.Element {
-	multi := len(g.panes()) > 1
-	el := ui.Column(c.Key("pane:body")).Grow(1).FillHeight()
-	if multi {
-		if g.active == pane {
-			el = el.BorderWidth(2).BorderColor(t.Accent)
-		} else {
-			el = el.BorderWidth(1).BorderColor(t.Border)
-		}
-	}
-	el.Children(func() {
-		if multi {
-			// A split gives every pane a title bar of its own, as Konsole
-			// does: its host, highlighted when it has the keyboard, and a ✕
-			// that closes just that pane (issue #31). A lone pane keeps the
-			// bare toolbar it always had.
-			a.paneTitleBar(c, t, g, pane)
-		}
-		a.terminalPane(c, t, pane, multi)
+// tabView draws the session tab in front: the toolbar (the mode buttons) and
+// the body of the mode it is in. A tab is one session — a split is between
+// tabs (split.go), so there is no border, title bar or split tree here.
+func (a *App) tabView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
+	ui.Column(c.Key("pane:body")).Grow(1).FillHeight().Children(func() {
+		a.terminalPane(c, t, tb)
 	})
-	// Clicking a pane's terminal focuses that terminal (mygo's own click
-	// focus), which makes it the active pane (issue #26, review M2). The
-	// check is FocusWithin, not Focused: the focused element is the terminal
-	// box inside this column, not the column. Only a click can do this: while
-	// a programmatic switch is pending (askTerminalFocus), the focus still
-	// sits in the pane being left until this frame hands it over, and taking
-	// that for a click would undo the switch.
-	if multi && !a.refocusTerm && pane != g.active && el.FocusWithin() {
-		if a.setActivePane(g, pane) {
-			a.invalidate()
-		}
-	}
-	return el
 }
 
-// paneTitleH is how tall a pane's title bar is when the tab is split: one line
-// of small text with the close button.
-const paneTitleH = 22
-
-// paneTitleBar is the thin strip over a pane of a split: its host (or the local
-// shell's name), in the accent colour with a tinted strip while it has the
-// keyboard, and a small ✕ that closes this pane alone (issue #31).
-func (a *App) paneTitleBar(c *ui.Context, t *ui.Theme, g *tabGroup, pane *terminalTab) {
-	active := g.active == pane
-	title := pane.host
-	if pane.isLocal() {
-		title = tr("本地") + " · " + pane.host
-	}
-	color := t.TextMuted
-	if active {
-		color = t.Accent
-	}
-	bar := ui.Row(c.Key("pane:title")).FillWidth().Height(paneTitleH).Padding(8, 0).
-		Gap(gapSmall).AlignItems(ui.Center)
-	if active {
-		bar = bar.Background(t.SurfaceHover)
-	}
-	closed := false
-	bar.Children(func() {
-		ui.Text(c, title).FontSize(fontMicro).TextColor(color).SingleLine()
-		ui.Spacer(c)
-		closeBtn := ui.ButtonBase(c.Key("pane:close")).Label(tr("关闭此分屏 ") + title).
-			Tooltip(withShortcut(tr("关闭此分屏"), "pane:close")).Width(16).Height(16).Radius(3)
-		closeBtn.Children(func() {
-			ui.Icon(c, icon("x")).Size(8, 8).TextColor(t.TextMuted)
-		})
-		if closeBtn.Hovered() {
-			closeBtn.Background(t.SurfacePressed)
-		}
-		if closeBtn.Clicked() {
-			closed = true
-			a.closePane(pane)
-		}
-	})
-	// The title bar is a click target too: clicking it gives the pane the
-	// keyboard, as clicking its terminal does.
-	if bar.Clicked() && !closed {
-		if a.setActivePane(g, pane) {
-			a.askTerminalFocus()
-			a.invalidate()
-		}
-	}
-}
-
-func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab, titled bool) {
+func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	ui.Column(c).Grow(1).FillHeight().Children(func() {
-		a.terminalToolbar(c, t, tb, titled)
+		a.terminalToolbar(c, t, tb)
 		switch {
 		case tb.monitorPane.open:
 			a.monitorView(c, t, tb)
@@ -1082,14 +522,11 @@ func (a *App) terminalPane(c *ui.Context, t *ui.Theme, tb *terminalTab, titled b
 	})
 }
 
-// terminalToolbar is the one strip above the terminal body: the pane's host (in
-// a lone pane; a split gives each pane its title bar instead, issue #31), the
-// mode buttons, the split menu and the session actions.
-func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab, titled bool) {
+// terminalToolbar is the one strip above the terminal body: the pane's host,
+// the mode buttons, the split menu and the session actions.
+func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	ui.Row(c).FillWidth().Height(controlH+4).Padding(10, 0).Gap(gapSmall).Children(func() {
-		if !titled {
-			ui.Text(c, tb.host).FontSize(fontMicro).TextColor(t.TextMuted)
-		}
+		ui.Text(c, tb.host).FontSize(fontMicro).TextColor(t.TextMuted)
 		ui.Spacer(c)
 		if !tb.isLocal() {
 			a.modeButton(c, t, "terminal", tr("终端"), "mode:term", tb.mode() == modeTerminal, func() { a.showTerminal(tb) })
@@ -1116,8 +553,9 @@ func (a *App) terminalToolbar(c *ui.Context, t *ui.Theme, tb *terminalTab, title
 	})
 }
 
-// splitButton is a pane's way into splitting (issue #31): a toolbar button
-// whose menu acts on this pane, so the entry is visible without knowing a key.
+// splitButton is a tab's way into the tab split: a toolbar button whose menu
+// splits the content area (this tab in one pane, the new-tab page in the
+// other), so the entry is visible without knowing a key.
 func (a *App) splitButton(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	label := tr("分屏")
 	btn := ui.ButtonBase(c.Key("split:menu")).Label(label).
@@ -1135,46 +573,39 @@ func (a *App) splitButton(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	if btn.Hovered() {
 		btn.Background(t.SurfaceHover)
 	}
-	btn.PopoverMenuButton(func(m *ui.Menu) { a.splitMenu(m, tb) })
+	btn.PopoverMenuButton(a.splitMenu)
 }
 
-// splitMenu fills the pane's split menu: split left/right or top/bottom, then
-// enlarge/restore and close this pane, and a last muted line saying how panes
-// are switched. The keys shown come from the shortcut table (withShortcut), so
-// the menu, the tooltips and the settings page read the same.
-func (a *App) splitMenu(m *ui.Menu, tb *terminalTab) {
-	g := a.groupOf(tb)
-	if g == nil {
-		return
+// splitMenu fills the split menu: split right or down, enlarge/restore the
+// active pane, and take the active pane away again (the tab stays on the
+// strip, the session is not closed). The keys shown come from the shortcut
+// table (withShortcut), so the menu, the tooltips and the settings page read
+// the same.
+func (a *App) splitMenu(m *ui.Menu) {
+	split := a.split != nil
+	if m.Item(withShortcut(tr("左右分屏"), "pane:split_right")).Chosen() {
+		a.splitArea(splitLR)
 	}
-	live := tb.term != nil && !tb.closed
-	one := len(g.panes()) < 2
-	if m.Item(withShortcut(tr("左右分屏"), "pane:split_right")).Disabled(!live).Chosen() {
-		a.splitPaneAt(g, tb, splitLR)
-	}
-	if m.Item(withShortcut(tr("上下分屏"), "pane:split_down")).Disabled(!live).Chosen() {
-		a.splitPaneAt(g, tb, splitTB)
+	if m.Item(withShortcut(tr("上下分屏"), "pane:split_down")).Chosen() {
+		a.splitArea(splitTB)
 	}
 	m.Separator()
-	zoomLabel := tr("放大当前分屏")
-	if g.zoom != nil {
+	zoomLabel := tr("放大或还原当前分屏")
+	if a.split != nil && a.split.zoom {
 		zoomLabel = tr("还原当前分屏")
 	}
-	if m.Item(withShortcut(zoomLabel, "pane:zoom")).Disabled(one).Chosen() {
-		if g.active != tb {
-			a.setActivePane(g, tb)
-		}
+	if m.Item(withShortcut(zoomLabel, "pane:zoom")).Disabled(!split).Chosen() {
 		a.toggleZoom()
 	}
-	closeItem := m.Item(withShortcut(tr("关闭当前分屏"), "pane:close")).Disabled(one)
-	if !one {
-		closeItem.Subtitle(tr("只关这个分屏，不关标签"))
+	closeItem := m.Item(withShortcut(tr("关闭当前分屏"), "pane:close")).Disabled(!split)
+	if split {
+		closeItem.Subtitle(tr("撤掉这一格，标签仍在标签条上，不断开会话"))
 	}
 	if closeItem.Chosen() {
-		a.closePane(tb)
+		a.unsplitArea()
 	}
 	m.Separator()
-	m.Item(tr("切换分屏：点击目标分屏，或 Ctrl+Alt+Shift+方向")).Disabled(true)
+	m.Item(tr("切换分屏：点击目标格，或 Ctrl+Alt+Shift+方向")).Disabled(true)
 }
 
 // modeButton keeps every mode in place, with the active one highlighted, so

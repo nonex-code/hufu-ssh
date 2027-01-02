@@ -251,11 +251,9 @@ func (a *App) adoptTempSpec(alias string, spec *config.Host) {
 	if spec == nil {
 		return
 	}
-	for i := range a.tabs {
-		for _, tb := range a.groupAt(i).panes() {
-			if tb.temp != nil && tb.host == alias {
-				tb.temp = spec
-			}
+	for _, tb := range a.tabs {
+		if tb != nil && tb.temp != nil && tb.host == alias {
+			tb.temp = spec
 		}
 	}
 }
@@ -267,11 +265,9 @@ func (a *App) forgetTempIfUnused(tb *terminalTab) {
 	if tb == nil || tb.temp == nil {
 		return
 	}
-	for i := range a.tabs {
-		for _, other := range a.groupAt(i).panes() {
-			if other != tb && other.host == tb.host {
-				return
-			}
+	for _, other := range a.tabs {
+		if other != nil && other != tb && other.host == tb.host {
+			return
 		}
 	}
 	if ag := a.agentRef(); ag != nil {
