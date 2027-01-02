@@ -51,6 +51,9 @@ func TestRequiredTable(t *testing.T) {
 		{"ssh_container_logs", []string{"read"}, false},
 		{"ssh_k8s_describe", []string{"read"}, false},
 		{"ssh_compose_logs", []string{"read"}, false},
+		{"monitor_subscribe", []string{"read"}, false},
+		{"schedule_list", []string{"read"}, false},
+		{"policy_list", []string{"read"}, false},
 		// exec
 		{"exec", []string{"exec"}, false},
 		{"upload", []string{"exec"}, false},
@@ -142,7 +145,7 @@ func TestRequiredTable(t *testing.T) {
 // row table above could miss when it names only a sample.
 func TestGroupCounts(t *testing.T) {
 	want := map[string]int{
-		"read":          31,
+		"read":          34,
 		"read+human":    1,
 		"exec":          70,
 		"approve+human": 3,
@@ -390,4 +393,28 @@ func opGroupsNames(t *testing.T) []string {
 		}
 	}
 	return out
+}
+
+// TestPreAuthNotInTable documents the one ordering rule the accept loop must
+// keep: hello and pair are answered before a device exists, so they are named
+// by IsPreAuth and deliberately absent from the capability table. Asking
+// Allowed about them is an unknown op — a refusal — which is why the caller
+// must check IsPreAuth first.
+func TestPreAuthNotInTable(t *testing.T) {
+	for _, op := range []string{"hello", "pair"} {
+		if !IsPreAuth(op) {
+			t.Errorf("IsPreAuth(%q) = false, want true", op)
+		}
+		if _, _, known := Required(op); known {
+			t.Errorf("%s is in the capability table, want pre-auth only", op)
+		}
+		if err := Allowed(op, serverauth.KindDesktop, allCaps()); err == nil {
+			t.Errorf("Allowed(%q) = nil, want unknown-op refusal", op)
+		}
+	}
+	for _, op := range []string{"exec", "hosts", "audit_query", "unlock"} {
+		if IsPreAuth(op) {
+			t.Errorf("IsPreAuth(%q) = true, want false", op)
+		}
+	}
 }

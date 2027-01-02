@@ -23,6 +23,16 @@
 // interactive session are refused to a machine kind even if a buggy caller
 // handed its capabilities over as if they were a human's.
 //
+// # Pre-auth operations
+//
+// hello and pair are answered before any device is authenticated, so they are
+// deliberately not in this table: a capability check must never be the thing
+// that decides whether a connection may say hello. An accept loop answers
+// IsPreAuth operations first, then authenticates the device, and only then
+// asks Allowed. The legacy local IPC connection reports the transport
+// pseudo-kind local with all seven capabilities; it is not a device ledger
+// entry and is never passed to serverauth.ValidateCaps.
+//
 // # What this package does not decide
 //
 // It answers "may this device call this operation" and nothing more. Whether
@@ -89,6 +99,23 @@ func IsRemoved(op string) bool {
 	return false
 }
 
+// PreAuth lists the operations a connection may send before any device is
+// authenticated. They are not in the table on purpose: the accept loop answers
+// them first (see the package comment) and only then asks Allowed, so a
+// capability mistake can never close the door on hello or open the door to
+// anything else.
+var PreAuthOps = []string{"hello", "pair"}
+
+// IsPreAuth reports whether op is answered before authentication.
+func IsPreAuth(op string) bool {
+	for _, p := range PreAuthOps {
+		if p == op {
+			return true
+		}
+	}
+	return false
+}
+
 // IsLocal reports whether op is answered by the client itself and never sent
 // to the server.
 func IsLocal(op string) bool {
@@ -123,6 +150,7 @@ func buildTable() map[string]rule {
 		"ssh_container_list", "ssh_container_logs", "ssh_container_images",
 		"ssh_k8s_get", "ssh_k8s_logs", "ssh_k8s_describe",
 		"ssh_compose_ls", "ssh_compose_ps", "ssh_compose_logs",
+		"monitor_subscribe", "schedule_list", "policy_list",
 	)
 
 	// exec — anything that runs a command on a host or moves bytes.
