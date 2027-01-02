@@ -32,6 +32,9 @@ func (a *App) view(c *ui.Context) {
 		a.validateSplit()
 		a.syncTitle()
 		a.tabStrip(c, t, s)
+		// The connection state is the first thing a page shows: no page paints
+		// an empty list for "cannot connect" (connstate.go, statusband.go).
+		a.statusBand(c, t)
 
 		// The content area split between two tabs (split.go): each pane draws
 		// its own thin bar and its tab; the active one is the tab in front.
@@ -208,6 +211,9 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			logoMark(c, 18)
 			ui.Text(c, tr("虎符 hufu-ssh")).FontSize(fontBody).Bold()
 		})
+		// The server switcher sits next to the brand: one place in the window
+		// says which server it is talking to (design: 当前服务端).
+		a.serverPicker(c, t)
 		ui.Spacer(c)
 		// The menu items, one stripGroup per kind so the hairline separates
 		// them: sessions | tools | integration | appearance | system.

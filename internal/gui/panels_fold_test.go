@@ -27,8 +27,9 @@ func TestNoOtherFoldIdiomLeftInSource(t *testing.T) {
 	// icon("chevron-…") allowed outside icons.go: the 7px popover affordance on
 	// a menu button. Anything else must use panelsChevron / the panelsFold row.
 	allowed := map[string]string{
-		"terminal.go": "the 7px popover affordance on a menu button",
-		"views.go":    "the 7px popover affordance on the all-themes menu button",
+		"terminal.go":     "the 7px popover affordance on a menu button",
+		"views.go":        "the 7px popover affordance on the all-themes menu button",
+		"serverpicker.go": "the 7px popover affordance on the server picker menu button",
 	}
 	for _, e := range entries {
 		name := e.Name()

@@ -1,0 +1,145 @@
+package gui
+
+import (
+	"log"
+
+	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/pairing"
+)
+
+// serverEntry is one server the window can switch to: a server this device has
+// paired with (servers.json, read through pairing.LoadServers) or this
+// machine's embedded server. The connection behind it is a serverConn, so the
+// views never know whether it is the placeholder or the mux client.
+type serverEntry struct {
+	ID   string
+	Name string
+	Addr string
+	// Kind is "local" for the embedded server, "tls" for a paired one.
+	Kind string
+	Caps []string
+	conn serverConn
+}
+
+// localServerID is the embedded server's entry id. It is the zero-configuration
+// path: on a machine with no paired server it is the one entry, so a
+// double-click keeps working (invariant 1).
+const localServerID = "local"
+
+// serverKey is the stable id of a paired server entry: the server's own id
+// when it gave one, else its address (which is what pairing upserts on).
+func serverKey(s pairing.Server) string {
+	if s.ServerID != "" {
+		return "srv:" + s.ServerID
+	}
+	return "tls:" + s.Addr
+}
+
+// localServerEntry is the embedded server: today's in-process agent, which the
+// window always has.
+func localServerEntry() serverEntry {
+	return serverEntry{
+		ID:   localServerID,
+		Name: tr("本机内嵌"),
+		Kind: "local",
+		// The embedded server is reached over the local IPC endpoint the
+		// window already talks to, so it starts out connected.
+		conn: &placeholderConn{state: ConnConnected},
+	}
+}
+
+// loadServers fills the window's server registry from servers.json. The
+// embedded server is added only when nothing has been paired: a paired server
+// means the human chose one.
+func (a *App) loadServers() {
+	entries := make([]serverEntry, 0, 4)
+	if dir, err := appdir.Dir(); err == nil {
+		// A missing servers.json is an empty list (pairing.LoadServers says so
+		// with a nil error); an error here is a file that exists and cannot be
+		// read or parsed, and the paired servers would otherwise vanish
+		// silently, so it is worth the one line.
+		sf, err := pairing.LoadServers(dir)
+		if err != nil {
+			log.Printf("hufu-ssh: %s: %v", pairing.ServersPath(dir), err)
+		}
+		if err == nil {
+			for _, s := range sf.Servers {
+				entries = append(entries, serverEntry{
+					ID:   serverKey(s),
+					Name: s.Addr,
+					Addr: s.Addr,
+					Kind: "tls",
+					Caps: append([]string(nil), s.Caps...),
+					conn: &placeholderConn{state: ConnOffline},
+				})
+			}
+		}
+	}
+	if len(entries) == 0 {
+		entries = append(entries, localServerEntry())
+	}
+	a.servers = entries
+	if a.serverIndex(a.curServer) < 0 {
+		a.curServer = entries[0].ID
+	}
+}
+
+// serverIndex is the entry's place in a.servers, or -1 when it is not there.
+func (a *App) serverIndex(id string) int {
+	if id == "" {
+		return -1
+	}
+	for i := range a.servers {
+		if a.servers[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// currentServer is the server the pages speak to (the "current server").
+//
+// A nil registry means the window has not read servers.json yet, and a window
+// starts on the embedded server — the zero-configuration path (invariant 1),
+// which is what every fixture that never calls loadServers gets too. An
+// empty but non-nil registry is a window with no server at all: that is the
+// guidance-card state, not an error.
+func (a *App) currentServer() *serverEntry {
+	if a.servers == nil {
+		e := localServerEntry()
+		return &e
+	}
+	if i := a.serverIndex(a.curServer); i >= 0 {
+		return &a.servers[i]
+	}
+	return nil
+}
+
+// connState is the state the band, the picker and the page guards read: the
+// current server's, or ConnNoServer when the window has none.
+func (a *App) connState() ConnState {
+	if e := a.currentServer(); e != nil {
+		return e.conn.State()
+	}
+	return ConnNoServer
+}
+
+// selectServer makes id the current server. Switching never closes a page or a
+// session tab: each server keeps its own workspace (W4-B), so this only moves
+// the pointer here.
+func (a *App) selectServer(id string) {
+	if a.serverIndex(id) < 0 {
+		return
+	}
+	a.curServer = id
+	a.invalidate()
+}
+
+// useLocalServer is the guidance card's one-click path: it puts the embedded
+// server into the registry (it may have been removed) and selects it.
+func (a *App) useLocalServer() {
+	if a.serverIndex(localServerID) < 0 {
+		a.servers = append(a.servers, localServerEntry())
+	}
+	a.selectServer(localServerID)
+}

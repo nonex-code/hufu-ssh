@@ -145,6 +145,15 @@ type App struct {
 	// in a window: the pages are tabs of the main window now (pages.go).
 	prefs       themePrefs
 	settingsTab string
+	// The server registry and the current server (servers_store.go): the one
+	// place the window says which server it is talking to. The picker in the
+	// menu row and the status band under the tab row read them; pages switch
+	// with the current server. Main thread only.
+	servers   []serverEntry
+	curServer string
+	// settingsScope is which half of the settings page is shown: this client
+	// or the current server (settings_scope.go). Main thread only.
+	settingsScope string
 	// The 脚本库 page (issue #37). Main thread only: its state lives on the
 	// App, not on a session tab, because the page acts on the host its
 	// selector names.
@@ -323,6 +332,9 @@ func Run(opts Options) error {
 		a.aiStore = newAISessionStore(filepath.Join(dir, "ai-sessions"))
 	}
 	setLanguage(a.prefs.Language)
+	// The server registry: servers.json (pairing.LoadServers) plus the embedded
+	// server when nothing has been paired yet.
+	a.loadServers()
 	a.recent = state.Recent
 	a.autoCheckUpdate = state.autoCheckUpdates()
 	a.autoInstallUpdate = state.AutoInstallUpdate
