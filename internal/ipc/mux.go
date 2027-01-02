@@ -445,7 +445,11 @@ func (s *MuxSession) sessionErr() error {
 // subscription's id is the request id, so every event carries it in "sub".
 // The topic epochs of the hello answer are recorded: an event whose epoch
 // differs closes the subscription with ErrEpochChanged (see Event.Err).
-func (s *MuxSession) Subscribe(ctx context.Context, topics []string, since map[string]string) (*Subscription, error) {
+//
+// since is per topic, in the server's sequence numbers (integers, the same
+// type as wire.Stream.Seq): a missing topic means "from now on", 0 means
+// "from the oldest sequence the server still buffers".
+func (s *MuxSession) Subscribe(ctx context.Context, topics []string, since map[string]int64) (*Subscription, error) {
 	id := s.NextID()
 	line := map[string]any{"id": id, "op": "subscribe", "topics": topics}
 	if len(since) > 0 {

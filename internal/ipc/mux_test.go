@@ -176,12 +176,17 @@ func TestMuxSubscribeEventsAndClose(t *testing.T) {
 		switch f.Request.Op {
 		case "subscribe":
 			var body struct {
-				Topics []string          `json:"topics"`
-				Since  map[string]string `json:"since"`
+				Topics []string         `json:"topics"`
+				Since  map[string]int64 `json:"since"`
 			}
 			if err := json.Unmarshal(f.Raw, &body); err != nil {
 				t.Errorf("subscribe body: %v", err)
 				return
+			}
+			// The wire form must be a number, not a quoted string: the server
+			// decodes since into int64 (ops-action #369).
+			if !strings.Contains(string(f.Raw), `"since":{"audit":5}`) {
+				t.Errorf("since was not sent as a number: %s", f.Raw)
 			}
 			sawSubscribe.Store(fmt.Sprintf("%v|%v", body.Topics, body.Since["audit"]))
 			id := f.Request.ID
@@ -208,7 +213,7 @@ func TestMuxSubscribeEventsAndClose(t *testing.T) {
 	}
 	defer s.Close()
 
-	sub, err := s.Subscribe(ctx, []string{"audit", "alerts"}, map[string]string{"audit": "5"})
+	sub, err := s.Subscribe(ctx, []string{"audit", "alerts"}, map[string]int64{"audit": 5})
 	if err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
