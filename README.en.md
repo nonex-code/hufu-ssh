@@ -99,6 +99,14 @@ hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint 
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import
+hufu-ssh audit query [--since S] [--until S] [--host H] [--actor A] [--source S]
+                     [--op O] [--tool T] [--session S] [--result ok|failed|denied]
+                     [--device D] [--format json|jsonl|csv] [--limit N] [--cursor C]
+                     [--audit-log PATH] [--out FILE]
+                              # read the local audit trail (no vault unlock, no daemon); csv is 19 columns
+hufu-ssh doctor [--json] [--strict]
+                              # self-check: version, paths, endpoint, audit/log rotation, webhook state (always unknown today)
+                              # --strict exits 1 only when a check failed; the default stays 0
 hufu-ssh hosts
 hufu-ssh ping <host>
 hufu-ssh monitor <host>       # health snapshot (same JSON as ssh_health)
@@ -678,7 +686,8 @@ One binary, two forms, chosen by the subcommand:
 **Service units.** `hufu-ssh server --print-unit systemd|launchd|windows` prints the unit, plist or Windows service definition to stdout (print only, nothing is written); redirect it wherever you like.
 
 **Protocol capabilities (what a client can use).** The network path is NDJSON `hello` plus multiplexed frames, with 8 subscribable topics: `approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config` (each topic also needs the matching capability). The `jobs` topic carries no events yet — the job registry lands with the exec plane in a later release. Interactive sessions are protocol operations: `session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close` — available over the client protocol only; the CLI has no command for them yet.
-**Read queries and concurrent edits.** `audit_query` reads the audit trail: `{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}`, where `format` is `json` / `jsonl` / `csv` (the CSV is still 19 columns); the alert query `alerts_query` comes in a later release. A `config_edit` may carry `if_rev`: if the catalogue moved on since that read, the server answers `config_stale` (exit code 1, the current `rev` beside the error, **nothing applied**). Successful reads and writes carry `rev`, and a save broadcasts `config_changed`.
+**Read queries and concurrent edits.** `audit_query` reads the audit trail: `{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}`, where `format` is `json` / `jsonl` / `csv` (the CSV is still 19 columns); `alerts_query` reads the recorded alert events (`read` capability, filtered by `host` / `severity` / `state` / `since` / `until`, 200 rows by default and at most 1000). A `config_edit` may carry `if_rev`: if the catalogue moved on since that read, the server answers `config_stale` (exit code 1, the current `rev` beside the error, **nothing applied**). Successful reads and writes carry `rev`, and a save broadcasts `config_changed`.
+**Monitoring and alerts live on the server.** `monitor.mode` decides when it samples: `while_session` (the default, the old behaviour — only while a session is open), `always` (a server-side worker, nobody has to be connected) or `off`. Samples still land in `~/.hufu-ssh/monitor/` (`raw-<day>.<pid>.jsonl.gz`), and `monitor.retain_days` above 0 prunes them by day. Alert state changes are recorded one line per Fresh / Cleared event in `alerts-YYYY-MM-DD.jsonl.gz` (sharing `retain_days` with the samples). The webhook is off by default: `notify.webhook{url, enabled, min_severity}` with `min_severity` either `warning` (default) or `critical`; a 4xx is final, a 5xx is retried three times and then gives up with **one** audit record (`op=notify`, `tool=webhook`, `actor=system`). The URL lives in the vault: `config show` prints `***` and `doctor` never unlocks the vault, so its webhook line always reads `webhook: unknown` (and points you at `notify.webhook` in the config). No op and no AI tool can change the webhook — it is edited on the server machine.
 
 **One server per endpoint.** A file lock (`agent.lock`) sits in the endpoint directory: when a live server is already listening there, a second `serve` refuses to start instead of deleting the socket of the one that is running; only a socket nobody answers on (left by an unclean shutdown) is replaced. On Windows the named pipe itself cannot be created twice, which gives the same result.
 
@@ -1033,6 +1042,14 @@ Not implemented:
 | `HUFU_LOCAL_SHELLS` | add local shells: `label=command args…`, OS path-list separator |
 | `MYGO_GHOSTTY_VT` | override the libghostty-vt path |
 | `MYGO_MIRROR` | mirror prefix for `make native` |
+| `HUFU_AUDIT_MAX_BYTES` | byte cap of one audit file (16 MiB by default); past it the trail rotates |
+| `HUFU_AUDIT_ROTATE_HOURS` | audit rotation period (24 hours by default) |
+| `HUFU_AUDIT_RETENTION_DAYS` | how long rotated audit files are kept (30 days by default) |
+| `HUFU_LOG_LEVEL` | floor for the server log: `debug` / `info` (default) / `warn` / `error` |
+| `HUFU_LOG_MAX_BYTES` | byte cap of one server log file (16 MiB by default) |
+| `HUFU_LOG_ROTATE_HOURS` | server log rotation period (24 hours by default) |
+| `HUFU_LOG_RETENTION_DAYS` | how long rotated server logs are kept (30 days by default) |
+| `HUFU_UPDATE_SOURCE` | release source for self-update: replaces the `https://api.github.com/repos/<Repo>` part (the host must answer GitHub's release JSON); unset means GitHub |
 
 ## Build and release
 

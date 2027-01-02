@@ -82,6 +82,14 @@ hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint 
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import
+hufu-ssh audit query [--since S] [--until S] [--host H] [--actor A] [--source S]
+                     [--op O] [--tool T] [--session S] [--result ok|failed|denied]
+                     [--device D] [--format json|jsonl|csv] [--limit N] [--cursor C]
+                     [--audit-log PATH] [--out FILE]
+                              # 只读本地审计日志（不解锁 vault、不连 daemon）；csv 19 列
+hufu-ssh doctor [--json] [--strict]
+                              # 自检：版本、路径、端点、审计/日志轮转、webhook 状态（目前恒为 unknown）
+                              # --strict 有检查失败才退 1，默认仍退 0；报告只增字段不改旧字段
 hufu-ssh hosts
 hufu-ssh ping <host>
 hufu-ssh monitor <host>       # 健康快照（同 ssh_health 的 JSON）
@@ -228,7 +236,8 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 **服务单元。** `hufu-ssh server --print-unit systemd|launchd|windows` 把 unit / plist / Windows 服务定义的文本打到 stdout（只打印、不落盘），重定向到哪个文件由你决定。
 
 **协议能力（客户端可见的部分）。** 网络路径是 NDJSON 的 `hello` + 多路复用帧，可订阅 8 个主题：`approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config`（每个主题还要对得上的权能）。其中 `jobs` 主题**目前没有事件**：作业注册表随执行面在后续版本落地。交互会话是协议能力：`session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close`——目前只有经客户端协议（后续客户端）可用，CLI 还没有对应命令。
-**只读查询与并发约定。** `audit_query` 读审计：`{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}`，`format` 是 `json` / `jsonl` / `csv`（CSV 仍是 19 列）；告警查询 `alerts_query` 见后续版本。写配置的 `config_edit` 可以带 `if_rev`：目录在上次读取之后被改过就回 `config_stale`（退出码 1，响应里带当前 `rev`，改动**没有**生效）；成功的读写响应都带 `rev`，目录一改就广播 `config_changed`。
+**只读查询与并发约定。** `audit_query` 读审计（`{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}`，`format` 是 `json` / `jsonl` / `csv`，CSV 仍是 19 列）；`alerts_query` 读告警事件（`read` 权能，按 `host` / `severity` / `state` / `since` / `until` 过滤，默认 200 条、最多 1000）。写配置的 `config_edit` 可以带 `if_rev`：目录在上次读取之后被改过就回 `config_stale`（退出码 1，响应里带当前 `rev`，改动**没有**生效）；成功的读写响应都带 `rev`，目录一改就广播 `config_changed`。
+**监控与告警在服务端。** `monitor.mode` 决定什么时候采样：`while_session`（默认，和以前一样——有会话才采）、`always`（服务端常驻采样，谁都不必连着）、`off`（不采）。样本仍落在 `~/.hufu-ssh/monitor/`（`raw-<日>.<pid>.jsonl.gz`），`monitor.retain_days` 大于 0 时按天裁剪。告警的 Fresh / Cleared 各落一行 `alerts-YYYY-MM-DD.jsonl.gz`（与样本共用 `retain_days`）。外发 webhook 默认关：`notify.webhook{url, enabled, min_severity}`，`min_severity` 是 `warning`（默认）或 `critical`；4xx 不重试，5xx 退避重试 3 次后放弃并**只写一条审计**（`op=notify`、`tool=webhook`、`actor=system`）；URL 存在 vault 里，`config show` 显示为 `***`，`doctor` 不解锁 vault，所以这一项它永远只报 `webhook: unknown`（并提示去看配置里的 `notify.webhook`）。没有任何 op 或 AI 工具能改 webhook，只能在服务端机器上改配置。
 
 **单实例。** 端点目录下有一个 `agent.lock` 文件锁：已有活着的服务端在监听同一个端点时，第二个 `serve` 会被拒绝启动，而不再把别人的 socket 删掉顶替；只有没人应答的 socket（上次异常退出留下的）才会被清掉重建。Windows 上同名命名管道本身建不出来，结果一样是起不了第二个。
 
@@ -461,6 +470,14 @@ hufu-ssh passwd           # 先锁定窗口或停掉 daemon
 | `HUFU_LOCAL_SHELLS` | 本地 shell 自定义项：`标签=命令 参数…`，多项用系统路径分隔符 |
 | `MYGO_GHOSTTY_VT` | 指定 libghostty-vt 路径（覆盖内嵌库） |
 | `MYGO_MIRROR` | `make native` 的下载镜像前缀 |
+| `HUFU_AUDIT_MAX_BYTES` | 审计日志单文件字节上限（默认 16 MiB），超了轮转 |
+| `HUFU_AUDIT_ROTATE_HOURS` | 审计日志轮转周期（默认 24 小时） |
+| `HUFU_AUDIT_RETENTION_DAYS` | 轮转出去的审计文件保留天数（默认 30 天） |
+| `HUFU_LOG_LEVEL` | 服务端日志级别下限：`debug` / `info`（默认）/ `warn` / `error` |
+| `HUFU_LOG_MAX_BYTES` | 服务端日志单文件字节上限（默认 16 MiB） |
+| `HUFU_LOG_ROTATE_HOURS` | 服务端日志轮转周期（默认 24 小时） |
+| `HUFU_LOG_RETENTION_DAYS` | 服务端日志保留天数（默认 30 天） |
+| `HUFU_UPDATE_SOURCE` | 自更新的发布源：替换 `https://api.github.com/repos/<Repo>` 这一段（服务端要回 GitHub 那份 release JSON），不设就是 GitHub |
 
 ## 构建与发布
 
