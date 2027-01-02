@@ -214,8 +214,9 @@ func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval, fo
 	actx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 
-	allow, code := s.hub.ask(actx, ap)
+	allow, code, by := s.hub.ask(actx, ap)
 	if allow {
+		approverFrom(ctx).set(by)
 		return "approved", nil
 	}
 	return approvalRefusal(code, h.Alias, wait)

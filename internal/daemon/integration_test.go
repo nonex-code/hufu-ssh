@@ -1183,8 +1183,8 @@ func TestApprovalForUpload(t *testing.T) {
 	}
 }
 
-func TestApprovalFrontEndDetachDenies(t *testing.T) {
-	h := newHarnessCfg(t, harnessCfg{approval: "always"})
+func TestApprovalFrontEndDetachTimesOut(t *testing.T) {
+	h := newHarnessCfg(t, harnessCfg{approval: "always", approvalAfter: "1s"})
 	ui := attachUI(t, h.ep)
 
 	done := make(chan proto.Response, 1)
@@ -1197,16 +1197,22 @@ func TestApprovalFrontEndDetachDenies(t *testing.T) {
 		t.Fatalf("event = %+v", ev)
 	}
 
-	// Closing the window (or locking) must not leave the agent hanging.
+	// A detaching front end no longer denies the pending approval: another
+	// front end (a new window, a mux subscriber) may still answer it, so it
+	// lives until answered or timed out — and then reports a timeout, not a
+	// denial nobody gave.
 	_ = ui.conn.Close()
 
 	select {
 	case resp := <-done:
-		if resp.Error == nil || resp.Error.Code != proto.ErrApprovalDenied {
-			t.Fatalf("expected a prompt denial after detach, got %+v", resp)
+		if resp.Error == nil || resp.Error.Code != proto.ErrApprovalTimeout {
+			t.Fatalf("expected a timeout after the front end detached, got %+v", resp.Error)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the exec kept waiting after the front end went away")
+		if got := resp.ExitCodeFor(); got != proto.ExitTimeout {
+			t.Fatalf("exit = %d, want %d", got, proto.ExitTimeout)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the exec kept waiting long after the approval timeout")
 	}
 }
 

@@ -554,6 +554,7 @@ func (s *Server) recordMux(ctx context.Context, mc *muxConn, req proto.Request, 
 	req.Source = sourceFor(ctx, req)
 	entry := auditFromRequest(req, resp, s.redact)
 	entry.Detail = s.redact(detail)
+	auditDeviceFor(ctx, &entry)
 	s.audit.write(entry)
 	s.logRequest(req, entry, resp, reqID)
 }

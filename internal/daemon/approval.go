@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"sort"
 	"sync"
 	"time"
 
@@ -26,6 +27,18 @@ type approvalHub struct {
 	timeout time.Duration
 	log     *log.Logger
 	redact  func(string) string
+	// emit publishes one approval event to the mux event bus (topic
+	// approvals); haveMux reports whether any mux connection is subscribed to
+	// that topic. Both are set by New; nil means "legacy attach only".
+	emit    func(proto.Event)
+	haveMux func() bool
+}
+
+// decisionMsg is what an answerer sends down the pending channel: the yes/no
+// and who said it.
+type decisionMsg struct {
+	allow bool
+	by    string
 }
 
 type approvalClient struct {
@@ -35,9 +48,11 @@ type approvalClient struct {
 }
 
 // pendingApproval is the reply channel for one outstanding approval, so an
-// answer from any front end reaches the ask that is waiting for it.
+// answer from any front end reaches the ask that is waiting for it. ap is the
+// request itself, kept so approval_list can show what is waiting.
 type pendingApproval struct {
-	ch chan proto.Decision
+	ch chan decisionMsg
+	ap proto.Approval
 }
 
 func newApprovalHub(timeout time.Duration, lg *log.Logger) *approvalHub {
@@ -71,11 +86,9 @@ func (h *approvalHub) serve(conn net.Conn, role string) {
 		left := len(h.clients)
 		h.mu.Unlock()
 		_ = conn.Close()
-		if left == 0 {
-			// Nobody can answer any more: refuse instead of leaving the agent
-			// waiting for the timeout.
-			h.abortAll()
-		}
+		// A detaching front end does NOT abort pending approvals: another
+		// front end (or a mux subscriber) may still answer, and design #414
+		// wants them to live until answered or timed out.
 		h.logEvent(logInfo, "approval", "front end detached", "connected", left)
 	}()
 
@@ -94,7 +107,7 @@ func (h *approvalHub) serve(conn net.Conn, role string) {
 				return
 			}
 			if d.Op == proto.OpDecide {
-				h.answer(d)
+				h.answer(d, "local")
 			}
 		}
 	}()
@@ -126,71 +139,95 @@ func (h *approvalHub) serve(conn net.Conn, role string) {
 // The request goes to the desktop window when one is attached: its window is
 // the human's, and the on-demand agent only draws dialogs when no GUI is
 // running. With no front end at all the answer is immediate.
-func (h *approvalHub) ask(ctx context.Context, ap proto.Approval) (bool, string) {
+func (h *approvalHub) ask(ctx context.Context, ap proto.Approval) (allow bool, code string, by string) {
 	h.mu.Lock()
 	audience := h.audienceLocked()
-	if len(audience) == 0 {
+	mux := h.haveMux != nil && h.haveMux()
+	if len(audience) == 0 && !mux {
 		h.mu.Unlock()
-		return false, proto.ErrApprovalUnavailable
+		return false, proto.ErrApprovalUnavailable, ""
 	}
-	ch := make(chan proto.Decision, 1)
-	h.pending[ap.ID] = &pendingApproval{ch: ch}
+	ch := make(chan decisionMsg, 1)
+	h.pending[ap.ID] = &pendingApproval{ch: ch, ap: ap}
 	h.mu.Unlock()
 
 	defer func() {
 		h.mu.Lock()
 		delete(h.pending, ap.ID)
 		h.mu.Unlock()
-		h.sendTo(audience, proto.Event{Type: proto.EventApprovalClosed, ID: ap.ID})
+		decision := "deny"
+		if allow {
+			decision = "allow"
+		}
+		closed := proto.Event{Type: proto.EventApprovalClosed, ID: ap.ID, By: by, Decision: decision}
+		h.sendTo(audience, closed)
+		if h.emit != nil {
+			h.emit(closed)
+		}
 	}()
 
-	h.sendTo(audience, proto.Event{Type: proto.EventApprovalRequest, Approval: &ap})
+	req := proto.Event{Type: proto.EventApprovalRequest, ID: ap.ID, Approval: &ap}
+	h.sendTo(audience, req)
+	if h.emit != nil {
+		h.emit(req)
+	}
 
 	timer := time.NewTimer(h.timeout)
 	defer timer.Stop()
 
 	select {
 	case d := <-ch:
-		if d.Allow {
-			return true, ""
+		if d.allow {
+			return true, "", d.by
 		}
-		return false, proto.ErrApprovalDenied
+		return false, proto.ErrApprovalDenied, d.by
 	case <-timer.C:
 		h.logEvent(logWarn, "approval", "approval timed out",
 			"id", ap.ID, "host", ap.Host, "timeout", h.timeout)
-		return false, proto.ErrApprovalTimeout
+		return false, proto.ErrApprovalTimeout, ""
 	case <-ctx.Done():
-		return false, proto.ErrApprovalTimeout
+		return false, proto.ErrApprovalTimeout, ""
 	}
 }
 
-// abortAll denies every pending request.
-func (h *approvalHub) abortAll() {
+// pendingList returns every approval still waiting for an answer, oldest
+// first. It is the answer to the approval_list op.
+func (h *approvalHub) pendingList() []proto.Approval {
 	h.mu.Lock()
-	chs := make([]chan proto.Decision, 0, len(h.pending))
-	for _, p := range h.pending {
-		chs = append(chs, p.ch)
+	type entry struct {
+		id string
+		ap proto.Approval
+	}
+	out := make([]entry, 0, len(h.pending))
+	for id, p := range h.pending {
+		out = append(out, entry{id: id, ap: p.ap})
 	}
 	h.mu.Unlock()
-	for _, ch := range chs {
-		select {
-		case ch <- proto.Decision{Allow: false}:
-		default:
-		}
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	aps := make([]proto.Approval, 0, len(out))
+	for _, e := range out {
+		aps = append(aps, e.ap)
 	}
+	return aps
 }
 
-func (h *approvalHub) answer(d proto.Decision) {
+// answer delivers one decision to the waiting ask and reports whether this
+// answer won: the first one does, a later one gets approval_already_decided
+// from the caller. by names who answered ("device_id:device_name", or "local"
+// for a locally attached front end).
+func (h *approvalHub) answer(d proto.Decision, by string) bool {
 	h.mu.Lock()
 	p, ok := h.pending[d.ID]
-	h.mu.Unlock()
 	if !ok {
-		return
+		h.mu.Unlock()
+		return false
 	}
-	select {
-	case p.ch <- d:
-	default: // already answered
-	}
+	// First answer wins: the pending entry is taken out of the map under the
+	// lock, so a second answer (however close behind) finds nothing to take.
+	delete(h.pending, d.ID)
+	h.mu.Unlock()
+	p.ch <- decisionMsg{allow: d.Allow, by: by} // buffered (1): never blocks
+	return true
 }
 
 // audienceLocked returns the front ends that should see a new approval: every

@@ -166,8 +166,11 @@ const (
 	ErrApprovalTimeout = "approval_timeout"
 	// ErrApprovalUnavailable: approval is required but no front end is attached.
 	ErrApprovalUnavailable = "approval_unavailable"
-	ErrInternal            = "internal"
-	ErrLocked              = "locked"
+	// ErrAlreadyDecided: the approval was already answered (or timed out)
+	// before this answer arrived. First answer wins.
+	ErrAlreadyDecided = "approval_already_decided"
+	ErrInternal       = "internal"
+	ErrLocked         = "locked"
 	// ErrUnlockRequired: the vault is locked and nobody could be asked for
 	// the master password (no window, no terminal, no askpass helper).
 	ErrUnlockRequired = "unlock_required"
@@ -196,11 +199,17 @@ type Approval struct {
 	Source string `json:"source,omitempty"`
 }
 
-// Event is one message on an attached connection.
+// Event is one message on an attached connection, and the payload of an
+// approvals-topic event on the mux path (approval_request / approval_closed).
 type Event struct {
 	Type     string    `json:"type"`
 	ID       string    `json:"id,omitempty"`
 	Approval *Approval `json:"approval,omitempty"`
+	// By and Decision are set on approval_closed only: who answered
+	// ("device_id:device_name", or "local" for a local attached front end) and
+	// what they said ("allow" or "deny").
+	By       string `json:"by,omitempty"`
+	Decision string `json:"decision,omitempty"`
 }
 
 // Decision answers an approval from a front end.
@@ -309,6 +318,9 @@ type Response struct {
 	// Monitor is the answer to OpMonitorHistory and OpMonitorPurge only;
 	// other ops leave it nil.
 	Monitor *MonitorHistory `json:"monitor,omitempty"`
+	// Approvals is the answer to approval_list: every approval still waiting
+	// for an answer, oldest first. Other ops leave it nil.
+	Approvals []Approval `json:"approvals,omitempty"`
 	// Config is the answer to OpConfigEdit: the action applied and a one-line
 	// summary of what changed.
 	Config *ConfigEditResult `json:"config,omitempty"`

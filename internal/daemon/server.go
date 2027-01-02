@@ -138,10 +138,13 @@ type Server struct {
 	hostDialMu   sync.Mutex
 	hostDialSems map[string]chan struct{}
 
-	protected    []string
-	secretsMu    sync.RWMutex
-	secrets      []string
-	redactTokens bool
+	protected []string
+	// protectedPrefixes are path prefixes that are off limits including their
+	// dot-suffixed variants: the audit log and every audit.log.<stamp> archive.
+	protectedPrefixes []string
+	secretsMu         sync.RWMutex
+	secrets           []string
+	redactTokens      bool
 
 	// Health samplers, one per live shell, keyed by session id and by shell.
 	// A sampler starts with its session and is released when the session
@@ -237,6 +240,20 @@ func New(opts Options) (*Server, error) {
 		}
 	}
 	s.protected = protectedPaths(opts.VaultPath, auditPath)
+	if auditPath != "" {
+		// The rotation archives live next to the active file as
+		// audit.log.<stamp>; the whole prefix is denied, not just the file
+		// that exists right now.
+		s.protectedPrefixes = append(s.protectedPrefixes, filepath.Clean(auditPath))
+	}
+	if dir, derr := appdir.Dir(); derr == nil {
+		// Server-side state the client has no business reading or overwriting:
+		// the copilot transcripts and the monitor history.
+		s.protected = append(s.protected,
+			filepath.Join(dir, "ai-sessions"),
+			filepath.Join(dir, "monitor"),
+		)
+	}
 	if home, err := os.UserHomeDir(); err == nil {
 		s.protected = append(s.protected, filepath.Join(home, ".ssh"))
 	}
@@ -264,6 +281,47 @@ func New(opts Options) (*Server, error) {
 	s.audit.redact = s.redact
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
 	s.hub.redact = s.redact
+	// Approvals also travel over the mux path: every subscriber of the
+	// approvals topic (which needs the approve capability to subscribe at all)
+	// sees the request, and any human-only device with approve may answer it.
+	//
+	// The events go out through one queue drained by one goroutine: publish
+	// writes to the subscriber's socket, and a socket whose reader stopped
+	// reading can block a write indefinitely (named pipes do that at once).
+	// The request waiting for its approval must never ride on that write.
+	// Order is kept (request before closed) because a single goroutine drains.
+	approvalEvents := make(chan proto.Event, 64)
+	go func() {
+		for {
+			select {
+			case ev := <-approvalEvents:
+				payload := map[string]any{"type": ev.Type}
+				if ev.ID != "" {
+					payload["id"] = ev.ID
+				}
+				if ev.Approval != nil {
+					payload["approval"] = ev.Approval
+				}
+				if ev.By != "" {
+					payload["by"] = ev.By
+				}
+				if ev.Decision != "" {
+					payload["decision"] = ev.Decision
+				}
+				s.bus.publish(wire.TopicApprovals, payload)
+			case <-s.closed:
+				return
+			}
+		}
+	}()
+	s.hub.emit = func(ev proto.Event) {
+		select {
+		case approvalEvents <- ev:
+		case <-s.closed:
+		default: // queue full: subscribers are not reading; never block the ask
+		}
+	}
+	s.hub.haveMux = func() bool { return s.bus.hasSubscriber(wire.TopicApprovals) }
 
 	s.hostDialSems = map[string]chan struct{}{}
 	s.pool = newConnPool(s.dialChain, func(h *config.Host) time.Duration {
@@ -686,6 +744,7 @@ func (s *Server) handle(conn net.Conn, req proto.Request) proto.Response {
 	ctx, cancel := context.WithCancel(withDialSource(
 		withRequestID(context.Background(), reqID), sourceFor(nil, req)))
 	defer cancel()
+	ctx, _ = withApproverSlot(ctx)
 
 	// If the client goes away (Ctrl-C, crashed agent), stop the remote work.
 	watchDone := make(chan struct{})
@@ -958,6 +1017,9 @@ func (s *Server) record(ctx context.Context, req proto.Request, resp proto.Respo
 	// came from the authenticated device, never from the request body.
 	req.Source = sourceFor(ctx, req)
 	entry := auditFromRequest(req, resp, s.redact)
+	// Six identity fields: the connection's device (or "local" for the legacy
+	// IPC path) and who answered the approval, when one was asked.
+	auditDeviceFor(ctx, &entry)
 	s.audit.write(entry)
 	s.logRequest(req, entry, resp, reqID)
 }
