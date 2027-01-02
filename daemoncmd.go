@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -22,10 +27,14 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/client"
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/onagent"
+	"github.com/nonex-code/hufu-ssh/internal/prompt"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/servconf"
+	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 	"github.com/nonex-code/hufu-ssh/internal/update"
 	"github.com/nonex-code/hufu-ssh/internal/version"
 )
@@ -80,11 +89,9 @@ func cmdDaemon(args []string) int {
 }
 
 // cmdServe is the server form: the credential holder, run in the foreground on
-// a server or a jump host. It behaves like "hufu-ssh daemon" today (same vault,
-// same endpoint, same local IPC protocol). --listen is validated here so that
-// "a non-loopback bind needs --allow-remote" is pinned now, but the network
-// transport itself (TLS) is not in this build: --listen is refused instead of
-// being accepted and silently serving nothing.
+// a server or a jump host, and — with --listen — reachable from paired client
+// devices over TLS. Without --listen it serves the local endpoint only, the
+// same way "hufu-ssh daemon" does.
 func cmdServe(args []string) int {
 	spec := map[string]bool{
 		"vault": true, "endpoint": true,
@@ -101,19 +108,17 @@ func cmdServe(args []string) int {
 	if err := checkServeListen(f.str("listen", ""), f.bool("allow-remote")); err != nil {
 		fatalf("%v", err)
 	}
-	return runServerForeground(f)
+	return runServe(f)
 }
 
-// Errors checkServeListen can return, so tests can tell the policy refusal
-// from "the feature is not built yet".
-var (
-	errListenNeedsAllowRemote = errors.New("a non-loopback --listen needs --allow-remote")
-	errListenNotBuilt         = errors.New("--listen is not available in this build: the network transport (TLS) is not implemented yet")
-)
+// errListenNeedsAllowRemote is the refusal for a network bind without the
+// explicit opt-in: exposing the credential holder to a network is a decision,
+// not a default.
+var errListenNeedsAllowRemote = errors.New("a non-loopback --listen needs --allow-remote")
 
 // checkServeListen validates --listen / --allow-remote. Binding anything but
 // loopback exposes the credential holder to the network, so it takes the
-// explicit --allow-remote; every other --listen is refused until TLS exists.
+// explicit --allow-remote.
 func checkServeListen(listen string, allowRemote bool) error {
 	if listen == "" {
 		return nil
@@ -125,7 +130,7 @@ func checkServeListen(listen string, allowRemote bool) error {
 	if !isLoopbackHost(host) && !allowRemote {
 		return fmt.Errorf("--listen %s: %w", listen, errListenNeedsAllowRemote)
 	}
-	return errListenNotBuilt
+	return nil
 }
 
 // isLoopbackHost reports whether host names this machine only. An empty host
@@ -440,4 +445,197 @@ func cmdRollbackWith(rollback func() error) int {
 	}
 	fmt.Fprintln(os.Stderr, "hufu-ssh: previous executable restored; restart the app")
 	return 0
+}
+
+// runServe is the "serve" body. It unlocks the vault itself (OwnVault: the
+// daemon keeps the master key, so it can drop it on vault_lock and take it
+// again on unlock without the window process), optionally listens for devices
+// over TLS, and serves until interrupted.
+func runServe(f *flags) int {
+	ep, err := endpointFor(f)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	vp, err := agent.DefaultVaultPath(f.str("vault", ""))
+	if err != nil {
+		fatalf("%v", err)
+	}
+	var override time.Duration
+	if v := f.str("idle-lock", ""); v != "" {
+		d, perr := time.ParseDuration(v)
+		if perr != nil {
+			fatalf("--idle-lock: %v", perr)
+		}
+		override = d
+	}
+	lg := log.New(os.Stderr, "hufu-ssh: ", log.LstdFlags)
+
+	netOpts, err := buildNetworkOptions(vp, f.str("listen", ""), lg)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(vp); err == nil && fi.Mode().Perm()&0o077 != 0 {
+			lg.Printf("warning: %s is readable by other users (mode %04o)", vp, fi.Mode().Perm())
+		}
+	}
+
+	plain, pw, err := agent.Unlock(vp, terminalPrompter, lg)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	cfg, err := config.Parse(plain, filepath.Dir(vp))
+	if err != nil {
+		fatalf("config: %v", err)
+	}
+	switch {
+	case f.bool("no-idle-lock"):
+		cfg.Defaults.IdleLock = -1
+	case override != 0:
+		cfg.Defaults.IdleLock = config.Duration(override)
+	}
+	srv, err := daemon.New(daemon.Options{
+		Config:      cfg,
+		Endpoint:    ep,
+		VaultPath:   vp,
+		Logger:      lg,
+		AuditPath:   f.str("audit-log", ""),
+		MFAPrompt:   prompt.MFA,
+		SessionInit: true,
+		Network:     netOpts,
+		OwnVault:    true,
+		VaultKey:    pw,
+	})
+	if err != nil {
+		fatalf("%v", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	lg.Printf("vault %s unlocked", vp)
+	lg.Printf("endpoint %s", ep)
+	if netOpts != nil {
+		lg.Printf("listening on tls://%s (server_id %s)", netOpts.Addr, netOpts.ServerID)
+		if netOpts.RemoteUnlock {
+			lg.Printf("remote unlock: enabled (allow_remote_unlock=true)")
+		} else {
+			lg.Printf("remote unlock: disabled (allow_remote_unlock=false)")
+		}
+	}
+	lg.Printf("%d host(s) available", len(cfg.Aliases()))
+	lg.Printf("idle lock: %s", time.Duration(cfg.Defaults.IdleLock))
+	lg.Printf("ready; press Ctrl-C to lock")
+	if err := srv.Serve(ctx); err != nil {
+		lg.Printf("stopped: %v", err)
+		return 1
+	}
+	lg.Printf("stopped, keys dropped")
+	return 0
+}
+
+// buildNetworkOptions wires the network side of serve from the server's own
+// files: server.json (device ledger, remote-unlock switch, server id) and
+// server.key (the server's identity; generated on first use). It returns nil
+// when --listen was not given: the local endpoint only.
+func buildNetworkOptions(vaultPath, listen string, lg *log.Logger) (*daemon.NetworkOptions, error) {
+	if strings.TrimSpace(listen) == "" {
+		return nil, nil
+	}
+	dir := filepath.Dir(vaultPath)
+	load, err := servconf.LoadServer(dir)
+	if err != nil {
+		return nil, fmt.Errorf("server.json: %w", err)
+	}
+	if load.Warning != "" {
+		lg.Printf("warning: %s", load.Warning)
+	}
+	srv := load.Server
+	if srv == nil {
+		srv, err = servconf.NewServer(version.Value)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := servconf.SaveServer(dir, srv); err != nil {
+			return nil, err
+		}
+		lg.Printf("created %s (server_id %s)", servconf.ServerPath(dir), srv.ServerID)
+	}
+	key, keyLoad, created, err := serverauth.LoadOrGenerateServerKey(servconf.KeyPath(dir))
+	if err != nil {
+		return nil, fmt.Errorf("server key: %w", err)
+	}
+	if created {
+		lg.Printf("generated server key %s", servconf.KeyPath(dir))
+	}
+	if keyLoad.Warning != "" {
+		lg.Printf("warning: %s", keyLoad.Warning)
+	}
+	id, err := serverauth.NewIdentity(key, "hufu-ssh", time.Now())
+	if err != nil {
+		return nil, err
+	}
+	ledger := load.TrustedDevices()
+	lookup := func(pub ed25519.PublicKey) (serverauth.Device, bool) {
+		for _, d := range ledger {
+			if d.Revoked {
+				continue
+			}
+			p, ok := parseDevicePubKey(d.PubKey)
+			if !ok || !p.Equal(pub) {
+				continue
+			}
+			return serverauth.Device{ID: d.ID, Name: d.Name, Kind: d.Kind, Caps: d.Caps}, true
+		}
+		return serverauth.Device{}, false
+	}
+	tlsCfg, err := serverauth.ServerTLSConfig(id, lookup)
+	if err != nil {
+		return nil, err
+	}
+	remote := load.RemoteUnlockAllowed()
+	if runtime.GOOS == "windows" && remote {
+		// Until the Windows ACL check exists, a server.json mode cannot be
+		// verified, so the remote-unlock switch is never honoured there.
+		remote = false
+		lg.Printf("warning: allow_remote_unlock is ignored on windows until the ACL check exists")
+	}
+	return &daemon.NetworkOptions{
+		Addr:         listen,
+		TLS:          tlsCfg,
+		Lookup:       lookup,
+		ServerID:     srv.ServerID,
+		Schema:       srv.Schema,
+		RemoteUnlock: remote,
+	}, nil
+}
+
+// parseDevicePubKey reads a device's Ed25519 public key from server.json. The
+// canonical form is standard base64 of the 32-byte key, optionally prefixed
+// with "ed25519:"; hex and PEM are accepted too.
+func parseDevicePubKey(s string) (ed25519.PublicKey, bool) {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "ed25519:")
+	if strings.HasPrefix(s, "-----BEGIN") {
+		block, _ := pem.Decode([]byte(s))
+		if block == nil {
+			return nil, false
+		}
+		if pub, err := x509.ParsePKIXPublicKey(block.Bytes); err == nil {
+			if ed, ok := pub.(ed25519.PublicKey); ok {
+				return ed, true
+			}
+		}
+		return nil, false
+	}
+	if raw, err := base64.StdEncoding.DecodeString(s); err == nil && len(raw) == ed25519.PublicKeySize {
+		return ed25519.PublicKey(raw), true
+	}
+	if raw, err := hex.DecodeString(s); err == nil && len(raw) == ed25519.PublicKeySize {
+		return ed25519.PublicKey(raw), true
+	}
+	return nil, false
 }

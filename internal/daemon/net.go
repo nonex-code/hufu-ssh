@@ -1,0 +1,366 @@
+package daemon
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/serverauth"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
+)
+
+// NetworkOptions wires the network side of the server (the C/S mode). A nil
+// *NetworkOptions on Options means "local endpoint only", which is today's
+// daemon.
+type NetworkOptions struct {
+	// Addr is the TCP address the TLS listener binds (host:port).
+	Addr string
+	// TLS is the server-side tls.Config from internal/serverauth: TLS 1.3,
+	// client certificate required, checked against the device ledger.
+	TLS *tls.Config
+	// Lookup maps a client certificate to a paired device.
+	Lookup serverauth.DeviceLookup
+	// ServerID and Schema come from server.json (internal/servconf) and are
+	// reported in hello and server_info.
+	ServerID string
+	Schema   int
+	// RemoteUnlock is the effective allow_remote_unlock switch: true only when
+	// server.json was trusted (POSIX 0600) and, on Windows, never until the ACL
+	// check exists.
+	RemoteUnlock bool
+}
+
+// helloDeadline bounds how long a network connection may take to send its
+// hello frame before the server closes it.
+const helloDeadline = 3 * time.Second
+
+// localDevice is the identity of a local IPC connection: the socket's
+// permissions (0700/0600) or the pipe SDDL are its authentication, so it is
+// the machine's own user, holding every capability.
+func localDevice() wire.DeviceIdentity {
+	caps := make([]string, 0, len(serverauth.AllCaps))
+	for _, c := range serverauth.AllCaps {
+		caps = append(caps, string(c))
+	}
+	name := ""
+	for _, k := range []string{"USERNAME", "USER", "LOGNAME"} {
+		if v := os.Getenv(k); v != "" {
+			name = v
+			break
+		}
+	}
+	return wire.DeviceIdentity{ID: "local", Name: name, Kind: wire.DeviceLocal, Caps: caps}
+}
+
+// deviceOfConn reads the authenticated device off the connection itself —
+// never off a request field.
+func (s *Server) deviceOfConn(conn net.Conn, network string) (wire.DeviceIdentity, error) {
+	if network != ipcNetworkTLS() {
+		return localDevice(), nil
+	}
+	tc, ok := conn.(*tls.Conn)
+	if !ok {
+		return wire.DeviceIdentity{}, errors.New("tls connection expected")
+	}
+	if s.net == nil || s.net.Lookup == nil {
+		return wire.DeviceIdentity{}, errors.New("no device ledger on this server")
+	}
+	st := tc.ConnectionState()
+	dev, ok := serverauth.DeviceOf(&st, s.net.Lookup)
+	if !ok {
+		return wire.DeviceIdentity{}, errors.New("device certificate is not in the ledger")
+	}
+	return wire.DeviceIdentity{ID: dev.ID, Name: dev.Name, Kind: dev.Kind, Caps: dev.Caps}, nil
+}
+
+// serverInfo is the one structure hello's answer and the server_info op both
+// return.
+func (s *Server) serverInfo(dev wire.DeviceIdentity) wire.ServerInfo {
+	info := wire.ServerInfo{
+		Proto:     wire.Proto,
+		MinProto:  wire.MinProto,
+		Server:    wire.ServerIdentity{Version: versionValue()},
+		Unlocked:  !s.vaultLocked(),
+		ProtoCaps: wire.ProtoCaps,
+		Epoch:     s.epochs,
+		Device:    dev,
+	}
+	if s.net != nil {
+		info.Server.ServerID = s.net.ServerID
+		info.Server.Schema = s.net.Schema
+	}
+	return info
+}
+
+// muxGate enforces the capability table for one op on the mux path. The table
+// is fail-closed: an op missing from it is refused, not allowed.
+func (s *Server) muxGate(dev wire.DeviceIdentity, op string) *proto.Error {
+	caps, humanOnly, known := requiredCaps(op)
+	if !known {
+		return &proto.Error{Code: proto.ErrUnsupported, Message: fmt.Sprintf("op %q is not served over the network path yet", op)}
+	}
+	if humanOnly && serverauth.IsMachineKind(dev.Kind) {
+		return &proto.Error{Code: proto.ErrBlocked,
+			Message: fmt.Sprintf("%s is a human-only operation; a %s device may not call it", op, dev.Kind)}
+	}
+	for _, need := range caps {
+		if !deviceHasCap(dev.Caps, need) {
+			return &proto.Error{Code: proto.ErrBlocked,
+				Message: fmt.Sprintf("this device lacks the %s capability required by %s", need, op)}
+		}
+	}
+	return nil
+}
+
+// lockedRefuses reports whether a request must be refused because the vault
+// is locked. The three ops that keep working are exactly the ones that ask
+// about the server and the ones that can open it again.
+func (s *Server) lockedRefuses(op string) bool {
+	if !s.vaultLocked() {
+		return false
+	}
+	switch op {
+	case "server_info", "unlock", "vault_lock":
+		return false
+	}
+	return true
+}
+
+// ipcNetworkTLS is the transport name of the TLS listener. It matches the name
+// internal/ipc and internal/wire use; wire.LegacyAllowed refuses it.
+func ipcNetworkTLS() string { return "tls" }
+
+// serveMux runs the mux path of a connection: the first frame must be a hello
+// (within helloDeadline on a network connection), then requests carry ids and
+// are answered with {id, done:true, resp}.
+func (s *Server) serveMux(conn net.Conn, body io.Reader, first *wire.Frame, dev wire.DeviceIdentity, writeMu *sync.Mutex) {
+	rd := wire.NewReader(body)
+	if first.Kind != wire.KindHello || first.Hello == nil {
+		_ = writeAck(conn, writeMu, &wire.HelloAck{Op: wire.OpHello, OK: false,
+			Error: &proto.Error{Code: proto.ErrUsage, Message: "the first frame on this connection must be hello"}})
+		return
+	}
+	if _, perr := wire.Negotiate(wire.Proto, wire.MinProto, first.Hello.Proto); perr != nil {
+		_ = writeAck(conn, writeMu, &wire.HelloAck{Op: wire.OpHello, OK: false, Error: perr})
+		s.serverLogEvent(logWarn, "daemon", "", "hello refused", "err", perr.Message)
+		return
+	}
+	info := s.serverInfo(dev)
+	if err := writeAck(conn, writeMu, &wire.HelloAck{Op: wire.OpHello, OK: true, ServerInfo: &info}); err != nil {
+		return
+	}
+	// The hello deadline was for the first frame only; the connection may now
+	// stay open as long as the client likes.
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Hour))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+
+	for {
+		frame, err := rd.Next()
+		if err != nil {
+			return
+		}
+		switch frame.Kind {
+		case wire.KindRequest:
+			if frame.Request == nil || frame.Request.ID == "" {
+				continue
+			}
+			// A frame carrying both id and sub is malformed: id belongs to a
+			// request, sub to a stream or subscription.
+			if hasSubField(frame.Raw) {
+				_ = writeError(conn, writeMu, frame.Request.ID, proto.ErrUsage,
+					"a frame may not carry both id and sub")
+				return
+			}
+			req := frame.Request
+			wg.Add(1)
+			go func(id string, body proto.Request, raw json.RawMessage) {
+				defer wg.Done()
+				s.serveMuxRequest(ctx, conn, writeMu, dev, id, body, raw)
+			}(req.ID, req.Request, frame.Raw)
+		case wire.KindResponse, wire.KindStream, wire.KindEvent, wire.KindClosed:
+			// Client-to-server frames of these kinds are ignored: streams and
+			// subscriptions arrive in a later step.
+		case wire.KindHello:
+			// A second hello on the same connection is ignored.
+		}
+	}
+}
+
+// serveMuxRequest answers one request on the mux path.
+func (s *Server) serveMuxRequest(ctx context.Context, conn net.Conn, writeMu *sync.Mutex,
+	dev wire.DeviceIdentity, id string, req proto.Request, raw json.RawMessage) {
+	start := time.Now()
+	reqID := newID()[:12]
+	s.bumpLastUse()
+
+	resp := s.muxDispatch(ctx, req, raw, dev)
+	resp.Action = req.Op
+	if resp.Host == "" {
+		resp.Host = req.Host
+	}
+	resp.DurationMs = time.Since(start).Milliseconds()
+	s.redactResponse(&resp)
+	s.record(req, resp, reqID)
+
+	// server_info is answered with the hello structure (the same ServerInfo the
+	// handshake carried); every other op answers with {id, done:true, resp}.
+	if req.Op == "server_info" {
+		info := s.serverInfo(dev)
+		ack := &wire.HelloAck{Op: wire.OpHello, OK: resp.OK}
+		if resp.OK {
+			ack.ServerInfo = &info
+		} else {
+			ack.Error = resp.Error
+		}
+		_ = writeAck(conn, writeMu, ack)
+		return
+	}
+	writeMu.Lock()
+	err := wire.Encode(conn, &wire.Frame{Kind: wire.KindResponse, Response: &wire.Response{ID: id, Resp: resp}})
+	writeMu.Unlock()
+	if err != nil {
+		s.serverLogEvent(logWarn, "daemon", "", "write response", "err", err)
+	}
+}
+
+// muxDispatch applies the gates and runs one request.
+func (s *Server) muxDispatch(ctx context.Context, req proto.Request, raw json.RawMessage, dev wire.DeviceIdentity) proto.Response {
+	if perr := s.muxGate(dev, req.Op); perr != nil {
+		return proto.Response{Error: perr, Host: req.Host}
+	}
+	if s.lockedRefuses(req.Op) {
+		return fail(proto.ErrLocked, "the vault is locked: unlock it on the server machine with `hufu-ssh serve`, or over `unlock` when remote unlock is enabled", req.Host)
+	}
+	switch req.Op {
+	case "server_info":
+		return proto.Response{OK: true, Host: req.Host}
+	case "unlock":
+		return s.handleUnlock(dev, raw)
+	case "vault_lock":
+		if err := s.lockVault(); err != nil {
+			return fail(proto.ErrInternal, err.Error(), req.Host)
+		}
+		return proto.Response{OK: true, Host: req.Host}
+	}
+	dctx, cancel := context.WithCancel(withDialSource(ctx, req.SourceOrDefault()))
+	defer cancel()
+	return s.dispatch(dctx, req)
+}
+
+// handleUnlock opens the vault for a paired human device. The passphrase is
+// read from the raw request line ("passphrase") and is never logged, never
+// audited and never kept beyond the unlock.
+func (s *Server) handleUnlock(dev wire.DeviceIdentity, raw json.RawMessage) proto.Response {
+	var body struct {
+		Passphrase string `json:"passphrase"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.Passphrase == "" {
+		return fail(proto.ErrUsage, "unlock needs a passphrase", "")
+	}
+	if s.net == nil || !s.net.RemoteUnlock {
+		return fail(proto.ErrBlocked,
+			"remote unlock is disabled on this server (allow_remote_unlock is off, or server.json is not trusted); unlock it on the server machine", "")
+	}
+	if s.unlockLimiter != nil && !s.unlockLimiter.Allow(dev.ID) {
+		return fail(proto.ErrBlocked,
+			fmt.Sprintf("too many unlock attempts; retry in %s", s.unlockLimiter.RetryAfter(dev.ID).Round(time.Second)), "")
+	}
+	if err := s.unlockVault(body.Passphrase); err != nil {
+		return fail(proto.ErrAuth, "wrong master password (or the vault is corrupted)", "")
+	}
+	return proto.Response{OK: true}
+}
+
+// serveLegacy runs the proto 1 path: one JSON request in, one JSON response
+// out, exactly the bytes the CLI and the window have always exchanged. It is
+// allowed on local IPC transports only.
+func (s *Server) serveLegacy(conn net.Conn, bc *bufConn, raw json.RawMessage, network string) {
+	if !wire.LegacyAllowed(network) {
+		s.serverLogEvent(logWarn, "daemon", "", "legacy request refused on a network connection")
+		return
+	}
+	var req proto.Request
+	if err := json.Unmarshal(raw, &req); err != nil {
+		s.serverLogEvent(logWarn, "daemon", "", "malformed request", "err", err)
+		return
+	}
+	s.bumpLastUse()
+
+	// A front end (the GUI) attaches once and keeps the connection open for
+	// approval events, so it gets no deadline.
+	if req.Op == proto.OpAttach {
+		_ = conn.SetDeadline(time.Time{})
+		s.hub.serve(bc, req.Role)
+		return
+	}
+	if s.lockedRefuses(req.Op) {
+		enc := json.NewEncoder(conn)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(fail(proto.ErrLocked, "the vault is locked", req.Host))
+		return
+	}
+	release, err := s.acquireSlot(context.Background())
+	if err != nil {
+		return
+	}
+	resp := s.handle(bc, req)
+	release()
+
+	enc := json.NewEncoder(conn)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(resp); err != nil {
+		s.serverLogEvent(logWarn, "daemon", "", "write response", "err", err)
+	}
+}
+
+// bufConn lets the legacy path keep its json.Decoder on a connection whose
+// first line has already been read through a buffered reader.
+type bufConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c *bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+// hasSubField reports whether the raw frame carries a "sub" field: such a
+// frame is a stream or subscription frame, never a request.
+func hasSubField(raw json.RawMessage) bool {
+	var h struct {
+		Sub string `json:"sub"`
+	}
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return false
+	}
+	return h.Sub != ""
+}
+
+func writeAck(conn net.Conn, mu *sync.Mutex, ack *wire.HelloAck) error {
+	if mu != nil {
+		mu.Lock()
+		defer mu.Unlock()
+	}
+	return wire.Encode(conn, &wire.Frame{Kind: wire.KindHelloAck, HelloAck: ack})
+}
+
+func writeError(conn net.Conn, mu *sync.Mutex, id, code, msg string) error {
+	if mu != nil {
+		mu.Lock()
+		defer mu.Unlock()
+	}
+	return wire.Encode(conn, &wire.Frame{Kind: wire.KindResponse,
+		Response: &wire.Response{ID: id, Resp: proto.Response{Error: &proto.Error{Code: code, Message: msg}}}})
+}
