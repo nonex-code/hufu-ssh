@@ -7,7 +7,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
-	"strings"
 	"testing"
 	"time"
 
@@ -61,8 +60,8 @@ func TestTLSWrongPinIsRefused(t *testing.T) {
 	if err == nil {
 		t.Fatal("a wrong pin must fail the connection")
 	}
-	if !strings.Contains(err.Error(), "does not match the pinned") {
-		t.Fatalf("error = %v, want the pin mismatch", err)
+	if !errors.Is(err, serverauth.ErrPinMismatch) {
+		t.Fatalf("error = %v, want serverauth.ErrPinMismatch", err)
 	}
 }
 

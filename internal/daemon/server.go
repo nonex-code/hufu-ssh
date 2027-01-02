@@ -582,6 +582,18 @@ func (s *Server) serveConn(conn net.Conn, transport string) {
 		return
 	}
 	rest := io.MultiReader(dec.Buffered(), br)
+	// A pairing request is the other pre-authentication operation (with
+	// hello): the connection has no device certificate yet, so it is one bare
+	// JSON line ({"op":"pair",...}) rather than a mux request. It is answered
+	// only on the network transport — a local socket has nothing to pair.
+	if path, _ := wire.PathFor(frame.Kind); path == wire.PathLegacy && opFromRaw(frame.Raw) == "pair" {
+		if !wire.LegacyAllowed(transport) {
+			s.servePair(conn, frame.Raw, &sync.Mutex{})
+			return
+		}
+		s.serverLogEvent(logWarn, "daemon", "", "pairing is only for network connections")
+		return
+	}
 	if path, _ := wire.PathFor(frame.Kind); path == wire.PathLegacy {
 		if !wire.LegacyAllowed(transport) {
 			s.serverLogEvent(logWarn, "daemon", "", "legacy frame refused on a network connection", "transport", transport)

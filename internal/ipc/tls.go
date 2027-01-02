@@ -2,22 +2,17 @@ package ipc
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
+	"github.com/nonex-code/hufu-ssh/internal/pairing"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
@@ -28,135 +23,19 @@ import (
 // A network connection must begin with a hello frame (see wire.LegacyAllowed).
 const NetworkTLS = "tls"
 
-// Client state files, under ~/.hufu-ssh (override with HUFU_STATE_DIR):
-//
-//	device.key    the device's Ed25519 private key, mode 0600
-//	servers.json  {"servers":[{"addr":"10.0.0.5:7443","pinned_fp":"SHA256:...",
-//	               "device_id":"dev-7f3a","device_name":"alice-laptop"}]}
-//
-// `hufu-ssh connect <pair-url>` writes both; the tls dialer here only reads
-// them. device.key holds the 64-byte Ed25519 private key as standard base64 on
-// one line (hex and PEM PKCS#8 are accepted too, so a key written by hand is
-// not a hard error).
-const (
-	DeviceKeyFile   = "device.key"
-	ServersFileName = "servers.json"
-	stateDirEnv     = "HUFU_STATE_DIR"
-)
+// stateDirEnv overrides the client state directory (tests, and a device that
+// keeps its key somewhere other than ~/.hufu-ssh).
+const stateDirEnv = "HUFU_STATE_DIR"
 
-// ServerEntry is one paired server in servers.json.
-type ServerEntry struct {
-	Addr       string `json:"addr"`
-	PinnedFP   string `json:"pinned_fp"`
-	DeviceID   string `json:"device_id,omitempty"`
-	DeviceName string `json:"device_name,omitempty"`
-}
-
-// ServersFile is the parsed servers.json.
-type ServersFile struct {
-	Servers []ServerEntry `json:"servers"`
-}
-
-// StateDir is where the client keeps device.key and servers.json.
+// StateDir is where the client keeps its pairing state: servers.json (the
+// pinned servers, see internal/pairing) and device.key (its own Ed25519 key,
+// read with serverauth.LoadServerKey). `hufu-ssh connect <pair-url>` writes
+// both; the dialer here only reads them.
 func StateDir() (string, error) {
 	if v := strings.TrimSpace(os.Getenv(stateDirEnv)); v != "" {
 		return v, nil
 	}
 	return appdir.Dir()
-}
-
-// LoadServers reads servers.json. A missing file is an empty list, not an
-// error: a client that never paired anything simply has nothing pinned.
-func LoadServers(dir string) (ServersFile, error) {
-	var f ServersFile
-	data, err := os.ReadFile(filepath.Join(dir, ServersFileName))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return f, nil
-		}
-		return f, err
-	}
-	if err := json.Unmarshal(data, &f); err != nil {
-		return f, fmt.Errorf("%s: %w", ServersFileName, err)
-	}
-	return f, nil
-}
-
-// SaveServers writes servers.json atomically with mode 0600.
-func SaveServers(dir string, f ServersFile) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := filepath.Join(dir, ServersFileName+".tmp")
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(dir, ServersFileName)); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-// LoadDeviceKey reads device.key.
-func LoadDeviceKey(dir string) (ed25519.PrivateKey, error) {
-	path := filepath.Join(dir, DeviceKeyFile)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	key, err := parseDeviceKey(data)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return key, nil
-}
-
-func parseDeviceKey(data []byte) (ed25519.PrivateKey, error) {
-	trimmed := strings.TrimSpace(string(data))
-	if strings.HasPrefix(trimmed, "-----BEGIN") {
-		block, _ := pem.Decode([]byte(trimmed))
-		if block == nil {
-			return nil, errors.New("not a PEM block")
-		}
-		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-		if err != nil {
-			return nil, err
-		}
-		ed, ok := key.(ed25519.PrivateKey)
-		if !ok {
-			return nil, errors.New("not an ed25519 key")
-		}
-		return ed, nil
-	}
-	for _, dec := range []func(string) ([]byte, error){
-		func(s string) ([]byte, error) { return base64.StdEncoding.DecodeString(s) },
-		hex.DecodeString,
-	} {
-		if raw, err := dec(trimmed); err == nil {
-			switch len(raw) {
-			case ed25519.PrivateKeySize:
-				return ed25519.PrivateKey(raw), nil
-			case ed25519.SeedSize:
-				return ed25519.NewKeyFromSeed(raw), nil
-			}
-		}
-	}
-	switch len(data) {
-	case ed25519.PrivateKeySize:
-		return ed25519.PrivateKey(data), nil
-	case ed25519.SeedSize:
-		return ed25519.NewKeyFromSeed(data), nil
-	}
-	return nil, errors.New("unrecognised device key format")
 }
 
 // tlsClientConfigOverride is set by tests, and by a caller that already holds
@@ -172,7 +51,8 @@ func SetTLSClientConfig(fn func(addr string) (*tls.Config, error)) func(addr str
 }
 
 // clientTLSConfig builds the dialing tls.Config for addr from the client's own
-// state: the device key and the server's pinned fingerprint.
+// pairing state: the entry of servers.json (internal/pairing: the pinned
+// fingerprint and the device name) and device.key (serverauth's format).
 func clientTLSConfig(addr string) (*tls.Config, error) {
 	if tlsClientConfigOverride != nil {
 		return tlsClientConfigOverride(addr)
@@ -181,25 +61,18 @@ func clientTLSConfig(addr string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	servers, err := LoadServers(dir)
+	entry, ok, err := pairing.FindServer(dir, addr)
 	if err != nil {
 		return nil, err
 	}
-	var entry *ServerEntry
-	for i := range servers.Servers {
-		if servers.Servers[i].Addr == addr {
-			entry = &servers.Servers[i]
-			break
-		}
-	}
-	if entry == nil || strings.TrimSpace(entry.PinnedFP) == "" {
+	if !ok || strings.TrimSpace(entry.Pin) == "" {
 		return nil, fmt.Errorf("no pinned fingerprint for %s: pair this device first (hufu-ssh connect <pair-url>)", addr)
 	}
-	pin, err := serverauth.ParsePin(entry.PinnedFP)
+	pin, err := serverauth.ParsePin(entry.Pin)
 	if err != nil {
 		return nil, fmt.Errorf("pinned fingerprint for %s: %w", addr, err)
 	}
-	key, err := LoadDeviceKey(dir)
+	key, err := serverauth.LoadServerKey(pairing.DeviceKeyPath(dir))
 	if err != nil {
 		return nil, fmt.Errorf("device key: %w", err)
 	}
@@ -237,7 +110,9 @@ type MuxSession struct {
 func DialMux(ctx context.Context, ep Endpoint) (*MuxSession, error) {
 	conn, err := dialRetry(ctx, ep)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNoDaemon, err)
+		// Both wrapped: callers tell "nothing listening" from "the server pin
+		// did not match" (serverauth.ErrPinMismatch).
+		return nil, fmt.Errorf("%w: %w", ErrNoDaemon, err)
 	}
 	if d, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(d)

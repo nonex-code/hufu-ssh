@@ -167,3 +167,44 @@ func TestLegacyRefusedOnNetworkTransport(t *testing.T) {
 		_ = client.Close()
 	}
 }
+
+// A locked vault answers ErrLocked, and that code maps onto exit 2 (the
+// unlock/connect class in proto.ExitCodeFor) — not 5 (blocked) and not 1.
+func TestLockedRefusalExitCode(t *testing.T) {
+	s := newTestServer(t, nil, "correct-horse")
+	dev := localDevice()
+	if resp := s.muxDispatch(context.Background(), proto.Request{Op: "vault_lock"}, nil, dev); resp.Error != nil {
+		t.Fatalf("vault_lock: %+v", resp.Error)
+	}
+	resp := s.muxDispatch(context.Background(), proto.Request{Op: proto.OpHosts}, nil, dev)
+	if resp.Error == nil || resp.Error.Code != proto.ErrLocked {
+		t.Fatalf("want ErrLocked, got %+v", resp)
+	}
+	if got := resp.ExitCodeFor(); got != proto.ExitConnect {
+		t.Fatalf("ErrLocked maps to exit %d, want %d (ExitConnect)", got, proto.ExitConnect)
+	}
+}
+
+// The capability table is internal/opcap's: a removed op is refused, and a
+// subscription topic is checked against its own capability.
+func TestOpcapGates(t *testing.T) {
+	s := newTestServer(t, nil, "correct-horse")
+	dev := wire.DeviceIdentity{ID: "d1", Kind: wire.DeviceCLI, Caps: []string{"read"}}
+	if perr := s.muxGate(dev, "lock"); perr == nil || perr.Code != proto.ErrUnsupported {
+		t.Fatalf("removed op lock must be refused, got %+v", perr)
+	}
+	if perr := subscribeGate(dev, []string{"approvals"}); perr == nil || perr.Code != proto.ErrBlocked {
+		t.Fatalf("subscribing to approvals needs approve, got %+v", perr)
+	}
+	if perr := subscribeGate(dev, []string{"alerts"}); perr != nil {
+		t.Fatalf("read may subscribe to alerts: %+v", perr)
+	}
+	if perr := subscribeGate(dev, []string{"nope"}); perr == nil || perr.Code != proto.ErrBlocked {
+		t.Fatalf("an unknown topic must be refused (fail closed), got %+v", perr)
+	}
+	resp := s.muxDispatch(context.Background(), proto.Request{Op: "subscribe"},
+		json.RawMessage(`{"topics":["alerts"]}`), dev)
+	if resp.Error == nil || resp.Error.Code != proto.ErrUnsupported {
+		t.Fatalf("subscribe on the mux path: %+v / %s", resp.Error.Code, resp.Error.Message)
+	}
+}

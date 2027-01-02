@@ -36,6 +36,12 @@ type NetworkOptions struct {
 	// server.json was trusted (POSIX 0600) and, on Windows, never until the ACL
 	// check exists.
 	RemoteUnlock bool
+	// DataDir is the server's data directory (where server.json and
+	// pair-pending.json live). The pairing handler writes to it.
+	DataDir string
+	// Ledger is the pairing ledger shared with the TLS lookup; a device that
+	// pairs is added here so its next connection authenticates.
+	Ledger *DeviceLedger
 }
 
 // helloDeadline bounds how long a network connection may take to send its
@@ -98,26 +104,6 @@ func (s *Server) serverInfo(dev wire.DeviceIdentity) wire.ServerInfo {
 		info.Server.Schema = s.net.Schema
 	}
 	return info
-}
-
-// muxGate enforces the capability table for one op on the mux path. The table
-// is fail-closed: an op missing from it is refused, not allowed.
-func (s *Server) muxGate(dev wire.DeviceIdentity, op string) *proto.Error {
-	caps, humanOnly, known := requiredCaps(op)
-	if !known {
-		return &proto.Error{Code: proto.ErrUnsupported, Message: fmt.Sprintf("op %q is not served over the network path yet", op)}
-	}
-	if humanOnly && serverauth.IsMachineKind(dev.Kind) {
-		return &proto.Error{Code: proto.ErrBlocked,
-			Message: fmt.Sprintf("%s is a human-only operation; a %s device may not call it", op, dev.Kind)}
-	}
-	for _, need := range caps {
-		if !deviceHasCap(dev.Caps, need) {
-			return &proto.Error{Code: proto.ErrBlocked,
-				Message: fmt.Sprintf("this device lacks the %s capability required by %s", need, op)}
-		}
-	}
-	return nil
 }
 
 // lockedRefuses reports whether a request must be refused because the vault
@@ -248,6 +234,20 @@ func (s *Server) muxDispatch(ctx context.Context, req proto.Request, raw json.Ra
 	switch req.Op {
 	case "server_info":
 		return proto.Response{OK: true, Host: req.Host}
+	case "subscribe":
+		// The topic rules are checked before anything else about a
+		// subscription (design W2): subscribing to approvals is an approver's
+		// right, the audit trail needs audit. The subscription itself is W3.
+		var body struct {
+			Topics []string `json:"topics"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return fail(proto.ErrUsage, "malformed subscribe request", req.Host)
+		}
+		if perr := subscribeGate(dev, body.Topics); perr != nil {
+			return proto.Response{Error: perr, Host: req.Host}
+		}
+		return fail(proto.ErrUnsupported, "subscribe is not served yet (streams and subscriptions land in W3)", req.Host)
 	case "unlock":
 		return s.handleUnlock(dev, raw)
 	case "vault_lock":
@@ -363,4 +363,13 @@ func writeError(conn net.Conn, mu *sync.Mutex, id, code, msg string) error {
 	}
 	return wire.Encode(conn, &wire.Frame{Kind: wire.KindResponse,
 		Response: &wire.Response{ID: id, Resp: proto.Response{Error: &proto.Error{Code: code, Message: msg}}}})
+}
+
+// opFromRaw reads the "op" field of a raw frame without decoding the rest.
+func opFromRaw(raw json.RawMessage) string {
+	var h struct {
+		Op string `json:"op"`
+	}
+	_ = json.Unmarshal(raw, &h)
+	return h.Op
 }

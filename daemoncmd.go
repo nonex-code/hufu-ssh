@@ -2,12 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -578,21 +573,10 @@ func buildNetworkOptions(vaultPath, listen string, lg *log.Logger) (*daemon.Netw
 	if err != nil {
 		return nil, err
 	}
-	ledger := load.TrustedDevices()
-	lookup := func(pub ed25519.PublicKey) (serverauth.Device, bool) {
-		for _, d := range ledger {
-			if d.Revoked {
-				continue
-			}
-			p, ok := parseDevicePubKey(d.PubKey)
-			if !ok || !p.Equal(pub) {
-				continue
-			}
-			return serverauth.Device{ID: d.ID, Name: d.Name, Kind: d.Kind, Caps: d.Caps}, true
-		}
-		return serverauth.Device{}, false
-	}
-	tlsCfg, err := serverauth.ServerTLSConfig(id, lookup)
+	// The ledger is shared with the pairing handler: a device that pairs over
+	// this listener is added to it and accepted on its next connection.
+	ledger := daemon.NewDeviceLedger(load.TrustedDevices())
+	tlsCfg, err := serverauth.ServerTLSConfigPairing(id, ledger.Lookup)
 	if err != nil {
 		return nil, err
 	}
@@ -606,36 +590,11 @@ func buildNetworkOptions(vaultPath, listen string, lg *log.Logger) (*daemon.Netw
 	return &daemon.NetworkOptions{
 		Addr:         listen,
 		TLS:          tlsCfg,
-		Lookup:       lookup,
+		Lookup:       ledger.Lookup,
 		ServerID:     srv.ServerID,
 		Schema:       srv.Schema,
 		RemoteUnlock: remote,
+		DataDir:      dir,
+		Ledger:       ledger,
 	}, nil
-}
-
-// parseDevicePubKey reads a device's Ed25519 public key from server.json. The
-// canonical form is standard base64 of the 32-byte key, optionally prefixed
-// with "ed25519:"; hex and PEM are accepted too.
-func parseDevicePubKey(s string) (ed25519.PublicKey, bool) {
-	s = strings.TrimSpace(s)
-	s = strings.TrimPrefix(s, "ed25519:")
-	if strings.HasPrefix(s, "-----BEGIN") {
-		block, _ := pem.Decode([]byte(s))
-		if block == nil {
-			return nil, false
-		}
-		if pub, err := x509.ParsePKIXPublicKey(block.Bytes); err == nil {
-			if ed, ok := pub.(ed25519.PublicKey); ok {
-				return ed, true
-			}
-		}
-		return nil, false
-	}
-	if raw, err := base64.StdEncoding.DecodeString(s); err == nil && len(raw) == ed25519.PublicKeySize {
-		return ed25519.PublicKey(raw), true
-	}
-	if raw, err := hex.DecodeString(s); err == nil && len(raw) == ed25519.PublicKeySize {
-		return ed25519.PublicKey(raw), true
-	}
-	return nil, false
 }

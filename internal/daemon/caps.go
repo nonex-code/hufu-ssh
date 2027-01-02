@@ -1,42 +1,55 @@
 package daemon
 
-import "github.com/nonex-code/hufu-ssh/internal/serverauth"
+import (
+	"fmt"
 
-// requiredCaps answers "what does this op need?" for a connection that is not
-// the local IPC socket: which of the seven device capabilities
-// (internal/serverauth) the caller's device must hold, and whether the op is
-// human-only (refused to a machine device, kind mcp or ai).
-//
-// The shared table is internal/opcap (opcap.Required, landing in parallel);
-// this local table has the same shape and covers the operations the mux path
-// serves today. Switching over is one line:
-//
-//	var requiredCaps = opcap.Required
-//
-// Until then an op that is not listed is refused on the mux path (fail-closed)
-// — the legacy local path still serves every op as before.
-var requiredCaps = localRequiredCaps
+	"github.com/nonex-code/hufu-ssh/internal/opcap"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
+)
 
-func localRequiredCaps(op string) (caps []string, humanOnly bool, known bool) {
-	switch op {
-	case "server_info":
-		return []string{string(serverauth.CapRead)}, false, true
-	case "unlock", "vault_lock":
-		return []string{string(serverauth.CapAdmin)}, true, true
-	case "exec", "upload", "download":
-		return []string{string(serverauth.CapExec)}, false, true
-	case "hosts", "ping", "health", "monitor_history", "alerts_query", "facts_get":
-		return []string{string(serverauth.CapRead)}, false, true
-	default:
-		return nil, false, false
+// requiredCaps is the shared op → capability table (internal/opcap): which of
+// the seven device capabilities an op needs, and whether it is human-only.
+// Unknown ops are refused (fail-closed); the legacy local path still serves
+// every op as before.
+var requiredCaps = opcap.Required
+
+// muxGate enforces the capability table for one op on the mux path.
+func (s *Server) muxGate(dev wire.DeviceIdentity, op string) *proto.Error {
+	if opcap.IsRemoved(op) {
+		return &proto.Error{Code: proto.ErrUnsupported,
+			Message: fmt.Sprintf("op %q was removed in protocol 2 (use vault_lock)", op)}
 	}
+	if _, _, known := requiredCaps(op); !known {
+		return &proto.Error{Code: proto.ErrUnsupported,
+			Message: fmt.Sprintf("op %q is not served over the network path yet", op)}
+	}
+	if err := opcap.Allowed(op, dev.Kind, dev.Caps); err != nil {
+		return &proto.Error{Code: proto.ErrBlocked, Message: err.Error()}
+	}
+	return nil
 }
 
-// deviceHasCap reports whether caps (the device's ledger entry, filtered by
-// serverauth on the way in) contains need.
-func deviceHasCap(caps []string, need string) bool {
-	for _, c := range caps {
-		if c == need {
+// subscribeGate checks a subscribe request's topics against the per-topic
+// capability table. The subscribe operation's own rule is not enough: a reader
+// holding `read` must not be able to subscribe to the approval inbox.
+func subscribeGate(dev wire.DeviceIdentity, topics []string) *proto.Error {
+	for _, topic := range topics {
+		need, known := opcap.TopicRequired(topic)
+		if !known {
+			return &proto.Error{Code: proto.ErrBlocked, Message: fmt.Sprintf("unknown subscription topic %q", topic)}
+		}
+		if !hasString(dev.Caps, need) {
+			return &proto.Error{Code: proto.ErrBlocked,
+				Message: fmt.Sprintf("subscribing to %q needs the %s capability", topic, need)}
+		}
+	}
+	return nil
+}
+
+func hasString(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
 			return true
 		}
 	}
