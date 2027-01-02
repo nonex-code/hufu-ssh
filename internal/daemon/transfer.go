@@ -50,8 +50,8 @@ func (s *Server) handleUpload(ctx context.Context, req proto.Request) proto.Resp
 	// not pop a second dialog (and approval=always would otherwise re-ask on
 	// every retry).
 	approval, denied := s.gate(ctx, h, proto.Approval{
-		Op: proto.OpUpload, Local: local, Remote: remote, Source: req.SourceOrDefault(),
-	}, gateForce(req, false), req.SourceOrDefault())
+		Op: proto.OpUpload, Local: local, Remote: remote, Source: sourceFor(ctx, req),
+	}, gateForce(req, false), sourceFor(ctx, req))
 	if denied != nil {
 		return *denied
 	}
@@ -232,8 +232,8 @@ func (s *Server) handleDownload(ctx context.Context, req proto.Request) proto.Re
 	}
 
 	approval, denied := s.gate(ctx, h, proto.Approval{
-		Op: proto.OpDownload, Local: local, Remote: remote, Source: req.SourceOrDefault(),
-	}, gateForce(req, false), req.SourceOrDefault())
+		Op: proto.OpDownload, Local: local, Remote: remote, Source: sourceFor(ctx, req),
+	}, gateForce(req, false), sourceFor(ctx, req))
 	if denied != nil {
 		return *denied
 	}

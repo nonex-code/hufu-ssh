@@ -638,7 +638,7 @@ func (s *Server) handle(conn net.Conn, req proto.Request) proto.Response {
 	// The dial path only sees a context, so the source rides along on it and
 	// the host-key callback can attribute a first-use trust to its real actor.
 	ctx, cancel := context.WithCancel(withDialSource(
-		withRequestID(context.Background(), reqID), req.SourceOrDefault()))
+		withRequestID(context.Background(), reqID), sourceFor(nil, req)))
 	defer cancel()
 
 	// If the client goes away (Ctrl-C, crashed agent), stop the remote work.
@@ -666,7 +666,7 @@ func (s *Server) handle(conn net.Conn, req proto.Request) proto.Response {
 	}
 	resp.DurationMs = time.Since(start).Milliseconds()
 	s.redactResponse(&resp)
-	s.record(req, resp, reqID)
+	s.record(ctx, req, resp, reqID)
 	return resp
 }
 
@@ -689,7 +689,7 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 	case proto.OpDownload:
 		return s.handleDownload(ctx, req)
 	case proto.OpHosts:
-		return s.handleHosts(req)
+		return s.handleHosts(ctx, req)
 	case proto.OpPing:
 		return s.handlePing(ctx, req)
 	case proto.OpHealth:
@@ -717,9 +717,9 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 // 「允许 AI 操作」 is on: a host the user turned off for AI is invisible to the
 // model, not merely unlisted. Human CLI and GUI requests list the full
 // catalogue, temporary connections included (marked temporary).
-func (s *Server) handleHosts(req proto.Request) proto.Response {
+func (s *Server) handleHosts(ctx context.Context, req proto.Request) proto.Response {
 	cfg := s.config()
-	aiFiltered := aiPolicyApplies(req)
+	aiFiltered := aiPolicyApplies(ctx, req)
 	saved := cfg.Aliases()
 	sort.Strings(saved)
 	out := make([]proto.HostInfo, 0, len(saved))
@@ -907,7 +907,10 @@ func (s *Server) secretList() []string {
 	return s.secrets
 }
 
-func (s *Server) record(req proto.Request, resp proto.Response, reqID string) {
+func (s *Server) record(ctx context.Context, req proto.Request, resp proto.Response, reqID string) {
+	// The source is settled once here from the context: on the network path it
+	// came from the authenticated device, never from the request body.
+	req.Source = sourceFor(ctx, req)
 	entry := auditFromRequest(req, resp, s.redact)
 	s.audit.write(entry)
 	s.serverLogEvent(logInfo, "daemon", reqID, "request",
@@ -976,7 +979,7 @@ func (s *Server) reportEndpointStolen(want, got string, present bool) {
 		Time:   time.Now().UTC().Format(time.RFC3339Nano),
 		Op:     "endpoint_stolen",
 		Actor:  "system",
-		Source: "server",
+		Source: proto.SourceServer,
 		Detail: s.redact(detail),
 		OK:     false,
 	})

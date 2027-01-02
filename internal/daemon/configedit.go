@@ -43,8 +43,8 @@ func (s *Server) handleConfigEdit(ctx context.Context, req proto.Request) proto.
 	approval, denied := s.gate(ctx, &config.Host{Alias: target}, proto.Approval{
 		Op:      proto.OpConfigEdit,
 		Command: configEditSummary(edit),
-		Source:  req.SourceOrDefault(),
-	}, gateForce(req, false), req.SourceOrDefault())
+		Source:  sourceFor(ctx, req),
+	}, gateForce(req, false), sourceFor(ctx, req))
 	if denied != nil {
 		return *denied
 	}

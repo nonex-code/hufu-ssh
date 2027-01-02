@@ -13,8 +13,8 @@ import (
 // point (the AI copilot or an MCP client) and therefore follows each host's
 // 「允许 AI 操作」/「AI 连接时需要确认」 switches. Human CLI and GUI traffic
 // keeps its own approval policy and is never filtered here.
-func aiPolicyApplies(req proto.Request) bool {
-	source := req.SourceOrDefault()
+func aiPolicyApplies(ctx context.Context, req proto.Request) bool {
+	source := sourceFor(ctx, req)
 	return source == proto.SourceAI || source == proto.SourceMCP
 }
 
@@ -33,7 +33,7 @@ func aiPolicyApplies(req proto.Request) bool {
 //
 // Human requests (source cli/gui) return nil immediately.
 func (s *Server) aiHostGate(ctx context.Context, req proto.Request, h *config.Host) *proto.Response {
-	if h == nil || !aiPolicyApplies(req) {
+	if h == nil || !aiPolicyApplies(ctx, req) {
 		return nil
 	}
 	cfg := s.config()
@@ -41,7 +41,7 @@ func (s *Server) aiHostGate(ctx context.Context, req proto.Request, h *config.Ho
 		resp := fail(proto.ErrBlocked,
 			fmt.Sprintf("AI 不允许操作主机 %s（服务器管理里「允许 AI 操作」已关闭）", h.Alias), req.Host)
 		s.serverLogEvent(logWarn, "aipolicy", "", "AI host denied",
-			"host", h.Alias, "source", req.SourceOrDefault(), "op", req.Op)
+			"host", h.Alias, "source", sourceFor(ctx, req), "op", req.Op)
 		return &resp
 	}
 	if !cfg.AIHostNeedsConfirm(h) {
@@ -59,7 +59,7 @@ func (s *Server) aiHostGate(ctx context.Context, req proto.Request, h *config.Ho
 		ID:       newID(),
 		Op:       req.Op,
 		Host:     h.Alias,
-		Source:   req.SourceOrDefault(),
+		Source:   sourceFor(ctx, req),
 		Reason:   fmt.Sprintf("AI 请求连接 %s，需要确认（确认后 %s内不再询问）", h.Alias, label),
 		TimeoutS: int(wait.Seconds()),
 	}
@@ -72,7 +72,7 @@ func (s *Server) aiHostGate(ctx context.Context, req proto.Request, h *config.Ho
 	}
 	until := time.Now().Add(window)
 	s.setAILease(h.Alias, until)
-	s.audit.write(auditForSource(req.SourceOrDefault(), auditEntry{
+	s.audit.write(auditForSource(sourceFor(ctx, req), auditEntry{
 		Time:      time.Now().UTC().Format(time.RFC3339Nano),
 		Op:        "ai_confirm",
 		Tool:      req.Tool,
@@ -82,7 +82,7 @@ func (s *Server) aiHostGate(ctx context.Context, req proto.Request, h *config.Ho
 		OK:        true,
 	}))
 	s.serverLogEvent(logInfo, "aipolicy", "", "AI confirm lease opened",
-		"host", h.Alias, "window", window.String(), "source", req.SourceOrDefault())
+		"host", h.Alias, "window", window.String(), "source", sourceFor(ctx, req))
 	return nil
 }
 
