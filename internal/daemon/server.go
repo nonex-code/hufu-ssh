@@ -445,23 +445,38 @@ func (s *Server) RunHuman(ctx context.Context, alias, command string, timeout ti
 // Serve listens and handles requests until the context is cancelled, a lock or
 // shutdown request arrives, or the idle timer fires.
 func (s *Server) Serve(ctx context.Context) error {
-	ln, err := s.ep.Listen()
-	if err != nil {
-		return fmt.Errorf("listen on %s: %w", s.ep, err)
+	// The endpoint names where clients reach this server. A local IPC path is
+	// listened on; a tls:// endpoint is not a local socket at all (and must
+	// never be treated as one — that would create a file named "host:port").
+	var ln net.Listener
+	if s.ep.Network != ipc.NetworkTLS {
+		var err error
+		ln, err = s.ep.Listen()
+		if err != nil {
+			return fmt.Errorf("listen on %s: %w", s.ep, err)
+		}
+		s.ln = ln
 	}
-	s.ln = ln
+	closeLocal := func() {
+		if ln != nil {
+			_ = ln.Close()
+		}
+	}
 	if s.net != nil && strings.TrimSpace(s.net.Addr) != "" {
 		if s.net.TLS == nil {
-			ln.Close()
+			closeLocal()
 			return errors.New("daemon: a network listener needs a TLS config")
 		}
 		raw, lerr := net.Listen("tcp", s.net.Addr)
 		if lerr != nil {
-			ln.Close()
+			closeLocal()
 			return fmt.Errorf("listen on %s: %w", s.net.Addr, lerr)
 		}
 		s.netLn = tls.NewListener(raw, s.net.TLS)
 		s.netAddr.Store(raw.Addr().String())
+	}
+	if ln == nil && s.netLn == nil {
+		return fmt.Errorf("daemon: nothing to listen on (endpoint %s, no network listener)", s.ep)
 	}
 	if s.onListen != nil {
 		s.onListen()
@@ -499,8 +514,10 @@ func (s *Server) Serve(ctx context.Context) error {
 			}()
 		}
 	}
-	wg.Add(1)
-	go accept(ln, s.ep.Network)
+	if ln != nil {
+		wg.Add(1)
+		go accept(ln, s.ep.Network)
+	}
 	if s.netLn != nil {
 		wg.Add(1)
 		go accept(s.netLn, ipcNetworkTLS())

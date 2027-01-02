@@ -48,8 +48,15 @@ func FromAddr(addr string) Endpoint {
 	return Endpoint{Network: networkFor(addr), Addr: addr}
 }
 
-// Listen opens the daemon side of the endpoint.
+// Listen opens the daemon side of the endpoint. Only a local IPC endpoint can
+// be listened on: a tls:// endpoint names a server to dial, never a socket
+// path. Without this guard the platform listener would treat "host:port" as a
+// file name and create a stray socket called e.g. "127.0.0.1:7448" in the
+// working directory.
 func (e Endpoint) Listen() (net.Listener, error) {
+	if e.Network == NetworkTLS {
+		return nil, fmt.Errorf("endpoint %s: a tls endpoint is dialed, not listened on", e)
+	}
 	ln, err := listen(e)
 	if err != nil {
 		return nil, err
