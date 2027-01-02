@@ -431,7 +431,7 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   tab (one tab only). The page has four parts: **built-in policies** grouped and
   ticked (a tick takes effect at once; the default set is just the 4 `block`
   ones; 「恢复默认」 writes the ticks back to the default set, i.e. `enabled`
-  empty), **your own rules** (block and review lists, each row with ✕ to
+  back to `null`), **your own rules** (block and review lists, each row with ✕ to
   delete it), **add a rule** (command / argument / path inputs plus block or
   review; all three empty is refused right on the page), and a note on **what a
   rule matches**. Changes are written straight into the vault's
@@ -843,8 +843,19 @@ The JSON inside the vault looks like this:
   `ai_confirm_window` (inherits `ai.policy.confirm_window`, else 15 minutes;
   must be > 0 and ≤ 24h), and the question comes back once the window expires
   or the host's switches / window changed. A yes is audited as `ai_confirm`
-  (「AI 确认空窗期开启 <alias> N 分钟」). Both switches live in the config for
-  now (`hufu-ssh config edit`); the window has no switch for them yet.
+  (「AI 确认空窗期开启 <alias> N 分钟」). The window edits the same fields: in
+  the server manager, the AI section of the wide detail pane (or of a narrow
+  row's expanded panel) carries the two checkboxes 「允许 AI 操作」 and
+  「AI 连接时需要确认」, a 「确认空窗期（分钟）」 box (blank inherits the global
+  default; whole minutes 1..1440 in the UI, editable only while confirmation
+  is on) and 「保存」; the list and the detail pane badge a host 「AI 不可见」 /
+  「需确认」. The two AI terminal tools (`terminal_fill` / `terminal_exec`) never
+  reach the daemon — the window applies the same pair of switches itself (a
+  `deny` host answers with the same sentence, `ai_confirm` asks in a dialog and
+  keeps the window's own lease). The clusters AI and MCP see are trimmed the
+  same way: members, declaration and roles drop the hosts AI may not touch, and
+  a cluster with no visible member disappears (human CLI and GUI keep the full
+  clusters). The config still works too (`hufu-ssh config edit`).
 - `upload_roots` / `download_roots`: optional local path allow-lists. Empty means
   no directory restriction (the vault, audit log and `~/.ssh` are always
   blocked); set them to confine AI/CLI local files to those directories.
