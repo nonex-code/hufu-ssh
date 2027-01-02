@@ -1238,7 +1238,7 @@
 
     <h3>约束</h3>
     <ul>
-      <li>主机 / 全局 <code>policy</code>：<code>block</code> 直接拒绝，<code>review</code> 弹审批，其余放行。</li>
+      <li>全局 <code>policy</code>（<code>defaults.policy</code>）：内置策略（<code>enabled</code> 按 id 选，默认开 4 条 <code>block</code>）加上你自己的 <code>block</code> 直接拒绝、<code>review</code> 弹审批，其余放行；规则字段认 <code>=</code> 精确匹配与 <code>*</code> 通配。</li>
       <li>另有 <code>ai.policy.approval</code>、可选的 <code>upload_roots</code> / <code>download_roots</code> 本地路径白名单、<code>approval_timeout</code> 与 <code>max_concurrent</code>。</li>
       <li>审批弹窗、审计日志、host key 校验都不经过 AI。AI 进程不读主密码、私钥、登录口令。</li>
       <li>AI 发起的两个执行闸门仍是原生对话框：MCP <code>mcp.permissions=approval</code> 的工具调用（approveMCPTool）与 AI 写终端（<code>terminal_exec</code>）；页内确认条（删连接、解散分组、删 AI 会话、删文件、系统页写操作）与它们不是一回事。</li>
@@ -1535,7 +1535,7 @@
       <li><strong>主机地址</strong>：<code>hufu-ssh mcp --expose-addr</code> 会把主机地址也放进 <code>ssh_hosts</code> 的返回里；默认关闭 —— 这些内容会进 AI 的上下文，可能发给第三方模型提供方。</li>
       <li><strong>写操作计划先行</strong>：容器 / Compose / K8s / 安全封装 / runbook 以及那 65 个同名 op 里的写操作在 <code>confirm=true</code> 且 <code>dry_run=false</code> 时才真正执行；远端命令类真执行都带 <code>RequireApproval</code>，由审批窗口里的人确认并进审计；连接目录类走 <code>OpConfigEdit</code>（同样审批 + 审计）；本机文件类（脚本库 / 命令补全 / 设置白名单 / AI 会话）不经 daemon，没有审批弹窗与审计（见第 10 节）。</li>
       <li><strong>AI 参与程度</strong>：<code>hufu-ssh mcp</code> 不读加密配置、默认 <code>ask</code>；复制出来的配置已带上 <code>env.HUFU_AI_PARTICIPATION</code>，值取窗口当前配置的「AI 参与程度」（vault 锁着时是 <code>ask</code>）。自己手写配置时用 <code>HUFU_AI_PARTICIPATION=allow|ask|deny</code> 显式指定；非法值被忽略并打日志、仍按 <code>ask</code>。默认 <code>ask</code> 下外部 MCP 调 <code>hufu_op</code> 的 <code>runbook_run</code> 只能 dry-run（见第 10 节）。</li>
-      <li>所有动作仍受主机的 <code>policy</code>（<code>block</code> / <code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
+      <li>所有动作仍受全局 <code>policy</code>（内置策略 + <code>block</code> / <code>review</code>）、<code>approval</code> 与可选的路径根限制。</li>
       <li><strong>外部工具服务器</strong>：设置 → MCP 管理 AI 可用的外部 MCP 服务器，可逐个测试启动、导入 / 导出常见的 <code>{"mcpServers":{...}}</code> JSON；测试的回答写在该服务器自己的卡片里（「&lt;名字&gt;：N 个工具」或「连接失败或没有工具（看终端日志）」），删除也要在那张卡片里再确认一次。</li>
       <li>权限 <code>mcp.permissions</code>：键可以是 <code>server</code>、<code>server.tool</code> 或 <code>*</code>，值是 <code>allow</code> / <code>approval</code> / <code>deny</code>。</li>
     </ul>
@@ -1552,7 +1552,7 @@
         <tr><td>外观</td><td><strong>主题画廊</strong>：跟随系统 / 白 / 黑，以及六个主题——暖纸、薄荷、墨蓝、暖炭为纯色，树影、灯火带背景图；点一张卡片立即应用，当前主题带强调色边框。跟随系统会随系统浅色 / 深色切换，原生标题栏按钮也跟着变；带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色。终端配色默认跟随主题（背景色、文字色、光标与选中色都取自当前主题）；在带背景图的主题下新开的终端，背景图也会透进来。</td></tr>
         <tr><td>终端</td><td>终端配色预设（默认「跟随主题」，也可选 Catppuccin / Tokyo Night / One Dark / Solarized）与 16 色预览；字体说明（界面 Inter，中文回落系统 UI 字体；终端 JetBrains Mono；两者均以 SIL OFL 随程序分发）。</td></tr>
         <tr><td>快捷键</td><td>当前全部窗口级快捷键的一览（分组列出），与按钮 tooltip 上显示的键名一致。</td></tr>
-        <tr><td>命令策略</td><td>只读展示阻止列表与审阅列表，以及「未列出的命令直接放行」。窗口里<strong>不能编辑</strong>：用 <code>hufu-ssh config edit</code> 在 <code>defaults</code> 下改 <code>policy.block</code> / <code>policy.review</code>，保存后 vault 重新加密。</td></tr>
+        <tr><td>命令策略</td><td>只读展示<strong>你自己写的</strong>阻止列表与审阅列表，以及「未列出的命令直接放行」。这一页只列你自己的规则：<code>defaults.policy.enabled</code> 选中的内置策略不在这里显示（默认集是 4 条 <code>block</code>：<code>rm-rf-root</code> / <code>mkfs</code> / <code>dd-write-device</code> / <code>wipefs</code>），但 <code>enabled</code> 缺省时它们照样生效。窗口里<strong>不能编辑</strong>：用 <code>hufu-ssh config edit</code> 在 <code>defaults</code> 下改 <code>policy.enabled</code> / <code>policy.block</code> / <code>policy.review</code>，保存后 vault 重新加密。</td></tr>
         <tr><td>安全</td><td>用当前密码重新加密 vault（主密码只进入本机 agent）。</td></tr>
         <tr><td>AI Copilot</td><td>LLM 连接与策略（端点、密钥、模型、审批口径、终端策略（<code>fill</code> / <code>execute</code> / <code>off</code>）、<strong>AI 参与程度</strong>（<code>ask 只规划</code> / <code>allow 可执行</code> / <code>deny 仅人处理</code>）、上下文、记忆）；删模型在该模型卡片里二次确认（「确认删除模型 &lt;id&gt;？」）。</td></tr>
         <tr><td>MCP</td><td>外部 MCP 服务器列表：增删、测试、导入 / 导出；测试的回答与删除的二次确认都在那张服务器卡片里。</td></tr>
@@ -1609,7 +1609,7 @@
       <li><strong>告警只在采样时评估</strong>：阈值是百分比（默认 warn 80 / crit 90），冷却默认 5 分钟；只有应用内横幅与可选的桌面通知，没有邮件 / webhook 等外部渠道；一次采集失败不会被当成连接断开。</li>
       <li><strong>没有窗口时首次连接会被信任一次</strong>（AI / MCP / 脚本）：否则无人值守的机器无法工作；这一次信任记入审计（含指纹）并同时钉住指纹，之后的密钥变化永远报错。拥有窗口时首次连接由人核对指纹。</li>
       <li><strong>安全边界</strong>：没有硬件根签名 / TPM / Secure Enclave；运行中的进程与已解锁的 agent 内存仍可能被同用户权限的恶意程序读取；本地文件路径默认不设白名单（除 vault、审计日志和 <code>~/.ssh</code>），需要时配 <code>upload_roots</code> / <code>download_roots</code>。</li>
-      <li><strong>命令策略</strong>：窗口内只读，编辑用 <code>hufu-ssh config edit</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。</li>
+      <li><strong>命令策略</strong>：窗口内只读，编辑用 <code>hufu-ssh config edit</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。<code>defaults.policy.enabled</code> 缺省（没有这个键或写 <code>null</code>）等于默认集，所以老配置升级后 <code>rm -rf /</code>、<code>mkfs*</code>、<code>dd of=/dev/…</code>、<code>wipefs</code> 立刻被全局拦下；显式写 <code>[]</code> 才是全关，写不认识的 id 会被配置校验拒绝。</li>
       <li><strong>分屏</strong>：标签分屏（内容区两格，每格一个标签）不持久化，重启回到单格；一个标签同一时刻只在一格里（选到另一格正在显示的标签时两格互换）；分屏时不画 AI 侧栏；旧版的「一个标签里多分屏」已移除。</li>
       <li><strong>本地会话</strong>：不经过 agent、不暴露给 AI；没有文件 / 转发 / 详情 / 容器 / 系统 / 脚本面板（标题栏的「脚本库」窗口仍然能开——它只维护脚本、不连主机）；<code>mdview</code> / <code>xup</code> / <code>xdn</code> 与命令补全在本地 shell 标签同样可用，但 cmd / PowerShell 读不到当前目录，相对路径会被拒绝并提示用绝对路径。</li>
       <li><strong>容器升级只做能精确还原的重建</strong>：无法安全还原的配置会被拒绝并逐条列出原因（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 能力 / 设备 / 安全选项 / 资源限额 / 日志驱动 / 自定义网络 / 多段入口点等），不会静默丢配置；拒绝时不执行任何改动，compose 管理的容器请到 Compose 子页用 <code>up -d</code> 重建。</li>
@@ -1710,12 +1710,12 @@ hufu-ssh version</code></pre>
 
     <h3>配置速查（vault 内的 JSON 结构）</h3>
     <ul>
-      <li><code>defaults</code>：<code>timeout</code>、<code>connect_timeout</code>、<code>max_output</code>、<code>idle_lock</code>、<code>known_hosts</code>、<code>approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>approval_timeout</code>、<code>upload_roots</code>、<code>download_roots</code>、<code>audit_log</code>、<code>groups</code>、<code>bookmarks</code>、<code>policy</code>（<code>block</code> / <code>review</code>）、<code>health</code>（<code>interval</code>、<code>timeout</code>、<code>retries</code>、<code>retain</code>、<code>warn</code>、<code>crit</code>、<code>cooldown</code>、<code>services</code>、<code>notify</code>、<code>monitor</code>…）。</li>
+      <li><code>defaults</code>：<code>timeout</code>、<code>connect_timeout</code>、<code>max_output</code>、<code>idle_lock</code>、<code>known_hosts</code>、<code>approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>approval_timeout</code>、<code>upload_roots</code>、<code>download_roots</code>、<code>audit_log</code>、<code>groups</code>、<code>bookmarks</code>、<code>policy</code>（<code>enabled</code> / <code>block</code> / <code>review</code>）、<code>health</code>（<code>interval</code>、<code>timeout</code>、<code>retries</code>、<code>retain</code>、<code>warn</code>、<code>crit</code>、<code>cooldown</code>、<code>services</code>、<code>notify</code>、<code>monitor</code>…）。</li>
       <li><code>hosts.&lt;别名&gt;</code>：<code>addr</code>、<code>user</code>、<code>group</code>、<code>tags</code>、<code>notes</code>、<code>auth</code>（<code>type</code> 为 <code>key</code> 或 <code>password</code>，<code>key</code>、<code>passphrase</code>、<code>password</code>）、<code>host_key</code>、<code>workdir</code>、<code>forwards</code>、<code>elevate</code>、<code>approval</code>、<code>health</code>、超时覆盖等。</li>
       <li><code>clusters.&lt;名字&gt;</code>：<code>members</code>（显式成员，按声明顺序在前）、<code>tags</code> / <code>group</code> / <code>keyword</code>（选择器：设了的字段都要命中）、<code>roles</code>（别名 → 角色）、<code>notes</code>。</li>
       <li><code>ai</code>：<code>enabled</code>、<code>endpoint</code>、<code>api_key</code>、<code>timeout</code>、<code>models</code>、<code>active_model</code>、<code>policy</code>（<code>approval</code>、<code>max_concurrent</code>、<code>terminal</code>、<code>participation</code>）、<code>context</code>、<code>memory</code>。</li>
       <li><code>mcp</code>：外部 MCP 服务器列表与 <code>permissions</code>（<code>allow</code> / <code>approval</code> / <code>deny</code>，键可为 <code>server</code>、<code>server.tool</code>、<code>*</code>）。</li>
-      <li>规则字段：<code>cmd</code>（命令名）、<code>arg</code>（参数包含匹配）、<code>path</code>（路径前缀匹配），为空即不限制。</li>
+      <li>策略规则字段：<code>cmd</code>（命令名）、<code>arg</code>（参数）、<code>path</code>（路径参数），为空即不限制；<code>=</code> 开头精确匹配、含 <code>*</code> 为通配（<code>path.Match</code> 全值匹配，<code>*</code> 不跨 <code>/</code>）、两者都不是时保持原语义（<code>cmd</code> 精确 / <code>arg</code> 参数子串 / <code>path</code> 路径前缀），<code>=</code> 优先于 <code>*</code>。<code>defaults.policy.enabled</code> 的内置 id：<code>block</code>（默认开）<code>rm-rf-root</code> / <code>mkfs</code> / <code>dd-write-device</code> / <code>wipefs</code>；<code>review</code>（默认关）<code>power-control</code> / <code>chmod-777</code> / <code>firewall-flush</code> / <code>sshd-stop</code> / <code>docker-prune</code> / <code>kubectl-delete</code> / <code>sql-drop-table</code>。</li>
     </ul>
   </section>
 

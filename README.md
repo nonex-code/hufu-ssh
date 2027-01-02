@@ -224,8 +224,8 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 运维类操作与面板 / `ai` 是同一个 `internal/opstools` 实现；`runbook_run` 的 `dry_run` 默认
 true；MCP 进程不读加密配置、默认按 `ask`，`dry_run=false` 会被拒，用环境变量
-`HUFU_AI_PARTICIPATION=allow|ask|deny` 显式放开。所有动作受主机 `policy` 的
-`block`/`review`、`approval` 和可选的路径根限制；MCP 调用方还可通过
+`HUFU_AI_PARTICIPATION=allow|ask|deny` 显式放开。所有动作受全局 `policy`（内置策略 + `block` / `review`）、
+`approval` 和可选的路径根限制；MCP 调用方还可通过
 `mcp.permissions` 按 `server` / `server.tool` / `*` 设 `allow` / `approval` / `deny`。
 
 宿主不支持按需展开时，用 `hufu-ssh mcp --flat-tools`：工具面回到旧的平铺模式（每个操作一个独立工具，`ssh_upload` / `ssh_download` 也分开；共 113 个 = 5 个顶层 + 108 个目录操作），其它行为不变。
@@ -256,9 +256,10 @@ vault 内的 JSON 结构：
     "download_roots": [],
     "audit_log": "",
     "policy": {
+      "enabled": ["rm-rf-root", "mkfs", "dd-write-device", "wipefs"],
       "block": [
         {"cmd": "reboot"}, {"cmd": "shutdown"}, {"cmd": "mkfs"},
-        {"cmd": "rm", "arg": "-rf", "path": "/"}
+        {"cmd": "rm", "arg": "-rf", "path": "=/"}
       ],
       "review": [
         {"cmd": "systemctl", "arg": "restart"}, {"cmd": "kill"}
@@ -318,10 +319,22 @@ vault 内的 JSON 结构：
 - `approval`：`auto` / `elevate` / `always`。
 - `upload_roots` / `download_roots`：本地文件路径的可选白名单。留空表示不限制目录
   （vault、审计日志和 `~/.ssh` 仍禁止）；填写后 AI / CLI 的本地文件只能位于这些目录下。
-- `defaults.policy`：全局 shell 命令策略，基于 AST 解析。`block` 命中的命令直接拒绝；
-  `review` 命中的命令弹出审批窗口让人确认；两个列表之外的命令直接放行。
-  规则字段：`cmd`（命令名）、`arg`（参数包含匹配）、`path`（路径前缀匹配），为空则不限制。
-  含变量或嵌套过深的命令无法静态分析，一律进入 review。
+- `defaults.policy`：全局 shell 命令策略，基于 AST 解析，daemon 在每次 `OpExec` 上按它裁决（人、AI、MCP
+  三个来源用的是同一份）。生效的策略 = **内置策略**（`enabled` 按 id 选）+ **你自己的规则**：`block` 命中
+  直接拒绝，`review` 命中弹出审批窗口让人确认，两个列表之外的命令直接放行。
+  - `enabled`：启用的内置策略 id 列表。**缺省（没有这个键，或写 `null`）等于默认集**，显式写 `[]` 才是全关，
+    写不认识的 id 会被配置校验拒绝。所以老配置升级后默认集里那 4 条 `block` 内置策略立刻生效。
+  - 内置策略（只看你启用哪几条，不改写你自己的规则）：
+    - `block`，默认开：`rm-rf-root`（`rm` + `-rf` + 路径正好是 `/`）、`mkfs`（`mkfs*`）、
+      `dd-write-device`（`dd` + 参数含 `of=/dev/`）、`wipefs`。
+    - `review`，默认关：`power-control`（`reboot` / `shutdown` / `poweroff` / `halt`）、`chmod-777`（`chmod` + `777`）、
+      `firewall-flush`（`iptables -F` / `ufw disable`）、`sshd-stop`（`systemctl` / `service` / `pkill` / `killall` + `sshd`）、
+      `docker-prune`（`docker` + `prune`）、`kubectl-delete`（`kubectl` + `delete`）、
+      `sql-drop-table`（参数含 `DROP TABLE` / `drop table`）。
+  - 规则字段：`cmd`（命令名）、`arg`（参数）、`path`（路径参数），为空则不限制；每个字段认三种写法：
+    `=` 开头是**精确匹配**（如 `path: "=/"` 只命中根目录）、含 `*` 是**通配**（`path.Match` 全值匹配，`*` 不跨 `/`，
+    如 `cmd: "mkfs*"`）、两者都不是时保持原语义（`cmd` 精确、`arg` 参数子串、`path` 路径前缀）；`=` 优先于 `*`。
+  - 含变量或嵌套过深的命令无法静态分析，一律进入 review。
 - `defaults.groups` 决定分组顺序；主机上的 `group` 会自动补进去。
 - `clusters`：具名集群，键是集群名。`members` 是显式成员（按声明顺序在前）；`tags` / `group` / `keyword` 是选择器（与 `exec --tag/--group` 和菜单筛选同一套语义，设了的字段都要命中），命中的主机按目录顺序补在后面并去掉重复；`roles` 是「别名 → 角色」（自由文本，不要求别名已存在）；`notes` 是备注。显式写的别名即使不在目录里也保留、不会被静默丢掉（错误会在成员行里报出）；名字与成员去空白、空名丢弃。
 - `ai`：内置 Copilot 的配置。`enabled` 打开面板；`endpoint` / `api_key` 指向模型服务
@@ -351,8 +364,8 @@ hufu-ssh passwd           # 先锁定窗口或停掉 daemon
 - vault 用 Argon2id（3 次、64 MiB、4 并行）派生密钥，AES-256-GCM 加密；
 - 主密码只进入本机 agent 进程，CLI / MCP / AI 进程不持有主密码、私钥或登录口令；
 - 交互式 shell 只在 GUI 进程内通过 `agent.OpenSession` 打开，不在 AI 的协议里；
-- AI 只能发受限操作（执行、上传、下载、状态读取与安全封装等），受主机策略的
-  `block` / `review`、`ai.policy.approval`、可选的路径根和审批控制；
+- AI 只能发受限操作（执行、上传、下载、状态读取与安全封装等），受全局命令策略
+  （`defaults.policy` 的内置策略与 `block` / `review`）、`ai.policy.approval`、可选的路径根和审批控制；
 - 审批弹窗、审计日志、host key 校验都不经过 AI；
 - 首次连接的主机密钥：窗口在时由人核对后钉住；没有窗口时（AI / MCP / 脚本）由 daemon
   信任一次并写审计（`host_key_trust`，含指纹），同时把指钉进 `host_key`，
