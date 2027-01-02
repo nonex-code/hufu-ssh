@@ -197,6 +197,9 @@ func (a *Agent) pinHostKey(alias, fingerprint string) error {
 			return nil
 		}
 		h.HostKey = fingerprint
+		// Pinning a key rewrites the vault: it is a catalogue revision too,
+		// the same way the serve form's ownPinHostKey bumps it.
+		cfg.ConfigRev++
 		return nil
 	})
 }
