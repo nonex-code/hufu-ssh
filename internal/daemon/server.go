@@ -833,6 +833,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleConfigEdit(ctx, req)
 	case proto.OpAuditQuery:
 		return s.handleAuditQuery(ctx, req)
+	case proto.OpCopilotSend:
+		return s.handleCopilotSend(ctx, req)
 	case proto.OpSample:
 		return s.handleSample(ctx, req)
 	case proto.OpLock:
