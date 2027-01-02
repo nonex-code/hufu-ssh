@@ -105,6 +105,11 @@ type Server struct {
 	bus         *eventBus
 	forwards    *forwardStore
 	sessions    *sessionStore
+	// schedules is the schedule store and scheduleTick / scheduleNow are the
+	// loop's interval and clock (nil/zero in production: 30s and time.Now).
+	schedules    *scheduleStore
+	scheduleTick time.Duration
+	scheduleNow  func() time.Time
 	// forwardOpen opens one tunnel for forward_start; nil means the real
 	// StartForward. A test replaces it with a fake.
 	forwardOpen func(ctx context.Context, host, kind, listen, target string) (*Forward, error)
@@ -287,6 +292,9 @@ func New(opts Options) (*Server, error) {
 	// running when the server stopped is reported as interrupted (#154).
 	s.jobs = newJobStore(jobStorePath(opts, auditPath))
 	s.locks = newHostLocks()
+	// The schedules live beside jobs.json, so all of the server's own metadata
+	// is in one directory (design #522).
+	s.schedules = newScheduleStore(scheduleStorePath(opts, auditPath))
 	s.initCache = map[string]string{}
 	s.aiLeases = map[string]time.Time{}
 	s.healthByID = map[string]*healthSampler{}
@@ -569,6 +577,9 @@ func (s *Server) Serve(ctx context.Context) error {
 	// session, no audit row per sample): server-side monitoring for
 	// unattended servers.
 	s.startMonitorWorkers(ctx)
+	// The scheduler: a saved schedule whose slot has come starts its read-only
+	// run as a job (design #522). It stops with ctx / the server.
+	s.startScheduler(ctx)
 
 	errCh := make(chan error, 2)
 	var wg sync.WaitGroup
@@ -819,6 +830,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleHealth(ctx, req)
 	case proto.OpAlertsQuery:
 		return s.handleAlertsQuery(req)
+	case proto.OpScheduleList, proto.OpScheduleSave, proto.OpScheduleDelete:
+		return s.handleScheduleOp(ctx, req)
 	case proto.OpMonitorHistory:
 		return s.handleMonitorHistory(ctx, req)
 	case proto.OpMonitorPurge:

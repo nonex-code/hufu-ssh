@@ -330,6 +330,11 @@ func actorForSource(source string) string {
 	switch source {
 	case proto.SourceAI, proto.SourceMCP:
 		return "ai"
+	case proto.SourceServer, proto.SourceTLS:
+		// The daemon did it itself (a scheduled run, a pairing attempt): no
+		// person pressed anything (#522: a scheduled run is source=server,
+		// actor=system).
+		return "system"
 	default:
 		return "human"
 	}
