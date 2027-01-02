@@ -50,7 +50,7 @@ func TestPageUsableTable(t *testing.T) {
 		}
 	}
 	for _, st := range []ConnState{ConnLocked, ConnVersionMismatch} {
-		if ok, note := pageUsable(pageInboxID, st); ok || note == "" {
+		if ok, note := pageUsable(pageInbox, st); ok || note == "" {
 			t.Fatalf("inbox in state %d: ok=%v note=%q, want the no-answer note", st, ok, note)
 		}
 	}

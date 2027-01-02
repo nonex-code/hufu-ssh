@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"fmt"
 	"log"
 
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
@@ -61,6 +62,10 @@ func (a *App) loadServers() {
 		sf, err := pairing.LoadServers(dir)
 		if err != nil {
 			log.Printf("hufu-ssh: %s: %v", pairing.ServersPath(dir), err)
+			// The window keeps working on the embedded server, and the failure
+			// is said out loud: the status band and the server manager's banner
+			// both show it (statusband.go, servers.go).
+			a.serversErr = fmt.Sprintf("%s: %v", pairing.ServersPath(dir), err)
 		}
 		if err == nil {
 			for _, s := range sf.Servers {
@@ -132,6 +137,19 @@ func (a *App) selectServer(id string) {
 		return
 	}
 	a.curServer = id
+	// A page the new server's capabilities do not allow leaves the strip: a
+	// tab for a page that can only show a refusal is not a tab.
+	kept := a.pages[:0]
+	for _, p := range a.pages {
+		if a.pageAllowed(p) {
+			kept = append(kept, p)
+			continue
+		}
+		if a.activePage == p {
+			a.activePage = ""
+		}
+	}
+	a.pages = kept
 	a.invalidate()
 }
 

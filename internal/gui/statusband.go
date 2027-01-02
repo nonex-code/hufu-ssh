@@ -18,7 +18,10 @@ import "github.com/egoist/mygo/ui"
 // connection layer (W4-B): a button that does nothing is worse than no button.
 func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 	st := a.connState()
-	if st == ConnConnected {
+	// Connected usually draws nothing. The one exception is a servers.json that
+	// could not be read: the window fell back to the embedded server, and the
+	// paired servers it lost are worth the band (servers_store.go).
+	if st == ConnConnected && a.serversErr == "" {
 		return
 	}
 	reason := ""
@@ -26,6 +29,9 @@ func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 		reason = e.conn.Reason()
 	}
 	note := reason
+	if st == ConnConnected && a.serversErr != "" {
+		note = a.serversErr
+	}
 	if note == "" {
 		note = stateGuidance(st)
 	}
@@ -41,6 +47,9 @@ func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 			title := stateLabel(st)
 			if st == ConnNoServer {
 				title = tr("还没有服务端")
+			}
+			if st == ConnConnected {
+				title = tr("服务端列表读取失败")
 			}
 			ui.Text(c, title).FontSize(fontBody).Bold().TextColor(t.Text)
 			ui.Text(c, note).FontSize(fontSmall).TextColor(t.TextMuted)

@@ -154,6 +154,12 @@ type App struct {
 	// settingsScope is which half of the settings page is shown: this client
 	// or the current server (settings_scope.go). Main thread only.
 	settingsScope string
+	// The server/client pages' own state (W4-B): which row is open in the
+	// overview's server list and in the approval inbox (one at a time, MEMORY #2),
+	// and the inbox's own last note. Main thread only.
+	overviewOpen string
+	inboxOpen    string
+	inboxNote    string
 	// The 脚本库 page (issue #37). Main thread only: its state lives on the
 	// App, not on a session tab, because the page acts on the host its
 	// selector names.

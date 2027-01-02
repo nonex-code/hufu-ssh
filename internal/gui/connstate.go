@@ -88,10 +88,6 @@ func stateGuidance(s ConnState) string {
 	return ""
 }
 
-// pageInboxID is the approval inbox page the matrix names. W4-B registers it in
-// pages.go; the state table below already has its rules.
-const pageInboxID = "inbox"
-
 // pageClientLocal reports whether a page only touches this machine: its
 // content is this client's own state (gui.json, local history, the help text),
 // so no server state may gate it — not even "no server at all" (ownership table
@@ -122,12 +118,12 @@ func pageUsable(page string, s ConnState) (bool, string) {
 	case ConnUnauth:
 		return false, tr("这台设备还没有通过服务端认证：先配对，或检查设备是否被吊销。")
 	case ConnVersionMismatch:
-		if page == pageInboxID {
+		if page == pageInbox {
 			return false, tr("版本不匹配：不能作答审批。")
 		}
 		return true, ""
 	case ConnLocked:
-		if page == pageInboxID {
+		if page == pageInbox {
 			return false, tr("服务端 vault 已锁：不能作答审批。")
 		}
 		return true, ""

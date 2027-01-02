@@ -17,7 +17,11 @@ func (a *App) serverPicker(c *ui.Context, t *ui.Theme) {
 	if e := a.currentServer(); e != nil {
 		name = e.Name
 		st = e.conn.State()
-		pending = e.conn.Pending()
+		// The count is the approval bell: a device that may not answer
+		// approvals has none to show (design #147).
+		if a.hasCap(capApprove) {
+			pending = e.conn.Pending()
+		}
 	}
 	label := tr("切换服务端：") + name
 	btn := ui.ButtonBase(c.Key("strip:server")).Label(label).Tooltip(label+" · "+stateLabel(st)).
@@ -39,7 +43,7 @@ func (a *App) serverPicker(c *ui.Context, t *ui.Theme) {
 		for i := range a.servers {
 			e := a.servers[i]
 			text := stateLabel(e.conn.State()) + " · " + e.Name
-			if n := e.conn.Pending(); n > 0 {
+			if n := e.conn.Pending(); n > 0 && a.hasCap(capApprove) {
 				text += fmt.Sprintf(" · %d", n)
 			}
 			if m.Item(text).Checked(e.ID == a.curServer).Chosen() {
