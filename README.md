@@ -213,7 +213,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 默认只暴露 5 个工具，其余操作收进一个入口按需展开（宿主会把每个工具的名字、描述和 JSON schema 都塞进模型上下文，几十个工具是纯开销）：
 
-- **`ssh_hosts`**、**`ssh_ping`**、**`ssh_exec`**：主机列表、连通性、执行命令（`ssh_exec` 支持 `sudo`、PTY、超时和输出截断）
+- **`ssh_hosts`**、**`ssh_ping`**、**`ssh_exec`**：主机列表、连通性、执行命令（`ssh_exec` 支持 `sudo`、PTY、超时和输出截断）；`ssh_hosts` 只列「允许 AI 操作」开着的主机，关掉的主机不在列表里，点名它的 MCP 操作也会被 daemon 拒绝
 - **`ssh_transfer`**：收发文件，`{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}`（`upload` 时 `local` 是本机、`remote` 是远端，`download` 反之；原来 `ssh_upload` / `ssh_download` 两个工具合成了它）
 - **`hufu_op`**：`{op, args}`，一个入口包下 108 个操作：
   - 不写 `op` 或 `op: "list"`：返回目录 `{count, ops: [{name, group, summary}, …]}`（按 `name` 排序，`summary` 只是原描述的第一句）；`args.group` 可按 `health` / `monitor` / `safe` / `ops` / `script` / `cluster` / `host` / `forward` / `system` / `firewall` / `container` / `image` / `file` / `k8s` / `compose` / `batch` / `completer` / `settings` / `ai` 过滤
@@ -279,6 +279,9 @@ vault 内的 JSON 结构：
       "host_key": "tofu",
       "workdir": "/srv/app",
       "approval": "always",
+      "ai": "allow",
+      "ai_confirm": true,
+      "ai_confirm_window": "15m",
       "elevate": {
         "mode": "sudo",
         "password": "env:HUFU_PROD_SUDO"
@@ -317,6 +320,13 @@ vault 内的 JSON 结构：
   **不需要 `~/.ssh/known_hosts`**；`known_hosts` 模式找不到文件时按“首次连接”处理，不报错，
   但那个文件属于 OpenSSH，hufu-ssh 只读不写。
 - `approval`：`auto` / `elevate` / `always`。
+- `hosts.<别名>.ai` / `ai_confirm` / `ai_confirm_window`：每台主机的 AI 开关，只约束 AI Copilot 与 MCP
+  （人的 CLI / GUI 请求不走这道闸）。`ai` 缺省或 `"allow"` = 允许 AI 操作这台主机；`"deny"` = 这台主机对
+  AI 不可见（`ssh_hosts` 里不出现），点名它的每个 AI / MCP 请求都被 daemon 拒绝（「AI 不允许操作主机 <别名>…」，
+  原文透传给模型）。`ai_confirm` 打开后，AI 连接这台主机前先弹审批窗让人确认；批准后 `ai_confirm_window`
+  （缺省继承 `ai.policy.confirm_window`，再缺省 15 分钟；必须 > 0 且 ≤ 24 小时）内不再询问，窗口到期、
+  或这台的开关 / 窗口被改过就重新确认。批准写一条 `ai_confirm` 审计（「AI 确认空窗期开启 <别名> N 分钟」）。
+  两个开关目前只在配置里（`hufu-ssh config edit`），窗口里还没有这两个开关。
 - `upload_roots` / `download_roots`：本地文件路径的可选白名单。留空表示不限制目录
   （vault、审计日志和 `~/.ssh` 仍禁止）；填写后 AI / CLI 的本地文件只能位于这些目录下。
 - `defaults.policy`：全局 shell 命令策略，基于 AST 解析，daemon 在每次 `OpExec` 上按它裁决（人、AI、MCP
@@ -340,7 +350,7 @@ vault 内的 JSON 结构：
 - `ai`：内置 Copilot 的配置。`enabled` 打开面板；`endpoint` / `api_key` 指向模型服务
   （密钥同样支持 `env:` / `file:` 引用）；`models` 列出可选模型，`active_model` 指定当前使用的；
   `ai.policy.approval` 是 AI 动作的审批口径（`auto` / `elevate` / `always`），`max_concurrent`
-  限并发；`ai.policy.terminal` 决定 AI 能否写当前终端（`fill` 默认只允许 `terminal_fill` 只填 / `execute` 再允许 `terminal_exec` 确认后执行 / `off` 关闭）；`ai.policy.participation` 是全局「AI 参与程度」（`ask` 默认只让 AI 规划 / dry-run、`allow` 允许 AI 执行（每次改动仍弹审批）、`deny` AI 不碰改动；只在脚本 / 步骤未声明 `ai` 时生效）；`context` 决定模型能看到哪些主机信息与健康摘要（`include_server_info` / `include_health`；旧的 `include_recent_output` / `recent_lines` 已不再生效，旧配置里留着它们会被忽略、不报错，下次保存后自动消失）；`memory` 是长期记忆文件的开关与路径。
+  限并发；`ai.policy.confirm_window` 是「AI 连接时需要确认」的确认空窗期（默认 15 分钟，最大 24 小时；主机可用 `ai_confirm_window` 覆盖）；`ai.policy.terminal` 决定 AI 能否写当前终端（`fill` 默认只允许 `terminal_fill` 只填 / `execute` 再允许 `terminal_exec` 确认后执行 / `off` 关闭）；`ai.policy.participation` 是全局「AI 参与程度」（`ask` 默认只让 AI 规划 / dry-run、`allow` 允许 AI 执行（每次改动仍弹审批）、`deny` AI 不碰改动；只在脚本 / 步骤未声明 `ai` 时生效）；`context` 决定模型能看到哪些主机信息与健康摘要（`include_server_info` / `include_health`；旧的 `include_recent_output` / `recent_lines` 已不再生效，旧配置里留着它们会被忽略、不报错，下次保存后自动消失）；`memory` 是长期记忆文件的开关与路径。
 
 配置命令：
 
@@ -366,6 +376,7 @@ hufu-ssh passwd           # 先锁定窗口或停掉 daemon
 - 交互式 shell 只在 GUI 进程内通过 `agent.OpenSession` 打开，不在 AI 的协议里；
 - AI 只能发受限操作（执行、上传、下载、状态读取与安全封装等），受全局命令策略
   （`defaults.policy` 的内置策略与 `block` / `review`）、`ai.policy.approval`、可选的路径根和审批控制；
+- 每台主机还有自己的 AI 开关：`hosts.<别名>.ai: "deny"` 让 AI / MCP 根本看不到它，`ai_confirm: true` 让 AI 连接前先经人确认（确认后空窗期内不再问）；
 - 审批弹窗、审计日志、host key 校验都不经过 AI；
 - 首次连接的主机密钥：窗口在时由人核对后钉住；没有窗口时（AI / MCP / 脚本）由 daemon
   信任一次并写审计（`host_key_trust`，含指纹），同时把指钉进 `host_key`，

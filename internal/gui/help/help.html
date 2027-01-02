@@ -1239,7 +1239,8 @@
     <h3>约束</h3>
     <ul>
       <li>全局 <code>policy</code>（<code>defaults.policy</code>）：内置策略（<code>enabled</code> 按 id 选，默认开 4 条 <code>block</code>）加上你自己的 <code>block</code> 直接拒绝、<code>review</code> 弹审批，其余放行；规则字段认 <code>=</code> 精确匹配与 <code>*</code> 通配。</li>
-      <li>另有 <code>ai.policy.approval</code>、可选的 <code>upload_roots</code> / <code>download_roots</code> 本地路径白名单、<code>approval_timeout</code> 与 <code>max_concurrent</code>。</li>
+      <li>另有 <code>ai.policy.approval</code>、<code>ai.policy.confirm_window</code>（「AI 连接时需要确认」的确认空窗期，默认 15 分钟、最大 24 小时）、可选的 <code>upload_roots</code> / <code>download_roots</code> 本地路径白名单、<code>approval_timeout</code> 与 <code>max_concurrent</code>。</li>
+      <li>每台主机的 AI 开关（<code>hosts.&lt;别名&gt;</code>）：<code>ai</code> 写 <code>"deny"</code> 时这台主机对 AI 与 MCP 不可见（<code>ssh_hosts</code> 不列它），点名它的每个 AI / MCP 操作都被 daemon 拒绝（拒绝文案「AI 不允许操作主机 &lt;别名&gt;…」原样交给模型）；<code>ai_confirm: true</code> 时 AI 连接前弹审批窗让人确认，批准后 <code>ai_confirm_window</code>（缺省继承 <code>ai.policy.confirm_window</code>，再缺省 15 分钟）内不再问，到期或改了开关就重新确认。人的 CLI / GUI 不受这两个开关影响；两个开关目前只在配置里，窗口里还没有对应的开关。</li>
       <li>审批弹窗、审计日志、host key 校验都不经过 AI。AI 进程不读主密码、私钥、登录口令。</li>
       <li>AI 发起的两个执行闸门仍是原生对话框：MCP <code>mcp.permissions=approval</code> 的工具调用（approveMCPTool）与 AI 写终端（<code>terminal_exec</code>）；页内确认条（删连接、解散分组、删 AI 会话、删文件、系统页写操作）与它们不是一回事。</li>
       <li>命令策略基于 AST 解析：含变量或嵌套过深的命令无法静态分析，一律进入 review。</li>
@@ -1490,7 +1491,7 @@
     <table>
       <thead><tr><th>工具</th><th>做什么</th></tr></thead>
       <tbody>
-        <tr><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code></td><td>主机列表、连通性、执行命令（<code>ssh_exec</code> 支持 <code>sudo</code>、PTY、超时和输出截断）。</td></tr>
+        <tr><td><code>ssh_hosts</code>、<code>ssh_ping</code>、<code>ssh_exec</code></td><td>主机列表、连通性、执行命令（<code>ssh_exec</code> 支持 <code>sudo</code>、PTY、超时和输出截断）。<code>ssh_hosts</code> 只列 AI 被允许操作的主机（<code>ai: "deny"</code> 的不列），点名被关掉的主机一律被 daemon 拒绝。</td></tr>
         <tr><td><code>ssh_transfer</code></td><td>收发文件：<code>{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}</code>；<code>upload</code> 时 <code>local</code> 是本机、<code>remote</code> 是远端，<code>download</code> 反之。原来的 <code>ssh_upload</code> / <code>ssh_download</code> 两个工具合成了它。</td></tr>
         <tr><td><code>hufu_op</code></td><td>一个入口包下 108 个操作，参数 <code>{op, args}</code>，用法见下表。</td></tr>
       </tbody>
@@ -1711,9 +1712,9 @@ hufu-ssh version</code></pre>
     <h3>配置速查（vault 内的 JSON 结构）</h3>
     <ul>
       <li><code>defaults</code>：<code>timeout</code>、<code>connect_timeout</code>、<code>max_output</code>、<code>idle_lock</code>、<code>known_hosts</code>、<code>approval</code>（<code>auto</code> / <code>elevate</code> / <code>always</code>）、<code>approval_timeout</code>、<code>upload_roots</code>、<code>download_roots</code>、<code>audit_log</code>、<code>groups</code>、<code>bookmarks</code>、<code>policy</code>（<code>enabled</code> / <code>block</code> / <code>review</code>）、<code>health</code>（<code>interval</code>、<code>timeout</code>、<code>retries</code>、<code>retain</code>、<code>warn</code>、<code>crit</code>、<code>cooldown</code>、<code>services</code>、<code>notify</code>、<code>monitor</code>…）。</li>
-      <li><code>hosts.&lt;别名&gt;</code>：<code>addr</code>、<code>user</code>、<code>group</code>、<code>tags</code>、<code>notes</code>、<code>auth</code>（<code>type</code> 为 <code>key</code> 或 <code>password</code>，<code>key</code>、<code>passphrase</code>、<code>password</code>）、<code>host_key</code>、<code>workdir</code>、<code>forwards</code>、<code>elevate</code>、<code>approval</code>、<code>health</code>、超时覆盖等。</li>
+      <li><code>hosts.&lt;别名&gt;</code>：<code>addr</code>、<code>user</code>、<code>group</code>、<code>tags</code>、<code>notes</code>、<code>auth</code>（<code>type</code> 为 <code>key</code> 或 <code>password</code>，<code>key</code>、<code>passphrase</code>、<code>password</code>）、<code>host_key</code>、<code>workdir</code>、<code>forwards</code>、<code>elevate</code>、<code>approval</code>、<code>ai</code>（<code>allow</code> / <code>deny</code>）、<code>ai_confirm</code>、<code>ai_confirm_window</code>、<code>health</code>、超时覆盖等。</li>
       <li><code>clusters.&lt;名字&gt;</code>：<code>members</code>（显式成员，按声明顺序在前）、<code>tags</code> / <code>group</code> / <code>keyword</code>（选择器：设了的字段都要命中）、<code>roles</code>（别名 → 角色）、<code>notes</code>。</li>
-      <li><code>ai</code>：<code>enabled</code>、<code>endpoint</code>、<code>api_key</code>、<code>timeout</code>、<code>models</code>、<code>active_model</code>、<code>policy</code>（<code>approval</code>、<code>max_concurrent</code>、<code>terminal</code>、<code>participation</code>）、<code>context</code>、<code>memory</code>。</li>
+      <li><code>ai</code>：<code>enabled</code>、<code>endpoint</code>、<code>api_key</code>、<code>timeout</code>、<code>models</code>、<code>active_model</code>、<code>policy</code>（<code>approval</code>、<code>max_concurrent</code>、<code>terminal</code>、<code>participation</code>、<code>confirm_window</code>）、<code>context</code>、<code>memory</code>。</li>
       <li><code>mcp</code>：外部 MCP 服务器列表与 <code>permissions</code>（<code>allow</code> / <code>approval</code> / <code>deny</code>，键可为 <code>server</code>、<code>server.tool</code>、<code>*</code>）。</li>
       <li>策略规则字段：<code>cmd</code>（命令名）、<code>arg</code>（参数）、<code>path</code>（路径参数），为空即不限制；<code>=</code> 开头精确匹配、含 <code>*</code> 为通配（<code>path.Match</code> 全值匹配，<code>*</code> 不跨 <code>/</code>）、两者都不是时保持原语义（<code>cmd</code> 精确 / <code>arg</code> 参数子串 / <code>path</code> 路径前缀），<code>=</code> 优先于 <code>*</code>。<code>defaults.policy.enabled</code> 的内置 id：<code>block</code>（默认开）<code>rm-rf-root</code> / <code>mkfs</code> / <code>dd-write-device</code> / <code>wipefs</code>；<code>review</code>（默认关）<code>power-control</code> / <code>chmod-777</code> / <code>firewall-flush</code> / <code>sshd-stop</code> / <code>docker-prune</code> / <code>kubectl-delete</code> / <code>sql-drop-table</code>。</li>
     </ul>
