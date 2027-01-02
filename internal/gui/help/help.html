@@ -1234,7 +1234,7 @@
         <tr><td>上下文</td><td>预览当前将要注入的内容。</td></tr>
       </tbody>
     </table>
-    <p><strong>上下文注入</strong>：主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要。每轮不再把屏幕逐行塞进上下文，也没有任何「读屏幕最近 N 行」的工具：AI 要看命令输出，就用 <code>terminal_exec</code> 拿那一条命令自己的输出。旧的 <code>include_recent_output</code> / <code>recent_lines</code> 两个配置键会被忽略、不报错，下次保存后自动消失。</p>
+    <p><strong>上下文注入</strong>：主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要。每轮不再把屏幕逐行塞进上下文，也没有任何「读屏幕最近 N 行」的工具：AI 要看命令输出，就用 <code>terminal_exec</code> 拿那一条命令自己的输出。旧的 <code>include_recent_output</code> / <code>recent_lines</code> 两个配置键会被忽略、不报错，下次保存后自动消失。<strong>怎么送</strong>：系统提示（章程）在引擎创建时定下、之后一字不变；每轮的动态上下文作为<strong>末尾一条临时 user 消息</strong>附在模型上下文尾部（同一轮里每一步看到同一份、轮结束就清空），它不进对话记录、不进压缩快照，也不写进保存的会话 —— 模型服务商的前缀缓存因此能命中先前的前缀。</p>
 
     <h3>约束</h3>
     <ul>

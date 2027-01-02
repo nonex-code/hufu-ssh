@@ -161,6 +161,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 - **命令**：单独一页列出模型实际执行过（或请求本地工具执行）的命令，与对话分开。
 - **上下文**：带上主机信息、终端当前状态（忙否、尺寸、屏幕最后一行）与健康摘要，让模型看得懂你在做什么。
   不再把屏幕最近 N 行整段塞进上下文（`include_recent_output` / `recent_lines` 已删），也没有「读屏幕 N 行」的工具：AI 要看命令输出，用 `terminal_exec` 拿那一条命令自己的输出。
+  系统提示全程不变，每轮上下文作为末尾一条临时 user 消息附在请求尾部（不进对话记录、压缩快照与保存的会话，轮结束即清空），让服务商的前缀缓存能命中。
 - **写终端**：AI 用两个工具碰终端——`terminal_fill` 只把一条命令填进当前终端标签的输入行，不按回车（默认行为，卡片上标「已填入」）；`terminal_exec` 填 + 回车并等这条命令跑完，把它自己的输出回传（返回 `{executed, finished, timed_out, still_running, exit_code, output, truncated, note}`；`exit_code` 拿不到就恒为 `null`，`timeout_s` 默认 15 秒、允许 1–60，超时不杀命令、报 `still_running`；同一终端同时只允许一个 `terminal_exec`）。没有 `terminal_read` 之类的读屏工具。
   `ai.policy.terminal` 默认 `fill`（只允许 `terminal_fill`）；`execute` 才允许 `terminal_exec`，且每次发送前弹窗确认；`off` 关闭。
 - **终端里问 AI**：在远程终端敲 `ai <自然语言>` 回车，回答画在提示符上方；

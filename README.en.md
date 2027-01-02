@@ -512,7 +512,10 @@ with an 「打开 AI 设置」 button.
   what you are working on. The recent-N-lines screen dump is gone
   (`include_recent_output` / `recent_lines` are no longer read), and there is no
   read-the-screen tool either: to see a command's output the AI uses
-  `terminal_exec`.
+  `terminal_exec`. The system prompt never changes, and each turn's context
+  rides at the end of the request as one temporary user message (it enters
+  neither the transcript, the compaction checkpoint nor a saved session, and is
+  cleared when the turn ends), so a provider's prefix cache can hit.
 - **Writing to the terminal**: two tools. `terminal_fill` puts one command on
   the input line of the active tab without pressing Enter (the default; the card
   says 已填入). `terminal_exec` types it, presses Enter, waits for the command to
