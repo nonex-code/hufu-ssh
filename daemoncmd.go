@@ -20,7 +20,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/nonex-code/hufu-ssh/internal/agent"
-	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
@@ -300,12 +299,24 @@ type diagReport struct {
 	Daemon   string `json:"daemon"`
 	Hosts    int    `json:"hosts,omitempty"`
 	Error    string `json:"error,omitempty"`
+
+	// W7-B health surface. Every key above keeps its name and its type; the facts
+	// added here live in new keys only (see doctorchecks.go). "daemon" and
+	// "hosts" already are the daemon{status,hosts} pair, so no second copy is
+	// written; "vault" is the path, so the mode check is "vault_info".
+	Audit      diagAudit      `json:"audit"`
+	Log        diagLog        `json:"log"`
+	Webhook    string         `json:"webhook"`
+	VaultInfo  diagVaultInfo  `json:"vault_info"`
+	ServerJSON diagServerJSON `json:"server_json"`
+	Unit       *bool          `json:"unit"`
+	Checks     []diagCheck    `json:"checks"`
 }
 
 // cmdDoctor prints the facts a support request needs: version, paths, endpoint,
 // log target and whether a daemon answers. It never unlocks the vault.
 func cmdDoctor(args []string) int {
-	spec := map[string]bool{"vault": true, "endpoint": true, "json": false}
+	spec := map[string]bool{"vault": true, "endpoint": true, "json": false, "strict": false}
 	f, err := parseFlags(args, spec)
 	if err != nil {
 		fatalf("%v", err)
@@ -331,10 +342,10 @@ func cmdDoctor(args []string) int {
 		if err := enc.Encode(rep); err != nil {
 			fatalf("%v", err)
 		}
-		return 0
+		return doctorExit(f.bool("strict"), rep.Checks)
 	}
 	fmt.Print(diagText(rep))
-	return 0
+	return doctorExit(f.bool("strict"), rep.Checks)
 }
 
 func collectDiagnostics(ctx context.Context, ep ipc.Endpoint, vaultPath string, probe func(context.Context, ipc.Endpoint) (string, int, error)) diagReport {
@@ -352,9 +363,7 @@ func collectDiagnostics(ctx context.Context, ep ipc.Endpoint, vaultPath string, 
 	if rep.LogPath == "" {
 		rep.LogPath = "stderr"
 	}
-	if p, err := appdir.AuditLogPath(); err == nil {
-		rep.AuditLog = p
-	}
+	rep.AuditLog = auditPathFor(vaultPath)
 	if probe != nil {
 		status, hosts, err := probe(ctx, ep)
 		rep.Daemon, rep.Hosts = status, hosts
@@ -362,7 +371,7 @@ func collectDiagnostics(ctx context.Context, ep ipc.Endpoint, vaultPath string, 
 			rep.Error = err.Error()
 		}
 	}
-	return rep
+	return collectHealth(rep)
 }
 
 func diagText(r diagReport) string {
@@ -384,6 +393,7 @@ func diagText(r diagReport) string {
 	if r.Error != "" {
 		fmt.Fprintf(&b, "error: %s\n", r.Error)
 	}
+	b.WriteString(diagHealthText(r))
 	return b.String()
 }
 

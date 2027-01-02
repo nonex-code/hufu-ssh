@@ -87,7 +87,7 @@ type Server struct {
 	cfg     *config.Config
 	ep      ipc.Endpoint
 	log     *log.Logger
-	logFile *os.File
+	logFile io.Closer
 	ln      net.Listener
 	idle    time.Duration
 	// endpointGuard is the interval of the endpoint takeover check; <0 off.
@@ -185,13 +185,15 @@ func New(opts Options) (*Server, error) {
 	// An operator-facing daemon can keep a log file as well as stderr. The
 	// doctor command reports this path, and structured records go to both
 	// destinations unchanged.
-	var logFile *os.File
+	// The file is written through logSink (log.go), which rotates it under the
+	// same policy as the audit trail (HUFU_LOG_MAX_BYTES /
+	// HUFU_LOG_ROTATE_HOURS), so a long-running server cannot fill the disk
+	// with its own log.
+	var logFile io.Closer
 	if path := strings.TrimSpace(os.Getenv("HUFU_LOG_FILE")); path != "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-			if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
-				logFile = f
-				opts.Logger.SetOutput(io.MultiWriter(os.Stderr, f))
-			}
+		if sink, err := newLogSink(path); err == nil {
+			logFile = sink
+			opts.Logger.SetOutput(io.MultiWriter(os.Stderr, sink))
 		}
 	}
 	max := opts.MaxConcurrent
