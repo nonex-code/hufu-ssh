@@ -11,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
 func allCaps() []string {
@@ -415,6 +417,55 @@ func TestPreAuthNotInTable(t *testing.T) {
 	for _, op := range []string{"exec", "hosts", "audit_query", "unlock"} {
 		if IsPreAuth(op) {
 			t.Errorf("IsPreAuth(%q) = true, want false", op)
+		}
+	}
+}
+
+// TestSourceFor pins the kind-to-source mapping the accept loop uses instead of
+// the Source field a request carries. Every paired device kind must map, the
+// local socket is cli, and no device kind may produce the two sources that
+// belong to the server itself (server, tls).
+func TestSourceFor(t *testing.T) {
+	cases := map[string]string{
+		serverauth.KindDesktop: proto.SourceGUI,
+		serverauth.KindCLI:     proto.SourceCLI,
+		serverauth.KindAgent:   proto.SourceCLI,
+		serverauth.KindMCP:     proto.SourceMCP,
+		serverauth.KindAI:      proto.SourceAI,
+		LocalKind:              proto.SourceCLI,
+		" DESKTOP ":            proto.SourceGUI,
+	}
+	for kind, want := range cases {
+		if got := SourceFor(kind); got != want {
+			t.Errorf("SourceFor(%q) = %q, want %q", kind, got, want)
+		}
+	}
+	if got := SourceFor(wire.DeviceLocal); got != proto.SourceCLI {
+		t.Errorf("SourceFor(wire.DeviceLocal) = %q, want %q", got, proto.SourceCLI)
+	}
+	if wire.DeviceLocal != LocalKind {
+		t.Errorf("wire.DeviceLocal = %q but opcap.LocalKind = %q", wire.DeviceLocal, LocalKind)
+	}
+	// every paired kind is mapped: none of them may fall through to "".
+	for _, kind := range serverauth.AllKinds {
+		got := SourceFor(kind)
+		if got == "" {
+			t.Errorf("SourceFor(%q) = empty, want a source", kind)
+		}
+		if got == proto.SourceServer || got == proto.SourceTLS {
+			t.Errorf("SourceFor(%q) = %q; those two sources belong to the server itself", kind, got)
+		}
+	}
+	// the two server-owned sources never come from a device.
+	for _, kind := range append(append([]string{}, serverauth.AllKinds...), LocalKind) {
+		if got := SourceFor(kind); got == proto.SourceServer || got == proto.SourceTLS {
+			t.Errorf("SourceFor(%q) = %q, want a client source", kind, got)
+		}
+	}
+	// fail closed: an unknown or empty kind maps to nothing.
+	for _, kind := range []string{"", "  ", "unknown", "root", "desktop2"} {
+		if got := SourceFor(kind); got != "" {
+			t.Errorf("SourceFor(%q) = %q, want empty (fail closed)", kind, got)
 		}
 	}
 }

@@ -91,7 +91,7 @@ func (a *App) activityFilterBar(c *ui.Context, t *ui.Theme, st *activityFilterSt
 		ui.TextInput(c.Key("act:actor"), &st.filter.Actor).
 			Placeholder(tr("actor：human/ai")).Width(130)
 		ui.TextInput(c.Key("act:source"), &st.filter.Source).
-			Placeholder(tr("来源：ai/cli/gui/mcp")).Width(150)
+			Placeholder(tr("来源：ai/cli/gui/mcp/server/tls")).Width(215)
 		ui.TextInput(c.Key("act:host"), &st.filter.Host).
 			Placeholder(tr("主机")).Width(110)
 
