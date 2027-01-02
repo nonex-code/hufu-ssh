@@ -42,7 +42,7 @@ func (a *App) openLocalTerminal(sh localshell.Shell) {
 		localShell:  &sh,
 	}
 	a.nextTab++
-	a.addTabGroup(tb)
+	a.addTab(tb)
 	a.activeTab = len(a.tabs) - 1
 	a.invalidate()
 

@@ -217,7 +217,7 @@ func TestTabRowActiveAlwaysVisible(t *testing.T) {
 	activeVisible(t, tt, a, 18, width)
 
 	// A new tab opens at the end and is the active one.
-	a.addTabGroup(splitPane(99, "host-99"))
+	a.addTab(&terminalTab{id: 99, host: "host-99", label: "host-99", forwardPane: newForwardPane()})
 	a.activeTab = len(a.tabs) - 1
 	tt.Frame()
 	if a.activeTab != 20 {

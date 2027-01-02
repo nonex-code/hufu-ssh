@@ -30,20 +30,38 @@ func (a *App) view(c *ui.Context) {
 		a.syncTitle()
 		a.tabStrip(c, t, s)
 
+		// The content area split between two tabs (split.go): each pane draws
+		// its own thin bar and its tab; the active one is the tab in front.
+		if a.split != nil {
+			a.splitView(c, t, s)
+			if a.refocusNext {
+				a.refocusNext = false
+				a.refocusTerm = true
+			} else {
+				a.refocusTerm = false
+			}
+			return
+		}
+
 		// A page in front takes the room the sessions would show. The AI side
 		// panel belongs to the session side: it is drawn with the sessions, not
 		// over a page.
 		if a.activePage != "" {
 			a.pageView(c, t, a.activePage)
-			a.refocusTerm = false
+			if a.refocusNext {
+				a.refocusNext = false
+				a.refocusTerm = true
+			} else {
+				a.refocusTerm = false
+			}
 			return
 		}
 
 		// When the AI panel is open, split the main area.
 		aiOpen := a.aiPanel.open && a.aiEng != nil
 		mainArea := func() {
-			if g := a.activeGroup(); g != nil {
-				a.groupView(c, t, g)
+			if tb := a.activeTerminal(); tb != nil {
+				a.tabView(c, t, tb)
 			} else {
 				a.startPage(c, t, s)
 			}
@@ -65,8 +83,14 @@ func (a *App) view(c *ui.Context) {
 			mainArea()
 		}
 		// The frame had its chance to hand the keyboard over (issue #20): a
-		// request made now is for the next frame's build.
-		a.refocusTerm = false
+		// request made now is for the next frame's build. One made during this
+		// build (a pane switch from a press) is carried over to it.
+		if a.refocusNext {
+			a.refocusNext = false
+			a.refocusTerm = true
+		} else {
+			a.refocusTerm = false
+		}
 	})
 }
 
@@ -251,7 +275,7 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 	cols := tabLabelMaxCols
 	maxNat := tabMinW
 	for i := range a.tabs {
-		if w := tabNaturalW(tabTitle(a.groupAt(i)), cols); w > maxNat {
+		if w := tabNaturalW(tabTitle(a.tabs[i]), cols); w > maxNat {
 			maxNat = w
 		}
 	}
@@ -453,14 +477,14 @@ func (a *App) allTabsButton(c *ui.Context, t *ui.Theme) {
 	}
 	btn.PopoverMenuButton(func(m *ui.Menu) {
 		for i := range a.tabs {
-			g := a.groupAt(i)
-			if g == nil || g.active == nil {
+			tb := a.tabs[i]
+			if tb == nil {
 				continue
 			}
-			title := tabTitle(g)
+			title := tabTitle(tb)
 			text := "● " + title
-			if g.active.host != "" && g.active.host != title {
-				text += " · " + g.active.host
+			if tb.host != "" && tb.host != title {
+				text += " · " + tb.host
 			}
 			if m.Item(text).Checked(a.activePage == "" && a.activeTab == i).Chosen() {
 				a.activeTab = i
@@ -482,14 +506,14 @@ func (a *App) allTabsButton(c *ui.Context, t *ui.Theme) {
 
 // tabTitle is the name a tab goes by: the remote title when the shell set one,
 // else the host alias (the same rule the strip and the all-tabs menu use).
-func tabTitle(g *tabGroup) string {
-	if g == nil || g.active == nil {
+func tabTitle(tb *terminalTab) string {
+	if tb == nil {
 		return ""
 	}
-	if g.active.label != "" {
-		return g.active.label
+	if tb.label != "" {
+		return tb.label
 	}
-	return g.active.host
+	return tb.host
 }
 
 // addServerButton is the + right after the quick connect field. With nothing
@@ -660,35 +684,33 @@ func (a *App) homeTab(c *ui.Context, t *ui.Theme) {
 	}
 }
 
-// sessionTab is one open tab: click to switch, × to close every pane in it.
-// The tab is its group (issue #26): its label is the active pane's, its drag id
-// is the group's, and closing it closes the whole tab. It is tabW wide (issue
-// #33): narrow rows compress every tab to the same width and the label elides
-// with it, while the tooltip and the accessible name keep the whole name.
+// sessionTab is one open tab: click to switch, × to close it. One tab is one
+// session (its own id is the drag id). It is tabW wide (issue #33): narrow rows
+// compress every tab to the same width and the label elides with it, while the
+// tooltip and the accessible name keep the whole name.
 func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tabW float32) {
-	g := a.groupAt(idx)
-	if g == nil {
+	tb := a.tabs[idx]
+	if tb == nil {
 		return
 	}
-	tb := g.active
 	active := a.activePage == "" && a.activeTab == idx
-	label := tabTitle(g)
+	label := tabTitle(tb)
 	var labelEl ui.Element
-	row := ui.Row(c.Key(tabKey(g))).Label(tr("切换到 ")+label).
+	row := ui.Row(c.Key(tabKey(tb))).Label(tr("切换到 ")+label).
 		Tooltip(label+" · "+tr("拖动可排序；右键可断开")).
 		Gap(3).Width(tabW).Height(controlH).Padding(8, 0).Radius(3).
 		BorderWidth(0, 0, 2, 0).BorderColor(ui.Transparent)
 	// The tab is a drag source carrying its stable id, and every other tab is
 	// a drop target: the half the pointer is on chooses before or after it.
-	row.Drag(g.id)
+	row.Drag(tb.id)
 	overID, over := ui.DragOver[int](row)
 	dropID, dropped := ui.Drop[int](row)
 	dropAfter := false
-	if over && overID != g.id {
+	if over && overID != tb.id {
 		if x, _, ok := row.PointerPosition(); ok {
 			dropAfter = x > row.Bounds().W/2
 		}
-		a.tabDrop = tabDropTarget{id: g.id, after: dropAfter}
+		a.tabDrop = tabDropTarget{id: tb.id, after: dropAfter}
 	}
 	row.ContextMenu(func(m *ui.Menu) {
 		if m.Item(tr("新会话（复制标签）")).Chosen() {
@@ -697,8 +719,18 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tabW float32) {
 		if tb.temp != nil && m.Item(tr("保存为配置…")).Chosen() {
 			a.promoteTemp(tb)
 		}
+		// The split items (split.go): this tab takes one pane of the content
+		// area and a new tab page takes the other.
+		m.Separator()
+		if m.Item(withShortcut(tr("左右分屏"), "pane:split_right")).Chosen() {
+			a.splitArea(splitLR)
+		}
+		if m.Item(withShortcut(tr("上下分屏"), "pane:split_down")).Chosen() {
+			a.splitArea(splitTB)
+		}
+		m.Separator()
 		if m.Item(tr("断开")).Chosen() {
-			a.closeTabByID(g.id)
+			a.closeTabByID(tb.id)
 		}
 	})
 	row.Children(func() {
@@ -735,7 +767,7 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tabW float32) {
 				return
 			}
 		}
-		if over && overID != g.id {
+		if over && overID != tb.id {
 			// The accent bar shows where the tab would land.
 			bar := ui.Box(c).Absolute().Top(4).Bottom(4).Width(2).Background(t.Accent)
 			if dropAfter {
@@ -746,15 +778,15 @@ func (a *App) sessionTab(c *ui.Context, t *ui.Theme, idx int, tabW float32) {
 		}
 	})
 	if dropped {
-		after := a.tabDrop.id == g.id && a.tabDrop.after
+		after := a.tabDrop.id == tb.id && a.tabDrop.after
 		a.tabDrop = tabDropTarget{}
-		a.moveTab(dropID, g.id, after)
+		a.moveTab(dropID, tb.id, after)
 	}
 	// A drag let go past the window's edge: the tab leaves the main window
 	// for a window of its own (detached.go). The point is in the window's
 	// coordinates; mygo's drag reports it even outside the window.
 	if at, ok := row.DragMissed(); ok && outsideWindow(c, at) {
-		a.pendingTear = &tearOff{tabID: g.id, at: at}
+		a.pendingTear = &tearOff{tabID: tb.id, at: at}
 	}
 	// Flat, like the home tab: ink color and an underline mark the active one.
 	switch {
@@ -866,14 +898,9 @@ func shortLabel(s string, maxCols int) string {
 	return s
 }
 
-// tabKey names a tab's strip element: the group's id, stable while its active
-// pane changes (issue #26).
-func tabKey(g *tabGroup) string {
-	host := ""
-	if g.active != nil {
-		host = g.active.host
-	}
-	return "tab:" + host + ":" + strconv.Itoa(g.id)
+// tabKey names a tab's strip element: its id.
+func tabKey(tb *terminalTab) string {
+	return "tab:" + tb.host + ":" + strconv.Itoa(tb.id)
 }
 
 // --- start page --------------------------------------------------------------
@@ -900,6 +927,12 @@ func (a *App) startPage(c *ui.Context, t *ui.Theme, s uiState) {
 					Placeholder("user@host").
 					Height(inputH).
 					FontSize(fontBody).Grow(1)
+				// A pane that has just been split off is the new-tab page and
+				// takes the keyboard (splitArea): the field is ready to type in.
+				if a.focusQuick {
+					field = field.AutoFocus()
+					a.focusQuick = false
+				}
 				if field.Submitted() {
 					a.quickEnter()
 				}

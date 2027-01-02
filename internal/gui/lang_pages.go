@@ -13,6 +13,11 @@ func init() {
 		"停靠为侧栏":    "Dock as sidebar",
 		"取消侧栏":     "Undock sidebar",
 		"打开 AI 设置": "Open AI settings",
+		// The tab split (split.go).
+		"切换这一格的标签": "Switch the tab of this pane",
+		"分屏格":      "Pane",
+		"新建标签页":    "New tab page",
+		"关闭 ":      "Close ",
 	} {
 		if _, ok := enCatalog[zh]; !ok {
 			enCatalog[zh] = en

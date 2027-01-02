@@ -120,9 +120,9 @@ func buildGuiShortcuts() []guiShortcut {
 	// plain Ctrl+Alt+arrows (which a desktop takes for itself) stay free.
 	// Ctrl+Shift+M for enlarge, not Z: Cmd+Shift+Z is a text field's redo.
 	add(guiShortcut{id: "pane:split_right", what: "左右分屏", keys: "Ctrl+Shift+\\",
-		mods: ui.Ctrl | ui.Shift, key: ui.KeyBackslash, run: func(a *App) { a.splitActivePane(splitLR) }})
+		mods: ui.Ctrl | ui.Shift, key: ui.KeyBackslash, run: func(a *App) { a.splitArea(splitLR) }})
 	add(guiShortcut{id: "pane:split_down", what: "上下分屏", keys: "Ctrl+Shift+-",
-		mods: ui.Ctrl | ui.Shift, key: ui.KeyMinus, run: func(a *App) { a.splitActivePane(splitTB) }})
+		mods: ui.Ctrl | ui.Shift, key: ui.KeyMinus, run: func(a *App) { a.splitArea(splitTB) }})
 	add(guiShortcut{id: "pane:focus_left", what: "焦点移到左边的分屏", keys: "Ctrl+Alt+Shift+Left",
 		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyLeft, run: func(a *App) { a.focusPane(splitLR, false) }})
 	add(guiShortcut{id: "pane:focus_right", what: "焦点移到右边的分屏", keys: "Ctrl+Alt+Shift+Right",
@@ -132,7 +132,7 @@ func buildGuiShortcuts() []guiShortcut {
 	add(guiShortcut{id: "pane:focus_down", what: "焦点移到下边的分屏", keys: "Ctrl+Alt+Shift+Down",
 		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyDown, run: func(a *App) { a.focusPane(splitTB, true) }})
 	add(guiShortcut{id: "pane:close", what: "关闭当前分屏", keys: "Ctrl+Shift+X",
-		mods: ui.Ctrl | ui.Shift, key: ui.KeyX, run: func(a *App) { a.closePane(a.activeTerminal()) }})
+		mods: ui.Ctrl | ui.Shift, key: ui.KeyX, run: func(a *App) { a.unsplitArea() }})
 	add(guiShortcut{id: "pane:zoom", what: "放大或还原当前分屏", keys: "Ctrl+Shift+M",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyM, run: func(a *App) { a.toggleZoom() }})
 

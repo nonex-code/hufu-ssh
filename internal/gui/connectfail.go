@@ -126,11 +126,7 @@ func (a *App) connectFailureView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 				a.retryTab(tb)
 			}
 			if ui.Button(c.Key("dismiss"), tr("断开")).Clicked() {
-				// A failed pane inside a split closes its own leaf; the last
-				// pane of a tab takes the tab with it (issue #26).
-				if !a.closePane(tb) {
-					a.closeTabByID(tb.id)
-				}
+				a.closeTabByID(tb.id)
 			}
 		})
 		if tb.err != "" {

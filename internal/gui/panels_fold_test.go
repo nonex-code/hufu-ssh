@@ -152,7 +152,6 @@ func TestConnectFailureErrorFold(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tb := &terminalTab{id: 1, host: "demo", err: "dial tcp 10.0.0.9:22: connectex: connection refused", forwardPane: newForwardPane()}
 	a.tabs = []*terminalTab{tb}
-	a.groups = []*tabGroup{newGroup(tb)}
 	a.activeTab = 0
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()

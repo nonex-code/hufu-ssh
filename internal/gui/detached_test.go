@@ -40,7 +40,6 @@ func dragOut(tt *ui.Tester, fx, fy, tx, ty float32) {
 func TestTearOffSessionTab(t *testing.T) {
 	a := readyApp(demoHosts...)
 	a.tabs = []*terminalTab{{id: 1, host: "prod"}, {id: 2, host: "staging"}}
-	a.groups = []*tabGroup{newGroup(a.tabs[0]), newGroup(a.tabs[1])}
 	a.activeTab = 0
 	spy := &windowSpy{}
 	a.newWindowFn = spy.newWindow
@@ -72,9 +71,6 @@ func TestTearOffSessionTab(t *testing.T) {
 	}
 	if len(a.tabs) != 1 || a.tabs[0].host != "staging" {
 		t.Fatalf("a.tabs after the tear-off is %v, want only staging", a.tabs)
-	}
-	if len(a.groups) != 1 {
-		t.Fatalf("a.groups did not lose the tab: %d", len(a.groups))
 	}
 	if a.activeTab != -1 {
 		t.Errorf("activeTab is %d after the tab in front left, want -1 (home)", a.activeTab)
@@ -175,7 +171,6 @@ func TestTearOffActivePageClearsTheFront(t *testing.T) {
 func TestTabDroppedInsideTheWindowStaysPut(t *testing.T) {
 	a := readyApp(demoHosts...)
 	a.tabs = []*terminalTab{{id: 1, host: "prod"}, {id: 2, host: "staging"}}
-	a.groups = []*tabGroup{newGroup(a.tabs[0]), newGroup(a.tabs[1])}
 	a.activeTab = 0
 	a.openSettings()
 	spy := &windowSpy{}
@@ -199,38 +194,6 @@ func TestTabDroppedInsideTheWindowStaysPut(t *testing.T) {
 	}
 	if len(a.pages) != 1 {
 		t.Fatalf("the page tab was touched: %v", a.pages)
-	}
-}
-
-// TestTearOffSessionClosesTheOtherSplitPanes: a torn-out tab carries its active
-// pane; the other panes of a split belonged to the tab that left, so they close.
-func TestTearOffSessionClosesTheOtherSplitPanes(t *testing.T) {
-	a := readyApp(demoHosts...)
-	tb1 := &terminalTab{id: 1, host: "prod"}
-	tb2 := &terminalTab{id: 2, host: "staging"}
-	g := newGroup(tb1)
-	g.root = &splitNode{dir: splitLR, share: 50,
-		first:  &splitNode{leaf: tb1},
-		second: &splitNode{leaf: tb2}}
-	g.active = tb1
-	a.tabs = []*terminalTab{tb1}
-	a.groups = []*tabGroup{g}
-	a.activeTab = 0
-	spy := &windowSpy{}
-	a.newWindowFn = spy.newWindow
-
-	a.tearOffSession(0, ui.Point{X: 900, Y: 300})
-	if len(spy.opts) != 1 {
-		t.Fatalf("made %d windows, want 1", len(spy.opts))
-	}
-	if tb1.closed {
-		t.Fatal("the torn-out pane was closed")
-	}
-	if !tb2.closed {
-		t.Fatal("the other pane of the split was left behind open")
-	}
-	if len(a.detached) != 1 || a.detached[0].tab != tb1 {
-		t.Fatalf("the detached window does not hold the active pane: %+v", a.detached)
 	}
 }
 
@@ -342,7 +305,6 @@ func TestDetachedSessionWindowView(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tb := &terminalTab{id: 7, host: "prod"}
 	a.tabs = []*terminalTab{tb}
-	a.groups = []*tabGroup{newGroup(tb)}
 	d := &detachedWindow{tab: tb}
 	a.detached = append(a.detached, d)
 
@@ -416,7 +378,6 @@ func TestCloseDetachedWindowWithNoWindow(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tb := &terminalTab{id: 3, host: "prod"}
 	a.tabs = []*terminalTab{tb}
-	a.groups = []*tabGroup{newGroup(tb)}
 	d := &detachedWindow{tab: tb}
 	a.detached = append(a.detached, d)
 
@@ -436,7 +397,6 @@ func TestCloseDetachedAllClosesEveryWindow(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tb := &terminalTab{id: 4, host: "prod"}
 	a.tabs = []*terminalTab{tb}
-	a.groups = []*tabGroup{newGroup(tb)}
 	d1 := &detachedWindow{tab: tb}
 	d2 := &detachedWindow{page: pageSettings}
 	a.detached = append(a.detached, d1, d2)

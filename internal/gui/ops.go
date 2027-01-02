@@ -670,15 +670,9 @@ func (a *App) opsReloadScenes() {
 	op := a.ensureOps()
 	op.opsCatalogue = opsCatalogue{}
 	op.load()
-	for i := range a.tabs {
-		panes := []*terminalTab{a.tabs[i]}
-		if i < len(a.groups) && a.groups[i] != nil {
-			panes = a.groups[i].panes()
-		}
-		for _, tb := range panes {
-			if tb.scriptPane != nil && tb.scriptPane.st != nil {
-				tb.scriptPane.st.opsCatalogue = opsCatalogue{}
-			}
+	for _, tb := range a.tabs {
+		if tb != nil && tb.scriptPane != nil && tb.scriptPane.st != nil {
+			tb.scriptPane.st.opsCatalogue = opsCatalogue{}
 		}
 	}
 }
