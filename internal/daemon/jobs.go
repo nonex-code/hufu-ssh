@@ -56,9 +56,12 @@ type job struct {
 	source  string // proto source of the creator
 	session string // audit session id: the cluster task id or the runbook run id
 
-	mu       sync.Mutex
-	state    string
-	queuePos int
+	mu    sync.Mutex
+	state string
+	// hostPos is where each host of this job waits in that host's change-lock
+	// queue (host -> 1-based position); a host leaves the map when its lock is
+	// granted. One host holds one lock, so there is no hold-and-wait.
+	hostPos  map[string]int
 	queuedMs int64
 	queuedAt time.Time
 	created  time.Time
@@ -81,18 +84,26 @@ func jobTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
-func (j *job) setQueued(pos int) {
+// setQueued records that the job (or one of its hosts) is waiting for the
+// change lock: pos is the place in that host's queue (1 = next). The job is
+// queued only while no host of it has started running yet.
+func (j *job) setQueued(host string, pos int) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if proto.JobTerminal(j.state) {
 		// Cancelled while it was being queued: the terminal state wins.
 		return
 	}
+	if j.hostPos == nil {
+		j.hostPos = map[string]int{}
+	}
+	j.hostPos[host] = pos
 	if j.queuedAt.IsZero() {
 		j.queuedAt = time.Now()
 	}
-	j.state = jobQueued
-	j.queuePos = pos
+	if j.started.IsZero() {
+		j.state = jobQueued
+	}
 }
 
 // closeDone marks the job's goroutine finished (a no-op when called twice).
@@ -107,26 +118,65 @@ func (j *job) closeDone() {
 	}
 }
 
-// setRunning marks the moment the job is actually working: the timeout counts
-// from here, and the time spent queued is frozen.
+// setRunning marks the moment the job is actually working: the first host of
+// it holds its lock, so the timeout counts from here and the time spent
+// queued is frozen.
 func (j *job) setRunning() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if !j.queuedAt.IsZero() {
-		j.queuedMs += time.Since(j.queuedAt).Milliseconds()
-		j.queuedAt = time.Time{}
+	j.setRunningLocked()
+}
+
+func (j *job) setRunningLocked() {
+	if proto.JobTerminal(j.state) {
+		return
 	}
-	j.queuePos = 0
-	j.state = jobRunning
+	if j.state != jobRunning {
+		if !j.queuedAt.IsZero() {
+			j.queuedMs += time.Since(j.queuedAt).Milliseconds()
+			j.queuedAt = time.Time{}
+		}
+		j.state = jobRunning
+	}
 	if j.started.IsZero() {
 		j.started = time.Now()
 	}
+}
+
+// hostStarted records that one host of the job got its change lock and is
+// running its row now.
+func (j *job) hostStarted(host string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	delete(j.hostPos, host)
+	j.setRunningLocked()
 }
 
 func (j *job) addRow(r proto.JobRow) {
 	j.mu.Lock()
 	j.rows = append(j.rows, r)
 	j.mu.Unlock()
+}
+
+// hasRow reports whether this host's row is already in the matrix.
+func (j *job) hasRow(host string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, r := range j.rows {
+		if r.Host == host {
+			return true
+		}
+	}
+	return false
+}
+
+// jobRowOf is the protocol row of one cluster result.
+func jobRowOf(r cluster.BatchResult) proto.JobRow {
+	return proto.JobRow{
+		Host: r.Host, Status: r.Status, ExitCode: r.ExitCode,
+		ErrorCode: r.ErrorCode, Error: r.Error, Summary: r.Summary(),
+		DurationMs: r.DurationMs,
+	}
 }
 
 // finish moves the job to a terminal state once; a second call is a no-op.
@@ -140,7 +190,7 @@ func (j *job) finish(state, summary string, result json.RawMessage, errCode, err
 		j.queuedMs += time.Since(j.queuedAt).Milliseconds()
 		j.queuedAt = time.Time{}
 	}
-	j.queuePos = 0
+	j.hostPos = nil
 	j.state = state
 	j.summary = summary
 	j.finished = time.Now()
@@ -174,7 +224,6 @@ func (j *job) info() proto.JobInfo {
 		Host:       j.label,
 		State:      j.state,
 		Session:    j.session,
-		QueuePos:   j.queuePos,
 		QueuedMs:   j.queuedMs,
 		Rows:       append([]proto.JobRow(nil), j.rows...),
 		Summary:    j.summary,
@@ -182,6 +231,16 @@ func (j *job) info() proto.JobInfo {
 		StartedAt:  jobTime(j.started),
 		FinishedAt: jobTime(j.finished),
 		Result:     j.result,
+	}
+	// queue_pos is the place in the queue of the host that is holding the job
+	// up, and it is only a queued job that has one: once any host of it runs,
+	// the job is running and its hosts queue on their own.
+	if j.state == jobQueued {
+		for _, pos := range j.hostPos {
+			if info.QueuePos == 0 || pos < info.QueuePos {
+				info.QueuePos = pos
+			}
+		}
 	}
 	if !j.queuedAt.IsZero() {
 		info.QueuedMs += time.Since(j.queuedAt).Milliseconds()
@@ -284,7 +343,7 @@ func (st *jobStore) load() {
 			continue
 		}
 		j := &job{id: info.Job, op: info.Op, label: info.Host, session: info.Session,
-			state: info.State, queuePos: info.QueuePos, queuedMs: info.QueuedMs,
+			state: info.State, queuedMs: info.QueuedMs,
 			rows: info.Rows, summary: info.Summary, result: info.Result,
 			created: parseJobTime(info.CreatedAt), started: parseJobTime(info.StartedAt),
 			finished: parseJobTime(info.FinishedAt)}
@@ -766,25 +825,17 @@ func (s *Server) startClusterJob(ctx context.Context, req proto.Request, raw jso
 
 func (s *Server) runClusterJob(ctx context.Context, j *job, a clusterJobArgs, task cluster.Task, targets []string, changing bool, taskID string) {
 	defer j.closeDone()
-	if changing && len(targets) > 0 {
-		release, err := s.locks.acquire(ctx, j.id, targets, func(pos int) {
-			j.setQueued(pos)
-			s.jobs.save()
-			s.publishJob(j, map[string]any{"type": "job.step", "phase": "queued", "queue_pos": pos})
-		})
-		if err != nil {
-			s.finishJob(j, jobCancelled, "cancelled while queued for the host change lock", nil, "", "")
-			return
-		}
-		defer release()
-	}
 	if ctx.Err() != nil {
 		s.finishJob(j, jobCancelled, "cancelled before it started", nil, "", "")
 		return
 	}
-	j.setRunning()
-	s.jobs.save()
-	s.publishJob(j, map[string]any{"type": "job.step", "phase": "start", "hosts": targets})
+	if !changing {
+		// A read-only run (a dry-run runbook) takes no change lock: it is
+		// bounded only by the daemon's own concurrency limit.
+		j.setRunning()
+		s.jobs.save()
+		s.publishJob(j, map[string]any{"type": "job.step", "phase": "start", "hosts": targets})
+	}
 
 	call := s.jobCall(j, j.source)
 	opts := cluster.Options{
@@ -798,20 +849,42 @@ func (s *Server) runClusterJob(ctx context.Context, j *job, a clusterJobArgs, ta
 		ReportDir:       a.ReportDir,
 		RequireApproval: jobSourceNeedsApproval(j.source),
 	}
+	if changing {
+		// The change lock is taken per host (design #225 K4): each host's own
+		// worker takes that host's lock just before its row runs and releases
+		// it as soon as the row is done, so a busy host never holds up the
+		// other hosts of this job — nor any other job's host.
+		opts.BeforeHost = func(hctx context.Context, host string) (func(), error) {
+			release, err := s.locks.acquire(hctx, j.id, []string{host}, func(pos int) {
+				j.setQueued(host, pos)
+				s.jobs.save()
+				s.publishJob(j, map[string]any{"type": "job.step", "phase": "queued", "host": host, "queue_pos": pos})
+			})
+			if err != nil {
+				return nil, err
+			}
+			j.hostStarted(host)
+			s.jobs.save()
+			s.publishJob(j, map[string]any{"type": "job.step", "phase": "start", "host": host})
+			return release, nil
+		}
+	}
 	rep := cluster.BatchReport{OK: true, Targets: []string{}, Results: []cluster.BatchResult{}}
 	if len(targets) > 0 {
+		// Rows are reported as each host finishes, not at the end of the run.
+		opts.OnRow = func(r cluster.BatchResult) { s.addJobRow(j, jobRowOf(r)) }
 		rep = cluster.Run(ctx, targets, task, call, opts)
 	}
 	rep.Op = proto.OpExec
 	if task.Kind == cluster.KindCommand {
 		rep.Command = a.Command
 	}
+	// A row that never reached a worker (skipped by fail-fast, cancelled before
+	// it started) was not reported live; fill in whatever is still missing.
 	for _, r := range rep.Results {
-		s.addJobRow(j, proto.JobRow{
-			Host: r.Host, Status: r.Status, ExitCode: r.ExitCode,
-			ErrorCode: r.ErrorCode, Error: r.Error, Summary: r.Summary(),
-			DurationMs: r.DurationMs,
-		})
+		if !j.hasRow(r.Host) {
+			s.addJobRow(j, jobRowOf(r))
+		}
 	}
 	result, _ := json.Marshal(rep)
 	state, summary := jobOutcome(ctx, rep.OK, fmt.Sprintf("%d host(s), %d failed", len(rep.Results), rep.Failed()))
@@ -867,7 +940,7 @@ func (s *Server) runRunbookJob(ctx context.Context, j *job, a runbookJobArgs, ru
 	defer j.closeDone()
 	if changing {
 		release, err := s.locks.acquire(ctx, j.id, []string{a.Host}, func(pos int) {
-			j.setQueued(pos)
+			j.setQueued(a.Host, pos)
 			s.jobs.save()
 			s.publishJob(j, map[string]any{"type": "job.step", "phase": "queued", "queue_pos": pos})
 		})

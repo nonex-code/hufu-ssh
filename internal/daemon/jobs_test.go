@@ -17,20 +17,38 @@ import (
 )
 
 // jobFake is the transport a job uses in these tests: it records every request
-// and can hold the requests of one tool until the test lets them go.
+// and can hold the requests of a host (optionally only those of one tool) until
+// the test lets them go.
 type jobFake struct {
 	mu       sync.Mutex
 	calls    []proto.Request
+	holds    map[string]chan struct{}
 	holdTool string
-	holdCh   chan struct{}
+}
+
+func newJobFake() *jobFake { return &jobFake{holds: map[string]chan struct{}{}} }
+
+// hold makes every request to host wait until the returned function is called.
+// When tool is not empty only requests carrying that tool are held.
+func (f *jobFake) hold(host, tool string) (release func()) {
+	ch := make(chan struct{})
+	f.mu.Lock()
+	f.holds[host] = ch
+	if tool != "" {
+		f.holdTool = tool
+	}
+	f.mu.Unlock()
+	var once sync.Once
+	return func() { once.Do(func() { close(ch) }) }
 }
 
 func (f *jobFake) dispatch(ctx context.Context, req proto.Request, src string) proto.Response {
 	f.mu.Lock()
 	f.calls = append(f.calls, req)
-	ch, tool := f.holdCh, f.holdTool
+	ch := f.holds[req.Host]
+	tool := f.holdTool
 	f.mu.Unlock()
-	if ch != nil && req.Tool == tool {
+	if ch != nil && (tool == "" || req.Tool == tool) {
 		select {
 		case <-ch:
 		case <-ctx.Done():
@@ -48,12 +66,24 @@ func (f *jobFake) count() int {
 	return len(f.calls)
 }
 
+func (f *jobFake) countFor(host string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c.Host == host {
+			n++
+		}
+	}
+	return n
+}
+
 // jobTestServer is a daemon whose job requests go to the fake transport and
 // whose jobs topic is collected by the returned sink.
 func jobTestServer(t *testing.T) (*Server, *jobFake, *frameSink) {
 	t.Helper()
 	s := newTestServer(t, nil, "")
-	fake := &jobFake{}
+	fake := newJobFake()
 	s.jobDispatch = fake.dispatch
 	sink := &frameSink{}
 	s.bus.subscribe("sub-jobs", "conn-9", []string{wire.TopicJobs}, nil, sink.sink())
@@ -107,6 +137,15 @@ func startJobOp(t *testing.T, s *Server, op string, args map[string]any) string 
 		t.Fatalf("%s = %+v, want a job id", op, resp)
 	}
 	return resp.Job
+}
+
+// rowsByHost maps the rows a job has reported so far by host name.
+func rowsByHost(info proto.JobInfo) map[string]proto.JobRow {
+	out := map[string]proto.JobRow{}
+	for _, r := range info.Rows {
+		out[r.Host] = r
+	}
+	return out
 }
 
 func TestClusterRunJobAnswersWithIDAndReportsRows(t *testing.T) {
@@ -170,16 +209,112 @@ func TestClusterRunJobAnswersWithIDAndReportsRows(t *testing.T) {
 	}
 }
 
-func TestChangeLockQueuesFIFOAndTheTimeoutStartsWhenHeld(t *testing.T) {
+// The change lock is taken per host: a host that is busy makes only its own
+// row wait, the other hosts of the job run and release as usual (design #225
+// K4, acceptance 1).
+func TestChangeLockIsPerHost(t *testing.T) {
 	s, fake, _ := jobTestServer(t)
-	hold := make(chan struct{})
-	fake.mu.Lock()
-	fake.holdTool = cluster.ToolCommand
-	fake.holdCh = hold
-	fake.mu.Unlock()
+	releaseA := fake.hold("A", cluster.ToolCommand)
+
+	holder := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"A"}, "cmd": "sleep 1"})
+	waitFor(t, "the holding job to run on A", func() bool { return fake.countFor("A") == 1 })
+
+	both := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"A", "B"}, "cmd": "uptime"})
+
+	// B is free: its row runs and its lock is released while A still waits.
+	waitFor(t, "the job to finish its row on B", func() bool { return fake.countFor("B") == 1 })
+	info := jobInfoOf(t, s, both)
+	if info.State != jobRunning {
+		t.Fatalf("state = %q, want running while B is done and A still queues", info.State)
+	}
+	rows := rowsByHost(info)
+	if r, ok := rows["B"]; !ok || r.Status != cluster.BatchOK {
+		t.Fatalf("row for the free host B = %+v (present=%v)", r, ok)
+	}
+	if _, ok := rows["A"]; ok {
+		t.Fatalf("the row for the held host A appeared before its lock was granted: %+v", rows["A"])
+	}
+	if fake.countFor("A") != 1 {
+		t.Fatalf("requests to A = %d, want only the holding job's one", fake.countFor("A"))
+	}
+
+	releaseA()
+	waitJobState(t, s, holder, jobDone)
+	info = waitJobState(t, s, both, jobDone)
+	if len(info.Rows) != 2 {
+		t.Fatalf("rows after the release = %d, want 2", len(info.Rows))
+	}
+}
+
+// A job never holds a host it is not working on right now: after a host's row
+// is done, another job can take that host at once (acceptance 2).
+func TestChangeLockDoesNotKeepAnIdleHost(t *testing.T) {
+	s, fake, _ := jobTestServer(t)
+	releaseB := fake.hold("B", cluster.ToolCommand)
+
+	holder := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"B"}, "cmd": "sleep 1"})
+	waitFor(t, "the holding job to run on B", func() bool { return fake.countFor("B") == 1 })
+
+	both := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"A", "B"}, "cmd": "uptime"})
+	waitFor(t, "the job to finish its row on the free host A", func() bool { return fake.countFor("A") == 1 })
+
+	// A is free again: a third job that wants only A runs to completion while
+	// the second job is still waiting for B.
+	other := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"A"}, "cmd": "true"})
+	waitJobState(t, s, other, jobDone)
+	if info := jobInfoOf(t, s, both); proto.JobTerminal(info.State) {
+		t.Fatalf("the second job finished although B is still held: %+v", info)
+	}
+	if fake.countFor("A") != 2 {
+		t.Fatalf("requests to A = %d, want 2 (the second job's row, then the third job's)", fake.countFor("A"))
+	}
+
+	releaseB()
+	waitJobState(t, s, holder, jobDone)
+	waitJobState(t, s, both, jobDone)
+}
+
+// With --batch-size and --pause, the hosts of a later wave are not locked
+// while the pause runs: another job may take them (acceptance 3).
+func TestBatchSizeAndPauseDoNotLockLaterWaves(t *testing.T) {
+	s, fake, _ := jobTestServer(t)
+
+	waved := startJobOp(t, s, "cluster_run", map[string]any{
+		"hosts": []string{"A", "B"}, "cmd": "uptime",
+		"batch_size": 1, "pause_ms": 600,
+	})
+	// Wave one (A) has run; the pause between the waves is running now.
+	waitFor(t, "the first wave to reach host A", func() bool { return fake.countFor("A") == 1 })
+	waitFor(t, "the first wave's row to settle", func() bool {
+		return fake.countFor("A") == 1 && fake.countFor("B") == 0
+	})
+	time.Sleep(100 * time.Millisecond)
+
+	// B belongs to the second wave and must not be locked yet.
+	other := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"B"}, "cmd": "true"})
+	waitJobState(t, s, other, jobDone)
+	if info := jobInfoOf(t, s, waved); proto.JobTerminal(info.State) {
+		t.Fatalf("the waving job already finished: %+v", info)
+	}
+
+	info := waitJobState(t, s, waved, jobDone)
+	if len(info.Rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(info.Rows))
+	}
+	if got := fake.countFor("B"); got != 2 {
+		t.Fatalf("requests to B = %d, want 2 (the other job's, then the second wave's)", got)
+	}
+}
+
+// A job whose hosts are all held queues, reports where it is, and its timeout
+// does not run while it waits (design #225: the timeout counts from the moment
+// the lock is held).
+func TestChangeLockQueuesAndTheTimeoutStartsWhenHeld(t *testing.T) {
+	s, fake, _ := jobTestServer(t)
+	release := fake.hold("h1", cluster.ToolCommand)
 
 	first := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"h1"}, "cmd": "sleep 1"})
-	waitFor(t, "the first job to hold the host", func() bool { return fake.count() == 1 })
+	waitFor(t, "the first job to hold the host", func() bool { return fake.countFor("h1") == 1 })
 	if info := jobInfoOf(t, s, first); info.State != jobRunning {
 		t.Fatalf("first job state = %q, want running", info.State)
 	}
@@ -203,12 +338,12 @@ func TestChangeLockQueuesFIFOAndTheTimeoutStartsWhenHeld(t *testing.T) {
 	if info.QueuedMs < 1000 {
 		t.Fatalf("queued_ms = %d, want at least the wait so far", info.QueuedMs)
 	}
-	if fake.count() != 1 {
-		t.Fatalf("the queued job ran while the host was held (%d requests)", fake.count())
+	if fake.countFor("h1") != 1 {
+		t.Fatalf("the queued job ran while the host was held (%d requests)", fake.countFor("h1"))
 	}
 
 	// Let the first job go: the second one gets the lock and finishes in time.
-	close(hold)
+	release()
 	waitJobState(t, s, first, jobDone)
 	info = waitJobState(t, s, second, jobDone)
 	if info.QueuePos != 0 {
@@ -217,21 +352,19 @@ func TestChangeLockQueuesFIFOAndTheTimeoutStartsWhenHeld(t *testing.T) {
 	if info.QueuedMs < 1000 {
 		t.Fatalf("queued_ms = %d, want the time it queued", info.QueuedMs)
 	}
-	if fake.count() != 2 {
-		t.Fatalf("exec requests = %d, want 2", fake.count())
+	if fake.countFor("h1") != 2 {
+		t.Fatalf("requests to the host = %d, want 2", fake.countFor("h1"))
 	}
 }
 
+// Cancelling a queued job takes it out of the queue; it never touches the host
+// (acceptance 4).
 func TestCancelQueuedJob(t *testing.T) {
 	s, fake, _ := jobTestServer(t)
-	hold := make(chan struct{})
-	fake.mu.Lock()
-	fake.holdTool = cluster.ToolCommand
-	fake.holdCh = hold
-	fake.mu.Unlock()
+	release := fake.hold("h1", cluster.ToolCommand)
 
 	first := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"h1"}, "cmd": "sleep 1"})
-	waitFor(t, "the first job to hold the host", func() bool { return fake.count() == 1 })
+	waitFor(t, "the first job to hold the host", func() bool { return fake.countFor("h1") == 1 })
 	second := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"h1"}, "cmd": "uptime"})
 	waitJobState(t, s, second, jobQueued)
 
@@ -246,11 +379,11 @@ func TestCancelQueuedJob(t *testing.T) {
 	}
 
 	// The host is released and the cancelled job never touches it.
-	close(hold)
+	release()
 	waitJobState(t, s, first, jobDone)
 	time.Sleep(100 * time.Millisecond)
-	if got := fake.count(); got != 1 {
-		t.Fatalf("exec requests = %d, want 1: the cancelled job must not run", got)
+	if got := fake.countFor("h1"); got != 1 {
+		t.Fatalf("requests to the host = %d, want 1: the cancelled job must not run", got)
 	}
 	if info := jobInfoOf(t, s, second); info.State != jobCancelled {
 		t.Fatalf("cancelled job state = %q", info.State)
@@ -261,14 +394,10 @@ func TestCancelQueuedJob(t *testing.T) {
 // changing job holds the host.
 func TestReadOnlyRunbookJobTakesNoChangeLock(t *testing.T) {
 	s, fake, _ := jobTestServer(t)
-	hold := make(chan struct{})
-	fake.mu.Lock()
-	fake.holdTool = cluster.ToolCommand
-	fake.holdCh = hold
-	fake.mu.Unlock()
+	release := fake.hold("h1", cluster.ToolCommand)
 
 	changing := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"h1"}, "cmd": "systemctl restart x"})
-	waitFor(t, "the changing job to hold the host", func() bool { return fake.count() >= 1 })
+	waitFor(t, "the changing job to hold the host", func() bool { return fake.countFor("h1") >= 1 })
 
 	readOnly := startJobOp(t, s, "runbook_run", map[string]any{
 		"host": "h1", "runbook": "ssh-hardening", "dry_run": true, "run_id": "run-dry-1",
@@ -284,21 +413,18 @@ func TestReadOnlyRunbookJobTakesNoChangeLock(t *testing.T) {
 	if st := jobInfoOf(t, s, changing).State; st != jobRunning {
 		t.Fatalf("the changing job state = %q, want it still running", st)
 	}
-	close(hold)
+	release()
 	waitJobState(t, s, changing, jobDone)
 }
 
 func TestJobGoneAndJobList(t *testing.T) {
-	s, fake, _ := jobTestServer(t)
+	s, _, _ := jobTestServer(t)
 	if resp := s.handleJobOp(context.Background(), proto.Request{Op: "job_get", Job: "j-nope"}, nil); resp.Error == nil || resp.Error.Code != codeJobGone {
 		t.Fatalf("job_get of an unknown job = %+v, want code %s", resp, codeJobGone)
 	}
 	if resp := s.handleJobOp(context.Background(), proto.Request{Op: "job_cancel", Job: "j-nope"}, nil); resp.Error == nil || resp.Error.Code != codeJobGone {
 		t.Fatalf("job_cancel of an unknown job = %+v, want code %s", resp, codeJobGone)
 	}
-	fake.mu.Lock()
-	fake.holdTool = ""
-	fake.mu.Unlock()
 	id := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"h1"}, "cmd": "true"})
 	waitJobState(t, s, id, jobDone)
 	list := s.handleJobOp(context.Background(), proto.Request{Op: "job_list"}, nil)

@@ -67,6 +67,17 @@ type Options struct {
 	// mean "no approval needed"; a human-driven CLI run leaves it false and
 	// keeps the host policy. It can never lower the policy.
 	RequireApproval bool
+	// BeforeHost, when set, is called by one host's worker just before that
+	// host's row runs; the release it returns is called when the row is
+	// finished, whatever the outcome (ok, failed, skipped or cancelled). The
+	// daemon takes the per-host change lock here: one host at a time, per
+	// host, so a host that is busy never holds up the other hosts of the run
+	// (design #225 K4). An error makes the row failed, or cancelled when the
+	// context is done.
+	BeforeHost func(ctx context.Context, host string) (release func(), err error)
+	// OnRow, when set, is called as each host's row is finished (see
+	// BatchOptions.OnRow): the daemon publishes the row while the run goes on.
+	OnRow func(row BatchResult)
 }
 
 // Call sends one proto.Request to the daemon (client.Call with the endpoint
@@ -93,6 +104,7 @@ func Run(ctx context.Context, targets []string, t Task, call Call, opts Options)
 		FailFast:     opts.FailFast,
 		BatchSize:    opts.BatchSize,
 		PauseBetween: opts.PauseBetween,
+		OnRow:        opts.OnRow,
 	}
 
 	// Resolve the task once, before any host runs: a bad runbook reference or
@@ -132,6 +144,23 @@ func Run(ctx context.Context, targets []string, t Task, call Call, opts Options)
 	}
 
 	task := func(hctx context.Context, host string) BatchResult {
+		// The per-host hook runs BEFORE the timeout is armed: a host that has
+		// to wait for its change lock must not spend its own budget while it
+		// waits (design #225). One host holds one lock, so there is no
+		// hold-and-wait and no ordering to arrange.
+		if opts.BeforeHost != nil {
+			release, err := opts.BeforeHost(hctx, host)
+			if err != nil {
+				status := BatchFailed
+				if hctx.Err() != nil {
+					status = BatchCancelled
+				}
+				return BatchResult{Host: host, Status: status, Error: err.Error()}
+			}
+			if release != nil {
+				defer release()
+			}
+		}
 		// opts.Timeout is a per-host budget: one slow host must not cut the
 		// others short, so the deadline is put on this host's context (it
 		// bounds the command, or the whole runbook that runs on the host).
