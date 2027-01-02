@@ -68,10 +68,10 @@ const (
 	// never push a known one out.
 	contextOtherShare = 1024
 	// promptReserve is the room kept inside MaxContextBytes for the
-	// "## 当前上下文" heading turnPrompt puts in front of the blocks and for
-	// the session-level TruncateContext: with the reserve held back, that
-	// truncation is a fuse that never fires instead of the thing that decides
-	// what the model reads.
+	// "## 当前上下文" heading the turn-context message carries in front of the
+	// blocks (ctxConversation, session.go) and for the session-level
+	// TruncateContext: with the reserve held back, that truncation is a fuse
+	// that never fires instead of the thing that decides what the model reads.
 	promptReserve = 2048
 	// contextOmitMark is what a dropped block leaves behind.
 	contextOmitMark = "…（低优先级上下文已省略）"
