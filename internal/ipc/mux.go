@@ -130,8 +130,11 @@ type MuxSession struct {
 	next    int
 	pending map[string]chan proto.Response
 	streams map[string]chan StreamChunk
-	subs    map[string]*Subscription
-	failed  error // why the reader stopped (ErrSessionClosed when we closed it)
+	// streamDropped counts chunks dropped for a stream whose reader is behind;
+	// the count goes into the next delivered chunk's Gap.
+	streamDropped map[string]int64
+	subs          map[string]*Subscription
+	failed        error // why the reader stopped (ErrSessionClosed when we closed it)
 
 	wmu       sync.Mutex // one frame written at a time
 	done      chan struct{}
@@ -140,12 +143,13 @@ type MuxSession struct {
 
 func newMuxSession(conn net.Conn, rd *wire.Reader) *MuxSession {
 	return &MuxSession{
-		conn:    conn,
-		rd:      rd,
-		pending: map[string]chan proto.Response{},
-		streams: map[string]chan StreamChunk{},
-		subs:    map[string]*Subscription{},
-		done:    make(chan struct{}),
+		conn:          conn,
+		rd:            rd,
+		pending:       map[string]chan proto.Response{},
+		streams:       map[string]chan StreamChunk{},
+		streamDropped: map[string]int64{},
+		subs:          map[string]*Subscription{},
+		done:          make(chan struct{}),
 	}
 }
 
@@ -248,13 +252,26 @@ func (s *MuxSession) loop() error {
 			}
 			s.mu.Lock()
 			ch := s.streams[key]
+			dropped := s.streamDropped[key]
 			s.mu.Unlock()
 			if ch != nil {
 				chunk := StreamChunk{Key: key, Stream: st.Stream, Seq: st.Seq, Gap: st.Gap, Data: st.Data, Reason: st.Reason}
+				if chunk.Gap == 0 && dropped > 0 {
+					chunk.Gap = dropped
+					s.mu.Lock()
+					s.streamDropped[key] = 0
+					s.mu.Unlock()
+				}
+				// Never block the connection's reader on one slow stream: a
+				// chunk that does not fit is dropped and counted, and the next
+				// chunk the caller receives carries the count in Gap — the
+				// same "refetch, do not pretend continuity" rule as events.
 				select {
 				case ch <- chunk:
-				case <-s.done:
-					return nil
+				default:
+					s.mu.Lock()
+					s.streamDropped[key]++
+					s.mu.Unlock()
 				}
 			}
 		case wire.KindEvent:
@@ -342,10 +359,16 @@ func (s *MuxSession) dropSub(subID string) {
 // OpenStream registers interest in the stream frames of key — the id of a
 // request you are about to send (DoID) or the sub of a subscription — and
 // returns the channel plus the function that unregisters it.
+//
+// The channel is buffered (64): a chunk that arrives while it is full is
+// dropped and counted, and the next chunk delivered carries the count in its
+// Gap. A slow reader therefore never stalls the connection's other requests;
+// it loses chunks, visibly.
 func (s *MuxSession) OpenStream(key string) (<-chan StreamChunk, func()) {
 	ch := make(chan StreamChunk, 64)
 	s.mu.Lock()
 	s.streams[key] = ch
+	delete(s.streamDropped, key)
 	s.mu.Unlock()
 	off := func() {
 		s.mu.Lock()
@@ -357,6 +380,18 @@ func (s *MuxSession) OpenStream(key string) (<-chan StreamChunk, func()) {
 	return ch, off
 }
 
+// defaultRequestWait bounds Do/Subscribe when the caller's context carries no
+// deadline of its own: an answer that never comes must not park a CLI forever.
+const defaultRequestWait = 10 * time.Minute
+
+// withDefaultDeadline gives ctx the session's default wait when it has none.
+func withDefaultDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, defaultRequestWait)
+}
+
 // Do sends req under a fresh request id and waits for its answer.
 func (s *MuxSession) Do(ctx context.Context, req proto.Request) (proto.Response, error) {
 	return s.DoID(ctx, s.NextID(), req)
@@ -365,6 +400,8 @@ func (s *MuxSession) Do(ctx context.Context, req proto.Request) (proto.Response,
 // DoID sends req under a caller-chosen id (pair it with OpenStream(id) to get
 // the request's stream frames) and waits for its answer.
 func (s *MuxSession) DoID(ctx context.Context, id string, req proto.Request) (proto.Response, error) {
+	ctx, cancel := withDefaultDeadline(ctx)
+	defer cancel()
 	ch := make(chan proto.Response, 1)
 	s.mu.Lock()
 	if s.failed != nil {
@@ -451,6 +488,8 @@ func (s *MuxSession) Subscribe(ctx context.Context, topics []string, since map[s
 // requestWithLine sends a hand-built NDJSON request line under id and waits for
 // its answer.
 func (s *MuxSession) requestWithLine(ctx context.Context, id string, line map[string]any) (proto.Response, error) {
+	ctx, cancel := withDefaultDeadline(ctx)
+	defer cancel()
 	ch := make(chan proto.Response, 1)
 	s.mu.Lock()
 	if s.failed != nil {
