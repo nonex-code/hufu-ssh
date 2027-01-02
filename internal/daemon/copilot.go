@@ -380,7 +380,11 @@ func waitCopilotTurn(ctx context.Context, sess *ai.Session) (*copilotRun, error)
 			return nil, ctx.Err()
 		case d, ok := <-deltas:
 			if !ok {
-				return run, nil
+				// The channel closed without a Done frame: the turn was cut off
+				// (the session was closed under us). Reporting the half reply as
+				// a finished turn is exactly the kind of claim the Copilot must
+				// not make, so this is an error.
+				return run, fmt.Errorf("the turn ended without a done frame")
 			}
 			if d.Err != nil {
 				// A failed turn arrives as its own frame (Done is false) followed
