@@ -243,7 +243,26 @@ type Response struct {
 	Stderr      string `json:"stderr,omitempty"`
 	StdoutBytes int64  `json:"stdout_bytes,omitempty"`
 	StderrBytes int64  `json:"stderr_bytes,omitempty"`
-	Truncated   bool   `json:"truncated,omitempty"`
+	// Truncated answers a replay that had to start later than the caller
+	// asked for (attach_session: since_seq pointed before the oldest byte the
+	// session still holds).
+	Truncated bool `json:"truncated,omitempty"`
+
+	// Session, Writer and SeqFrom are the answers of the session ops (#392).
+	// They are optional and additive: an older client ignores them, and no
+	// session value is ever smuggled through Remote.
+	//
+	//	session_open   -> Session, Writer (true: this connection holds the
+	//	                  write lease)
+	//	attach_session -> Session, Writer, SeqFrom (+ Truncated when the
+	//	                  replay starts later than since_seq asked for)
+	//	session_lease  -> Session, Writer
+	//
+	// Writer is a *bool so that false (attached read-only) is distinguishable
+	// from "this op does not report the lease".
+	Session string `json:"session,omitempty"`
+	Writer  *bool  `json:"writer,omitempty"`
+	SeqFrom int64  `json:"seq_from,omitempty"`
 
 	// JumpPath is the ProxyJump chain used for this request, oldest hop first.
 	// It is also written to the audit entry.

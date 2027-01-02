@@ -231,14 +231,14 @@ func (s *Server) serveMuxRequest(ctx context.Context, mc *muxConn, id string, re
 	}
 	ctx = withRequestSource(ctx, src)
 
-	resp := s.muxDispatch(ctx, mc, id, req, raw)
+	resp, detail := s.muxDispatch(ctx, mc, id, req, raw)
 	resp.Action = req.Op
 	if resp.Host == "" {
 		resp.Host = req.Host
 	}
 	resp.DurationMs = time.Since(start).Milliseconds()
 	s.redactResponse(&resp)
-	s.record(ctx, req, resp, reqID)
+	s.recordMux(ctx, mc, req, resp, detail, reqID)
 
 	// server_info is answered with the hello structure (the same ServerInfo the
 	// handshake carried); every other op answers with {id, done:true, resp}.
@@ -261,37 +261,38 @@ func (s *Server) serveMuxRequest(ctx context.Context, mc *muxConn, id string, re
 	}
 }
 
-// muxDispatch applies the gates and runs one request.
-func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req proto.Request, raw json.RawMessage) proto.Response {
+// muxDispatch applies the gates and runs one request. The second result is an
+// optional audit Detail the handler wants on the row (the session ops use it).
+func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req proto.Request, raw json.RawMessage) (proto.Response, string) {
 	dev := mc.dev
 	if perr := s.muxGate(dev, req.Op); perr != nil {
-		return proto.Response{Error: perr, Host: req.Host}
+		return proto.Response{Error: perr, Host: req.Host}, ""
 	}
 	if s.lockedRefuses(req.Op) {
-		return fail(proto.ErrLocked, "the vault is locked: unlock it on the server machine with `hufu-ssh serve`, or over `unlock` when remote unlock is enabled", req.Host)
+		return fail(proto.ErrLocked, "the vault is locked: unlock it on the server machine with `hufu-ssh serve`, or over `unlock` when remote unlock is enabled", req.Host), ""
 	}
 	switch req.Op {
 	case "subscribe":
-		return s.handleSubscribe(mc, id, raw)
+		return s.handleSubscribe(mc, id, raw), ""
 	case "unsubscribe":
-		return s.handleUnsubscribe(mc, raw)
+		return s.handleUnsubscribe(mc, raw), ""
 	case "job_get", "job_list", "job_cancel":
-		return s.handleJobOp(dev, req, raw)
+		return s.handleJobOp(dev, req, raw), ""
 	case "session_open", "attach_session", "session_input", "session_resize", "session_lease", "session_close":
 		return s.handleSessionOp(ctx, mc, req, raw)
 	case "server_info":
-		return proto.Response{OK: true, Host: req.Host}
+		return proto.Response{OK: true, Host: req.Host}, ""
 	case "unlock":
-		return s.handleUnlock(dev, raw)
+		return s.handleUnlock(dev, raw), ""
 	case "vault_lock":
 		if err := s.lockVault(); err != nil {
-			return fail(proto.ErrInternal, err.Error(), req.Host)
+			return fail(proto.ErrInternal, err.Error(), req.Host), ""
 		}
-		return proto.Response{OK: true, Host: req.Host}
+		return proto.Response{OK: true, Host: req.Host}, ""
 	}
 	dctx, cancel := context.WithCancel(withDialSource(ctx, sourceFor(ctx, req)))
 	defer cancel()
-	return s.dispatch(dctx, req)
+	return s.dispatch(dctx, req), ""
 }
 
 // handleUnlock opens the vault for a paired human device. The passphrase is
