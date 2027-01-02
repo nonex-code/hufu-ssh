@@ -33,21 +33,11 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 		return fail(proto.ErrUsage, "empty command", req.Host)
 	}
 
-	// Shell AST policy (global).
+	// Shell AST policy (global): enabled built-in policies plus user rules.
 	policyReview := false
 	cfg := s.config()
-	if cfg.Defaults.Policy != nil {
-		sp := shellast.Policy{
-			Block:  make([]shellast.Rule, len(cfg.Defaults.Policy.Block)),
-			Review: make([]shellast.Rule, len(cfg.Defaults.Policy.Review)),
-		}
-		for i, r := range cfg.Defaults.Policy.Block {
-			sp.Block[i] = shellast.Rule{Cmd: r.Cmd, Arg: r.Arg, Path: r.Path}
-		}
-		for i, r := range cfg.Defaults.Policy.Review {
-			sp.Review[i] = shellast.Rule{Cmd: r.Cmd, Arg: r.Arg, Path: r.Path}
-		}
-		verdict, blocks, _ := shellast.Decide(raw, &sp)
+	if sp := cfg.EffectiveShellPolicy(); sp != nil {
+		verdict, blocks, _ := shellast.Decide(raw, sp)
 		switch verdict {
 		case shellast.VerdictBlock:
 			detail := ""
