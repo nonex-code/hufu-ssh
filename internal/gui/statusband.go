@@ -32,6 +32,11 @@ func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 	if st == ConnConnected && a.serversErr != "" {
 		note = a.serversErr
 	}
+	if a.unlockNote != "" {
+		// The last thing an unlock or a vault_lock said: the reason the state is
+		// what it is, in the server's own words.
+		note = a.unlockNote
+	}
 	if note == "" {
 		note = stateGuidance(st)
 	}
@@ -66,8 +71,26 @@ func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 						a.openSettings()
 					})
 			})
+		} else {
+			// A locked vault can be opened from here only by a device that may
+			// ask (admin); everybody else gets the sentence above, which says
+			// where the vault is unlocked.
+			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				if st == ConnLocked && a.hasCap(capAdmin) {
+					ctButton(c, t, "band:unlock", tr("在服务端解锁"), ctButtonPrimary,
+						tr("在服务端解开 vault"), func() { a.askUnlock() })
+				}
+				if a.canReconnect() {
+					e := *a.currentServer()
+					ctButton(c, t, "band:reconnect", tr("重连"), ctButtonPlain,
+						tr("重新连接这台服务端"), func() { a.connectRemote(e) })
+				}
+			})
 		}
 	})
+	if st == ConnLocked && a.hasCap(capAdmin) && a.unlockPrompt {
+		a.unlockPromptRow(c, t)
+	}
 	ui.Divider(c)
 }
 
@@ -83,5 +106,24 @@ func (a *App) pageGuard(c *ui.Context, t *ui.Theme, page string) {
 	ui.Column(c).Grow(1).FillWidth().Padding(24).Gap(gapSmall).Children(func() {
 		ui.Text(c, stateLabel(a.connState())).FontSize(fontBody).Bold().TextColor(t.Text)
 		ui.Text(c, note).FontSize(fontSmall).TextColor(t.TextMuted)
+	})
+}
+
+// unlockPromptRow is the passphrase row under the locked band: a masked input,
+// 确认解锁 and 取消. It is the one place a passphrase is typed for a remote
+// server, and it sits right under the sentence that asks for it (MEMORY #1);
+// the value is sent at once and never kept.
+func (a *App) unlockPromptRow(c *ui.Context, t *ui.Theme) {
+	ui.Row(c.Key("band:unlock-prompt")).FillWidth().Padding(16, 6, 16, 10).
+		Gap(gapSmall).AlignItems(ui.Center).Background(t.Surface).Children(func() {
+		field := ui.TextInput(c.Key("band:unlock-pass"), &a.unlockPass).
+			Placeholder(tr("服务端主密码")).Password().Height(inputH).FontSize(fontBody).Grow(1)
+		if field.Submitted() {
+			a.remoteUnlock()
+		}
+		ctButton(c, t, "band:unlock-go", tr("确认解锁"), ctButtonPrimary,
+			tr("把主密码送到服务端解锁 vault"), func() { a.remoteUnlock() })
+		ctButton(c, t, "band:unlock-cancel", tr("取消"), ctButtonPlain,
+			tr("不发解锁请求"), func() { a.cancelUnlock() })
 	})
 }

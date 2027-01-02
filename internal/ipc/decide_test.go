@@ -107,3 +107,49 @@ func TestHelloVersionMismatchSentinel(t *testing.T) {
 }
 
 func hasPrefix(s, p string) bool { return len(s) >= len(p) && s[:len(p)] == p }
+
+// Unlock sends op=unlock with the passphrase on the wire; an empty passphrase
+// never leaves the client.
+func TestUnlockSendsPassphrase(t *testing.T) {
+	got := make(chan string, 1)
+	ep := startFakeMux(t, baseInfo(), func(c net.Conn, mu *sync.Mutex, f *wire.Frame) {
+		var body struct {
+			Op         string `json:"op"`
+			Passphrase string `json:"passphrase"`
+		}
+		if err := json.Unmarshal(f.Raw, &body); err != nil {
+			t.Errorf("unlock body: %v", err)
+			return
+		}
+		if body.Op == "unlock" {
+			got <- body.Passphrase
+		}
+		mu.Lock()
+		_ = wire.Encode(c, &wire.Frame{Kind: wire.KindResponse,
+			Response: &wire.Response{ID: f.Request.ID, Resp: proto.Response{OK: true}}})
+		mu.Unlock()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s, err := DialMux(ctx, ep)
+	if err != nil {
+		t.Fatalf("DialMux: %v", err)
+	}
+	defer s.Close()
+
+	resp, err := s.Unlock(ctx, "correct-horse")
+	if err != nil || !resp.OK {
+		t.Fatalf("Unlock: %+v err=%v", resp, err)
+	}
+	select {
+	case pw := <-got:
+		if pw != "correct-horse" {
+			t.Fatalf("passphrase on the wire = %q", pw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the server never saw the unlock request")
+	}
+	if _, err := s.Unlock(ctx, ""); err == nil {
+		t.Fatal("Unlock with an empty passphrase must fail")
+	}
+}

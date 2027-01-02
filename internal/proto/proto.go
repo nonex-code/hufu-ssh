@@ -143,6 +143,12 @@ type Request struct {
 	Severity string `json:"severity,omitempty"`
 	State    string `json:"state,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
+
+	// Passphrase is the payload of the mux-path "unlock" op: the master
+	// passphrase that opens a locked vault, sent only over TLS by a paired
+	// admin device while server.allow_remote_unlock is on. It is never logged,
+	// audited or echoed back; the server also reads it from the raw line.
+	Passphrase string `json:"passphrase,omitempty"`
 }
 
 // SourceOrDefault maps an empty source to cli. It belongs to the local IPC

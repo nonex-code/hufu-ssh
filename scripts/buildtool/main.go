@@ -28,6 +28,8 @@ func main() {
 		cmdBuild(os.Args[2:])
 	case "package":
 		cmdPackage(os.Args[2:])
+	case "verify":
+		cmdVerify(os.Args[2:])
 	case "checksums":
 		cmdChecksums(os.Args[2:])
 	case "platforms":
@@ -48,6 +50,7 @@ func usage() {
   build     -goos OS -goarch ARCH -version V -out PATH [-tags T] [-windowsgui]
   package   -goos OS -goarch ARCH -version V -bin PATH -stage DIR -out DIR
   checksums -dir DIR
+  verify    -dir DIR -version V
   platforms [-format make|lines]
   embedvt   -goos OS -goarch ARCH -native DIR -out DIR
   mkdir     DIR...

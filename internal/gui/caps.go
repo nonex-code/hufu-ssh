@@ -54,6 +54,14 @@ func (a *App) serverCaps() []string {
 	if e.Kind == "local" {
 		return allCaps
 	}
+	// A dialed remote server knows its own capabilities: the hello carries the
+	// device caps the server actually granted, which win over what
+	// servers.json remembered at pairing time.
+	if rc, ok := e.conn.(*remoteConn); ok {
+		if caps := rc.Caps(); caps != nil {
+			return caps
+		}
+	}
 	if len(e.Caps) == 0 {
 		return nil
 	}

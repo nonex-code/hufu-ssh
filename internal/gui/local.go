@@ -40,6 +40,7 @@ func (a *App) openLocalTerminal(sh localshell.Shell) {
 		status:      tabConnecting,
 		forwardPane: newForwardPane(),
 		localShell:  &sh,
+		serverID:    a.curServerID(),
 	}
 	a.nextTab++
 	a.addTab(tb)

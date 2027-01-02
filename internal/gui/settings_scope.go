@@ -102,6 +102,17 @@ func (a *App) serverSettings(c *ui.Context, t *ui.Theme) {
 		})
 		ui.Text(c, tr("这些设置存在服务端；在这里修改需要服务端 API 与 admin 权能（尚未接入，本页暂为只读）。")).
 			FontSize(fontSmall).TextColor(t.TextMuted)
+		// Locking the server's vault is a plain request a device with admin may
+		// send; the band then shows the locked state (vault_lock, proto 2).
+		if rc, ok := e.conn.(*remoteConn); ok && rc.State() == ConnConnected && a.hasCap(capAdmin) {
+			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ctButton(c, t, "settings:vault-lock", tr("锁定服务端 vault"), ctButtonPlain,
+					tr("丢掉服务端的 vault 密钥；进程与监听不退"), func() { a.remoteLockVault() })
+			})
+		}
+		if a.unlockNote != "" {
+			ui.Text(c, a.unlockNote).FontSize(fontSmall).TextColor(t.Warning)
+		}
 	})
 }
 

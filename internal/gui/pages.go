@@ -306,3 +306,48 @@ func (a *App) pageView(c *ui.Context, t *ui.Theme, id string) {
 		a.monitorPageView(c, t)
 	}
 }
+
+// pageMenuIDs is the pages the new-tab menu offers: every page the window
+// knows, in the canonical order, minus the ones this device may not open
+// (caps.go: pageAllowed). The AI Copilot is only offered when an engine is
+// configured, as its old menu-row button was.
+func (a *App) pageMenuIDs() []string {
+	out := make([]string, 0, len(pageIDs))
+	for _, id := range pageIDs {
+		if !a.pageAllowed(id) {
+			continue
+		}
+		if id == pageCopilot && a.aiEng == nil {
+			continue
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+// openPageByID opens a page the way its own entry did before the menu-row
+// buttons went away: some openers also set the state the page reads (the script
+// library's open flag, the Copilot panel), so the menu must go through them and
+// not straight to openPage.
+func (a *App) openPageByID(id string) {
+	switch id {
+	case pageSettings:
+		a.openSettings()
+	case pageServers:
+		a.openServers()
+	case pageOps:
+		a.openOps()
+	case pagePolicy:
+		a.openPolicy()
+	case pageActivity:
+		a.openActivity()
+	case pageCompleter:
+		a.openCompleterPanel()
+	case pageHelp:
+		a.openHelp()
+	case pageCopilot:
+		a.openCopilot()
+	default:
+		a.openPage(id)
+	}
+}

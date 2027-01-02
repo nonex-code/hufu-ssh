@@ -83,7 +83,7 @@ func TestUnlockWithoutPasswordShowsHint(t *testing.T) {
 func TestReadyViewShowsTabs(t *testing.T) {
 	tt := ui.NewTester(readyApp(demoHosts...).view, 1000, 700)
 	// The strip holds the home tab only; saved connections live on the page.
-	if !tt.HasText("主页") || !tt.HasText("活动日志") {
+	if !tt.HasText("主页") || !tt.HasText("服务器管理") {
 		t.Fatalf("strip incomplete: %v", tt.Texts())
 	}
 	if tt.HasText("断开 prod") {

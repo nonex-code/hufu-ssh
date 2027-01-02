@@ -62,9 +62,26 @@ type releasePayload struct {
 	} `json:"assets"`
 }
 
-// Check asks GitHub for the latest release and picks this platform's archive.
+// SourceEnv names another host serving the same release payload (an internal
+// mirror, a GitHub Enterprise instance). Empty means GitHub.
+const SourceEnv = "HUFU_UPDATE_SOURCE"
+
+// releasesURL is where the latest release is read from. HUFU_UPDATE_SOURCE
+// replaces https://api.github.com/repos/<Repo>, so an install that cannot
+// reach GitHub points the updater somewhere it can reach; the payload is
+// the same JSON, and the asset URLs in it are used as they come.
+func releasesURL() string {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv(SourceEnv)), "/")
+	if base == "" {
+		base = "https://api.github.com/repos/" + Repo
+	}
+	return base + "/releases/latest"
+}
+
+// Check asks the release source for the latest release and picks this
+// platform's archive.
 func Check(ctx context.Context, current string) (*Release, error) {
-	url := "https://api.github.com/repos/" + Repo + "/releases/latest"
+	url := releasesURL()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -188,15 +205,26 @@ func Download(ctx context.Context, rel *Release, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if rel.ChecksumsURL != "" {
-		want, err := remoteSum(ctx, rel.ChecksumsURL, rel.ArchiveName)
-		if err != nil {
-			return "", err
-		}
-		if want != "" && !strings.EqualFold(want, sum) {
-			_ = os.Remove(dst)
-			return "", fmt.Errorf("checksum mismatch for %s", rel.ArchiveName)
-		}
+	// Fail closed. A release with no manifest, or a manifest that does not
+	// name this archive, cannot be verified, and an unverified binary is never
+	// installed: an empty answer used to mean "nothing to compare" and let the
+	// download through.
+	if rel.ChecksumsURL == "" {
+		_ = os.Remove(dst)
+		return "", fmt.Errorf("release %s has no %s: %s cannot be verified", rel.Version, sumsAsset, rel.ArchiveName)
+	}
+	want, err := remoteSum(ctx, rel.ChecksumsURL, rel.ArchiveName)
+	if err != nil {
+		_ = os.Remove(dst)
+		return "", err
+	}
+	if want == "" {
+		_ = os.Remove(dst)
+		return "", fmt.Errorf("%s has no line for %s: the download cannot be verified", sumsAsset, rel.ArchiveName)
+	}
+	if !strings.EqualFold(want, sum) {
+		_ = os.Remove(dst)
+		return "", fmt.Errorf("checksum mismatch for %s", rel.ArchiveName)
 	}
 	return dst, nil
 }

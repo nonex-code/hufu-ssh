@@ -657,6 +657,7 @@ skip automatic checks). Manual checks are in About. If an update is available,
 the app downloads the matching archive, verifies the release `SHA256SUMS.txt`
 and the archive's inner checksum, installs the new executable and asks for a
 restart. Automatic download/install is opt-in.
+In server/client mode the window gains three page tabs: **Overview** (this server's summary and the device's capabilities), **Approval inbox** (the server's pending approvals, in id order, answered in place) and **Monitor** (monitoring and alerts). A missing capability does not hide the page, it says why: without `read` no server-backed page works; without `approve` the inbox shows the pending approvals but cannot answer them; without `audit` the activity log and the AI transcripts cannot be read; without `exec` the script library and the command-policy page draw no edit buttons.
 
 ## Server / client
 
@@ -677,6 +678,7 @@ One binary, two forms, chosen by the subcommand:
 **Service units.** `hufu-ssh server --print-unit systemd|launchd|windows` prints the unit, plist or Windows service definition to stdout (print only, nothing is written); redirect it wherever you like.
 
 **Protocol capabilities (what a client can use).** The network path is NDJSON `hello` plus multiplexed frames, with 8 subscribable topics: `approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config` (each topic also needs the matching capability). The `jobs` topic carries no events yet — the job registry lands with the exec plane in a later release. Interactive sessions are protocol operations: `session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close` — available over the client protocol only; the CLI has no command for them yet.
+**Read queries and concurrent edits.** `audit_query` reads the audit trail: `{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}`, where `format` is `json` / `jsonl` / `csv` (the CSV is still 19 columns); the alert query `alerts_query` comes in a later release. A `config_edit` may carry `if_rev`: if the catalogue moved on since that read, the server answers `config_stale` (exit code 1, the current `rev` beside the error, **nothing applied**). Successful reads and writes carry `rev`, and a save broadcasts `config_changed`.
 
 **One server per endpoint.** A file lock (`agent.lock`) sits in the endpoint directory: when a live server is already listening there, a second `serve` refuses to start instead of deleting the socket of the one that is running; only a socket nobody answers on (left by an unclean shutdown) is replaced. On Windows the named pipe itself cannot be created twice, which gives the same result.
 
@@ -877,6 +879,7 @@ The JSON inside the vault looks like this:
   `known_hosts` mode a missing file is treated as a first connection, not an
   error, and that file stays OpenSSH's: hufu-ssh reads it and never writes it.
 - `approval`: `auto`, `elevate` or `always`.
+- `approval_timeout` (default 120s): an approval that is already out is **not** refused the moment the last front end (window / terminal / attached stream) detaches — it waits out this limit and then fails with `approval_timeout` (CLI exit code 124). A **new** request that arrives with no front end at all still answers `approval_unavailable` (exit code 5) immediately.
 - `hosts.<alias>.ai` / `ai_confirm` / `ai_confirm_window`: the per-host AI
   switches. They bind the AI copilot and MCP only — human CLI and GUI traffic
   is untouched. `ai` unset or `"allow"` lets the AI work on the host; `"deny"`

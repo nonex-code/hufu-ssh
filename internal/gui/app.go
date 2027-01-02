@@ -160,6 +160,16 @@ type App struct {
 	overviewOpen string
 	inboxOpen    string
 	inboxNote    string
+	// workspaces is what each server remembers: its tab, its page, its open
+	// rows (workspace.go). Main thread only.
+	workspaces map[string]*workspace
+	// unlockNote is the last thing the band said about unlocking or locking
+	// the server's vault. Main thread only.
+	unlockNote string
+	// unlockPrompt shows the passphrase row under a locked remote vault, and
+	// unlockPass is what the human typed (cleared the moment it is sent).
+	unlockPrompt bool
+	unlockPass   string
 	// The 脚本库 page (issue #37). Main thread only: its state lives on the
 	// App, not on a session tab, because the page acts on the host its
 	// selector names.
@@ -341,6 +351,11 @@ func Run(opts Options) error {
 	// The server registry: servers.json (pairing.LoadServers) plus the embedded
 	// server when nothing has been paired yet.
 	a.loadServers()
+	// A paired remote server that is the current one is dialed at startup;
+	// the embedded server needs no dial.
+	if e := a.currentServer(); e != nil {
+		a.connectRemote(*e)
+	}
 	a.recent = state.Recent
 	a.autoCheckUpdate = state.autoCheckUpdates()
 	a.autoInstallUpdate = state.AutoInstallUpdate
@@ -851,12 +866,7 @@ func (a *App) readEvents(conn net.Conn, dec *json.Decoder) {
 		case proto.EventApprovalRequest:
 			if ev.Approval != nil {
 				ap := *ev.Approval
-				a.onMain(func() {
-					a.mu.Lock()
-					a.pending = append(a.pending, ap)
-					a.mu.Unlock()
-					a.syncApprovalWindow()
-				})
+				a.onMain(func() { a.addPending(ap) })
 			}
 		case proto.EventApprovalClosed:
 			id := ev.ID
@@ -877,7 +887,45 @@ func (a *App) sendOn(conn net.Conn) func(proto.Decision) {
 	}
 }
 
+// addPending puts one approval into the window's pending list — the one list
+// the popup, the approval inbox and the picker's count all read. Both the
+// embedded attach stream and a remote server's approvals topic feed it.
+func (a *App) addPending(ap proto.Approval) {
+	a.mu.Lock()
+	for _, p := range a.pending {
+		if p.ID == ap.ID {
+			a.mu.Unlock()
+			return
+		}
+	}
+	a.pending = append(a.pending, ap)
+	a.mu.Unlock()
+	a.syncApprovalWindow()
+}
+
+// decide answers one approval. An approval that came in on a remote server's
+// connection is answered on that connection; the embedded server's answer goes
+// back on the local attach stream (a.decider).
 func (a *App) decide(id string, allow bool) {
+	if e := a.currentServer(); e != nil {
+		if ca, ok := e.conn.(approvalAnswerer); ok && ca.Owns(id) {
+			// The decision goes on the wire from a goroutine: a request must
+			// never block the frame that drew the inbox.
+			go func() {
+				err := ca.Answer(id, allow)
+				a.onMain(func() {
+					if err != nil {
+						a.inboxNote = tr("作答没有送到服务端：") + err.Error()
+						a.invalidate()
+						return
+					}
+					a.inboxNote = ""
+					a.dropPending(id)
+				})
+			}()
+			return
+		}
+	}
 	a.uiMu.Lock()
 	send := a.decider
 	a.uiMu.Unlock()
