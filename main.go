@@ -103,7 +103,14 @@ func run(args []string) int {
 	case "serve":
 		return cmdServe(rest)
 	case "server":
+		// "server pair" and "server device ..." live in paircli.go; everything
+		// else under "server" stays with daemoncmd.go (the embedded server).
+		if rc, handled := cmdServerPairDevice(rest); handled {
+			return rc
+		}
 		return cmdServer(rest)
+	case "connect":
+		return cmdConnect(rest)
 	case "doctor", "diag":
 		return cmdDoctor(rest)
 	case "replay":
@@ -161,6 +168,19 @@ func usage(w *os.File) {
         Edit the catalogue in $EDITOR; it is re-sealed when you save and quit.
   hufu-ssh config import <file|-> [--vault PATH]
         Replace the catalogue with a JSON file (stdin when the file is -).
+
+  hufu-ssh connect <pair-url> [--name NAME] [--data-dir DIR]
+        Redeem a pairing URL on this device: check the server's pin, send the
+        one-time secret, and on success write device.key and servers.json
+        (both 0600) under the data directory.
+
+  hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent
+                       --caps a,b --addr HOST:PORT [--data-dir DIR]
+        (on the server machine) Issue a one-time pairing invitation: prints
+        one JSON object with the pairing URL, the server pin and the expiry.
+  hufu-ssh server device list | revoke <id> [--data-dir DIR]
+        (on the server machine) Show the pairing ledger (server.json) or
+        revoke one device; a revoked device is refused at its next handshake.
 
   hufu-ssh hosts [--endpoint ADDR]
         List configured aliases (no credentials).

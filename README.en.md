@@ -81,8 +81,12 @@ hufu-ssh                      # open the desktop window (same as hufu-ssh gui)
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # MCP on stdin/stdout, no credentials
 hufu-ssh mcp --flat-tools     # flat tool surface: the old 113 separate tools
-hufu-ssh daemon               # foreground agent
-hufu-ssh agent --auto         # internal: on-demand agent
+hufu-ssh serve [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock]
+                              # server form: foreground, holds the vault (same as the old daemon)
+hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
+                              # embedded server: zero-config single machine, started on demand
+hufu-ssh daemon               # alias (= serve), old scripts keep working
+hufu-ssh agent --auto         # alias (= server embedded), what an older client still spawns
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import
@@ -645,6 +649,26 @@ the app downloads the matching archive, verifies the release `SHA256SUMS.txt`
 and the archive's inner checksum, installs the new executable and asks for a
 restart. Automatic download/install is opt-in.
 
+## Server / client
+
+One binary, two forms, chosen by the subcommand:
+
+- **Client form**: `hufu-ssh` (no arguments) or `hufu-ssh gui` opens the desktop window; `hufu-ssh mcp` and the CLI subcommands (`exec`, `hosts`, `cluster`, ...) are clients too and find the server through `--endpoint` / `HUFU_ENDPOINT`.
+- **Server form**: `hufu-ssh serve`, in the foreground, holding the vault and the credentials (that is the local agent of earlier releases). The zero-configuration single-machine shape is `hufu-ssh server embedded`: started on demand by the CLI / MCP when nothing answers on the local endpoint, diagnostics in `~/.hufu-ssh/agent.log`, and it takes no `--listen`.
+- **The old names still work**: `hufu-ssh daemon` is `serve`, `hufu-ssh agent --auto` is `server embedded` (an older client still spawns it under that name); `HUFU_NO_AUTOSTART` still means probe only, never spawn.
+
+**Network listening is not available yet.** `serve --listen HOST:PORT` is validated only: a non-loopback address first needs `--allow-remote`, and then every `--listen` is refused with the message that the network transport (TLS) is not implemented. This release serves the local IPC endpoint only (unix socket / Windows named pipe); remote clients, pairing and `tls://` endpoints come in later releases.
+
+**One server per endpoint.** A file lock (`agent.lock`) sits in the endpoint directory: when a live server is already listening there, a second `serve` refuses to start instead of deleting the socket of the one that is running; only a socket nobody answers on (left by an unclean shutdown) is replaced. On Windows the named pipe itself cannot be created twice, which gives the same result.
+
+**Endpoint guard.** On a unix socket endpoint (Linux / macOS) `serve` checks the identity (inode / dev) of the socket it bound every 30 seconds; if another process replaced or removed it, an audit record is written (`op` is `endpoint_stolen`, `actor=system`) and the listener stops: it stops rather than let two processes hold two copies of the vault. Windows uses a named pipe, which another process cannot take over (the name cannot be created twice), so the check is off there.
+
+**Version compatibility.**
+
+- The 0.3.1 CLI / MCP keeps working over the local IPC endpoint (same `Request` / `Response` protocol, same exit codes).
+- **A 0.3.x desktop window must not share an endpoint with a 0.4 `serve` on the same machine.** The old window's takeover sends `lock` to the endpoint and then binds it itself; this build's `serve` still honours `lock` and exits, so the window wins and the server stops. Upgrade the window, or let `serve` own the endpoint.
+- `tls://` endpoints (planned) need a client 0.4 or newer: a 0.3.1 client does not know that form, treats it as a unix socket path and reports the agent as unavailable (exit code 6).
+
 ## MCP
 
 ```json
@@ -1040,6 +1064,8 @@ amd64/arm64, Linux amd64/arm64, macOS amd64/arm64.
 4. release job downloads all artifacts, runs `make checksums`, creates a
    GitHub Release with the archives and `SHA256SUMS.txt`.
 
+The repository also has `.github/workflows/ci.yml`, which runs on every pull request and every push to main: `gofmt -l` (tracked `.go` files only, never written back), `go vet ./...`, `go test ./...`, `CGO_ENABLED=1 go test -race` (cgo is switched on in the workflow: the Makefile's top-level `export CGO_ENABLED := 0` is for the static release binaries, and the race detector needs cgo), and `go build ./...` for the six release platforms (no embed tag, so nothing is downloaded). Two packages carry known data races today, `internal/gui` and `internal/op*`; they run in the non-blocking `race-known` job, everything else runs in the blocking `race` job, and the comment in the file says how to fold them back in.
+
 ## Open-source projects
 
 | Project | License | Used for |
@@ -1081,7 +1107,7 @@ scripts/buildtool       cross-platform staging, zip/tar.gz, checksums
 scripts/fetchnative     fetch the terminal library for a target
 scripts/genicon         logo.svg → ico / icns / png
 packaging/              Linux desktop files, macOS Info.plist
-.github/workflows/      tag test, matrix build, release
+.github/workflows/      ci (pull request and main gate), release (tag test, matrix build, release)
 ```
 
 ## Known limitations
