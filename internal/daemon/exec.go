@@ -77,8 +77,8 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 		Op:       proto.OpExec,
 		Command:  raw,
 		Elevated: wantElevation,
-		Source:   req.SourceOrDefault(),
-	}, gateForce(req, policyReview), req.SourceOrDefault())
+		Source:   sourceFor(ctx, req),
+	}, gateForce(req, policyReview), sourceFor(ctx, req))
 	if denied != nil {
 		return *denied
 	}

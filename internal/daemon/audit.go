@@ -34,7 +34,10 @@ const (
 type auditEntry struct {
 	Time string `json:"ts"`
 	Op   string `json:"op"`
-	// Actor is "human" or "ai". Source is the wire source (ai/cli/gui/mcp).
+	// Actor is "human" or "ai". Source is the entry point: ai, cli, gui or mcp
+	// (claimed by a local front end) or server / tls (written by the daemon
+	// itself: the endpoint guard, a background worker, or a pairing attempt
+	// recorded before any device was authenticated).
 	Actor      string `json:"actor,omitempty"`
 	Source     string `json:"source,omitempty"`
 	Tool       string `json:"tool,omitempty"`

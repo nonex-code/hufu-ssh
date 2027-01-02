@@ -483,7 +483,7 @@ func (s *Server) handleSample(ctx context.Context, req proto.Request) proto.Resp
 	approval, denied := s.gate(ctx, h, proto.Approval{
 		Op:      proto.OpSample,
 		Command: "collect health metrics (" + fmt.Sprint(n) + " samples)",
-	}, gateForce(req, false), req.SourceOrDefault())
+	}, gateForce(req, false), sourceFor(ctx, req))
 	if denied != nil {
 		return *denied
 	}

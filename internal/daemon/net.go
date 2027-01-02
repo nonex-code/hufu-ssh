@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/opcap"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
@@ -193,6 +194,23 @@ func (s *Server) serveMuxRequest(ctx context.Context, conn net.Conn, writeMu *sy
 	reqID := newID()[:12]
 	s.bumpLastUse()
 
+	// The source of a network request is the authenticated device kind, never
+	// the "source" field the client wrote: a paired mcp device that claims to
+	// be a cli still follows the AI policy. A kind the table does not know
+	// gets no source and is refused (fail closed).
+	src := opcap.SourceFor(dev.Kind)
+	if src == "" {
+		resp := fail(proto.ErrAuth, "this device kind has no request source; refusing the request", req.Host)
+		resp.Action = req.Op
+		resp.DurationMs = time.Since(start).Milliseconds()
+		s.record(ctx, req, resp, reqID)
+		writeMu.Lock()
+		_ = wire.Encode(conn, &wire.Frame{Kind: wire.KindResponse, Response: &wire.Response{ID: id, Resp: resp}})
+		writeMu.Unlock()
+		return
+	}
+	ctx = withRequestSource(ctx, src)
+
 	resp := s.muxDispatch(ctx, req, raw, dev)
 	resp.Action = req.Op
 	if resp.Host == "" {
@@ -200,7 +218,7 @@ func (s *Server) serveMuxRequest(ctx context.Context, conn net.Conn, writeMu *sy
 	}
 	resp.DurationMs = time.Since(start).Milliseconds()
 	s.redactResponse(&resp)
-	s.record(req, resp, reqID)
+	s.record(ctx, req, resp, reqID)
 
 	// server_info is answered with the hello structure (the same ServerInfo the
 	// handshake carried); every other op answers with {id, done:true, resp}.
@@ -256,7 +274,7 @@ func (s *Server) muxDispatch(ctx context.Context, req proto.Request, raw json.Ra
 		}
 		return proto.Response{OK: true, Host: req.Host}
 	}
-	dctx, cancel := context.WithCancel(withDialSource(ctx, req.SourceOrDefault()))
+	dctx, cancel := context.WithCancel(withDialSource(ctx, sourceFor(ctx, req)))
 	defer cancel()
 	return s.dispatch(dctx, req)
 }

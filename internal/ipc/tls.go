@@ -94,6 +94,12 @@ func tlsDial(ctx context.Context, addr string) (net.Conn, error) {
 
 // ErrLegacyServer says the peer answered the hello frame as an unknown op: an
 // older server (proto 1) that only speaks the one-shot path.
+//
+// Defensive only: a tls:// listener built by this build serves proto 2 by
+// construction (its first frame must be hello or pair), so nothing on the
+// network can answer this today. It exists so that a proto 1 peer met on the
+// same transport by some future mixed deployment can still be told apart from
+// a refusal; wire.LegacyAllowed keeps proto 1 off the network meanwhile.
 var ErrLegacyServer = errors.New("server speaks proto 1 only (no hello)")
 
 // MuxSession is one mux-path connection to a server: hello has been exchanged

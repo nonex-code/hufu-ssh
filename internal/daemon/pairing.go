@@ -156,7 +156,7 @@ func (s *Server) pairDevice(raw json.RawMessage) pairReplyLine {
 	}
 	if !ok {
 		s.audit.write(auditEntry{Time: time.Now().UTC().Format(time.RFC3339Nano), Op: "pair",
-			Actor: "human", Source: "tls", OK: false, ErrorCode: proto.ErrAuth,
+			Actor: "human", Source: proto.SourceTLS, OK: false, ErrorCode: proto.ErrAuth,
 			Detail: "pairing secret is unknown or expired"})
 		return fail(proto.ErrAuth, "the pairing secret is unknown or expired (ask for a new pairing URL)")
 	}
@@ -188,7 +188,7 @@ func (s *Server) pairDevice(raw json.RawMessage) pairReplyLine {
 	}
 	s.net.Ledger.Add(pub, serverauth.Device{ID: dev.ID, Name: dev.Name, Kind: dev.Kind, Caps: dev.Caps})
 	s.audit.write(auditEntry{Time: time.Now().UTC().Format(time.RFC3339Nano), Op: "pair",
-		Actor: "human", Source: "tls", OK: true,
+		Actor: "human", Source: proto.SourceTLS, OK: true,
 		Detail: fmt.Sprintf("paired device %s (%s, %s)", dev.Name, dev.ID, dev.Kind)})
 	s.serverLogEvent(logInfo, "daemon", "", "device paired", "device", dev.Name, "id", dev.ID, "kind", dev.Kind)
 	return pairReplyLine{OK: true, DeviceID: dev.ID, DeviceName: dev.Name, Kind: dev.Kind,

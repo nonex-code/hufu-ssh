@@ -135,7 +135,7 @@ func (s *Server) handleMonitorPurge(ctx context.Context, req proto.Request) prot
 	approval, denied := s.gate(ctx, h, proto.Approval{
 		Op:      proto.OpMonitorPurge,
 		Command: "delete the stored monitoring history of " + h.Alias,
-	}, gateForce(req, false), req.SourceOrDefault())
+	}, gateForce(req, false), sourceFor(ctx, req))
 	if denied != nil {
 		return *denied
 	}
