@@ -102,16 +102,6 @@ func tlsDial(ctx context.Context, addr string) (net.Conn, error) {
 // a refusal; wire.LegacyAllowed keeps proto 1 off the network meanwhile.
 var ErrLegacyServer = errors.New("server speaks proto 1 only (no hello)")
 
-// MuxSession is one mux-path connection to a server: hello has been exchanged
-// and requests carry ids. It is the client half of internal/wire, enough for
-// the one-shot commands the CLI issues.
-type MuxSession struct {
-	conn net.Conn
-	rd   *wire.Reader
-	Info wire.ServerInfo
-	next int
-}
-
 // DialMux connects to ep and performs the hello exchange.
 func DialMux(ctx context.Context, ep Endpoint) (*MuxSession, error) {
 	conn, err := dialRetry(ctx, ep)
@@ -125,12 +115,16 @@ func DialMux(ctx context.Context, ep Endpoint) (*MuxSession, error) {
 	} else {
 		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	}
-	s := &MuxSession{conn: conn, rd: wire.NewReader(conn)}
+	s := newMuxSession(conn, wire.NewReader(conn))
 	if err := s.hello(); err != nil {
 		conn.Close()
 		return nil, err
 	}
 	_ = conn.SetDeadline(time.Time{})
+	// One reader goroutine owns the connection from here on: responses,
+	// stream chunks and subscription events are dispatched by the frame's id
+	// or sub (see mux.go).
+	go s.readLoop()
 	return s, nil
 }
 
@@ -174,47 +168,17 @@ func (s *MuxSession) hello() error {
 	return nil
 }
 
-// Do sends one request and waits for its answer. Stream and event frames are
-// skipped: this session is the one-shot CLI's, one request at a time.
-func (s *MuxSession) Do(ctx context.Context, req proto.Request) (proto.Response, error) {
-	s.next++
-	id := fmt.Sprintf("c%d", s.next)
-	if d, ok := ctx.Deadline(); ok {
-		_ = s.conn.SetDeadline(d)
-	} else {
-		_ = s.conn.SetDeadline(time.Now().Add(10 * time.Minute))
-	}
-	if err := wire.Encode(s.conn, &wire.Frame{Kind: wire.KindRequest, Request: &wire.Request{ID: id, Request: req}}); err != nil {
-		return proto.Response{}, fmt.Errorf("send request: %w", err)
-	}
-	for {
-		frame, err := s.rd.Next()
-		if err != nil {
-			return proto.Response{}, fmt.Errorf("read answer: %w", err)
-		}
-		switch frame.Kind {
-		case wire.KindResponse:
-			if frame.Response == nil || frame.Response.ID != id {
-				continue
-			}
-			return frame.Response.Resp, nil
-		case wire.KindHelloAck:
-			// server_info is answered with the hello structure (the envelope
-			// has no id for it); keep the session's copy in sync.
-			if frame.HelloAck != nil && frame.HelloAck.OK && frame.HelloAck.ServerInfo != nil {
-				s.Info = *frame.HelloAck.ServerInfo
-				return proto.Response{OK: true, Action: "server_info"}, nil
-			}
-		}
-	}
-}
-
-// Close ends the session.
+// Close ends the session: the connection goes, the reader stops, and every
+// waiting request or subscription is woken with ErrSessionClosed.
 func (s *MuxSession) Close() error {
 	if s == nil || s.conn == nil {
 		return nil
 	}
-	return s.conn.Close()
+	var err error
+	s.closeOnce.Do(func() {
+		err = s.conn.Close()
+	})
+	return err
 }
 
 // roundTripTLS serves one RoundTrip over a network endpoint: a network

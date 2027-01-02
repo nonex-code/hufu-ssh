@@ -145,13 +145,17 @@ func isLoopbackHost(host string) bool {
 // today: "embedded", the local server a desktop client starts for itself.
 func cmdServer(args []string) int {
 	if len(args) == 0 {
-		fatalf("usage: hufu-ssh server embedded [--vault PATH] [--endpoint ADDR]")
+		fatalf("usage: hufu-ssh server embedded [--vault PATH] [--endpoint ADDR]\n" +
+			"       hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint ADDR]")
+	}
+	if args[0] == "--print-unit" || strings.HasPrefix(args[0], "--print-unit=") {
+		return cmdServerPrintUnit(args)
 	}
 	switch args[0] {
 	case "embedded":
 		return cmdServerEmbedded(args[1:])
 	default:
-		fatalf("unknown server subcommand %q (want \"embedded\")", args[0])
+		fatalf("unknown server subcommand %q (want \"embedded\", or --print-unit systemd|launchd|windows)", args[0])
 		return proto.ExitUsage
 	}
 }
