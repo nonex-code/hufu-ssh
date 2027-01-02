@@ -238,7 +238,11 @@ func (s *Server) handleCopilotSend(ctx context.Context, req proto.Request) proto
 	}
 	deltas, werr := waitCopilotTurn(ctx, sess)
 	if werr != nil {
-		return fail(proto.ErrTimeout, "copilot: the turn did not finish: "+werr.Error(), req.Host)
+		code := proto.ErrInternal
+		if ctx.Err() != nil {
+			code = proto.ErrTimeout
+		}
+		return fail(code, "copilot: the turn failed: "+werr.Error(), req.Host)
 	}
 
 	snap := sess.Snapshot()
@@ -375,8 +379,18 @@ func waitCopilotTurn(ctx context.Context, sess *ai.Session) (*copilotRun, error)
 			sess.Stop()
 			return nil, ctx.Err()
 		case d, ok := <-deltas:
-			if !ok || d.Done {
+			if !ok {
+				return run, nil
+			}
+			if d.Err != nil {
+				// A failed turn arrives as its own frame (Done is false) followed
+				// by a Done frame that carries nothing. Reading the error only on
+				// the Done frame would turn a model 500 into an empty, successful
+				// reply — and write it to the conversation as if it had worked.
 				return run, d.Err
+			}
+			if d.Done {
+				return run, nil
 			}
 			run.text.WriteString(d.AppendText)
 			if d.ToolOutput != "" {

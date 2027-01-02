@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,12 +23,17 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
-// fakeCopilotLLM is a streaming OpenAI-compatible endpoint: the first call
-// answers with a tool call to ssh_hosts, the call after the tool result
-// answers with the reply text.
-func fakeCopilotLLM(t *testing.T, reply string) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// copilotStreamHandler is the streaming OpenAI-compatible endpoint the Copilot
+// tests point ai.endpoint at: the first call answers with a tool call to
+// ssh_hosts, the call after the tool result answers with the reply text, and
+// while fail is set it answers HTTP 500.
+func copilotStreamHandler(reply string, fail *atomic.Bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if fail != nil && fail.Load() {
+			// A provider outage: the engine turns this into FrameDelta{Err: ...}.
+			http.Error(w, `{"error":{"message":"boom"}}`, http.StatusInternalServerError)
+			return
+		}
 		var body struct {
 			Messages []struct {
 				Role string `json:"role"`
@@ -68,9 +74,28 @@ func fakeCopilotLLM(t *testing.T, reply string) *httptest.Server {
 		if flusher != nil {
 			flusher.Flush()
 		}
-	}))
+	}
+}
+
+// fakeCopilotLLM is a streaming OpenAI-compatible endpoint: the first call
+// answers with a tool call to ssh_hosts, the call after the tool result
+// answers with the reply text.
+func fakeCopilotLLM(t *testing.T, reply string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(copilotStreamHandler(reply, nil))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// toggleCopilotLLM is fakeCopilotLLM with a switch: while fail is set the
+// endpoint answers HTTP 500, which is what a provider outage looks like to the
+// engine.
+func toggleCopilotLLM(t *testing.T, reply string) (*httptest.Server, *atomic.Bool) {
+	t.Helper()
+	var fail atomic.Bool
+	srv := httptest.NewServer(copilotStreamHandler(reply, &fail))
+	t.Cleanup(srv.Close)
+	return srv, &fail
 }
 
 // copilotTestEndpoint is an endpoint unique to this test process.
@@ -363,5 +388,86 @@ func TestCopilotSendErrors(t *testing.T) {
 	})
 	if resp.OK || resp.Error == nil || resp.Error.Code != proto.ErrBlocked {
 		t.Errorf("participation deny: got ok=%v err=%+v, want blocked", resp.OK, resp.Error)
+	}
+}
+
+// copilotSessionFiles lists stored conversations (index.json excluded).
+func copilotSessionFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, "ai-sessions"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() || e.Name() == "index.json" {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// TestCopilotSendModelFailure: a provider outage (HTTP 500) is a failed turn,
+// not an empty successful reply. The reply carries the error code, the audit
+// row says ok=false, nothing is stored as a conversation, and a conversation
+// that already exists is left exactly as it was.
+func TestCopilotSendModelFailure(t *testing.T) {
+	llm, fail := toggleCopilotLLM(t, "never reached")
+	_, ep, dir := startCopilotServer(t, `"enabled":true,"endpoint":"`+llm.URL+`","api_key":"{{SECRET_1qa2ws3e}}"`)
+
+	fail.Store(true)
+	resp := client.Call(context.Background(), ep, proto.Request{
+		Op: proto.OpCopilotSend, Source: proto.SourceCLI,
+		Args: json.RawMessage(`{"text":"hello"}`),
+	})
+	if resp.OK || resp.Error == nil {
+		t.Fatalf("a model 500 came back as ok: %+v", resp.Copilot)
+	}
+	if resp.Error.Code != proto.ErrInternal {
+		t.Errorf("error code = %q, want %q", resp.Error.Code, proto.ErrInternal)
+	}
+	sawFail := false
+	for _, r := range auditRowsOf(t, filepath.Join(dir, "audit.log")) {
+		if r["op"] != proto.OpCopilotSend {
+			continue
+		}
+		sawFail = true
+		if ok, _ := r["ok"].(bool); ok {
+			t.Errorf("audit says ok=true for a failed turn: %v", r)
+		}
+	}
+	if !sawFail {
+		t.Errorf("no audit row for the failed turn")
+	}
+	if names := copilotSessionFiles(t, dir); len(names) != 0 {
+		t.Errorf("a failed turn stored a conversation: %v", names)
+	}
+
+	// A conversation that already exists stays byte for byte as it was.
+	fail.Store(false)
+	good := client.Call(context.Background(), ep, proto.Request{
+		Op: proto.OpCopilotSend, Source: proto.SourceCLI,
+		Args: json.RawMessage(`{"text":"hello"}`),
+	})
+	if !good.OK || good.Copilot == nil {
+		t.Fatalf("good turn failed: %+v", good.Error)
+	}
+	convID := good.Copilot.ConversationID
+	path := filepath.Join(dir, "ai-sessions", convID+".json")
+	before := mustRead(t, path)
+	if len(before) == 0 {
+		t.Fatal("good turn stored nothing")
+	}
+	fail.Store(true)
+	bad := client.Call(context.Background(), ep, proto.Request{
+		Op: proto.OpCopilotSend, Source: proto.SourceCLI,
+		Args: json.RawMessage(`{"conversation_id":"` + convID + `","text":"again"}`),
+	})
+	if bad.OK || bad.Error == nil {
+		t.Fatalf("second turn with a model 500 came back as ok: %+v", bad.Copilot)
+	}
+	if after := mustRead(t, path); string(after) != string(before) {
+		t.Errorf("a failed turn rewrote the conversation file")
 	}
 }
