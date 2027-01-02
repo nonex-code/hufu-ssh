@@ -65,4 +65,10 @@ func TestPinHostKeyPersistsOnlyForTOFU(t *testing.T) {
 	if got := reloaded.Hosts["pinned"].HostKey; got != existingPin {
 		t.Fatalf("an explicit pin was overwritten: %q", got)
 	}
+	// Pinning rewrote the catalogue once (the other two calls changed
+	// nothing), so the revision moved by exactly one — the serve form's
+	// ownPinHostKey bumps it the same way.
+	if reloaded.ConfigRev != 1 {
+		t.Fatalf("config rev after one pin = %d, want 1", reloaded.ConfigRev)
+	}
 }
