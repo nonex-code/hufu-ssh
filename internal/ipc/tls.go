@@ -124,6 +124,12 @@ var ErrLegacyServer = errors.New("server speaks proto 1 only (no hello)")
 // autostart.
 var ErrAuthFailed = errors.New("server refused this device")
 
+// ErrVersionMismatch says the server refused this client's protocol version
+// (wire.Negotiate answered proto.ErrUnsupported: the client is too old for
+// that server). The message still starts with "unsupported:" so a caller that
+// matched the prefix keeps working.
+var ErrVersionMismatch = errors.New("server refused this protocol version")
+
 // DialMux connects to ep and performs the hello exchange.
 func DialMux(ctx context.Context, ep Endpoint) (*MuxSession, error) {
 	conn, err := dialRetry(ctx, ep)
@@ -184,6 +190,8 @@ func (s *MuxSession) hello() error {
 			case proto.ErrAuth, proto.ErrLocked, proto.ErrHostKey, proto.ErrUnlockRequired, proto.ErrBlocked:
 				// The server is up and does not accept this device.
 				return fmt.Errorf("%w: %s", ErrAuthFailed, msg)
+			case proto.ErrUnsupported:
+				return fmt.Errorf("%s (%w)", msg, ErrVersionMismatch)
 			}
 			return errors.New(msg)
 		}
@@ -193,10 +201,23 @@ func (s *MuxSession) hello() error {
 		return errors.New("server accepted hello without server info")
 	}
 	if _, perr := wire.Negotiate(ack.ServerInfo.Proto, ack.ServerInfo.MinProto, wire.Proto); perr != nil {
-		return fmt.Errorf("%s: %s", perr.Code, perr.Message)
+		// Kept starting with "unsupported:" for callers matching that prefix;
+		// errors.Is(err, ErrVersionMismatch) is the structured way.
+		return fmt.Errorf("%s: %s (%w)", perr.Code, perr.Message, ErrVersionMismatch)
 	}
 	s.Info = *ack.ServerInfo
 	return nil
+}
+
+// Decide answers one pending approval over this session. id is the approval id
+// (from an approval_request event or an approval_list reply). The reply is OK,
+// or carries the server's error — approval_already_decided when somebody else
+// answered first.
+func (s *MuxSession) Decide(ctx context.Context, id string, allow bool) (proto.Response, error) {
+	if strings.TrimSpace(id) == "" {
+		return proto.Response{}, errors.New("decide needs the approval id")
+	}
+	return s.Do(ctx, proto.Request{Op: proto.OpDecide, Approval: id, Allow: &allow})
 }
 
 // Close ends the session: the connection goes, the reader stops, and every

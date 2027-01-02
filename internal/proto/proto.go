@@ -126,6 +126,13 @@ type Request struct {
 	// Audit is the payload of OpAuditQuery: the filters, the format and the
 	// page cursor. Nothing else reads it.
 	Audit *AuditQuery `json:"audit,omitempty"`
+
+	// Approval and Allow are the payload of the mux-path "decide" op: the
+	// approval id being answered and the answer itself (a pointer, so an
+	// explicit false is expressible). The legacy attach path answers on its
+	// own connection with proto.Decision and does not use them.
+	Approval string `json:"approval,omitempty"`
+	Allow    *bool  `json:"allow,omitempty"`
 }
 
 // SourceOrDefault maps an empty source to cli. It belongs to the local IPC
