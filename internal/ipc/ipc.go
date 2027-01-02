@@ -106,6 +106,11 @@ func dialRetry(ctx context.Context, ep Endpoint) (net.Conn, error) {
 		if err == nil {
 			return conn, nil
 		}
+		if errors.Is(err, ErrAuthFailed) {
+			// The server answered and refused us: retrying the same handshake
+			// cannot change its mind.
+			return nil, err
+		}
 		if first == nil {
 			first = err
 		}

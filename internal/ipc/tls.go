@@ -86,10 +86,25 @@ func clientTLSConfig(addr string) (*tls.Config, error) {
 func tlsDial(ctx context.Context, addr string) (net.Conn, error) {
 	cfg, err := clientTLSConfig(addr)
 	if err != nil {
-		return nil, err
+		// No pin or no device key: this client is not paired. Nothing was sent,
+		// and nothing is listening that we could autostart — report it as an
+		// auth problem rather than "the daemon is down".
+		return nil, fmt.Errorf("%w: %w", ErrAuthFailed, err)
 	}
-	d := &tls.Dialer{NetDialer: &net.Dialer{}, Config: cfg}
-	return d.DialContext(ctx, "tcp", addr)
+	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		// Nothing accepted the connection: that is the one "not there" case.
+		return nil, fmt.Errorf("%w: %v", ErrNoDaemon, err)
+	}
+	tc := tls.Client(raw, cfg)
+	if herr := tc.HandshakeContext(ctx); herr != nil {
+		raw.Close()
+		// The server answered and the handshake failed: its pin did not match
+		// (serverauth.ErrPinMismatch) or it rejected our certificate. Both
+		// sentinels stay reachable through errors.Is.
+		return nil, fmt.Errorf("%w: %w", ErrAuthFailed, herr)
+	}
+	return tc, nil
 }
 
 // ErrLegacyServer says the peer answered the hello frame as an unknown op: an
@@ -102,13 +117,23 @@ func tlsDial(ctx context.Context, addr string) (net.Conn, error) {
 // a refusal; wire.LegacyAllowed keeps proto 1 off the network meanwhile.
 var ErrLegacyServer = errors.New("server speaks proto 1 only (no hello)")
 
+// ErrAuthFailed means the server was reached and refused us: the server's pin
+// did not match, the certificate was rejected, or the ledger does not know
+// this device (revoked, or never paired). It is never "the daemon is down":
+// callers map it onto the auth exit code, and it must never trigger the local
+// autostart.
+var ErrAuthFailed = errors.New("server refused this device")
+
 // DialMux connects to ep and performs the hello exchange.
 func DialMux(ctx context.Context, ep Endpoint) (*MuxSession, error) {
 	conn, err := dialRetry(ctx, ep)
 	if err != nil {
-		// Both wrapped: callers tell "nothing listening" from "the server pin
-		// did not match" (serverauth.ErrPinMismatch).
-		return nil, fmt.Errorf("%w: %w", ErrNoDaemon, err)
+		// The transport already says which kind of failure this is: ErrNoDaemon
+		// when nothing accepted the connection, ErrAuthFailed when the server
+		// refused the device or its pin did not match. Passing it through
+		// unchanged keeps the two apart (and keeps "daemon is down" away from a
+		// pin mismatch, which must not trigger the local autostart).
+		return nil, err
 	}
 	if d, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(d)
@@ -154,9 +179,15 @@ func (s *MuxSession) hello() error {
 			return ErrLegacyServer
 		}
 		if ack.Error != nil {
-			return fmt.Errorf("%s: %s", ack.Error.Code, ack.Error.Message)
+			msg := fmt.Sprintf("%s: %s", ack.Error.Code, ack.Error.Message)
+			switch ack.Error.Code {
+			case proto.ErrAuth, proto.ErrLocked, proto.ErrHostKey, proto.ErrUnlockRequired, proto.ErrBlocked:
+				// The server is up and does not accept this device.
+				return fmt.Errorf("%w: %s", ErrAuthFailed, msg)
+			}
+			return errors.New(msg)
 		}
-		return errors.New("server refused hello")
+		return fmt.Errorf("%w: server refused hello", ErrAuthFailed)
 	}
 	if ack.ServerInfo == nil {
 		return errors.New("server accepted hello without server info")

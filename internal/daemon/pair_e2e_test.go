@@ -54,7 +54,7 @@ func TestPairThenTLSClientConnects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ledger := NewDeviceLedger(nil)
+	ledger := NewDeviceLedger(dir, nil)
 	tlsCfg, err := serverauth.ServerTLSConfigPairing(id, ledger.Lookup)
 	if err != nil {
 		t.Fatal(err)

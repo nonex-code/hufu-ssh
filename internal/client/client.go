@@ -6,6 +6,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 
@@ -21,12 +22,18 @@ func Call(ctx context.Context, ep ipc.Endpoint, req proto.Request) proto.Respons
 	}
 	resp, err := ipc.RoundTrip(ctx, ep, req)
 	if err != nil {
+		// A server that answered and refused us is not a missing daemon: pin
+		// mismatch, a revoked device or a hello refusal is an auth failure.
+		code := proto.ErrDaemonDown
+		if errors.Is(err, ipc.ErrAuthFailed) {
+			code = proto.ErrAuth
+		}
 		return proto.Response{
 			OK:     false,
 			Action: req.Op,
 			Host:   req.Host,
 			Error: &proto.Error{
-				Code:    proto.ErrDaemonDown,
+				Code:    code,
 				Message: fmt.Sprintf("%v (endpoint %s)", err, ep),
 				Host:    req.Host,
 			},

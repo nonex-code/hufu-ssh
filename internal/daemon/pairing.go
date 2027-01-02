@@ -26,13 +26,30 @@ import (
 type DeviceLedger struct {
 	mu      sync.RWMutex
 	devices map[string]serverauth.Device // keyed by the raw 32-byte public key
+	// dir, when set, is the data directory holding server.json. Lookup re-reads
+	// the file on every handshake, so `server device revoke` (which only edits
+	// the file) takes effect on the very next connection — no restart. The
+	// file is small; one read per mTLS handshake is nothing next to the
+	// exchange it guards.
+	dir string
 }
 
 // NewDeviceLedger builds a ledger from the trusted server.json entries, skipping
 // revoked devices (a revoked device must not authenticate) and entries whose
 // key does not parse.
-func NewDeviceLedger(entries []servconf.Device) *DeviceLedger {
-	l := &DeviceLedger{devices: map[string]serverauth.Device{}}
+// NewDeviceLedger builds a ledger from the trusted server.json entries, skipping
+// revoked devices (a revoked device must not authenticate) and entries whose
+// key does not parse. dir is the data directory a later Lookup re-reads
+// server.json from; "" keeps the initial snapshot only.
+func NewDeviceLedger(dir string, entries []servconf.Device) *DeviceLedger {
+	l := &DeviceLedger{devices: map[string]serverauth.Device{}, dir: dir}
+	l.replaceLocked(entries)
+	return l
+}
+
+// replaceLocked rebuilds the map from server.json entries. Callers hold l.mu.
+func (l *DeviceLedger) replaceLocked(entries []servconf.Device) {
+	next := make(map[string]serverauth.Device, len(entries))
 	for _, d := range entries {
 		if d.Revoked {
 			continue
@@ -41,9 +58,27 @@ func NewDeviceLedger(entries []servconf.Device) *DeviceLedger {
 		if !ok {
 			continue
 		}
-		l.devices[string(pub)] = serverauth.Device{ID: d.ID, Name: d.Name, Kind: d.Kind, Caps: d.Caps}
+		next[string(pub)] = serverauth.Device{ID: d.ID, Name: d.Name, Kind: d.Kind, Caps: d.Caps}
 	}
-	return l
+	l.devices = next
+}
+
+// refresh re-reads server.json when the ledger has a directory. A file that
+// cannot be read or is not trusted empties the ledger: fail closed.
+func (l *DeviceLedger) refresh() {
+	if l.dir == "" {
+		return
+	}
+	load, err := servconf.LoadServer(l.dir)
+	if err != nil {
+		l.mu.Lock()
+		l.devices = map[string]serverauth.Device{}
+		l.mu.Unlock()
+		return
+	}
+	l.mu.Lock()
+	l.replaceLocked(load.TrustedDevices())
+	l.mu.Unlock()
 }
 
 // Add records one newly paired device.
@@ -56,8 +91,11 @@ func (l *DeviceLedger) Add(pub ed25519.PublicKey, d serverauth.Device) {
 	l.mu.Unlock()
 }
 
-// Lookup resolves a client certificate's Ed25519 key to a paired device.
+// Lookup resolves a client certificate's Ed25519 key to a paired device. It
+// re-reads server.json first, so a device revoked (or added) by editing the
+// file is seen at the next handshake.
 func (l *DeviceLedger) Lookup(pub ed25519.PublicKey) (serverauth.Device, bool) {
+	l.refresh()
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	d, ok := l.devices[string(pub)]
