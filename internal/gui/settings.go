@@ -19,7 +19,6 @@ var settingsItems = []settingsItem{
 	{"appearance", "外观", "窗口的浅色 / 深色"},
 	{"terminal", "终端", "配色与字体"},
 	{"shortcuts", "快捷键", "键盘操作整个界面"},
-	{"policy", "命令策略", "AI 命令安全策略"},
 	{"security", "安全", "主密码"},
 	{"ai", "AI Copilot", "LLM 连接与策略"},
 	{"mcp", "MCP", "外部工具服务器"},
@@ -76,8 +75,6 @@ func (a *App) settingsView(c *ui.Context) {
 					a.terminalSettings(c, t)
 				case "shortcuts":
 					a.shortcutSettings(c, t)
-				case "policy":
-					a.policySettings(c, t)
 				case "security":
 					a.passwordPane(c, t)
 				case "ai":
@@ -364,55 +361,6 @@ func (a *App) updateStatus(c *ui.Context, t *ui.Theme) {
 			c.OpenURL(a.upd.PageURL)
 		}
 	})
-}
-
-func (a *App) policySettings(c *ui.Context, t *ui.Theme) {
-	s := a.snapshot()
-
-	section(c, t, tr("阻止列表"))
-	ui.Text(c, tr("匹配的命令直接拒绝，不会弹出审批窗口。")).
-		FontSize(fontSmall).TextColor(t.TextMuted)
-
-	if s.policy != nil {
-		for i, r := range s.policy.Block {
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, r.Cmd+" "+r.Arg+" "+r.Path).
-					FontSize(fontSmall).Grow(1)
-			})
-			_ = i
-		}
-	}
-	if s.policy == nil || len(s.policy.Block) == 0 {
-		ui.Text(c, tr("（空）")).FontSize(fontSmall).TextColor(t.TextMuted)
-	}
-
-	section(c, t, tr("审阅列表"))
-	ui.Text(c, tr("匹配的命令会弹出审批窗口让人确认。")).
-		FontSize(fontSmall).TextColor(t.TextMuted)
-
-	if s.policy != nil {
-		for _, r := range s.policy.Review {
-			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, r.Cmd+" "+r.Arg+" "+r.Path).
-					FontSize(fontSmall).Grow(1)
-			})
-		}
-	}
-	if s.policy == nil || len(s.policy.Review) == 0 {
-		ui.Text(c, tr("（空）")).FontSize(fontSmall).TextColor(t.TextMuted)
-	}
-
-	section(c, t, tr("未列出的命令"))
-	ui.Text(c, tr("不在以上两个列表中的命令直接放行。")).FontSize(fontSmall).TextColor(t.TextMuted)
-	ui.Text(c, tr("没有配置 policy 时两个列表都是空的，等于不拦截任何命令。")).
-		FontSize(fontSmall).TextColor(t.TextMuted)
-
-	section(c, t, tr("编辑方式"))
-	ui.Text(c, tr("窗口里不能编辑策略：在终端执行 hufu-ssh config edit，")+
-		tr("在 defaults 下添加 policy.block 和 policy.review，保存后 vault 会重新加密。")).
-		FontSize(fontSmall).TextColor(t.TextMuted)
-	ui.Text(c, tr("示例：")+"{\"cmd\":\"reboot\"}, {\"cmd\":\"rm\",\"arg\":\"-rf\",\"path\":\"/\"}").
-		Font(mono).FontSize(fontMicro).TextColor(t.TextMuted)
 }
 
 func (a *App) invalidateSettings() {
