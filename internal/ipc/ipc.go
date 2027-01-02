@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -27,7 +28,7 @@ func (e Endpoint) String() string { return e.Network + ":" + e.Addr }
 // configuration file (an endpoint path is not a secret).
 func Default() (Endpoint, error) {
 	if v := os.Getenv("HUFU_ENDPOINT"); v != "" {
-		return Endpoint{Network: networkFor(v), Addr: v}, nil
+		return FromAddr(v), nil
 	}
 	ep, err := defaultEndpoint()
 	if err != nil {
@@ -38,7 +39,12 @@ func Default() (Endpoint, error) {
 }
 
 // FromAddr builds an endpoint from an explicit address, inferring the network.
+// "tls://host:port" is the network transport; anything else is a local IPC
+// path or pipe name (the pre-C/S forms, unchanged).
 func FromAddr(addr string) Endpoint {
+	if rest, ok := strings.CutPrefix(addr, NetworkTLS+"://"); ok {
+		return Endpoint{Network: NetworkTLS, Addr: rest}
+	}
 	return Endpoint{Network: networkFor(addr), Addr: addr}
 }
 
@@ -53,6 +59,9 @@ func (e Endpoint) Listen() (net.Listener, error) {
 
 // Dial connects to the daemon side of the endpoint.
 func (e Endpoint) Dial(ctx context.Context) (net.Conn, error) {
+	if e.Network == NetworkTLS {
+		return tlsDial(ctx, e.Addr)
+	}
 	return dial(ctx, e)
 }
 
@@ -114,6 +123,11 @@ func dialRetry(ctx context.Context, ep Endpoint) (net.Conn, error) {
 // RoundTrip performs one stateless request/response exchange over a fresh
 // connection. Simple beats clever here: no session state to desynchronise.
 func RoundTrip(ctx context.Context, ep Endpoint, req proto.Request) (proto.Response, error) {
+	// A network endpoint is always the mux path: hello first, then the
+	// request with an id. The local endpoints keep the one-shot exchange.
+	if ep.Network == NetworkTLS {
+		return roundTripTLS(ctx, ep, req)
+	}
 	conn, err := dialRetry(ctx, ep)
 	if err != nil {
 		return proto.Response{}, fmt.Errorf("%w: %v", ErrNoDaemon, err)

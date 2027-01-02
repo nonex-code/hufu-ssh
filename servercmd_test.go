@@ -7,8 +7,7 @@ import (
 )
 
 // --listen on anything but loopback exposes the credential holder to the
-// network, so it takes an explicit --allow-remote; the network transport
-// itself is not in this build, so a valid --listen is refused, not ignored.
+// network, so it takes an explicit --allow-remote.
 func TestCheckServeListen(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -17,13 +16,13 @@ func TestCheckServeListen(t *testing.T) {
 		want        error
 	}{
 		{name: "no listen", listen: ""},
-		{name: "loopback v4", listen: "127.0.0.1:7443", want: errListenNotBuilt},
-		{name: "loopback v6", listen: "[::1]:7443", want: errListenNotBuilt},
-		{name: "localhost name", listen: "localhost:7443", want: errListenNotBuilt},
+		{name: "loopback v4", listen: "127.0.0.1:7443"},
+		{name: "loopback v6", listen: "[::1]:7443"},
+		{name: "localhost name", listen: "localhost:7443"},
 		{name: "wildcard needs allow-remote", listen: "0.0.0.0:7443", want: errListenNeedsAllowRemote},
 		{name: "empty host needs allow-remote", listen: ":7443", want: errListenNeedsAllowRemote},
 		{name: "lan address needs allow-remote", listen: "10.0.0.5:7443", want: errListenNeedsAllowRemote},
-		{name: "wildcard with allow-remote", listen: "0.0.0.0:7443", allowRemote: true, want: errListenNotBuilt},
+		{name: "wildcard with allow-remote", listen: "0.0.0.0:7443", allowRemote: true},
 		{name: "malformed", listen: "7443", want: errListenNeedsAllowRemote},
 	}
 	for _, tc := range cases {
@@ -35,11 +34,11 @@ func TestCheckServeListen(t *testing.T) {
 				}
 				return
 			}
-			// "7443" has no host:port shape; either refusal is fine there as
-			// long as it is not accepted. Everything else must name the rule.
 			if err == nil {
 				t.Fatalf("checkServeListen(%q, %v) = nil, want error", tc.listen, tc.allowRemote)
 			}
+			// "7443" has no host:port shape; either refusal is fine there as
+			// long as it is not accepted. Everything else must name the rule.
 			if tc.name == "malformed" {
 				if !strings.Contains(err.Error(), "host:port") && !errors.Is(err, errListenNeedsAllowRemote) {
 					t.Fatalf("unexpected error: %v", err)
@@ -59,7 +58,6 @@ func TestEmbeddedServerRefusesListen(t *testing.T) {
 	if _, err := parseFlags([]string{"--listen", "127.0.0.1:7443"}, embeddedFlags); err == nil {
 		t.Fatal("--listen must be rejected by the embedded server")
 	}
-	// The flags it does take still parse.
 	if _, err := parseFlags([]string{"--endpoint", "/tmp/x.sock", "--vault", "/tmp/v", "--no-idle-lock"}, embeddedFlags); err != nil {
 		t.Fatalf("embedded flags: %v", err)
 	}

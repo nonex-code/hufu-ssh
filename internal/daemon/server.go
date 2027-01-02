@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,8 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/serverauth"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
 // Options configures a daemon instance.
@@ -60,6 +64,15 @@ type Options struct {
 	// still the one it bound. 0 uses defaultEndpointGuard. A negative value
 	// disables the check (tests that forge the endpoint on purpose).
 	EndpointGuard time.Duration
+	// Network, when set, also serves network clients on a TLS listener (the
+	// C/S mode). Nil = local endpoint only, which is today's daemon.
+	Network *NetworkOptions
+	// OwnVault makes this daemon hold the vault master key itself (the
+	// "hufu-ssh serve" form): catalogue edits and first-use host-key pins are
+	// sealed by the daemon, and vault_lock / unlock can drop and retake the
+	// key. A daemon built by agent.Open leaves it false: agent holds the key.
+	OwnVault bool
+	VaultKey string
 }
 
 // defaultEndpointGuard is how often a unix-socket endpoint is re-checked
@@ -79,6 +92,16 @@ type Server struct {
 	idle    time.Duration
 	// endpointGuard is the interval of the endpoint takeover check; <0 off.
 	endpointGuard time.Duration
+	// The network side (C/S mode) and the vault the server form holds.
+	net           *NetworkOptions
+	netLn         net.Listener
+	vaultPath     string
+	vaultMu       sync.Mutex
+	vaultSaveMu   sync.Mutex
+	vaultKey      string
+	locked        atomic.Bool
+	epochs        map[string]string
+	unlockLimiter *serverauth.Limiter
 	sem           chan struct{}
 	lastUse       atomic.Int64
 	closed        chan struct{}
@@ -160,6 +183,10 @@ func New(opts Options) (*Server, error) {
 		max = 4
 	}
 
+	epochs := make(map[string]string, len(wire.Topics))
+	for _, topic := range wire.Topics {
+		epochs[topic] = newID()
+	}
 	s := &Server{
 		cfg:           opts.Config,
 		onListen:      opts.OnListen,
@@ -167,6 +194,11 @@ func New(opts Options) (*Server, error) {
 		onConfigWrite: opts.OnConfigWrite,
 		ep:            opts.Endpoint,
 		log:           opts.Logger,
+		net:           opts.Network,
+		vaultPath:     opts.VaultPath,
+		vaultKey:      opts.VaultKey,
+		epochs:        epochs,
+		unlockLimiter: serverauth.NewLimiter(),
 		endpointGuard: opts.EndpointGuard,
 		logFile:       logFile,
 		idle:          opts.Config.Defaults.IdleLock.Or(config.DefaultIdleLock),
@@ -213,6 +245,17 @@ func New(opts Options) (*Server, error) {
 	}, s.log)
 
 	s.lastUse.Store(time.Now().UnixNano())
+	if opts.OwnVault {
+		// The server form holds the key itself, so it can seal a catalogue
+		// edit or a first-use host-key pin without the window process.
+		if s.onConfigWrite == nil {
+			s.onConfigWrite = s.ownConfigWrite
+		}
+		if s.pinHostKey == nil {
+			s.pinHostKey = s.ownPinHostKey
+		}
+		s.locked.Store(opts.VaultKey == "")
+	}
 	return s, nil
 }
 
@@ -386,6 +429,18 @@ func (s *Server) Serve(ctx context.Context) error {
 		return fmt.Errorf("listen on %s: %w", s.ep, err)
 	}
 	s.ln = ln
+	if s.net != nil && strings.TrimSpace(s.net.Addr) != "" {
+		if s.net.TLS == nil {
+			ln.Close()
+			return errors.New("daemon: a network listener needs a TLS config")
+		}
+		raw, lerr := net.Listen("tcp", s.net.Addr)
+		if lerr != nil {
+			ln.Close()
+			return fmt.Errorf("listen on %s: %w", s.net.Addr, lerr)
+		}
+		s.netLn = tls.NewListener(raw, s.net.TLS)
+	}
 	if s.onListen != nil {
 		s.onListen()
 	}
@@ -397,27 +452,49 @@ func (s *Server) Serve(ctx context.Context) error {
 	}()
 	go s.watchIdle()
 
+	errCh := make(chan error, 2)
 	var wg sync.WaitGroup
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			select {
-			case <-s.closed:
-				wg.Wait()
-				return nil
-			default:
+	accept := func(l net.Listener, transport string) {
+		defer wg.Done()
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				select {
+				case <-s.closed:
+					return
+				default:
+				}
+				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+					continue
+				}
+				errCh <- err
+				return
 			}
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				continue
-			}
-			wg.Wait()
-			return err
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.serveConn(conn, transport)
+			}()
 		}
+	}
+	wg.Add(1)
+	go accept(ln, s.ep.Network)
+	if s.netLn != nil {
 		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.serveConn(conn)
-		}()
+		go accept(s.netLn, ipcNetworkTLS())
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case err := <-errCh:
+		s.Shutdown()
+		<-done
+		return err
 	}
 }
 
@@ -427,6 +504,9 @@ func (s *Server) Shutdown() {
 		close(s.closed)
 		if s.ln != nil {
 			_ = s.ln.Close()
+		}
+		if s.netLn != nil {
+			_ = s.netLn.Close()
 		}
 		if s.hub != nil {
 			s.hub.closeAll()
@@ -462,12 +542,33 @@ func (s *Server) watchIdle() {
 	}
 }
 
-func (s *Server) serveConn(conn net.Conn) {
+// serveConn runs one connection. The first frame decides the path (the rule
+// lives in internal/wire): a hello or an id is the mux path (proto 2); anything
+// else is the legacy one-shot path (proto 1), which only a local IPC transport
+// may use — wire.LegacyAllowed is the gate and is checked right there.
+func (s *Server) serveConn(conn net.Conn, transport string) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Hour))
 
-	var req proto.Request
-	if err := json.NewDecoder(conn).Decode(&req); err != nil {
+	if tc, ok := conn.(*tls.Conn); ok {
+		// Complete the handshake here so the device identity is known before
+		// a single request is read.
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if err := tc.Handshake(); err != nil {
+			s.serverLogEvent(logWarn, "daemon", "", "tls handshake failed", "err", err)
+			return
+		}
+		_ = conn.SetDeadline(time.Now().Add(helloDeadline))
+	}
+
+	br := bufio.NewReaderSize(conn, 64<<10)
+	// The first frame is read with a JSON decoder, not a line reader: a proto 1
+	// client (the 0.3.1 CLI, the window) writes one JSON object with no
+	// trailing newline and then waits for its answer. Decode reads exactly one
+	// value; whatever it buffered beyond it is handed on through Buffered().
+	dec := json.NewDecoder(br)
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
 		// A bare connect-and-close is how clients check "is an agent
 		// running?"; it is not an error worth logging.
 		if !errors.Is(err, io.EOF) {
@@ -475,28 +576,41 @@ func (s *Server) serveConn(conn net.Conn) {
 		}
 		return
 	}
-	s.lastUse.Store(time.Now().UnixNano())
-
-	// A front end (the GUI) attaches once and keeps the connection open for
-	// approval events, so it gets no deadline.
-	if req.Op == proto.OpAttach {
-		_ = conn.SetDeadline(time.Time{})
-		s.hub.serve(conn, req.Role)
+	frame, ferr := wire.DecodeLine(raw)
+	if ferr != nil {
+		s.serverLogEvent(logWarn, "daemon", "", "malformed request", "err", ferr)
 		return
 	}
-
-	release, err := s.acquireSlot(context.Background())
-	if err != nil {
+	rest := io.MultiReader(dec.Buffered(), br)
+	// A pairing request is the other pre-authentication operation (with
+	// hello): the connection has no device certificate yet, so it is one bare
+	// JSON line ({"op":"pair",...}) rather than a mux request. It is answered
+	// only on the network transport — a local socket has nothing to pair.
+	if path, _ := wire.PathFor(frame.Kind); path == wire.PathLegacy && opFromRaw(frame.Raw) == "pair" {
+		if !wire.LegacyAllowed(transport) {
+			s.servePair(conn, frame.Raw, &sync.Mutex{})
+			return
+		}
+		s.serverLogEvent(logWarn, "daemon", "", "pairing is only for network connections")
 		return
 	}
-	resp := s.handle(conn, req)
-	release()
-
-	enc := json.NewEncoder(conn)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(resp); err != nil {
-		s.serverLogEvent(logWarn, "daemon", "", "write response", "err", err)
+	if path, _ := wire.PathFor(frame.Kind); path == wire.PathLegacy {
+		if !wire.LegacyAllowed(transport) {
+			s.serverLogEvent(logWarn, "daemon", "", "legacy frame refused on a network connection", "transport", transport)
+			return
+		}
+		s.serveLegacy(conn, &bufConn{Conn: conn, r: rest}, frame.Raw, transport)
+		return
 	}
+	// Mux path: the device comes from the connection (device certificate, or
+	// the local socket's own permissions), never from a request field.
+	dev, derr := s.deviceOfConn(conn, transport)
+	if derr != nil {
+		_ = writeAck(conn, nil, &wire.HelloAck{Op: wire.OpHello, OK: false,
+			Error: &proto.Error{Code: proto.ErrAuth, Message: derr.Error()}})
+		return
+	}
+	s.serveMux(conn, rest, frame, dev, &sync.Mutex{})
 }
 
 // acquireSlot queues a request when the daemon is already at MaxConcurrent.
