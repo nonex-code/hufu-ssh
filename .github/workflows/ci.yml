@@ -1,0 +1,136 @@
+name: ci
+
+# Every change that lands on main is checked here before it gets there: the
+# release workflow only runs on a tag, so without this file nothing verifies a
+# commit between two releases.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Read-only: no job here writes to the repository. Release publishing is the
+# only thing that needs contents: write, and it stays in release.yml.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # gofmt -l (never -w): the tracked Go files must already be formatted.
+      # Only tracked files are listed, so a local tmp/ directory somebody
+      # forgot to clean up cannot fail the check.
+      - name: gofmt
+        run: |
+          bad=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$bad" ]; then
+            echo "not gofmt-clean; run 'make fmt' and commit:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...
+
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # CGO_ENABLED=1 is set here and never through make: the Makefile exports
+      # CGO_ENABLED := 0 at the top level for the static release binaries, and
+      # the race detector needs cgo.
+      #
+      # Two packages carry known data races today and are tested in the
+      # advisory race-known job instead, so this gate stays green while they
+      # are fixed: internal/gui (16 tests: TestAITerminalExecStopsWhenTab*,
+      # TestClusterSection*, TestClusterRun*, TestFilePaneDeleteAsksInPlace)
+      # and internal/op* (TestClusterReadOps, TestClusterRunPlanFirstAndGate,
+      # TestBatchUploadOp). Drop the grep -vE and delete that job when they go.
+      - name: go test -race
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          pkgs=$(go list ./... | grep -vE '/internal/(gui|op[^/]*)$')
+          echo "packages: $(echo $pkgs | wc -w)"
+          go test -race $pkgs
+
+  # Advisory: the known data races stay visible while they are being fixed.
+  # Delete this job and drop the grep -vE in the race job once they are gone.
+  race-known:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go test -race (known races, not blocking)
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          pkgs=$(go list ./... | grep -E '/internal/(gui|op[^/]*)$')
+          go test -race $pkgs
+
+  crossbuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # The same list as releasePlatforms in scripts/buildtool/platforms.go;
+      # a test compares the two so a platform cannot be added to one only.
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Cross-compiling every package is what catches a build that only works
+      # on the machine it was written on. No embed tag: the terminal library is
+      # fetched by `make native` for release archives only, so a commit never
+      # depends on a download.
+      - name: go build ./...
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          go build -o "$RUNNER_TEMP/bin" ./...

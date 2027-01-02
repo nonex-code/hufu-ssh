@@ -1035,7 +1035,7 @@ amd64/arm64, Linux amd64/arm64, macOS amd64/arm64.
 `.github/workflows/release.yml` triggers on `v*` tags:
 
 1. test job: `make vet` + `make test` on Ubuntu;
-2. matrix build: linux/amd64, linux/arm64, darwin/arm64, windows/amd64;
+2. matrix build: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64;
 3. each job uploads its archive;
 4. release job downloads all artifacts, runs `make checksums`, creates a
    GitHub Release with the archives and `SHA256SUMS.txt`.
