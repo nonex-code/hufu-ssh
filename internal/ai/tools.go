@@ -69,7 +69,7 @@ func (c *sshExecCallable) Schema() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"host":    map[string]any{"type": "string", "description": "主机别名，用 ssh_hosts 查看；标记 temporary 的主机是窗口临时连的，没保存"},
+			"host":    map[string]any{"type": "string", "description": "主机别名，用 ssh_hosts 查看（只列 AI 被允许操作的主机）；标记 temporary 的主机是窗口临时连的，没保存"},
 			"command": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "命令及其参数"},
 			"sudo":    map[string]any{"type": "boolean", "description": "是否通过 sudo 提权执行"},
 			"workdir": map[string]any{"type": "string", "description": "工作目录（可选）"},
@@ -265,9 +265,17 @@ func (c *sshPingCallable) Run(ctx context.Context, env extension.Run, argsJSON s
 
 type sshListHostsCallable struct{ ep ipc.Endpoint }
 
+// sshHostsDescription is the one wording for what ssh_hosts answers. The
+// daemon filters the list by each host's「允许 AI 操作」setting before the reply
+// leaves it, so a host missing from the list is not merely unlisted — it is
+// refused, and the model must not substitute another alias for it. The system
+// prompt (engine.go) tells the same story, so the two are kept in step.
+const sshHostsDescription = "列出 AI 被允许操作的主机别名（包含窗口临时连接、未保存的主机，输出里标 temporary）。" +
+	"不在列表里的主机对 AI 不可见，对它们的操作会被 daemon 拒绝。"
+
 func (c *sshListHostsCallable) Name() string { return "ssh_hosts" }
 func (c *sshListHostsCallable) Description() string {
-	return "列出所有 SSH 主机别名，包括窗口临时连接、未保存的主机（输出里标 temporary）。"
+	return sshHostsDescription
 }
 func (c *sshListHostsCallable) Meta() extension.ToolMeta {
 	return extension.ToolMeta{
@@ -284,6 +292,9 @@ func (c *sshListHostsCallable) Schema() map[string]any {
 }
 func (c *sshListHostsCallable) Run(ctx context.Context, env extension.Run, argsJSON string) (string, error) {
 	resp := callAI(ctx, c.ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceAI, Tool: "ssh_hosts", SessionID: runSessionID(env)})
+	// The daemon's message is handed on as it stands: when a host is refused
+	// (「AI 不允许操作主机 …」) or an approval is denied, the model has to read
+	// the same words the human sees.
 	if resp.Error != nil {
 		return "", fmt.Errorf("ssh_hosts: %s", resp.Error.Message)
 	}
