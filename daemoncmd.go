@@ -579,7 +579,7 @@ func buildNetworkOptions(vaultPath, listen string, lg *log.Logger) (*daemon.Netw
 	}
 	// The ledger is shared with the pairing handler: a device that pairs over
 	// this listener is added to it and accepted on its next connection.
-	ledger := daemon.NewDeviceLedger(load.TrustedDevices())
+	ledger := daemon.NewDeviceLedger(dir, load.TrustedDevices())
 	tlsCfg, err := serverauth.ServerTLSConfigPairing(id, ledger.Lookup)
 	if err != nil {
 		return nil, err

@@ -396,6 +396,13 @@ var endpointSpec = map[string]bool{"endpoint": true}
 // ensureAgent starts the agent when nothing is listening. It never unlocks:
 // the agent asks the human, and this process stays credential free.
 func ensureAgent(ctx context.Context, ep ipc.Endpoint) error {
+	// Autostart is a local-IPC contract: the agent it starts is this process's
+	// own binary, unlocked by the human at this terminal. A tls:// endpoint is
+	// a server that runs somewhere else (or was started explicitly here) —
+	// hufu-ssh never starts it, it just dials and reports what happened.
+	if ep.Network == ipc.NetworkTLS {
+		return nil
+	}
 	vp, err := agent.DefaultVaultPath("")
 	if err != nil {
 		return err
@@ -419,6 +426,15 @@ func ensureAgent(ctx context.Context, ep ipc.Endpoint) error {
 // Both waits below are bounded, and only a request that was never sent is
 // retried: a request whose answer was lost may already have run.
 func callAgent(ctx context.Context, ep ipc.Endpoint, req proto.Request) proto.Response {
+	// A network endpoint gets one attempt: there is nothing local to start and
+	// no handover to wait out (that dance belongs to the local IPC endpoint).
+	if ep.Network == ipc.NetworkTLS {
+		resp, err := callOnce(ctx, ep, req)
+		if err != nil {
+			return daemonUnreachable(ep, req, err)
+		}
+		return resp
+	}
 	if err := ensureAgent(ctx, ep); err != nil {
 		return unlockRequired(req, err)
 	}
@@ -481,12 +497,18 @@ func callOnce(ctx context.Context, ep ipc.Endpoint, req proto.Request) (proto.Re
 
 // daemonUnreachable is client.Call's reply for a request that got no answer.
 func daemonUnreachable(ep ipc.Endpoint, req proto.Request, err error) proto.Response {
+	// A server that answered and refused us (pin mismatch, revoked device, a
+	// hello refusal) is an auth failure — exit 2 — not "the daemon is down".
+	code := proto.ErrDaemonDown
+	if errors.Is(err, ipc.ErrAuthFailed) {
+		code = proto.ErrAuth
+	}
 	return proto.Response{
 		OK:     false,
 		Action: req.Op,
 		Host:   req.Host,
 		Error: &proto.Error{
-			Code:    proto.ErrDaemonDown,
+			Code:    code,
 			Message: fmt.Sprintf("%v (endpoint %s)", err, ep),
 			Host:    req.Host,
 		},

@@ -63,6 +63,9 @@ func TestTLSWrongPinIsRefused(t *testing.T) {
 	if !errors.Is(err, serverauth.ErrPinMismatch) {
 		t.Fatalf("error = %v, want serverauth.ErrPinMismatch", err)
 	}
+	if !errors.Is(err, ErrAuthFailed) {
+		t.Fatalf("error = %v, want ErrAuthFailed (auth, not daemon-down)", err)
+	}
 }
 
 // An older server answers the hello with "unknown op hello": DialMux reports

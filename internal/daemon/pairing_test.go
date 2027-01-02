@@ -31,7 +31,7 @@ func TestPairDeviceRedeemsPending(t *testing.T) {
 	}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	ledger := NewDeviceLedger(nil)
+	ledger := NewDeviceLedger(dir, nil)
 	s := newTestServer(t, &NetworkOptions{DataDir: dir, Ledger: ledger, ServerID: srv.ServerID, Schema: srv.Schema}, "")
 
 	pub, _, err := serverauth.GenerateServerKey()
@@ -95,7 +95,7 @@ func TestPairDeviceNeedsLedgerAndValidKey(t *testing.T) {
 	if err := servconf.SaveServer(dir, srv); err != nil {
 		t.Fatal(err)
 	}
-	ledger := NewDeviceLedger(nil)
+	ledger := NewDeviceLedger(dir, nil)
 	s := newTestServer(t, &NetworkOptions{DataDir: dir, Ledger: ledger, ServerID: srv.ServerID}, "")
 	bad := s.pairDevice(json.RawMessage(`{"op":"pair","device":{"pubkey":"nope"},"secret":"x"}`))
 	if bad.OK || bad.Error == nil || bad.Error.Code != proto.ErrUsage {
