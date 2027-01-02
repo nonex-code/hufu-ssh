@@ -313,7 +313,7 @@ func TestConstants(t *testing.T) {
 	if !reflect.DeepEqual(Streams, wantStreams) {
 		t.Errorf("Streams = %v, want %v", Streams, wantStreams)
 	}
-	wantTopics := []string{"approvals", "alerts", "jobs", "audit", "config", "sessions", "monitor"}
+	wantTopics := []string{"approvals", "alerts", "jobs", "audit", "config", "sessions", "monitor", "forwards"}
 	if !reflect.DeepEqual(Topics, wantTopics) {
 		t.Errorf("Topics = %v, want %v", Topics, wantTopics)
 	}
