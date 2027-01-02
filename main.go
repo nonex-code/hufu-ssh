@@ -367,9 +367,10 @@ func usage(w *os.File) {
         Alias of "hufu-ssh serve": run the server in the foreground yourself,
         for servers and debugging. Normally the CLI/MCP start it on demand.
 
-  hufu-ssh doctor [--vault PATH] [--endpoint ADDR] [--json]
+  hufu-ssh doctor [--vault PATH] [--endpoint ADDR] [--json] [--strict]
         Print version, vault/config paths, endpoint, audit log, log target and
         whether a daemon is answering. Alias: diag. Never unlocks the vault.
+        --strict exits 1 when a health check fails (the default always exits 0).
 
   hufu-ssh replay <recording.cast>
         Play a recorded shell session with asciinema (it must be installed).
