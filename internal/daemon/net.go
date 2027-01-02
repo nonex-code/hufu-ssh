@@ -230,6 +230,8 @@ func (s *Server) serveMuxRequest(ctx context.Context, mc *muxConn, id string, re
 		return
 	}
 	ctx = withRequestSource(ctx, src)
+	ctx = withDevice(ctx, dev)
+	ctx, _ = withApproverSlot(ctx)
 
 	resp, detail := s.muxDispatch(ctx, mc, id, req, raw)
 	resp.Action = req.Op
@@ -282,6 +284,10 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 		return s.handleSessionOp(ctx, mc, req, raw)
 	case "forward_start", "forward_stop", "forward_list":
 		return s.handleForwardOp(ctx, mc, req, raw), ""
+	case "approval_list":
+		return proto.Response{OK: true, Approvals: s.hub.pendingList()}, ""
+	case "decide":
+		return s.handleDecide(dev, raw), ""
 	case "server_info":
 		return proto.Response{OK: true, Host: req.Host}, ""
 	case "unlock":
@@ -295,6 +301,25 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 	dctx, cancel := context.WithCancel(withDialSource(ctx, sourceFor(ctx, req)))
 	defer cancel()
 	return s.dispatch(dctx, req), ""
+}
+
+// handleDecide answers one pending approval from a mux connection. The gate
+// has already checked the capability table (decide needs approve and is
+// human-only); the first answer wins and a later one gets
+// approval_already_decided.
+func (s *Server) handleDecide(dev wire.DeviceIdentity, raw json.RawMessage) proto.Response {
+	var body struct {
+		Approval string `json:"approval"`
+		Allow    *bool  `json:"allow"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.Approval == "" || body.Allow == nil {
+		return fail(proto.ErrUsage, "decide needs approval (the approval id) and allow (true or false)", "")
+	}
+	if !s.hub.answer(proto.Decision{Op: proto.OpDecide, ID: body.Approval, Allow: *body.Allow}, identityOf(dev)) {
+		return fail(proto.ErrAlreadyDecided,
+			"approval "+body.Approval+" is no longer pending: it was already answered, or it timed out", "")
+	}
+	return proto.Response{OK: true}
 }
 
 // handleUnlock opens the vault for a paired human device. The passphrase is

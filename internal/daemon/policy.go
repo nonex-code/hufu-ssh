@@ -38,6 +38,13 @@ func (s *Server) checkLocalPath(p string, roots []string, mustExist bool) (strin
 			return "", errf(proto.ErrPathDenied, "local path %s is protected", abs)
 		}
 	}
+	// The audit log rotates beside itself as audit.log.<stamp>: the whole
+	// prefix is off limits, not just the file that exists right now.
+	for _, pref := range s.protectedPrefixes {
+		if underPrefix(pref, real) || underPrefix(pref, abs) {
+			return "", errf(proto.ErrPathDenied, "local path %s is protected", abs)
+		}
+	}
 
 	// No roots configured: allow any non-protected path. Users who want a
 	// narrower policy can set defaults.upload_roots / download_roots.
@@ -77,6 +84,28 @@ func evalExisting(p string) string {
 		return p
 	}
 	return filepath.Join(evalExisting(dir), base)
+}
+
+// underPrefix reports whether target is base itself, or sits under a name
+// that extends base with a dot (audit.log -> audit.log.2027...). A sibling
+// that merely shares the first letters (audit.log2) is not matched.
+func underPrefix(base, target string) bool {
+	if base == "" || target == "" {
+		return false
+	}
+	b, err := filepath.Abs(base)
+	if err != nil {
+		return false
+	}
+	t, err := filepath.Abs(target)
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		b = strings.ToLower(b)
+		t = strings.ToLower(t)
+	}
+	return t == b || strings.HasPrefix(t, b+".") || strings.HasPrefix(t, b+string(filepath.Separator))
 }
 
 func withinPath(base, target string) bool {

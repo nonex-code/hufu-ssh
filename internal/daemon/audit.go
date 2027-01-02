@@ -55,6 +55,18 @@ type auditEntry struct {
 	ErrorCode  string `json:"error_code,omitempty"`
 	DurationMs int64  `json:"duration_ms"`
 	Bytes      int64  `json:"bytes,omitempty"`
+
+	// Who made the call, taken from the connection (the authenticated device
+	// on the mux path, "local" on the legacy IPC path) — never from a field
+	// the client wrote. All six keys are always present in the JSONL line:
+	// empty when the row has no device (a pairing attempt, a background
+	// event), null for approval_by when nobody answered.
+	DeviceID   string  `json:"device_id"`
+	DeviceName string  `json:"device_name"`
+	DeviceKind string  `json:"device_kind"`
+	Caps       string  `json:"caps"`
+	User       string  `json:"user"`
+	ApprovalBy *string `json:"approval_by"`
 }
 
 // auditLog is a best-effort append-only JSONL trail the agent cannot rewrite.

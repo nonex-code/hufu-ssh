@@ -65,14 +65,17 @@ func (s *Server) aiHostGate(ctx context.Context, req proto.Request, h *config.Ho
 	}
 	actx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	allow, code := s.hub.ask(actx, ap)
+	allow, code, by := s.hub.ask(actx, ap)
+	if allow {
+		approverFrom(ctx).set(by)
+	}
 	if !allow {
 		_, resp := approvalRefusal(code, h.Alias, wait)
 		return resp
 	}
 	until := time.Now().Add(window)
 	s.setAILease(h.Alias, until)
-	s.audit.write(auditForSource(sourceFor(ctx, req), auditEntry{
+	entry := auditForSource(sourceFor(ctx, req), auditEntry{
 		Time:      time.Now().UTC().Format(time.RFC3339Nano),
 		Op:        "ai_confirm",
 		Tool:      req.Tool,
@@ -80,7 +83,10 @@ func (s *Server) aiHostGate(ctx context.Context, req proto.Request, h *config.Ho
 		Host:      h.Alias,
 		Detail:    fmt.Sprintf("AI 确认空窗期开启 %s %s", h.Alias, label),
 		OK:        true,
-	}))
+	})
+	// The row names the connection's device and the human who said yes.
+	auditDeviceFor(ctx, &entry)
+	s.audit.write(entry)
 	s.serverLogEvent(logInfo, "aipolicy", "", "AI confirm lease opened",
 		"host", h.Alias, "window", window.String(), "source", sourceFor(ctx, req))
 	return nil

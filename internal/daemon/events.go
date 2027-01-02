@@ -98,6 +98,21 @@ func (b *eventBus) publish(topic string, event map[string]any) {
 	}
 }
 
+// hasSubscriber reports whether any live subscription follows topic. The
+// approval hub asks it to decide whether a mux client can answer an approval
+// at all: a daemon with nobody listening refuses at once (approval_unavailable)
+// instead of waiting for a timeout.
+func (b *eventBus) hasSubscriber(topic string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, sub := range b.subs {
+		if sub.topics[topic] {
+			return true
+		}
+	}
+	return false
+}
+
 // subscribe registers a subscription and replays the retained events of each
 // topic whose `since` entry is present (an explicit 0 means "from the oldest
 // event still retained"; an omitted topic means "from now on").
