@@ -1,8 +1,10 @@
 package daemon_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -363,5 +365,99 @@ func TestOpHostsFiltersDeniedHostsForAI(t *testing.T) {
 		if h := byAlias(resp.Hosts)["prod"]; h.AI != config.HostAIDeny || h.AIConfirm || h.AIConfirmWindow != 900 {
 			t.Errorf("%q prod HostInfo AI fields = %+v, want deny / no confirm / 900s", source, h)
 		}
+	}
+}
+
+// OpHosts also trims the cluster view for AI/MCP: a host with「允许 AI 操作」
+// off must not surface as a member, declared member or role, and a cluster
+// left with no visible member disappears. Humans keep the full view.
+func TestOpHostsClustersHideDeniedHostsFromAI(t *testing.T) {
+	cfgJSON := `{
+	  "defaults": {"timeout": "5s", "policy": {"enabled": []}},
+	  "hosts": {
+	    "dev":  {"addr": "10.0.0.5:22", "user": "deploy", "auth": {"type": "key", "key": "/k"}, "host_key": "tofu", "group": "web"},
+	    "prod": {"addr": "10.0.0.6:22", "user": "deploy", "auth": {"type": "key", "key": "/k"}, "host_key": "tofu", "ai": "deny", "group": "be"},
+	    "ops":  {"addr": "10.0.0.7:22", "user": "deploy", "auth": {"type": "key", "key": "/k"}, "host_key": "tofu", "group": "be"}
+	  },
+	  "clusters": {
+	    "mixed":    {"members": ["dev", "prod"], "roles": {"dev": "primary", "prod": "replica"}},
+	    "onlydeny": {"members": ["prod"]},
+	    "bygroup":  {"group": "be"}
+	  }
+	}`
+	_, ep := startDaemonFor(t, cfgJSON, t.TempDir(), daemon.Options{})
+
+	byName := func(clusters []proto.ClusterInfo) map[string]proto.ClusterInfo {
+		out := map[string]proto.ClusterInfo{}
+		for _, cl := range clusters {
+			out[cl.Name] = cl
+		}
+		return out
+	}
+
+	for _, source := range []string{proto.SourceAI, proto.SourceMCP} {
+		resp := call(t, ep, proto.Request{Op: proto.OpHosts, Source: source})
+		if resp.Error != nil {
+			t.Fatalf("%s OpHosts: %+v", source, resp.Error)
+		}
+		raw, err := json.Marshal(resp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "prod") {
+			t.Fatalf("%s OpHosts still mentions the denied host anywhere: %s", source, raw)
+		}
+		if len(resp.Clusters) != 2 {
+			t.Fatalf("%s clusters = %+v, want mixed and bygroup only (onlydeny has no visible member)", source, resp.Clusters)
+		}
+		m := byName(resp.Clusters)
+		mixed, ok := m["mixed"]
+		if !ok {
+			t.Fatalf("%s: cluster mixed missing: %+v", source, resp.Clusters)
+		}
+		if want := []string{"dev"}; !slices.Equal(mixed.Members, want) {
+			t.Errorf("%s mixed members = %v, want %v", source, mixed.Members, want)
+		}
+		if want := []string{"dev"}; !slices.Equal(mixed.Declared, want) {
+			t.Errorf("%s mixed declared = %v, want %v", source, mixed.Declared, want)
+		}
+		if len(mixed.Roles) != 1 || mixed.Roles["dev"] != "primary" {
+			t.Errorf("%s mixed roles = %v, want only dev=primary", source, mixed.Roles)
+		}
+		bygroup, ok := m["bygroup"]
+		if !ok {
+			t.Fatalf("%s: cluster bygroup missing: %+v", source, resp.Clusters)
+		}
+		if want := []string{"ops"}; !slices.Equal(bygroup.Members, want) {
+			t.Errorf("%s bygroup members = %v, want %v (selector match minus the denied host)", source, bygroup.Members, want)
+		}
+		if len(bygroup.Declared) != 0 {
+			t.Errorf("%s bygroup declared = %v, want none", source, bygroup.Declared)
+		}
+	}
+
+	// Humans keep the full cluster view.
+	resp := call(t, ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceCLI})
+	if resp.Error != nil {
+		t.Fatalf("cli OpHosts: %+v", resp.Error)
+	}
+	if len(resp.Clusters) != 3 {
+		t.Fatalf("cli clusters = %+v, want all 3", resp.Clusters)
+	}
+	m := byName(resp.Clusters)
+	if want := []string{"dev", "prod"}; !slices.Equal(m["mixed"].Members, want) {
+		t.Errorf("cli mixed members = %v, want %v", m["mixed"].Members, want)
+	}
+	if want := []string{"dev", "prod"}; !slices.Equal(m["mixed"].Declared, want) {
+		t.Errorf("cli mixed declared = %v, want %v", m["mixed"].Declared, want)
+	}
+	if m["mixed"].Roles["prod"] != "replica" {
+		t.Errorf("cli mixed roles = %v, want prod=replica", m["mixed"].Roles)
+	}
+	if want := []string{"prod"}; !slices.Equal(m["onlydeny"].Members, want) {
+		t.Errorf("cli onlydeny members = %v, want %v", m["onlydeny"].Members, want)
+	}
+	if want := []string{"ops", "prod"}; !slices.Equal(m["bygroup"].Members, want) {
+		t.Errorf("cli bygroup members = %v, want %v", m["bygroup"].Members, want)
 	}
 }

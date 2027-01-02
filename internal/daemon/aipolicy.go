@@ -183,3 +183,60 @@ func catalogueHost(c *config.Config, alias string) *config.Host {
 	}
 	return c.Hosts[alias]
 }
+
+// filterClustersForAI trims the cluster view OpHosts hands to AI/MCP. A host
+// whose「允许 AI 操作」is off must not surface as a member, a declared member
+// or a role either; a cluster left with no visible member disappears whole.
+// Aliases that are not in the catalogue (a declaration naming a host that no
+// longer exists) are left as they are — they name no host to hide.
+func filterClustersForAI(cfg *config.Config, clusters []proto.ClusterInfo) []proto.ClusterInfo {
+	if len(clusters) == 0 {
+		return clusters
+	}
+	allowed := func(alias string) bool {
+		return cfg.AIHostAllowed(catalogueHost(cfg, alias))
+	}
+	out := make([]proto.ClusterInfo, 0, len(clusters))
+	for _, cl := range clusters {
+		members := make([]string, 0, len(cl.Members))
+		for _, m := range cl.Members {
+			if allowed(m) {
+				members = append(members, m)
+			}
+		}
+		if len(members) == 0 {
+			continue
+		}
+		next := cl
+		next.Members = members
+		if len(cl.Declared) > 0 {
+			declared := make([]string, 0, len(cl.Declared))
+			for _, m := range cl.Declared {
+				if allowed(m) {
+					declared = append(declared, m)
+				}
+			}
+			if len(declared) == 0 {
+				declared = nil
+			}
+			next.Declared = declared
+		}
+		if len(cl.Roles) > 0 {
+			roles := make(map[string]string, len(cl.Roles))
+			for alias, role := range cl.Roles {
+				if allowed(alias) {
+					roles[alias] = role
+				}
+			}
+			if len(roles) == 0 {
+				roles = nil
+			}
+			next.Roles = roles
+		}
+		out = append(out, next)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
