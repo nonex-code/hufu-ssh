@@ -122,6 +122,10 @@ type Request struct {
 	// nothing but the job ops reads them.
 	Job  string          `json:"job,omitempty"`
 	Args json.RawMessage `json:"args,omitempty"`
+
+	// Audit is the payload of OpAuditQuery: the filters, the format and the
+	// page cursor. Nothing else reads it.
+	Audit *AuditQuery `json:"audit,omitempty"`
 }
 
 // SourceOrDefault maps an empty source to cli. It belongs to the local IPC
@@ -324,6 +328,8 @@ type Response struct {
 	// Config is the answer to OpConfigEdit: the action applied and a one-line
 	// summary of what changed.
 	Config *ConfigEditResult `json:"config,omitempty"`
+	// Audit is the answer to OpAuditQuery: one page of the trail.
+	Audit *AuditPage `json:"audit,omitempty"`
 
 	DurationMs int64  `json:"duration_ms"`
 	Error      *Error `json:"error,omitempty"`
