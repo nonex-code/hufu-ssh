@@ -171,3 +171,38 @@ func TestSelfSignedCertIsSelfSigned(t *testing.T) {
 		t.Fatal("SelfSignedCert accepted an empty key")
 	}
 }
+
+func TestLoadServerKeyCheckedReportsPermissionTrust(t *testing.T) {
+	_, key, err := GenerateServerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), ServerKeyFile)
+	if err := SaveServerKey(path, key); err != nil {
+		t.Fatal(err)
+	}
+	got, info, err := LoadServerKeyChecked(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !key.Equal(got) {
+		t.Fatal("LoadServerKeyChecked returned a different key")
+	}
+	if runtime.GOOS == "windows" {
+		// Windows cannot express 0600 in os.FileMode: the key is trusted and
+		// the caller is warned, the same rule internal/servconf applies.
+		if info.PermChecked {
+			t.Error("Windows reported the mode as verified")
+		}
+		if info.Warning == "" {
+			t.Fatal("no Warning on Windows: the caller cannot tell the mode was not verified")
+		}
+	} else {
+		if !info.PermChecked {
+			t.Error("POSIX did not verify the mode")
+		}
+		if info.Warning != "" {
+			t.Errorf("unexpected Warning on POSIX: %q", info.Warning)
+		}
+	}
+}

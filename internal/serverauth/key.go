@@ -86,43 +86,67 @@ func SaveServerKey(path string, key ed25519.PrivateKey) error {
 	return nil
 }
 
-// LoadServerKey reads the Ed25519 private key from path. On a POSIX system a
-// file another account can read is refused: a key the operator cannot trust
-// is not a key. (Windows does not carry that mode, so the check is skipped
-// there and the per-user directory has to do the work.)
-func LoadServerKey(path string) (ed25519.PrivateKey, error) {
+// KeyLoad is how the key file's permissions checked out.
+//
+// On a POSIX system the mode is verified and a file another account can read
+// is refused outright (LoadServerKey returns an error): a key the operator
+// cannot trust is not a key. Windows cannot express 0600 in os.FileMode (a
+// writable file reports 0666, a read-only one 0444), so the key is trusted
+// there and the caller is handed a Warning instead — the same rule
+// internal/servconf applies to server.json. The Windows ACL check is still to
+// do; until it lands the warning must reach the server's log.
+type KeyLoad struct {
+	PermChecked bool   // the mode was verified (POSIX)
+	Warning     string // non-empty when the mode could not be verified (Windows)
+}
+
+// LoadServerKeyChecked reads the Ed25519 private key from path and reports how
+// its permissions checked out. The private key never leaves the server.
+func LoadServerKeyChecked(path string) (ed25519.PrivateKey, KeyLoad, error) {
+	var info KeyLoad
 	st, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, info, err
 	}
 	if st.IsDir() {
-		return nil, fmt.Errorf("%s is a directory, not a key file", path)
+		return nil, info, fmt.Errorf("%s is a directory, not a key file", path)
 	}
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS == "windows" {
+		info.Warning = fmt.Sprintf("%s: permissions cannot be verified on windows (no acl check); mode reported as %04o", path, st.Mode().Perm())
+	} else {
 		if perm := st.Mode().Perm(); perm&0o077 != 0 {
-			return nil, fmt.Errorf("%s has mode %04o; a server key must be 0600", path, perm)
+			return nil, info, fmt.Errorf("%s has mode %04o; a server key must be 0600", path, perm)
 		}
+		info.PermChecked = true
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, info, err
 	}
 	block, _ := pem.Decode(b)
 	if block == nil || block.Type != "PRIVATE KEY" {
-		return nil, fmt.Errorf("%s: no PRIVATE KEY PEM block", path)
+		return nil, info, fmt.Errorf("%s: no PRIVATE KEY PEM block", path)
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, info, fmt.Errorf("%s: %w", path, err)
 	}
 	key, ok := parsed.(ed25519.PrivateKey)
 	if !ok {
-		return nil, fmt.Errorf("%s: not an ed25519 private key (%T)", path, parsed)
+		return nil, info, fmt.Errorf("%s: not an ed25519 private key (%T)", path, parsed)
 	}
 	if len(key) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("%s: ed25519 key has %d bytes, want %d", path, len(key), ed25519.PrivateKeySize)
+		return nil, info, fmt.Errorf("%s: ed25519 key has %d bytes, want %d", path, len(key), ed25519.PrivateKeySize)
 	}
-	return key, nil
+	return key, info, nil
+}
+
+// LoadServerKey reads the Ed25519 private key from path, dropping the
+// permission Warning. Use LoadServerKeyChecked when the warning has somewhere
+// to go (the server's startup log).
+func LoadServerKey(path string) (ed25519.PrivateKey, error) {
+	key, _, err := LoadServerKeyChecked(path)
+	return key, err
 }
 
 // LoadOrGenerateServerKey reads the key at path, or generates and saves one

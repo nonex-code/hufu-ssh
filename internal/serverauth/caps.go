@@ -47,6 +47,12 @@ var AllCaps = []Cap{CapRead, CapExec, CapSession, CapForward, CapApprove, CapAud
 // Device kinds. The kind is part of what the pairing issued, not a request
 // field: a machine kind is what keeps an AI process away from the human-only
 // capabilities below.
+//
+// There are five: the design's four (desktop, cli, mcp, agent) plus ai, the
+// in-app Copilot loop. ai is a machine kind exactly like mcp — both are
+// refused the human-only capabilities — and keeping them apart is what lets
+// the audit trail say which of the two acted. This list is the one definition
+// of the kinds; nothing else in the tree enumerates them.
 const (
 	KindDesktop = "desktop"
 	KindCLI     = "cli"
