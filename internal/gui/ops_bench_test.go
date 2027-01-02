@@ -17,9 +17,6 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/safeops"
 )
 
-// opsTextish reports whether any drawn text contains s.
-func opsTextish(tt *ui.Tester, s string) bool { return tt.HasText(s) }
-
 // opsLabelIndex is where a label with exactly this text sits in the frame, or
 // len(Texts) when it is absent.
 func opsLabelIndex(tt *ui.Tester, want string) int {

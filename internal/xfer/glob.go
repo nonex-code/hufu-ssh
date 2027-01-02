@@ -125,15 +125,3 @@ func joinPosix(dir, name string) string {
 		return dir + "/" + name
 	}
 }
-
-// splitDir splits a remote or local path into its directory and last segment.
-func splitDir(p string) (dir, base string) {
-	i := strings.LastIndex(p, "/")
-	if i < 0 {
-		return ".", p
-	}
-	if i == 0 {
-		return "/", p[1:]
-	}
-	return p[:i], p[i+1:]
-}

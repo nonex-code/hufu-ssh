@@ -22,19 +22,6 @@ import (
 // rest of the page away.
 const opsRunbookEditorH float32 = 180
 
-// opsRunbookSourceLabel is the short list marker of where a runbook lives:
-// built in (read-only), custom in ~/.hufu-ssh/runbooks, or the project level
-// ./.hufu/runbooks (read-only too).
-func opsRunbookSourceLabel(e runbook.Entry) string {
-	switch {
-	case runbook.IsBuiltin(e):
-		return "内置"
-	case runbook.InUserDir(e):
-		return "自定义"
-	}
-	return "工作区"
-}
-
 // opsRunbookSourcePill is the source marker of the selected runbook's card.
 func opsRunbookSourcePill(e runbook.Entry) string {
 	switch {

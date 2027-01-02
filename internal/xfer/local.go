@@ -76,8 +76,3 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
-
-// removePart removes a part file left behind by a cancelled or failed write.
-func removePart(target string) {
-	_ = os.Remove(partPath(target))
-}

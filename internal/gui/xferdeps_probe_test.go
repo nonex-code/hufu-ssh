@@ -41,8 +41,9 @@ func TestCwdProbeLine(t *testing.T) {
 		}
 	}
 	// Two probes never share a token.
-	if cwdToken() == cwdToken() {
-		t.Fatal("two probes got the same token")
+	t1, t2 := cwdToken(), cwdToken()
+	if t1 == t2 {
+		t.Fatalf("two probes got the same token: %q", t1)
 	}
 }
 

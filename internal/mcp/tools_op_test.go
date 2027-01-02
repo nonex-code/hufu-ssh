@@ -159,25 +159,6 @@ func firstRunes(s string, max int) string {
 // --- driving tools/call directly (the JSON-RPC envelope is covered in
 // mcp_test.go) -------------------------------------------------------------
 
-func opResult(t *testing.T, content any) (map[string]any, bool) {
-	t.Helper()
-	res, ok := content.(map[string]any)
-	if !ok {
-		t.Fatalf("unexpected tool result %T", content)
-	}
-	isErr, _ := res["isError"].(bool)
-	items, _ := res["content"].([]map[string]any)
-	if len(items) == 0 {
-		t.Fatal("tool result has no content")
-	}
-	text, _ := items[0]["text"].(string)
-	var body map[string]any
-	if err := json.Unmarshal([]byte(text), &body); err != nil {
-		t.Fatalf("result is not JSON: %v (%s)", err, text)
-	}
-	return body, isErr
-}
-
 func rawToolText(t *testing.T, content any) (string, bool) {
 	t.Helper()
 	res, ok := content.(map[string]any)

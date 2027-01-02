@@ -15,11 +15,10 @@ import (
 )
 
 type execCall struct {
-	script   string
-	execute  bool
-	tool     string
-	session  string
-	approval string
+	script  string
+	execute bool
+	tool    string
+	session string
 }
 
 // mockHost records every Exec/Collect call and answers from a callback.

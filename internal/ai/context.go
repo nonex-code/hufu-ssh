@@ -32,15 +32,6 @@ func TruncateContext(s string, max int) string {
 
 func utf8Start(b byte) bool { return b&0xC0 != 0x80 }
 
-// Section renders one named block, skipping it when the body is empty.
-func contextSection(name, body string) string {
-	body = strings.TrimSpace(body)
-	if body == "" {
-		return ""
-	}
-	return "## " + name + "\n" + body
-}
-
 // JoinContext joins non-empty blocks with a blank line.
 func JoinContext(blocks ...string) string {
 	out := make([]string, 0, len(blocks))

@@ -2,15 +2,15 @@ package gui
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
 )
 
 // This file is the keyboard: one table holds every window-level shortcut, and
-// the same table is used to register them, to tell the buttons their keys in a
-// tooltip, and to draw the shortcuts page in the settings window.
+// the same table is used to register them and to tell the buttons their keys in
+// a tooltip; the shortcuts page in the settings window draws its own labels and
+// lists the same keys (shortcutGroups, a test holds the two together).
 //
 // The rule for choosing a key: a window shortcut claims the key before the
 // focused element sees it (see shortcuts in views.go), so a key a shell or a
@@ -24,23 +24,11 @@ type guiShortcut struct {
 	// id names the action for the tooltip lookup: the panel buttons use their
 	// mode key ("mode:files"), the strip buttons "strip:"+their id.
 	id string
-	// what is the Chinese source string for the action; with n set it is a
-	// format string taking the tab number.
-	what string
-	n    int
 	// keys is how the combination reads in tooltips and in the shortcuts page.
 	keys string
 	mods ui.Modifiers
 	key  ui.Key
 	run  func(a *App)
-}
-
-// label is the action in the current language.
-func (s guiShortcut) label() string {
-	if s.n > 0 {
-		return fmt.Sprintf(tr(s.what), s.n)
-	}
-	return tr(s.what)
 }
 
 // The window-opening actions are called through variables so the shortcut tests
@@ -68,13 +56,13 @@ func buildGuiShortcuts() []guiShortcut {
 	add := func(s guiShortcut) { out = append(out, s) }
 
 	// Tabs.
-	add(guiShortcut{id: "tab:next", what: "下一个标签", keys: "Ctrl+Tab",
+	add(guiShortcut{id: "tab:next", keys: "Ctrl+Tab",
 		mods: ui.Ctrl, key: ui.KeyTab, run: func(a *App) { a.cycleTab(1) }})
-	add(guiShortcut{id: "tab:prev", what: "上一个标签", keys: "Ctrl+Shift+Tab",
+	add(guiShortcut{id: "tab:prev", keys: "Ctrl+Shift+Tab",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyTab, run: func(a *App) { a.cycleTab(-1) }})
-	add(guiShortcut{id: "tab:home", what: "新建标签页（回首页）", keys: "Ctrl+Shift+T",
+	add(guiShortcut{id: "tab:home", keys: "Ctrl+Shift+T",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyT, run: func(a *App) { a.shortcutHome() }})
-	add(guiShortcut{id: "tab:close", what: "关闭当前标签", keys: "Ctrl+Shift+W",
+	add(guiShortcut{id: "tab:close", keys: "Ctrl+Shift+W",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyW, run: func(a *App) { a.shortcutCloseTab() }})
 	// Tab by number: Ctrl+Alt+digit, as Windows Terminal switches tabs. The
 	// Ctrl+Shift digits belong to the panes, and Alt+digit alone would steal
@@ -82,7 +70,7 @@ func buildGuiShortcuts() []guiShortcut {
 	for i, k := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9} {
 		n := i + 1
 		add(guiShortcut{
-			id: "tab:goto" + strconv.Itoa(n), what: "切换到第 %d 个标签", n: n,
+			id:   "tab:goto" + strconv.Itoa(n),
 			keys: "Ctrl+Alt+" + strconv.Itoa(n), mods: ui.Ctrl | ui.Alt, key: k,
 			run: func(a *App) { a.shortcutGotoTab(n) },
 		})
@@ -94,63 +82,63 @@ func buildGuiShortcuts() []guiShortcut {
 	// windows below, under the strip button's id "strip:ops" — withShortcut
 	// then puts the key in the button's tooltip too.
 	panes := []struct {
-		id, what, keys string
-		key            ui.Key
-		want           tabMode
-		show           func(*App, *terminalTab)
+		id, keys string
+		key      ui.Key
+		want     tabMode
+		show     func(*App, *terminalTab)
 	}{
-		{"mode:term", "终端面板", "Ctrl+Shift+1", ui.Key1, modeTerminal, func(a *App, tb *terminalTab) { a.showTerminal(tb) }},
-		{"mode:files", "文件面板", "Ctrl+Shift+2", ui.Key2, modeFiles, func(a *App, tb *terminalTab) { a.showFiles(tb) }},
-		{"mode:fw", "转发面板", "Ctrl+Shift+3", ui.Key3, modeForward, func(a *App, tb *terminalTab) { a.showForward(tb) }},
-		{"mode:mon", "详情面板", "Ctrl+Shift+4", ui.Key4, modeMonitor, func(a *App, tb *terminalTab) { a.showMonitor(tb) }},
-		{"mode:ct", "容器面板", "Ctrl+Shift+5", ui.Key5, modeContainer, func(a *App, tb *terminalTab) { a.showContainer(tb) }},
+		{"mode:term", "Ctrl+Shift+1", ui.Key1, modeTerminal, func(a *App, tb *terminalTab) { a.showTerminal(tb) }},
+		{"mode:files", "Ctrl+Shift+2", ui.Key2, modeFiles, func(a *App, tb *terminalTab) { a.showFiles(tb) }},
+		{"mode:fw", "Ctrl+Shift+3", ui.Key3, modeForward, func(a *App, tb *terminalTab) { a.showForward(tb) }},
+		{"mode:mon", "Ctrl+Shift+4", ui.Key4, modeMonitor, func(a *App, tb *terminalTab) { a.showMonitor(tb) }},
+		{"mode:ct", "Ctrl+Shift+5", ui.Key5, modeContainer, func(a *App, tb *terminalTab) { a.showContainer(tb) }},
 	}
 	for _, p := range panes {
 		p := p
-		add(guiShortcut{id: p.id, what: p.what, keys: p.keys, mods: ui.Ctrl | ui.Shift, key: p.key,
+		add(guiShortcut{id: p.id, keys: p.keys, mods: ui.Ctrl | ui.Shift, key: p.key,
 			run: func(a *App) { a.shortcutShowPane(p.want, p.show) }})
 	}
 
 	// Refresh: F5's action, on a key a terminal never wants.
-	add(guiShortcut{id: "pane:refresh", what: "刷新当前面板", keys: "Ctrl+Shift+R",
+	add(guiShortcut{id: "pane:refresh", keys: "Ctrl+Shift+R",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyR, run: func(a *App) { a.shortcutRefresh() }})
 
 	// Split panes (issue #26): the backslash and the hyphen draw the divider
 	// they make; Ctrl+Alt+Shift with an arrow moves between the panes, so the
 	// plain Ctrl+Alt+arrows (which a desktop takes for itself) stay free.
 	// Ctrl+Shift+M for enlarge, not Z: Cmd+Shift+Z is a text field's redo.
-	add(guiShortcut{id: "pane:split_right", what: "左右分屏", keys: "Ctrl+Shift+\\",
+	add(guiShortcut{id: "pane:split_right", keys: "Ctrl+Shift+\\",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyBackslash, run: func(a *App) { a.splitArea(splitLR) }})
-	add(guiShortcut{id: "pane:split_down", what: "上下分屏", keys: "Ctrl+Shift+-",
+	add(guiShortcut{id: "pane:split_down", keys: "Ctrl+Shift+-",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyMinus, run: func(a *App) { a.splitArea(splitTB) }})
-	add(guiShortcut{id: "pane:focus_left", what: "焦点移到左边的分屏", keys: "Ctrl+Alt+Shift+Left",
+	add(guiShortcut{id: "pane:focus_left", keys: "Ctrl+Alt+Shift+Left",
 		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyLeft, run: func(a *App) { a.focusPane(splitLR, false) }})
-	add(guiShortcut{id: "pane:focus_right", what: "焦点移到右边的分屏", keys: "Ctrl+Alt+Shift+Right",
+	add(guiShortcut{id: "pane:focus_right", keys: "Ctrl+Alt+Shift+Right",
 		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyRight, run: func(a *App) { a.focusPane(splitLR, true) }})
-	add(guiShortcut{id: "pane:focus_up", what: "焦点移到上边的分屏", keys: "Ctrl+Alt+Shift+Up",
+	add(guiShortcut{id: "pane:focus_up", keys: "Ctrl+Alt+Shift+Up",
 		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyUp, run: func(a *App) { a.focusPane(splitTB, false) }})
-	add(guiShortcut{id: "pane:focus_down", what: "焦点移到下边的分屏", keys: "Ctrl+Alt+Shift+Down",
+	add(guiShortcut{id: "pane:focus_down", keys: "Ctrl+Alt+Shift+Down",
 		mods: ui.Ctrl | ui.Alt | ui.Shift, key: ui.KeyDown, run: func(a *App) { a.focusPane(splitTB, true) }})
-	add(guiShortcut{id: "pane:close", what: "关闭当前分屏", keys: "Ctrl+Shift+X",
+	add(guiShortcut{id: "pane:close", keys: "Ctrl+Shift+X",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyX, run: func(a *App) { a.unsplitArea() }})
-	add(guiShortcut{id: "pane:zoom", what: "放大或还原当前分屏", keys: "Ctrl+Shift+M",
+	add(guiShortcut{id: "pane:zoom", keys: "Ctrl+Shift+M",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyM, run: func(a *App) { a.toggleZoom() }})
 
 	// Windows and panels outside the tab.
-	add(guiShortcut{id: "strip:settings", what: "设置", keys: "Ctrl+Shift+E",
+	add(guiShortcut{id: "strip:settings", keys: "Ctrl+Shift+E",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyE, run: func(a *App) { shortcutOpenSettings(a) }})
-	add(guiShortcut{id: "strip:servers", what: "服务器管理", keys: "Ctrl+Shift+S",
+	add(guiShortcut{id: "strip:servers", keys: "Ctrl+Shift+S",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyS, run: func(a *App) { shortcutOpenServers(a) }})
-	add(guiShortcut{id: "strip:audit", what: "活动日志", keys: "Ctrl+Shift+L",
+	add(guiShortcut{id: "strip:audit", keys: "Ctrl+Shift+L",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyL, run: func(a *App) { shortcutOpenActivity(a) }})
 	// 脚本库 is the sixth slot of the Ctrl+Shift digits (issue #37): the window
 	// took over the key the ops pane used to hold.
-	add(guiShortcut{id: "strip:ops", what: "脚本库", keys: "Ctrl+Shift+6",
+	add(guiShortcut{id: "strip:ops", keys: "Ctrl+Shift+6",
 		mods: ui.Ctrl | ui.Shift, key: ui.Key6, run: func(a *App) { shortcutOpenOps(a) }})
 	// H for history: K is the terminal's clear-screen, C its copy, V its paste.
-	add(guiShortcut{id: "strip:complete", what: "命令补全", keys: "Ctrl+Shift+H",
+	add(guiShortcut{id: "strip:complete", keys: "Ctrl+Shift+H",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyH, run: func(a *App) { shortcutOpenCompleter(a) }})
-	add(guiShortcut{id: "strip:copilot", what: "AI Copilot 面板", keys: "Ctrl+Shift+A",
+	add(guiShortcut{id: "strip:copilot", keys: "Ctrl+Shift+A",
 		mods: ui.Ctrl | ui.Shift, key: ui.KeyA, run: func(a *App) { a.openCopilot() }})
 	return out
 }

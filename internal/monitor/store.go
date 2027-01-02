@@ -240,16 +240,11 @@ func pidOfShard(path string) int {
 	return 0
 }
 
-// readShard reads every whole line of a shard. A truncated gzip tail (crash
-// mid-append) ends the read at the last line that parsed: it is not an error
-// and never panics.
-func readShard(path string) []record {
-	return readShardContext(context.Background(), path)
-}
-
-// readShardContext is readShard with a cancellation check between lines: a
-// year of shards is a lot of lines to parse for a request whose caller is
-// already gone.
+// readShardContext reads every whole line of a shard. A truncated gzip tail
+// (crash mid-append) ends the read at the last line that parsed: it is not an
+// error and never panics. A cancellation check between lines stops the read
+// early: a year of shards is a lot of lines to parse for a request whose
+// caller is already gone.
 func readShardContext(ctx context.Context, path string) []record {
 	if ctx == nil {
 		ctx = context.Background()
@@ -292,13 +287,9 @@ func readShardContext(ctx context.Context, path string) []record {
 	return out
 }
 
-// readAll reads every shard, returning the samples oldest first. Two writers
-// on the same day are merged; of two samples with the same timestamp the one
-// from the higher pid wins, so a merged read is stable.
-func (s *Store) readAll() []record {
-	return s.readAllContext(context.Background())
-}
-
+// readAllContext reads every shard, returning the samples oldest first. Two
+// writers on the same day are merged; of two samples with the same timestamp
+// the one from the higher pid wins, so a merged read is stable.
 func (s *Store) readAllContext(ctx context.Context) []record {
 	if ctx == nil {
 		ctx = context.Background()

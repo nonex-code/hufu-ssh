@@ -483,7 +483,7 @@ func RunCommand(b Backend, spec RunSpec) (string, error) {
 		}
 	}
 	if u := strings.TrimSpace(spec.User); u != "" && !userRe.MatchString(u) {
-		return "", fmt.Errorf("container: 用户 %q 只允许字母、数字和 . _ - :", u)
+		return "", fmt.Errorf("container: 用户 %q 含不允许的字符（允许字母、数字和 . _ - :）", u)
 	}
 	if wd := strings.TrimSpace(spec.Workdir); wd != "" {
 		if err := ValidateHostFilePath(wd); err != nil {

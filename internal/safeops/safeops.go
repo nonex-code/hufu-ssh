@@ -53,14 +53,6 @@ type safeCommon struct {
 	DryRun  *bool  `json:"dry_run"`
 }
 
-func parseCommon(raw json.RawMessage) (safeCommon, error) {
-	var c safeCommon
-	if err := json.Unmarshal(raw, &c); err != nil {
-		return c, err
-	}
-	return c, nil
-}
-
 func applyCommon(c safeCommon, s *Spec) {
 	s.Host = c.Host
 	s.Confirm = c.Confirm

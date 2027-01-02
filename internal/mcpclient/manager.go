@@ -268,13 +268,6 @@ func clipRunes(s string, n int) string {
 	return s[:cut]
 }
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
-}
-
 // Close stops every child/HTTP client.
 func (m *Manager) Close() error {
 	m.mu.Lock()

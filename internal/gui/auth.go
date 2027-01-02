@@ -22,7 +22,6 @@ type mfaRequest struct {
 	questions   []string
 	echos       []bool
 	answers     []string
-	err         string
 	done        chan mfaResult
 	once        sync.Once
 }

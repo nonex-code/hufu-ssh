@@ -156,11 +156,6 @@ func (a *App) openOps() {
 // it, so this stays a no-op for the callers in files.go.
 func (tb *terminalTab) closeOps() {}
 
-// closeOps closes the 脚本库 page's tab (closePage clears op.open too).
-func (a *App) closeOps() {
-	a.closePage(pageOps)
-}
-
 // opsInvalidate repaints the 脚本库 page where it is shown.
 func (a *App) opsInvalidate() {
 	a.invalidatePage(pageOps)

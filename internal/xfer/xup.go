@@ -32,10 +32,8 @@ type xupJob struct {
 	prog *progress
 	rep  report
 
-	wantCwd  bool
-	cwd      string
-	wantHome bool
-	home     string
+	wantCwd bool
+	cwd     string
 }
 
 func runXup(ctx context.Context, inv *termcmd.Invocation) int {

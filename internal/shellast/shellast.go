@@ -24,11 +24,6 @@ func Decide(raw string, p *Policy) (Verdict, []Run, []Run) {
 // to prevent stack exhaustion or CPU burn on adversarial input.
 const maxDepth = 32
 
-func extractRuns(raw string) []Run {
-	runs, _ := extractRunsWithDepth(raw, 0)
-	return runs
-}
-
 func extractRunsWithDepth(raw string, depth int) ([]Run, bool) {
 	if depth > maxDepth {
 		return nil, false
@@ -49,21 +44,11 @@ func extractRunsWithDepth(raw string, depth int) ([]Run, bool) {
 	return out, true
 }
 
-func extractStmt(stmt *syntax.Stmt) []Run {
-	runs, _ := extractStmtWithDepth(stmt, 0)
-	return runs
-}
-
 func extractStmtWithDepth(stmt *syntax.Stmt, depth int) ([]Run, bool) {
 	if stmt == nil {
 		return nil, true
 	}
 	return extractCmdWithDepth(stmt.Cmd, stmt, depth)
-}
-
-func extractCmd(cmd syntax.Command, stmt *syntax.Stmt) []Run {
-	runs, _ := extractCmdWithDepth(cmd, stmt, 0)
-	return runs
 }
 
 func extractCmdWithDepth(cmd syntax.Command, stmt *syntax.Stmt, depth int) ([]Run, bool) {

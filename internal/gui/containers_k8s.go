@@ -507,9 +507,9 @@ func (a *App) k8sRow(c *ui.Context, t *ui.Theme, tb *terminalTab, ex *containerE
 				el = el.Tooltip(val)
 			}
 			if col.grow {
-				el = el.Grow(1)
+				el.Grow(1)
 			} else {
-				el = el.Width(col.width)
+				el.Width(col.width)
 			}
 		}
 	})

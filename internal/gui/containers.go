@@ -116,12 +116,11 @@ type containerExtra struct {
 
 	// per feature state: one pointer each, allocated on first use, so the
 	// pane keeps its size (perf_test.go) and each sub view owns its own file.
-	img      *imagesState
-	ops      *containerOpsState
-	cnew     *composeCreateState
-	res      *netVolState
-	ov       *overviewState
-	compatSt *compatState
+	img  *imagesState
+	ops  *containerOpsState
+	cnew *composeCreateState
+	res  *netVolState
+	ov   *overviewState
 
 	// expandFor is the ID of the container row whose panel is open under the
 	// table: one row at a time, "" when every row is folded (context: the
@@ -220,14 +219,6 @@ func (cp *containerPane) overviewState() *overviewState {
 		ex.ov = &overviewState{}
 	}
 	return ex.ov
-}
-
-func (cp *containerPane) compatState() *compatState {
-	ex := cp.extraState()
-	if ex.compatSt == nil {
-		ex.compatSt = &compatState{}
-	}
-	return ex.compatSt
 }
 
 // guiPendingCommand builds the exact command an armed confirmation will run.
@@ -744,7 +735,7 @@ func ctSegment(c *ui.Context, t *ui.Theme, key, label string, active bool) ui.El
 	el.Children(func() {
 		tx := ui.Text(c, label).FontSize(fontSmall).SingleLine().TextColor(color)
 		if active {
-			tx = tx.Bold()
+			tx.Bold()
 		}
 	})
 	return el
@@ -755,9 +746,9 @@ func ctSegment(c *ui.Context, t *ui.Theme, key, label string, active bool) ui.El
 func ctColHeader(c *ui.Context, t *ui.Theme, label string, width float32, grow bool) {
 	el := ui.Text(c, label).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
 	if grow {
-		el = el.Grow(1)
+		el.Grow(1)
 	} else {
-		el = el.Width(width)
+		el.Width(width)
 	}
 }
 

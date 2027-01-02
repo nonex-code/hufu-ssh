@@ -473,8 +473,9 @@ func TestMdviewRenderIsPure(t *testing.T) {
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("Render is not deterministic:\n%q\n%q", a, b)
 	}
-	if RenderString(doc, 30) != RenderString(doc, 30) {
-		t.Fatal("RenderString is not deterministic")
+	r1, r2 := RenderString(doc, 30), RenderString(doc, 30)
+	if r1 != r2 {
+		t.Fatalf("RenderString is not deterministic:\n%q\n%q", r1, r2)
 	}
 }
 

@@ -41,10 +41,6 @@ func (a *App) openCompleterPanel() {
 	a.openPage(pageCompleter)
 }
 
-func (a *App) closeCompleterPanel() {
-	a.closePage(pageCompleter)
-}
-
 func (a *App) completerPanelView(c *ui.Context) {
 	t := a.applyTheme(c)
 

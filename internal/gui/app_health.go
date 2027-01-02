@@ -447,23 +447,6 @@ func sparkPoints(values []float64, w, h float32) []sparkPoint {
 	return pts
 }
 
-// sparkline draws the last points of one metric.
-func (a *App) sparkline(c *ui.Context, t *ui.Theme, values []float64, color ui.Color) {
-	pts := sparkPoints(values, 100, 1)
-	ui.Box(c).FillWidth().Height(22).Draw(func(p *ui.Painter, r ui.Rect) {
-		if len(pts) < 2 {
-			return
-		}
-		for i := 1; i < len(pts); i++ {
-			p.Line(
-				r.X+r.W*pts[i-1].X/100, r.Y+r.H*pts[i-1].Y,
-				r.X+r.W*pts[i].X/100, r.Y+r.H*pts[i].Y,
-				1.2, color,
-			)
-		}
-	})
-}
-
 // gapBefore reports whether a series gap ends at the given point: that is
 // where the line has to break.
 func gapBefore(gaps []monitor.Gap, at time.Time) bool {

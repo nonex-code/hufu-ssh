@@ -242,7 +242,7 @@ func TestAIPanelShowsAFailedTurn(t *testing.T) {
 
 	// 2) Error frame then the Done frame (the order a real turn sends): the
 	// error shows once, and the transcript of the turn is adopted as usual.
-	a, p, idx = turn()
+	_, p, idx = turn()
 	aiPanelDelta(p, idx, "s1", ai.FrameDelta{Err: errors.New("upstream 502")}, nil, nil)
 	aiPanelDelta(p, idx, "s1", ai.FrameDelta{Done: true}, snap, nil)
 	if got := aiPanelMsgText(p.messages[idx]); strings.Count(got, "❌ upstream 502") != 1 {
@@ -258,7 +258,7 @@ func TestAIPanelShowsAFailedTurn(t *testing.T) {
 	// 3) Text frames still stream into the message, and a Done frame for a
 	// conversation the user has already left does not overwrite the one on
 	// screen.
-	a, p, idx = turn()
+	_, p, idx = turn()
 	aiPanelDelta(p, idx, "s1", ai.FrameDelta{AppendText: "先看一下磁盘"}, nil, nil)
 	if got := aiPanelMsgText(p.messages[idx]); got != "先看一下磁盘" {
 		t.Fatalf("text frame = %q", got)
@@ -275,7 +275,7 @@ func TestAIPanelShowsAFailedTurn(t *testing.T) {
 	// 4) An older message's failure does not unlock the turn on screen, and an
 	// index past the list (the conversation was replaced while the turn ran)
 	// is dropped instead of panicking.
-	a, p, _ = turn()
+	_, p, _ = turn()
 	p.messages = []aiPanelMsg{
 		{role: "user", text: "旧问题", done: true},
 		{role: "ai"},

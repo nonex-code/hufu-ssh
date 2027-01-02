@@ -6,18 +6,6 @@ import (
 	"time"
 )
 
-func baseHost(extra string) string {
-	if extra != "" {
-		extra = ", " + extra
-	}
-	return `{
-  "defaults": {"timeout": "10s", "max_output": 1024},
-  "hosts": {
-    "a": {"addr": "127.0.0.1:22", "user": "u", "auth": {"type": "key", "key": "/tmp/id"}%s}
-  }
-}`
-}
-
 func TestConnectionSettingsHaveLayeredDefaults(t *testing.T) {
 	c, err := Parse([]byte(`{"hosts": {}}`), "")
 	if err != nil {

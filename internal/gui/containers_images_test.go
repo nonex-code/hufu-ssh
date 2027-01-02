@@ -31,8 +31,6 @@ type imageTab struct {
 	writeErr error
 }
 
-const imageTabFixture = "sha256:3f8a1b2c9d0e4f5a6b7c8d9e0f1a2b3c\tnignx:1.25\t187MB\n"
-
 func newImageTab(t *testing.T) *imageTab {
 	t.Helper()
 	h := &imageTab{images: "sha256:3f8a1b2c9d0e4f5a6b7c8d9e0f1a2b3c\tnginx:1.25\t187MB\n"}

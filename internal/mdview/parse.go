@@ -351,9 +351,7 @@ func isDelimCell(c string) bool {
 // splitCells cuts one pipe row into trimmed cells; \| is a literal pipe.
 func splitCells(line string) []string {
 	s := strings.TrimSpace(line)
-	if strings.HasPrefix(s, "|") {
-		s = s[1:]
-	}
+	s = strings.TrimPrefix(s, "|")
 	if strings.HasSuffix(s, "|") && !strings.HasSuffix(s, `\|`) {
 		s = s[:len(s)-1]
 	}

@@ -190,11 +190,9 @@ func (a *App) themeCard(c *ui.Context, t *ui.Theme, spec themeSpec, selected boo
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			themeSwatch(c, spec)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
-				name := ui.Text(c, tr(spec.Label)).FontSize(fontBody)
+				name := ui.Text(c, tr(spec.Label)).FontSize(fontBody).TextColor(t.Text)
 				if selected {
-					name = name.Bold().TextColor(t.Text)
-				} else {
-					name = name.TextColor(t.Text)
+					name.Bold()
 				}
 				ui.Spacer(c)
 				if selected {

@@ -55,12 +55,3 @@ func tr(s string) string {
 	}
 	return s
 }
-
-// trAll translates a slice of source strings, for menu and preset labels.
-func trAll(in []string) []string {
-	out := make([]string, len(in))
-	for i, s := range in {
-		out[i] = tr(s)
-	}
-	return out
-}

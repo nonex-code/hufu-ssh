@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,53 +9,19 @@ import (
 //
 // DEPRECATED (no callers left, #513): every ordinary confirmation is now drawn
 // in place — the strip of the pane that asked (systemConfirmStrip,
-// inlineConfirmBar), next to the row or the form it belongs to. askConfirm and
-// confirmView are kept for the tests that still render them; what used to be a
-// window lives in the pane (servers.go, groups.go, editor.go, aipanel.go,
-// files_panel.go). The security approvals (approval.go, hostkey, auth) and the
-// two model-initiated gates (ai_mcp.go: approveMCPTool, ai_terminal.go:
-// approveTerminalWrite) keep their own windows: they block a tool goroutine
-// the human may never look at from the page in front.
+// inlineConfirmBar), next to the row or the form it belongs to. confirmView is
+// kept for the tests that still render it; what used to be a window lives in
+// the pane (servers.go, groups.go, editor.go, aipanel.go, files_panel.go). The
+// security approvals (approval.go, hostkey, auth) and the two model-initiated
+// gates (ai_mcp.go: approveMCPTool, ai_terminal.go: approveTerminalWrite) keep
+// their own windows: they block a tool goroutine the human may never look at
+// from the page in front.
 type confirmRequest struct {
 	title        string
 	message      string
 	detail       string
 	confirmLabel string
 	onConfirm    func()
-}
-
-func (a *App) askConfirm(req confirmRequest) {
-	// No caller any more (#513): a confirmation belongs in the pane, next to
-	// the button that asked. See confirmRequest for where each one went.
-	if req.confirmLabel == "" {
-		req.confirmLabel = tr("确定")
-	}
-	if a.window() == nil {
-		return
-	}
-	if a.confirmWin != nil {
-		a.confirmWin.Close()
-	}
-	a.confirmReq = &req
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         req.title,
-		Width:         480,
-		Height:        260,
-		MinWidth:      420,
-		MinHeight:     220,
-		DisableResize: true,
-		AlwaysOnTop:   true,
-		Content:       ui.View(a.confirmView),
-	})
-	setWindowIcon(win)
-	a.confirmWin = win
-	win.OnClosed(func() {
-		if a.confirmWin == win {
-			a.confirmWin = nil
-		}
-	})
-	win.Center()
-	win.Focus()
 }
 
 func (a *App) closeConfirm() {

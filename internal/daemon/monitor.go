@@ -186,8 +186,7 @@ func defaultHistoryStep(span time.Duration) time.Duration {
 // the label stored on the answer.
 func historyRange(rng string, sinceS, untilS int64, now time.Time) (string, time.Time, time.Time) {
 	name := rng
-	from := now.Add(-time.Hour)
-	var to time.Time
+	var from, to time.Time
 	switch rng {
 	case "", "realtime":
 		if rng == "" {

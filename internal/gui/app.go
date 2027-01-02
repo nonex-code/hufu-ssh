@@ -247,14 +247,11 @@ type App struct {
 	// only; saved in gui.json.
 	recent []recentConn
 
-	ag              *agent.Agent
-	aiEng           *ai.Engine
-	aiErr           string   // non-empty when AI init failed
-	aiModels        []string // detected model list
-	aiModelsErr     string   // detection error
-	aiModelsLoading bool     // detection in progress
-	aiPanel         aiPanelState
-	aiStore         *aiSessionStore // saved conversations, nil in tests
+	ag      *agent.Agent
+	aiEng   *ai.Engine
+	aiErr   string // non-empty when AI init failed
+	aiPanel aiPanelState
+	aiStore *aiSessionStore // saved conversations, nil in tests
 	// The AI cockpit's writes into the terminal the human is looking at
 	// (issue #10). The policy comes from ai.policy.terminal; these three are
 	// the seams a headless window needs — it has no agent to read the policy
@@ -271,7 +268,6 @@ type App struct {
 	aiMemoryLoaded bool
 	aiMemoryMsg    string
 	mcpMsg         string
-	mcpTesting     bool
 	cancel         context.CancelFunc
 
 	// Transfers run one at a time, across tabs.

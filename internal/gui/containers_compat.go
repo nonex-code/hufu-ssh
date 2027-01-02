@@ -11,18 +11,6 @@ import (
 // write commands for each), and the page header lets the human pick which one
 // this pane looks at when a host runs more than one.
 
-// compatState is the pane's runtime-picker state. It is empty on purpose: the
-// pick itself is containerPane.backend — the field guiPendingCommand and every
-// refresh already read, so the choice survives a tab switch and any refresh
-// that does not probe — and the list to pick from is
-// containerPane.backendList, the probe's answer. Nothing else about a pick has
-// to be remembered, and an unused field here would be state the next reader
-// has to check for a use. It stays the home for compat state that does turn
-// out to be needed (a pick remembered across 重新探测, say), reached through
-// containerPane.compatState() so adding it later cannot grow containerPane
-// (perf_test.go).
-type compatState struct{}
-
 // compatRuntimes is what the header offers as a switch target: the runtimes
 // the probe found that this build can actually run commands for, in probe
 // order. kubectl is in the probe answer (the header's 已发现 line shows it) but

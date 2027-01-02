@@ -323,8 +323,8 @@ func (a *App) scriptChecksFlow(c *ui.Context, t *ui.Theme, tb *terminalTab, st *
 	}
 
 	// ① the verdict banner: 正常 / 需注意 / 有风险 in one big word, counts and time.
-	word, col := opsVerdictWord(*st.counts), t.TextMuted
-	col = opsToneColor(opsStatusTone(true, *st.counts), t)
+	word := opsVerdictWord(*st.counts)
+	col := opsToneColor(opsStatusTone(true, *st.counts), t)
 	ui.Column(c).FillWidth().Background(opsTint(col, t)).Border(1, col).Radius(radiusCard).
 		Padding(gapMid).Gap(gapSmall).Children(func() {
 		ui.Row(c).FillWidth().Gap(gapMid).AlignItems(ui.Center).Children(func() {
@@ -502,7 +502,7 @@ func (a *App) scriptFactsView(c *ui.Context, t *ui.Theme, tb *terminalTab, st *s
 					ui.Text(c, row.Label).Width(opsFactKeyW).FontSize(fontSmall).TextColor(t.TextMuted).SingleLine()
 					val := ui.Text(c, row.Value).Grow(1).Shrink(1).FontSize(fontSmall).SingleLine()
 					if row.Mono {
-						val = val.Font(mono)
+						val.Font(mono)
 					}
 					if row.Badge != "" {
 						opsPill(c, t, row.Badge, opsToneColor(row.Tone, t))

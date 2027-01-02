@@ -3,9 +3,11 @@ package gui
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -527,17 +529,12 @@ func TestOpsLangCoversEveryTrInSource(t *testing.T) {
 			need = append(need, sc.desc)
 		}
 	}
-	for _, c := range opsSceneCategoryDefaults {
-		need = append(need, c)
-	}
-	for _, d := range opsSceneDescDefaults {
-		need = append(need, d)
-	}
+
+	need = append(need, slices.Collect(maps.Values(opsSceneCategoryDefaults))...)
+	need = append(need, slices.Collect(maps.Values(opsSceneDescDefaults))...)
 	need = append(need, "内置", "自定义", "工作区", "内置·只读", "工作区·只读")
 	need = append(need, "AI 可执行", "仅人处理", "需人确认")
-	for _, cat := range checks.Categories {
-		need = append(need, cat)
-	}
+	need = append(need, checks.Categories...)
 	for _, zh := range need {
 		if enCatalog[zh] == "" {
 			t.Errorf("missing English text for %q", zh)

@@ -82,7 +82,7 @@ func opsStageBar(c *ui.Context, t *ui.Theme, names []string, cur int) {
 			}
 			el := ui.Text(c, text).FontSize(fontSmall).TextColor(col)
 			if i == cur && !done {
-				el = el.Bold()
+				el.Bold()
 			}
 			if i < len(names)-1 {
 				ui.Text(c, "→").FontSize(fontMicro).TextColor(t.TextMuted)
