@@ -44,13 +44,17 @@ const (
 )
 
 type terminalTab struct {
-	id     int
-	host   string
-	label  string // the tab's title: the host, or what the remote shell sets
-	status tabStatus
-	shell  *agent.Session
-	term   *terminal.Terminal
-	err    string
+	id   int
+	host string
+	// serverID is the server this session belongs to; "" is the embedded one
+	// (workspace.go: tabServer). Tabs of other servers stay open but off the
+	// strip while another server is in front.
+	serverID string
+	label    string // the tab's title: the host, or what the remote shell sets
+	status   tabStatus
+	shell    *agent.Session
+	term     *terminal.Terminal
+	err      string
 	// temp is the spec of a connection the human typed on the start page
 	// without saving it: the daemon holds the same record under tb.host. The
 	// tab carries it so the failure pane and the AI panel can say what the
@@ -109,7 +113,7 @@ func (a *App) openTerminalWith(alias string, temp *config.Host) {
 	}
 	// Every call opens a new session: the same server can have as many tabs
 	// as you want, as a browser opens a page again.
-	tb := &terminalTab{id: a.nextTab, host: alias, label: alias, temp: temp, forwardPane: newForwardPane(), status: tabConnecting}
+	tb := &terminalTab{id: a.nextTab, host: alias, label: alias, temp: temp, forwardPane: newForwardPane(), status: tabConnecting, serverID: a.curServerID()}
 	a.nextTab++
 	a.addTab(tb)
 	a.activeTab = len(a.tabs) - 1

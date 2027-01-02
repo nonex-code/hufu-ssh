@@ -32,6 +32,11 @@ func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 	if st == ConnConnected && a.serversErr != "" {
 		note = a.serversErr
 	}
+	if a.unlockNote != "" {
+		// The last thing an unlock or a vault_lock said: the reason the state is
+		// what it is, in the server's own words.
+		note = a.unlockNote
+	}
 	if note == "" {
 		note = stateGuidance(st)
 	}
@@ -65,6 +70,21 @@ func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 						a.settingsScope = scopeServer
 						a.openSettings()
 					})
+			})
+		} else {
+			// A locked vault can be opened from here only by a device that may
+			// ask (admin); everybody else gets the sentence above, which says
+			// where the vault is unlocked.
+			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				if st == ConnLocked && a.hasCap(capAdmin) {
+					ctButton(c, t, "band:unlock", tr("在服务端解锁"), ctButtonPrimary,
+						tr("在服务端解开 vault"), func() { a.remoteUnlock() })
+				}
+				if a.canReconnect() {
+					e := *a.currentServer()
+					ctButton(c, t, "band:reconnect", tr("重连"), ctButtonPlain,
+						tr("重新连接这台服务端"), func() { a.connectRemote(e) })
+				}
 			})
 		}
 	})

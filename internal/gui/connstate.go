@@ -33,6 +33,16 @@ type serverConn interface {
 	Pending() int
 }
 
+// approvalAnswerer is a connection that can answer an approval itself: a
+// remote server connection does (its mux session), the embedded one answers
+// through the local attach stream (a.decider in app.go).
+type approvalAnswerer interface {
+	// Owns reports whether the approval came in on this connection.
+	Owns(id string) bool
+	// Answer sends one decision, allow or deny.
+	Answer(id string, allow bool) error
+}
+
 // placeholderConn is the W4-A implementation of serverConn: the state is held
 // in the struct and written by the window (or a test), never by a network
 // call. When the real connection lands, its state machine replaces this type
