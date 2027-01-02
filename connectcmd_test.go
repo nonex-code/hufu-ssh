@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/pairing"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/servconf"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
@@ -170,11 +171,11 @@ func TestRunConnectSuccess(t *testing.T) {
 			t.Fatalf("device.key mode = %04o", st.Mode().Perm())
 		}
 	}
-	sb, err := os.ReadFile(serversPath(dir))
+	sb, err := os.ReadFile(pairing.ServersPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	sf := clientServersFile{}
+	sf := pairing.Servers{}
 	if err := json.Unmarshal(sb, &sf); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestRunConnectSuccess(t *testing.T) {
 		t.Fatalf("servers.json device = %+v", sf.Servers[0])
 	}
 	if runtime.GOOS != "windows" {
-		st, err := os.Stat(serversPath(dir))
+		st, err := os.Stat(pairing.ServersPath(dir))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +231,7 @@ func TestRunConnectReportsAServerRefusal(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, deviceKeyName)); !os.IsNotExist(err) {
 		t.Fatal("a refused pairing left a device key behind")
 	}
-	if _, err := os.Stat(serversPath(dir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(pairing.ServersPath(dir)); !os.IsNotExist(err) {
 		t.Fatal("a refused pairing wrote servers.json")
 	}
 }

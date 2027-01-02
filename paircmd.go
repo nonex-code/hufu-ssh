@@ -12,130 +12,19 @@ package main
 // the server, device.key / servers.json on the client.
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/pairing"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/servconf"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 )
 
-// File names inside the data directory.
-const (
-	pairPendingName = "pair-pending.json"
-	clientServers   = "servers.json"
-	deviceKeyName   = "device.key"
-)
-
-// pairPending is one outstanding invitation to pair. Only the SHA-256 of the
-// secret is stored: the pairing URL printed by "server pair" is the one place
-// the secret exists in the clear.
-type pairPending struct {
-	Name      string    `json:"name"`
-	Kind      string    `json:"kind"`
-	Caps      []string  `json:"caps"`
-	SecretSHA string    `json:"secret_sha256"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
-// pairPendingFile is pair-pending.json (0600): the queue the server's pair
-// handler redeems against.
-type pairPendingFile struct {
-	Schema  int           `json:"schema"`
-	Pending []pairPending `json:"pending"`
-}
-
-// pairPendingPath is where the pending invitations live inside dir.
-func pairPendingPath(dir string) string { return filepath.Join(dir, pairPendingName) }
-
-// hashPairSecret hashes a pairing secret in its canonical form (the base32
-// fragment of the pairing URL, trimmed and upper-cased). Both "server pair"
-// and the server's pair handler hash the string the client sent, so there is
-// one definition of which secret matches which invitation.
-func hashPairSecret(secret string) string {
-	sum := sha256.Sum256([]byte(strings.ToUpper(strings.TrimSpace(secret))))
-	return hex.EncodeToString(sum[:])
-}
-
-// loadPending reads pair-pending.json and drops the invitations that have
-// expired. A missing file is an empty queue, not an error.
-func loadPending(dir string, now time.Time) (pairPendingFile, error) {
-	pf := pairPendingFile{Schema: 1}
-	b, err := os.ReadFile(pairPendingPath(dir))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return pf, nil
-		}
-		return pf, err
-	}
-	var onDisk pairPendingFile
-	if err := json.Unmarshal(b, &onDisk); err != nil {
-		return pf, fmt.Errorf("%s: %w", pairPendingName, err)
-	}
-	for _, p := range onDisk.Pending {
-		if now.Before(p.ExpiresAt) {
-			pf.Pending = append(pf.Pending, p)
-		}
-	}
-	return pf, nil
-}
-
-// savePending writes pair-pending.json with 0600 through a temporary file in
-// the same directory and a rename, so a crash never leaves half a queue.
-func savePending(dir string, pf pairPendingFile) error {
-	b, err := json.MarshalIndent(pf, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(pairPendingPath(dir), append(b, '\n'), 0o600)
-}
-
-// writeFileAtomic writes b to path with mode, through a temporary file in the
-// same directory and a rename: a reader never sees half a file.
-func writeFileAtomic(path string, b []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, servconf.DirMode); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".hufu-*.tmp")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(name)
-		}
-	}()
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(name, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
-}
+// deviceKeyName is this device's own key file inside the data directory. The
+// pairing files (pair-pending.json, servers.json) belong to internal/pairing.
+const deviceKeyName = "device.key"
 
 // pairDeviceOut is the device block of "server pair". It is also the shape the
 // pair request carries, minus the capabilities: those are decided on the
@@ -201,23 +90,12 @@ func runServerPair(dir, name, kind string, capsIn []string, addr string, now tim
 	fragment := pairURL[strings.Index(pairURL, "#")+1:]
 	expires := now.Add(serverauth.PairSecretTTL)
 
-	pf, err := loadPending(dir, now)
-	if err != nil {
-		return pairOut{}, err
-	}
 	// One invitation per device name: issuing a second one replaces the first,
 	// so a re-run simply rotates the secret instead of piling up invitations.
-	kept := pf.Pending[:0]
-	for _, p := range pf.Pending {
-		if p.Name != name {
-			kept = append(kept, p)
-		}
-	}
-	pf.Pending = append(kept, pairPending{
+	if err := pairing.UpsertPending(dir, pairing.Pending{
 		Name: name, Kind: kind, Caps: caps,
-		SecretSHA: hashPairSecret(fragment), ExpiresAt: expires,
-	})
-	if err := savePending(dir, pf); err != nil {
+		SecretSHA: pairing.HashSecret(fragment), ExpiresAt: expires,
+	}, now); err != nil {
 		return pairOut{}, err
 	}
 

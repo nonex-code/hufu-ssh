@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/pairing"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/servconf"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
@@ -49,7 +50,7 @@ func TestRunServerPairIssuesAUsableInvitation(t *testing.T) {
 		}
 	}
 	// The pending queue holds only the hash of the secret, never the secret.
-	pb, err := os.ReadFile(pairPendingPath(dir))
+	pb, err := os.ReadFile(pairing.PendingPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,21 +58,21 @@ func TestRunServerPairIssuesAUsableInvitation(t *testing.T) {
 	if strings.Contains(string(pb), frag) {
 		t.Fatal("pair-pending.json carries the secret in the clear")
 	}
-	pf := pairPendingFile{}
+	pf := pairing.PendingFile{}
 	if err := json.Unmarshal(pb, &pf); err != nil {
 		t.Fatal(err)
 	}
 	if len(pf.Pending) != 1 {
 		t.Fatalf("pending = %d entries, want 1", len(pf.Pending))
 	}
-	if pf.Pending[0].SecretSHA != hashPairSecret(frag) {
+	if pf.Pending[0].SecretSHA != pairing.HashSecret(frag) {
 		t.Fatal("the stored hash does not match the URL's secret")
 	}
 	if pf.Pending[0].Name != "alice-laptop" || pf.Pending[0].Kind != serverauth.KindCLI {
 		t.Fatalf("pending entry = %+v", pf.Pending[0])
 	}
 	if runtime.GOOS != "windows" {
-		st, err := os.Stat(pairPendingPath(dir))
+		st, err := os.Stat(pairing.PendingPath(dir))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,17 +112,17 @@ func TestRunServerPairReplacesThePreviousInvitationForTheSameName(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	pf, err := loadPending(dir, now.Add(2*time.Second))
+	pf, err := pairing.LoadPending(dir, now.Add(2*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(pf.Pending) != 1 {
 		t.Fatalf("pending = %d entries after re-issuing, want 1", len(pf.Pending))
 	}
-	if pf.Pending[0].SecretSHA == hashPairSecret(pairFragment(first.PairURL)) {
+	if pf.Pending[0].SecretSHA == pairing.HashSecret(pairFragment(first.PairURL)) {
 		t.Fatal("the first secret is still valid after re-issuing")
 	}
-	if pf.Pending[0].SecretSHA != hashPairSecret(pairFragment(second.PairURL)) {
+	if pf.Pending[0].SecretSHA != pairing.HashSecret(pairFragment(second.PairURL)) {
 		t.Fatal("the second secret is not the one on file")
 	}
 }
@@ -132,7 +133,7 @@ func TestExpiredInvitationsAreDropped(t *testing.T) {
 	if _, err := runServerPair(dir, "old", serverauth.KindCLI, []string{"read"}, "10.0.0.5:7443", now); err != nil {
 		t.Fatal(err)
 	}
-	pf, err := loadPending(dir, now.Add(serverauth.PairSecretTTL+time.Minute))
+	pf, err := pairing.LoadPending(dir, now.Add(serverauth.PairSecretTTL+time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

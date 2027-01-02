@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/pairing"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 )
@@ -25,68 +25,6 @@ const (
 	pairReadTimeout   = 15 * time.Second
 	maxPairReplyBytes = 64 << 10
 )
-
-// clientServer is one entry of ~/.hufu-ssh/servers.json: a server this device
-// has paired with and the pin it pinned on pairing. The TLS dial of the normal
-// client reads Addr and Pin from here.
-type clientServer struct {
-	Addr       string    `json:"addr"`
-	Pin        string    `json:"pin"`
-	ServerID   string    `json:"server_id,omitempty"`
-	DeviceID   string    `json:"device_id"`
-	DeviceName string    `json:"device_name,omitempty"`
-	Kind       string    `json:"kind,omitempty"`
-	Caps       []string  `json:"caps,omitempty"`
-	PairedAt   time.Time `json:"paired_at"`
-}
-
-// clientServersFile is servers.json (0600).
-type clientServersFile struct {
-	Schema  int            `json:"schema"`
-	Servers []clientServer `json:"servers"`
-}
-
-func serversPath(dir string) string { return filepath.Join(dir, clientServers) }
-
-func loadServers(dir string) (clientServersFile, error) {
-	out := clientServersFile{Schema: 1}
-	b, err := os.ReadFile(serversPath(dir))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return out, nil
-		}
-		return out, err
-	}
-	if err := json.Unmarshal(b, &out); err != nil {
-		return clientServersFile{Schema: 1}, fmt.Errorf("%s: %w", clientServers, err)
-	}
-	return out, nil
-}
-
-// upsertServer records one paired server, replacing the entry with the same
-// address so re-pairing a server does not leave a stale pin behind.
-func upsertServer(dir string, e clientServer) error {
-	sf, err := loadServers(dir)
-	if err != nil {
-		return err
-	}
-	replaced := false
-	for i := range sf.Servers {
-		if sf.Servers[i].Addr == e.Addr {
-			sf.Servers[i] = e
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		sf.Servers = append(sf.Servers, e)
-	}
-	b, err := json.MarshalIndent(sf, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(serversPath(dir), append(b, '\n'), 0o600)
-}
 
 // pairRequest is the one NDJSON line a pairing client sends: the device it
 // wants to become (name is a hint; the invitation decides name/kind/caps), its
@@ -218,7 +156,7 @@ func runConnect(dir, rawURL, deviceName string, now time.Time) (connectOut, erro
 	if err := serverauth.SaveServerKey(keyPath, priv); err != nil {
 		return out, &pairError{Code: proto.ErrConfig, Message: "save device key: " + err.Error()}
 	}
-	entry := clientServer{
+	entry := pairing.Server{
 		Addr:       p.Addr(),
 		Pin:        p.Fingerprint(),
 		ServerID:   rep.ServerID,
@@ -231,8 +169,8 @@ func runConnect(dir, rawURL, deviceName string, now time.Time) (connectOut, erro
 	if entry.DeviceName == "" {
 		entry.DeviceName = req.Device.Name
 	}
-	if err := upsertServer(dir, entry); err != nil {
-		return out, &pairError{Code: proto.ErrConfig, Message: "save " + clientServers + ": " + err.Error()}
+	if err := pairing.UpsertServer(dir, entry); err != nil {
+		return out, &pairError{Code: proto.ErrConfig, Message: "save " + pairing.FileNameServers + ": " + err.Error()}
 	}
 
 	out.OK = true
@@ -242,7 +180,7 @@ func runConnect(dir, rawURL, deviceName string, now time.Time) (connectOut, erro
 	out.Device.ID = rep.DeviceID
 	out.Device.Name = entry.DeviceName
 	out.Saved.DeviceKey = keyPath
-	out.Saved.Servers = serversPath(dir)
+	out.Saved.Servers = pairing.ServersPath(dir)
 	return out, nil
 }
 
