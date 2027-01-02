@@ -899,12 +899,20 @@ func (a *App) addPending(ap proto.Approval) {
 func (a *App) decide(id string, allow bool) {
 	if e := a.currentServer(); e != nil {
 		if ca, ok := e.conn.(approvalAnswerer); ok && ca.Owns(id) {
-			if err := ca.Answer(id, allow); err != nil {
-				a.inboxNote = tr("作答没有送到服务端：") + err.Error()
-				a.invalidate()
-				return
-			}
-			a.dropPending(id)
+			// The decision goes on the wire from a goroutine: a request must
+			// never block the frame that drew the inbox.
+			go func() {
+				err := ca.Answer(id, allow)
+				a.onMain(func() {
+					if err != nil {
+						a.inboxNote = tr("作答没有送到服务端：") + err.Error()
+						a.invalidate()
+						return
+					}
+					a.inboxNote = ""
+					a.dropPending(id)
+				})
+			}()
 			return
 		}
 	}

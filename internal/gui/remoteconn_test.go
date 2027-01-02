@@ -1,10 +1,13 @@
 package gui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -140,13 +143,35 @@ func TestRemoteOfflineShowsTheServersOwnWords(t *testing.T) {
 	}
 }
 
-// TestRemoteApprovalAnswerSaysWhyItCannotBeSent: a remote approval shows in the
-// inbox, and answering it does not silently drop it — the page says the answer
-// could not be sent (internal/ipc has no decide channel yet).
-func TestRemoteApprovalAnswerSaysWhyItCannotBeSent(t *testing.T) {
+// pendingLen is the number of approvals the window is holding.
+func pendingLen(a *App) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.pending)
+}
+
+// waitFor polls until cond holds: the answer travels on a goroutine, so the
+// test waits for it instead of sleeping a fixed time.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// remoteAnswerApp is a window on a connected remote server that brought in one
+// approval, with the decide call stubbed so no server is needed.
+func remoteAnswerApp(t *testing.T, answer func(context.Context, *ipc.MuxSession, string, bool) (proto.Response, error)) (*App, *remoteConn) {
+	t.Helper()
 	a := readyApp(demoHosts...)
 	rc := newRemoteConn("10.0.0.5:7443")
 	rc.set(ConnConnected, "", capStrings([]serverauth.Cap{capRead, capApprove}), "0.4.0", true)
+	rc.sess = &ipc.MuxSession{}
 	rc.asked["ap-9"] = true
 	a.servers = []serverEntry{{
 		ID: "tls:10.0.0.5:7443", Name: "10.0.0.5:7443", Addr: "10.0.0.5:7443", Kind: "tls",
@@ -154,25 +179,84 @@ func TestRemoteApprovalAnswerSaysWhyItCannotBeSent(t *testing.T) {
 	}}
 	a.curServer = a.servers[0].ID
 	a.addPending(proto.Approval{ID: "ap-9", Op: proto.OpExec, Host: "prod", Command: "uptime", Source: proto.SourceAI})
+	prev := remoteDecide
+	remoteDecide = answer
+	t.Cleanup(func() { remoteDecide = prev })
+	return a, rc
+}
 
+// TestRemoteApprovalAnswerGoesOnTheWire: answering a remote approval sends the
+// decision through the mux session (MuxSession.Decide, #501) with the id and
+// the answer the human chose — deny included — and takes the approval off the
+// list once the server says ok.
+func TestRemoteApprovalAnswerGoesOnTheWire(t *testing.T) {
+	var mu sync.Mutex
+	var gotID string
+	var gotAllow bool
+	calls := 0
+	a, _ := remoteAnswerApp(t, func(ctx context.Context, sess *ipc.MuxSession, id string, allow bool) (proto.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		gotID, gotAllow = id, allow
+		return proto.Response{OK: true}, nil
+	})
 	decided := false
 	a.decider = func(proto.Decision) { decided = true }
 
-	a.decide("ap-9", true)
+	a.decide("ap-9", false)
+	waitUntil(t, "the approval to leave the list", func() bool { return pendingLen(a) == 0 })
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 || gotID != "ap-9" || gotAllow {
+		t.Fatalf("decide went out as id=%q allow=%v (calls=%d), want ap-9 / false / 1", gotID, gotAllow, calls)
+	}
 	if decided {
 		t.Fatal("a remote approval must not be answered on the local attach stream")
 	}
-	if !strings.Contains(a.inboxNote, "decide over the mux") {
-		t.Fatalf("the inbox note does not explain the failure: %q", a.inboxNote)
+	if a.inboxNote != "" {
+		t.Fatalf("a successful answer left a note behind: %q", a.inboxNote)
 	}
-	a.mu.Lock()
-	n := len(a.pending)
-	a.mu.Unlock()
-	if n != 1 {
-		t.Fatalf("an unsent answer dropped the approval: pending = %d, want 1", n)
+}
+
+// TestRemoteApprovalAnswerRefusalKeepsTheApproval: when the server refuses the
+// answer (another client won the race), the approval stays on the list and the
+// page says the server's own error code.
+func TestRemoteApprovalAnswerRefusalKeepsTheApproval(t *testing.T) {
+	a, _ := remoteAnswerApp(t, func(ctx context.Context, sess *ipc.MuxSession, id string, allow bool) (proto.Response, error) {
+		return proto.Response{Error: &proto.Error{Code: proto.ErrAlreadyDecided, Message: "already answered"}}, nil
+	})
+	a.decide("ap-9", true)
+	waitUntil(t, "the refusal to be noted", func() bool { return a.inboxNote != "" })
+	if !strings.Contains(a.inboxNote, proto.ErrAlreadyDecided) {
+		t.Fatalf("the note does not carry the server's error code: %q", a.inboxNote)
+	}
+	if pendingLen(a) != 1 {
+		t.Fatalf("a refused answer dropped the approval: pending = %d, want 1", pendingLen(a))
+	}
+}
+
+// TestRemoteApprovalAnswerWithoutConnectionKeepsTheApproval: a decision that
+// could not be sent at all is said out loud in the inbox and changes nothing.
+func TestRemoteApprovalAnswerWithoutConnectionKeepsTheApproval(t *testing.T) {
+	a, rc := remoteAnswerApp(t, func(context.Context, *ipc.MuxSession, string, bool) (proto.Response, error) {
+		t.Fatal("nothing must be sent without a session")
+		return proto.Response{}, nil
+	})
+	rc.mu.Lock()
+	rc.sess = nil
+	rc.mu.Unlock()
+
+	a.decide("ap-9", true)
+	waitUntil(t, "the failure to be noted", func() bool { return a.inboxNote != "" })
+	if !strings.Contains(a.inboxNote, "not connected") {
+		t.Fatalf("the note does not say the connection is gone: %q", a.inboxNote)
+	}
+	if pendingLen(a) != 1 {
+		t.Fatalf("an unsent answer dropped the approval: pending = %d, want 1", pendingLen(a))
 	}
 
-	// The inbox page shows it, and the note is on screen.
 	a.activePage = pageInbox
 	tt := ui.NewTester(a.view, 1100, 800)
 	if !tt.HasText("prod · 执行命令") {

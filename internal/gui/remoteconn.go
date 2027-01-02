@@ -113,7 +113,7 @@ func connStateFromDialError(err error) (ConnState, string) {
 		return ConnUnauth, msg
 	case errors.Is(err, ipc.ErrNoDaemon):
 		return ConnOffline, msg
-	case strings.HasPrefix(msg, proto.ErrUnsupported+":"):
+	case errors.Is(err, ipc.ErrVersionMismatch), strings.HasPrefix(msg, proto.ErrUnsupported+":"):
 		return ConnVersionMismatch, msg
 	}
 	return ConnOffline, msg
@@ -212,17 +212,20 @@ func (rc *remoteConn) drain(a *App, sub *ipc.Subscription) {
 	}
 }
 
-// errDecideOverMux is what answering over a remote connection returns today.
-//
-// The server's mux path reads the decide answer from the raw request line
-// ("approval" and "allow", daemon/net.go: handleDecide), and none of the
-// client-side frames can carry those keys: ipc.MuxSession.Do takes a
-// proto.Request, which has no approval / allow field, and wire.Request embeds
-// that same struct. Until internal/ipc grows a Decide(ctx, id, allow) (or the
-// request grows the two fields) a remote approval can be read in the inbox and
-// not answered from it — and the page says exactly that instead of failing
-// silently.
-var errDecideOverMux = errors.New("decide over the mux needs internal/ipc to send approval+allow")
+// errRemoteNotConnected is the answer when the connection is gone before the
+// decision could be sent: nothing was sent, so the approval stays pending.
+var errRemoteNotConnected = errors.New("not connected to the server")
+
+// remoteAnswerTimeout bounds one decide request.
+const remoteAnswerTimeout = 15 * time.Second
+
+// remoteDecide is the one call that puts a decision on the wire: the mux
+// session's Decide sends {op:"decide", approval, allow} on the connection
+// (internal/ipc: MuxSession.Decide, #501). It is a package variable so a test
+// can answer without a server.
+var remoteDecide = func(ctx context.Context, sess *ipc.MuxSession, id string, allow bool) (proto.Response, error) {
+	return sess.Decide(ctx, id, allow)
+}
 
 // Owns reports whether the approval id came in on this connection.
 func (rc *remoteConn) Owns(id string) bool {
@@ -231,9 +234,26 @@ func (rc *remoteConn) Owns(id string) bool {
 	return rc.asked[id]
 }
 
-// Answer sends one decision for an approval this connection brought in.
+// Answer sends one decision for an approval this connection brought in. A
+// refused answer (approval_already_decided, approval_denied, ...) comes back
+// as the server's own error code, so the inbox can say who won the race.
 func (rc *remoteConn) Answer(id string, allow bool) error {
-	return errDecideOverMux
+	rc.mu.Lock()
+	sess := rc.sess
+	rc.mu.Unlock()
+	if sess == nil {
+		return errRemoteNotConnected
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), remoteAnswerTimeout)
+	defer cancel()
+	resp, err := remoteDecide(ctx, sess, id, allow)
+	if err != nil {
+		return err
+	}
+	if resp.Error != nil {
+		return errors.New(resp.Error.Code + ": " + resp.Error.Message)
+	}
+	return nil
 }
 
 // Close ends the session and the subscription.
