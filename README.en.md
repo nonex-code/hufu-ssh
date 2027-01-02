@@ -32,8 +32,8 @@ encrypted vault.
   screen, mouse reporting, bracketed paste, hyperlinks, IME, zoom and
   scrollback. Every release embeds the native library for its platform.
 - **Desktop workflow**: draggable tabs that can also be torn out into windows
-  of their own, page tabs (settings / servers / script library / activity log /
-  command completion / help / AI Copilot), session groups, local shells
+  of their own, page tabs (settings / servers / script library / command policy /
+  activity log / command completion / help / AI Copilot), session groups, local shells
   (PowerShell / cmd / WSL / Git Bash / `$SHELL`), dual-pane SFTP, port
   forwarding and a host monitor.
 - **Auditable**: actions and results go to an audit log; AI actions can require
@@ -181,7 +181,7 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
 
 - **Tabs**: several sessions per host; drag to reorder, drop on the left/right
   half of another tab to insert before/after, drop on `+` to move to the end.
-- **Page tabs**: the seven tools — 设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 /
+- **Page tabs**: the eight tools — 设置 / 服务器 / 脚本库 / 命令策略 / 活动日志 / 命令补全 /
   帮助 / AI Copilot (the last one sits on the menu row only when AI is
   configured) — are page tabs of the main window (icon + title + ✕), after the session
   tabs; they no longer each open a window of their own. A menu-row button or its
@@ -426,6 +426,17 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   The JSON editors validate first and only then write atomically, with Chinese
   error messages; 导出 JSON writes the document to
   `~/.hufu-ssh/exports/script-<id>-<time>.json`.
+- **Command policy page (on the title bar, not in Settings)**: the 「命令策略」
+  button (shield icon) in the tools group of the menu row opens the 命令策略 page
+  tab (one tab only). The page has four parts: **built-in policies** grouped and
+  ticked (a tick takes effect at once; the default set is just the 4 `block`
+  ones; 「恢复默认」 writes the ticks back to the default set, i.e. `enabled`
+  empty), **your own rules** (block and review lists, each row with ✕ to
+  delete it), **add a rule** (command / argument / path inputs plus block or
+  review; all three empty is refused right on the page), and a note on **what a
+  rule matches**. Changes are written straight into the vault's
+  `defaults.policy` (a failed save is shown at the top of the page), and
+  `hufu-ssh config edit` still works too.
 - **Session 「脚本」 pane (run + result)**: the 脚本 button in the session toolbar
   (beside 文件 / 转发 / 详情 / 容器 / 系统; a local shell shows none of these mode
   buttons) runs scripts on the tab's host and shows the result on the same
@@ -851,7 +862,8 @@ The JSON inside the vault looks like this:
   the same one). What is in force is the **built-in policies** (selected by id
   through `enabled`) plus **your own rules**: a `block` match is refused, a
   `review` match opens an approval window for a human, and anything in neither
-  list runs.
+  list runs. The title-bar 「命令策略」 page edits the same fields (tick built-in
+  policies, add or delete your own rules); the config form still works.
   - `enabled`: the ids of the built-in policies that are on. **Unset (absent or
     `null`) means the default set**; an explicit `[]` turns them all off; an
     unknown id fails config validation. So an upgraded config starts enforcing
