@@ -95,6 +95,9 @@ dist:
 
 # One SHA256SUMS.txt for all archives, used by the release job after it has
 # downloaded every matrix artifact.
+verify:
+	@go run ./scripts/buildtool verify -dir $(OUT) -version $(VERSION)
+
 checksums:
 	@go run ./scripts/buildtool checksums -dir $(OUT)
 
