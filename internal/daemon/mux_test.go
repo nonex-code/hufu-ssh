@@ -114,7 +114,7 @@ func TestVaultLockKeepsServing(t *testing.T) {
 		t.Fatal("a server created with a key starts unlocked")
 	}
 	dev := localDevice()
-	if resp := s.muxDispatch(context.Background(), proto.Request{Op: "vault_lock"}, nil, dev); resp.Error != nil {
+	if resp, _ := s.muxDispatch(context.Background(), &muxConn{id: "c1", dev: dev}, "r1", proto.Request{Op: "vault_lock"}, nil); resp.Error != nil {
 		t.Fatalf("vault_lock failed: %+v", resp.Error)
 	}
 	if !s.vaultLocked() {
@@ -126,7 +126,7 @@ func TestVaultLockKeepsServing(t *testing.T) {
 	if info := s.serverInfo(dev); info.Proto != wire.Proto || info.MinProto != wire.MinProto || len(info.Device.Caps) != len(serverauth.AllCaps) {
 		t.Fatalf("unexpected server_info: %+v", info)
 	}
-	resp := s.muxDispatch(context.Background(), proto.Request{Op: proto.OpHosts}, nil, dev)
+	resp, _ := s.muxDispatch(context.Background(), &muxConn{id: "c1", dev: dev}, "r2", proto.Request{Op: proto.OpHosts}, nil)
 	if resp.Error == nil || resp.Error.Code != proto.ErrLocked {
 		t.Fatalf("hosts while locked must be ErrLocked, got %+v", resp)
 	}
@@ -173,10 +173,10 @@ func TestLegacyRefusedOnNetworkTransport(t *testing.T) {
 func TestLockedRefusalExitCode(t *testing.T) {
 	s := newTestServer(t, nil, "correct-horse")
 	dev := localDevice()
-	if resp := s.muxDispatch(context.Background(), proto.Request{Op: "vault_lock"}, nil, dev); resp.Error != nil {
+	if resp, _ := s.muxDispatch(context.Background(), &muxConn{id: "c1", dev: dev}, "r1", proto.Request{Op: "vault_lock"}, nil); resp.Error != nil {
 		t.Fatalf("vault_lock: %+v", resp.Error)
 	}
-	resp := s.muxDispatch(context.Background(), proto.Request{Op: proto.OpHosts}, nil, dev)
+	resp, _ := s.muxDispatch(context.Background(), &muxConn{id: "c1", dev: dev}, "r2", proto.Request{Op: proto.OpHosts}, nil)
 	if resp.Error == nil || resp.Error.Code != proto.ErrLocked {
 		t.Fatalf("want ErrLocked, got %+v", resp)
 	}
@@ -202,9 +202,10 @@ func TestOpcapGates(t *testing.T) {
 	if perr := subscribeGate(dev, []string{"nope"}); perr == nil || perr.Code != proto.ErrBlocked {
 		t.Fatalf("an unknown topic must be refused (fail closed), got %+v", perr)
 	}
-	resp := s.muxDispatch(context.Background(), proto.Request{Op: "subscribe"},
-		json.RawMessage(`{"topics":["alerts"]}`), dev)
-	if resp.Error == nil || resp.Error.Code != proto.ErrUnsupported {
-		t.Fatalf("subscribe on the mux path: %+v / %s", resp.Error.Code, resp.Error.Message)
+	resp, _ := s.muxDispatch(context.Background(), &muxConn{id: "c1", dev: dev}, "sub-1", proto.Request{Op: "subscribe"},
+		json.RawMessage(`{"topics":["alerts"]}`))
+	if resp.Error != nil || !resp.OK {
+		t.Fatalf("subscribe on the mux path: %+v", resp)
 	}
+	s.bus.dropSub("sub-1")
 }
