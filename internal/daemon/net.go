@@ -125,6 +125,17 @@ func (s *Server) lockedRefuses(op string) bool {
 // internal/ipc and internal/wire use; wire.LegacyAllowed refuses it.
 func ipcNetworkTLS() string { return "tls" }
 
+// muxConn is one mux connection as the served ops see it: the conn itself,
+// the mutex every writer shares, the connection id (which owns the
+// subscriptions it opened) and the authenticated device.
+type muxConn struct {
+	id      string
+	conn    net.Conn
+	writeMu *sync.Mutex
+	dev     wire.DeviceIdentity
+	sink    eventSink
+}
+
 // serveMux runs the mux path of a connection: the first frame must be a hello
 // (within helloDeadline on a network connection), then requests carry ids and
 // are answered with {id, done:true, resp}.
@@ -147,6 +158,14 @@ func (s *Server) serveMux(conn net.Conn, body io.Reader, first *wire.Frame, dev 
 	// The hello deadline was for the first frame only; the connection may now
 	// stay open as long as the client likes.
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Hour))
+
+	mc := &muxConn{id: newID(), conn: conn, writeMu: writeMu, dev: dev}
+	mc.sink = func(f *wire.Frame) bool {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return wire.Encode(conn, f) == nil
+	}
+	defer s.bus.dropOwner(mc.id)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -176,7 +195,7 @@ func (s *Server) serveMux(conn net.Conn, body io.Reader, first *wire.Frame, dev 
 			wg.Add(1)
 			go func(id string, body proto.Request, raw json.RawMessage) {
 				defer wg.Done()
-				s.serveMuxRequest(ctx, conn, writeMu, dev, id, body, raw)
+				s.serveMuxRequest(ctx, mc, id, body, raw)
 			}(req.ID, req.Request, frame.Raw)
 		case wire.KindResponse, wire.KindStream, wire.KindEvent, wire.KindClosed:
 			// Client-to-server frames of these kinds are ignored: streams and
@@ -188,9 +207,9 @@ func (s *Server) serveMux(conn net.Conn, body io.Reader, first *wire.Frame, dev 
 }
 
 // serveMuxRequest answers one request on the mux path.
-func (s *Server) serveMuxRequest(ctx context.Context, conn net.Conn, writeMu *sync.Mutex,
-	dev wire.DeviceIdentity, id string, req proto.Request, raw json.RawMessage) {
+func (s *Server) serveMuxRequest(ctx context.Context, mc *muxConn, id string, req proto.Request, raw json.RawMessage) {
 	start := time.Now()
+	conn, writeMu, dev := mc.conn, mc.writeMu, mc.dev
 	reqID := newID()[:12]
 	s.bumpLastUse()
 
@@ -211,7 +230,7 @@ func (s *Server) serveMuxRequest(ctx context.Context, conn net.Conn, writeMu *sy
 	}
 	ctx = withRequestSource(ctx, src)
 
-	resp := s.muxDispatch(ctx, req, raw, dev)
+	resp := s.muxDispatch(ctx, mc, id, req, raw)
 	resp.Action = req.Op
 	if resp.Host == "" {
 		resp.Host = req.Host
@@ -242,7 +261,8 @@ func (s *Server) serveMuxRequest(ctx context.Context, conn net.Conn, writeMu *sy
 }
 
 // muxDispatch applies the gates and runs one request.
-func (s *Server) muxDispatch(ctx context.Context, req proto.Request, raw json.RawMessage, dev wire.DeviceIdentity) proto.Response {
+func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req proto.Request, raw json.RawMessage) proto.Response {
+	dev := mc.dev
 	if perr := s.muxGate(dev, req.Op); perr != nil {
 		return proto.Response{Error: perr, Host: req.Host}
 	}
@@ -250,22 +270,14 @@ func (s *Server) muxDispatch(ctx context.Context, req proto.Request, raw json.Ra
 		return fail(proto.ErrLocked, "the vault is locked: unlock it on the server machine with `hufu-ssh serve`, or over `unlock` when remote unlock is enabled", req.Host)
 	}
 	switch req.Op {
+	case "subscribe":
+		return s.handleSubscribe(mc, id, raw)
+	case "unsubscribe":
+		return s.handleUnsubscribe(mc, raw)
+	case "job_get", "job_list", "job_cancel":
+		return s.handleJobOp(dev, req, raw)
 	case "server_info":
 		return proto.Response{OK: true, Host: req.Host}
-	case "subscribe":
-		// The topic rules are checked before anything else about a
-		// subscription (design W2): subscribing to approvals is an approver's
-		// right, the audit trail needs audit. The subscription itself is W3.
-		var body struct {
-			Topics []string `json:"topics"`
-		}
-		if err := json.Unmarshal(raw, &body); err != nil {
-			return fail(proto.ErrUsage, "malformed subscribe request", req.Host)
-		}
-		if perr := subscribeGate(dev, body.Topics); perr != nil {
-			return proto.Response{Error: perr, Host: req.Host}
-		}
-		return fail(proto.ErrUnsupported, "subscribe is not served yet (streams and subscriptions land in W3)", req.Host)
 	case "unlock":
 		return s.handleUnlock(dev, raw)
 	case "vault_lock":

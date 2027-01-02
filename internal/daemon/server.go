@@ -102,6 +102,7 @@ type Server struct {
 	vaultKey      string
 	locked        atomic.Bool
 	epochs        map[string]string
+	bus           *eventBus
 	unlockLimiter *serverauth.Limiter
 	sem           chan struct{}
 	lastUse       atomic.Int64
@@ -199,6 +200,7 @@ func New(opts Options) (*Server, error) {
 		vaultPath:     opts.VaultPath,
 		vaultKey:      opts.VaultKey,
 		epochs:        epochs,
+		bus:           newEventBus(epochs),
 		unlockLimiter: serverauth.NewLimiter(),
 		endpointGuard: opts.EndpointGuard,
 		logFile:       logFile,
