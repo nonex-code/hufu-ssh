@@ -458,33 +458,35 @@
       <li><strong>页面标签</strong>：设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 帮助 / AI Copilot（只在 AI 已配置时出现在菜单行上）七个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样（关掉最后一处展示时会跑页面自己的清理，见下条）。</li>
       <li><strong>Esc 与标签快捷键</strong>：页面标签在前时 <code>Esc</code> 回到会话区（<strong>不关</strong>页面标签；服务器管理页有筛选时先清筛选，再按一次才回会话区）；关页面标签用它标签上的 <code>✕</code> 或 <code>Ctrl</code>+<code>Shift</code>+<code>W</code> —— <code>Ctrl</code>+<code>Shift</code>+<code>W</code> 关的是<strong>当前标签</strong>：页面在前时关页面标签，会话在前时关会话标签。<code>Ctrl</code>+<code>Tab</code> / <code>Ctrl</code>+<code>Shift</code>+<code>Tab</code> 循环的是主页与会话标签（页面标签不在循环里），<code>Ctrl</code>+<code>Alt</code>+数字选中第 n 个会话标签；<strong>页面在前时按它们会离开页面、切回会话区</strong>，显示对应的会话并把键盘焦点交回终端（编号超出会话数时什么也不做）。<code>Ctrl</code>+<code>Shift</code>+<code>T</code>（回首页）也是标签键：页面在前时同样离开页面、切回会话区并显示首页（页面标签保留）。点一个会话标签（或主页标签）同样离开页面，回到会话区并把键盘焦点交给终端。</li>
       <li><strong>拖出成独立窗口</strong>：把会话标签或页面标签拖出主窗口（松手在窗口外）→ 新开一个独立窗口，一窗一标签：会话窗口只显示这一个终端（没有主窗口的分屏、工具栏和 文件 / 转发 / 详情 / 容器 / 系统 / 脚本 面板），页面窗口就是那一个页面本身；主窗口里这条标签同时消失。在窗口内松手只是没拖动，标签留在原处。</li>
-      <li><strong>独立窗口的关闭</strong>：窗口顶部一行是标签名字与一个 <code>✕</code>（关闭窗口）；关它，会话走和关标签一样的断开流程。页面窗口关掉时，如果这个页面没有开在别处，会像关页面标签一样跑页面自己的清理（取消在途的快照读取与正在跑的那次运行、清掉设置页已输入一半的主密码表单、销毁帮助页的视图），页面自己的状态（当前页签、筛选、选中的集群或脚本）还在，从菜单再开是一个新标签。<strong>同一个页面可以同时在两处</strong>（拖出成窗口后再从菜单打开，就是一个窗口加一个标签）：关掉其中一处不清任何状态，最后一处关掉才清理。拖出去的标签<strong>不能拖回主窗口</strong>合并；关主窗口时拆出去的窗口一起关。拆出去的会话不算主窗口的标签：<code>Ctrl</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Alt</code>+数字、<code>F5</code>、工具栏和标题同步都看不到它；从会话标签拆出时，新窗口带走这个标签的活动分屏，同一标签里其余分屏跟着关掉；帮助页拆出去时用内置的文本视图（网页视图属于主窗口）。</li>
+      <li><strong>独立窗口的关闭</strong>：窗口顶部一行是标签名字与一个 <code>✕</code>（关闭窗口）；关它，会话走和关标签一样的断开流程。页面窗口关掉时，如果这个页面没有开在别处，会像关页面标签一样跑页面自己的清理（取消在途的快照读取与正在跑的那次运行、清掉设置页已输入一半的主密码表单、销毁帮助页的视图），页面自己的状态（当前页签、筛选、选中的集群或脚本）还在，从菜单再开是一个新标签。<strong>同一个页面可以同时在两处</strong>（拖出成窗口后再从菜单打开，就是一个窗口加一个标签）：关掉其中一处不清任何状态，最后一处关掉才清理。拖出去的标签<strong>不能拖回主窗口</strong>合并；关主窗口时拆出去的窗口一起关。拆出去的会话不算主窗口的标签：<code>Ctrl</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Alt</code>+数字、<code>F5</code>、工具栏和标题同步都看不到它；分屏格里的标签被拖出时那一格随之消失、另一格回整页（见上面「标签分屏」）；帮助页拆出去时用内置的文本视图（网页视图属于主窗口）。</li>
       <li><strong>拖动排序</strong>：拖到另一个标签的左 / 右半边，决定插在它前面还是后面；拖到 <code>+</code> 移到末尾。</li>
-      <li><strong>右键菜单</strong>：新会话（复制标签）、保存为配置…（仅临时连接）、断开。活动标签右侧带 <code>×</code> 直接断开。</li>
+      <li><strong>右键菜单</strong>：新会话（复制标签）、保存为配置…（仅临时连接）、左右分屏 / 上下分屏、断开。活动标签右侧带 <code>×</code> 直接断开。</li>
       <li><code>+</code> 菜单：已保存的服务器（按分组分子菜单）、本地 shell 列表、添加服务器…、管理服务器…、导入 ~/.ssh/config、设置…。</li>
       <li>标签标题跟着远端 shell 设置的标题变化（超长按列宽截断）。</li>
     </ul>
 
-    <h3>分屏：一个标签里放多个会话</h3>
+    <h3>标签分屏：内容区分成两格</h3>
     <ul>
-      <li><strong>入口</strong>：每个分屏工具栏上的「分屏」按钮打开菜单：左右分屏、上下分屏、放大 / 还原当前分屏、关闭当前分屏（只关这个分屏，不关标签），菜单里标出快捷键，最后一行提示怎么切换分屏。不知道快捷键也能用。</li>
-      <li><strong>快捷键</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd> 左右分，<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd> 上下分；新分屏是<strong>同主机</strong>（或同本地 shell）的新会话。</li>
-      <li><strong>切换活动分屏</strong>：<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>方向键</kbd>，或点击某个分屏（包括它的标题栏）；活动分屏带边框高亮，标题栏也高亮。</li>
-      <li><strong>关闭当前分屏</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>（只剩一个分屏时不动；关整张标签用 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>）。</li>
-      <li><strong>放大 / 还原当前分屏</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>。</li>
-      <li>每个分屏都是一个完整会话：自己的细标题栏、工具栏、文件 / 转发 / 详情 / 容器 / 系统 / 脚本面板与健康采样。</li>
-      <li>AI 面板与命令补全跟随<strong>活动分屏</strong>。</li>
+      <li><strong>分的是标签，不是会话</strong>：内容区最多并排放两个标签（左右或上下），每格放一个标签——会话标签、页面标签或「新建标签页」，<strong>一个标签同一时刻只在一格里</strong>。全局标签条不变（所有标签照旧列在上面），活动格里的标签就是活动标签，所以 <code>Esc</code>、<code>Ctrl</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Shift</code>+<code>W</code>、菜单、页面标签、拖出与窗口标题都和单格时一样。旧版「一个标签里多分屏」的会话级分屏已移除。</li>
+      <li><strong>入口</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd> 左右分、<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd> 上下分（页面在前时也能用）；会话标签工具栏上的「分屏」按钮（带小箭头的菜单：左右分屏 / 上下分屏 / 放大或还原当前分屏 / 关闭当前分屏 / 切换分屏提示），或会话标签的右键菜单里的「左右分屏 / 上下分屏」。已经分屏时再按只改方向（永远最多两格）。</li>
+      <li><strong>分屏之后</strong>：当前标签留在第一格，第二格是<strong>新建标签页</strong>并立刻拿到键盘（直连框可输入）；在那儿开一个会话或页面，它就进驻这一格。</li>
+      <li><strong>格栏</strong>（只在分屏时出现，每格顶部一条 22 DIP 的细条）：图标 + 标题 + <code>▾</code>（换这一格的标签：列全部会话、页面，最后是「新建标签页」；选了另一格正在显示的标签 → 两格互换，不会重复显示）+ <code>✕</code>（关闭这一格的标签，标题写在 tooltip 里）。活动格底部有强调色细边、格栏底色变深；点一格里的任何地方（终端、页面、按钮、格栏）就把它变成活动格，键盘交给它。</li>
+      <li><strong>切换活动格</strong>：<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>方向键</kbd>（沿分屏方向才切；放大状态或方向不对时不动）或直接点击；分隔条可拖，双击回到各占一半。</li>
+      <li><strong>放大 / 还原当前格</strong>：<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>。</li>
+      <li><strong>关闭当前分屏</strong>（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>，菜单里同名项副标题写着「撤掉这一格，标签仍在标签条上，不断开会话」）：只是<strong>撤掉当前这一格</strong>、回到单格，标签仍在标签条上、会话不断开；单格时不动。</li>
+      <li><strong>分屏里关标签 / 拖出标签</strong>：关掉某一格的标签（格栏 <code>✕</code>、活动标签的 <code>×</code> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>、右键断开）或把那条标签拖出成独立窗口 → 那一格随之消失，另一格的标签回整页；关一个不在分屏里的标签不影响分屏。</li>
+      <li><strong>分屏时不画 AI 侧栏</strong>（侧栏属于未分屏的会话区）；分屏布局不持久化，重启回到单格。</li>
     </ul>
     <div class="callout note">
       <div class="callout-title">注意</div>
-      <p>分屏布局不持久化：重启后标签回到单分屏。也不支持把两个标签合并成一个分屏标签，或把窗口拖到另一块屏幕上（把标签拖出窗口是在本应用里新开一个窗口，见上面「标签行」）。</p>
+      <p>分屏不持久化：重启后回到单格。也不支持把窗口拖到另一块屏幕上（把标签拖出窗口是在本应用里新开一个窗口，见上面「标签行」）。</p>
     </div>
   </section>
 
   <!-- ─────────────────────────── 3. 终端 ─────────────────────────── -->
   <section>
     <h2 id="terminal"><span class="sec-num">3.</span> 终端</h2>
-    <p class="lead">真终端：内嵌 Ghostty 的 libghostty-vt。每个标签（或每个分屏）一个会话，交互式 shell 只在窗口进程内打开。</p>
+    <p class="lead">真终端：内嵌 Ghostty 的 libghostty-vt。每个标签一个会话（分屏是内容区并排两个标签，见第 2 节），交互式 shell 只在窗口进程内打开。</p>
 
     <h3>终端能力</h3>
     <ul>
@@ -496,7 +498,7 @@
 
     <h3>本地 shell</h3>
     <ul>
-      <li>入口：主页的本地 shell 行、标签行 <code>+</code> 菜单、以及分屏（新分屏是同本地 shell 的新会话）。</li>
+      <li>入口：主页的本地 shell 行、标签行 <code>+</code> 菜单，以及标签分屏的第二格（它是新建标签页，可以在那里开本地 shell；见第 2 节）。</li>
       <li>Windows 探测 PowerShell 7、Windows PowerShell、cmd、Git Bash / MSYS 和已安装的 WSL 发行版。</li>
       <li>macOS / Linux 探测 <code>$SHELL</code>、zsh、bash、fish、nushell、elvish、xonsh。</li>
       <li>自定义：<code>HUFU_LOCAL_SHELLS</code>，写法 <code>标签=命令 参数…</code>，多项用系统路径分隔符。</li>
@@ -508,7 +510,7 @@
 
     <h3>会话工具栏</h3>
     <p>终端上方的一行：七个模式按钮——终端 / 文件 / 转发 / 详情 / 容器 / 系统 / 脚本（本地 shell 不显示这些模式按钮）——旁边还有<strong>「分屏」菜单</strong>、「新会话（复制标签）」，远程会话还有「保存为配置」或「编辑连接」。模式按钮随时切换，不丢终端内容。标题栏的「脚本库」按钮不在这里：它打开的是主窗口标签栏里的「脚本库」页面标签（只维护脚本，见第 9 节）；「系统」与「脚本」按钮属于这个会话标签（也在第 9 节）。</p>
-    <p>单分屏时行首显示主机名；分屏后每个分屏有自己的细标题栏（显示主机，或「本地 · 主机名」，右侧带关闭按钮），主机名改显示在那里。</p>
+    <p>每格里的会话标签照旧带自己的这一行工具栏（行首主机名、模式按钮、「分屏」菜单、新会话（复制标签）等）；分屏时每格顶上还多一条格栏（图标 + 标题 + <code>▾</code> + <code>✕</code>，只在分屏时出现）。</p>
 
     <h3>粘贴与终端报告</h3>
     <ul>
@@ -1571,11 +1573,11 @@
         <tr><td>新建标签页（回首页；页面在前时切回会话区并显示首页）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></td></tr>
         <tr><td>关闭当前标签（页面标签在前时关的就是这个页面标签）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd></td></tr>
         <tr><td>按序号切换会话标签（页面在前时先切回会话区）</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td></tr>
-        <tr><td rowspan="5">分屏</td><td>左右分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd></td></tr>
+        <tr><td rowspan="5">分屏</td><td>左右分屏（内容区两格，每格一个标签）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>\</kbd></td></tr>
         <tr><td>上下分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>-</kbd></td></tr>
-        <tr><td>焦点移到相邻分屏</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>方向键</kbd></td></tr>
-        <tr><td>关闭当前分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd></td></tr>
-        <tr><td>放大 / 还原当前分屏</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td></tr>
+        <tr><td>切到另一格（沿分屏方向；放大时不切）</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>方向键</kbd></td></tr>
+        <tr><td>关闭当前分屏（撤掉当前格，标签仍在标签条上、不断开会话）</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd></td></tr>
+        <tr><td>放大 / 还原当前格</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td></tr>
         <tr><td rowspan="2">面板</td><td>终端 / 文件 / 转发 / 详情 / 容器</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>…<kbd>5</kbd>（与工具栏顺序一一对应）</td></tr>
         <tr><td>刷新当前面板</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>（<kbd>F5</kbd> 是同一入口）</td></tr>
         <tr><td rowspan="6">页面 / 面板</td><td>设置</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></td></tr>
@@ -1588,7 +1590,7 @@
         <tr><td>刷新当前面板（非终端模式）</td><td><kbd>F5</kbd></td></tr>
         <tr><td>补全候选面板：接受第 n 个候选</td><td><kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>Ctrl</kbd>+<kbd>8</kbd>（只在候选面板显示时；也可以点击候选行接受。Tab / ↑↓ / Esc / 回车仍归 shell）</td></tr>
         <tr><td>中断正在运行的客户端命令（xup / xdn / mdview / ai），否则交给远端进程</td><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td></tr>
-        <tr><td>鼠标</td><td>拖菜单行空白处移动窗口；拖标签排序；把标签拖出主窗口（松手在窗口外）拆成独立窗口；双击 AI 分隔条回到默认比例；<kbd>Ctrl</kbd> 点击多选文件；点击切换活动分屏</td></tr>
+        <tr><td>鼠标</td><td>拖菜单行空白处移动窗口；拖标签排序；把标签拖出主窗口（松手在窗口外）拆成独立窗口；双击 AI 分隔条回到默认比例；<kbd>Ctrl</kbd> 点击多选文件；点击分屏格切换活动标签</td></tr>
       </tbody>
     </table>
   </section>
@@ -1608,7 +1610,7 @@
       <li><strong>没有窗口时首次连接会被信任一次</strong>（AI / MCP / 脚本）：否则无人值守的机器无法工作；这一次信任记入审计（含指纹）并同时钉住指纹，之后的密钥变化永远报错。拥有窗口时首次连接由人核对指纹。</li>
       <li><strong>安全边界</strong>：没有硬件根签名 / TPM / Secure Enclave；运行中的进程与已解锁的 agent 内存仍可能被同用户权限的恶意程序读取；本地文件路径默认不设白名单（除 vault、审计日志和 <code>~/.ssh</code>），需要时配 <code>upload_roots</code> / <code>download_roots</code>。</li>
       <li><strong>命令策略</strong>：窗口内只读，编辑用 <code>hufu-ssh config edit</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。</li>
-      <li><strong>分屏</strong>：布局不持久化（重启回到单分屏）；不支持把会话拖到另一个标签 / 分屏；新分屏是同主机（或同本地 shell）的新会话。</li>
+      <li><strong>分屏</strong>：标签分屏（内容区两格，每格一个标签）不持久化，重启回到单格；一个标签同一时刻只在一格里（选到另一格正在显示的标签时两格互换）；分屏时不画 AI 侧栏；旧版的「一个标签里多分屏」已移除。</li>
       <li><strong>本地会话</strong>：不经过 agent、不暴露给 AI；没有文件 / 转发 / 详情 / 容器 / 系统 / 脚本面板（标题栏的「脚本库」窗口仍然能开——它只维护脚本、不连主机）；<code>mdview</code> / <code>xup</code> / <code>xdn</code> 与命令补全在本地 shell 标签同样可用，但 cmd / PowerShell 读不到当前目录，相对路径会被拒绝并提示用绝对路径。</li>
       <li><strong>容器升级只做能精确还原的重建</strong>：无法安全还原的配置会被拒绝并逐条列出原因（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 能力 / 设备 / 安全选项 / 资源限额 / 日志驱动 / 自定义网络 / 多段入口点等），不会静默丢配置；拒绝时不执行任何改动，compose 管理的容器请到 Compose 子页用 <code>up -d</code> 重建。</li>
       <li><strong>防火墙只写 firewalld / ufw</strong>：只有这两个后端能改，改的是「删一条规则」（逐条计划先行）和「开 / 关端口」表单；nftables 与 iptables 只读，本版本不提供直接写入（规则复杂、误写会断连）；启停防火墙服务在「服务」子页。</li>

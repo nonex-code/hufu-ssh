@@ -217,13 +217,20 @@ sends nothing: `hosts` empty, all five fields present, `ok` true.
   the main window closes them too, and a detached session is invisible to the
   main window's `Ctrl+Tab`, `Ctrl+Alt+digit` and `F5`. Letting go inside the
   window is a drag that dropped nothing.
-- **Split panes**: `Ctrl+Shift+\` (left/right) and `Ctrl+Shift+-` (top/bottom)
-  open a new session of the same host (or the same local shell) beside the
-  current pane; `Ctrl+Alt+Shift+arrows` or a click moves between panes;
-  `Ctrl+Shift+X` closes the current pane (a lone pane is left alone: close the
-  tab with `Ctrl+Shift+W`); `Ctrl+Shift+M` enlarges or restores it. Every pane
-  is a full session with its own toolbar, panes and health sampler, and the AI
-  and completion follow the active pane.
+- **Tab split**: `Ctrl+Shift+\` (left/right) and `Ctrl+Shift+-` (top/bottom)
+  split the content area into two panes: the tab in front keeps one pane and
+  the other starts on the new-tab page, keyboard ready (the 分屏 menu on a
+  session tab's toolbar and a session tab's right-click menu are the same
+  entry); `Ctrl+Alt+Shift+arrows` or a click switches panes, `Ctrl+Shift+M`
+  enlarges / restores the active pane, and `Ctrl+Shift+X` closes the split
+  (only that pane goes: the tab stays on the strip and the session is not
+  closed). It is the tabs that are split, not a session: one tab sits in one
+  pane at a time, the global strip is unchanged and the tab in the active pane
+  is the active tab (`Esc` / `Ctrl+Tab` / `Ctrl+Shift+W` work as before); while
+  split each pane carries a thin bar (icon + title + `▾` to pick that pane's
+  tab + `✕` to close it), the divider drags and a double click resets it to
+  half; closing or tearing out a tab that sits in a pane takes that pane away
+  and the other tab fills the area; the AI sidebar is not drawn while split.
 - **Local shells**: the home page and `+` menu open a local shell. Windows
   detects PowerShell 7, Windows PowerShell, cmd, Git Bash/MSYS and installed
   WSL distributions; macOS/Linux detect `$SHELL`, zsh, bash, fish, nushell,
