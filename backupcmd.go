@@ -145,6 +145,10 @@ func cmdServerRestore(args []string) int {
 		"manifest": res.Manifest,
 		"note": fmt.Sprintf("includes ai-sessions (%d conversations) and monitor/ (%d files, raw remote output kept as the daemon wrote it)",
 			res.AISessions, res.MonitorFiles),
+		// The long-term TLS key is not in the archive: say so, because the
+		// consequence (a new server key, pinned clients must pair again) is
+		// what surprises an operator after a restore.
+		"server_key": "server.key is not in this backup: a server restored from it generates a new server key, so clients that pinned the old one must pair again (keep a separate 0600 copy of server.key yourself if you need to keep the pin)",
 	}
 	if warnLive {
 		out["warning"] = "a server was answering on the endpoint while this restore ran: restart it so it reads the restored files instead of what it still holds"
