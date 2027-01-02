@@ -103,7 +103,11 @@ type Server struct {
 	locked      atomic.Bool
 	epochs      map[string]string
 	bus         *eventBus
+	forwards    *forwardStore
 	sessions    *sessionStore
+	// forwardOpen opens one tunnel for forward_start; nil means the real
+	// StartForward. A test replaces it with a fake.
+	forwardOpen func(ctx context.Context, host, kind, listen, target string) (*Forward, error)
 	// jobs is the registry of server-side jobs (cluster_run, runbook_run) and
 	// locks the per-host change lock; jobDispatch is nil in production (the
 	// job's requests go through dispatch) and a fake transport in tests.
@@ -211,6 +215,7 @@ func New(opts Options) (*Server, error) {
 		vaultKey:      opts.VaultKey,
 		epochs:        epochs,
 		bus:           newEventBus(epochs),
+		forwards:      newForwardStore(),
 		sessions:      newSessionStore(),
 		unlockLimiter: serverauth.NewLimiter(),
 		endpointGuard: opts.EndpointGuard,
@@ -555,6 +560,8 @@ func (s *Server) Shutdown() {
 		}
 		// The PTYs go with the server: a session whose server stopped is over.
 		s.sessions.closeAll()
+		// So do the tunnels: a forward outlives a client, never the server.
+		s.closeAllForwards()
 		if s.logFile != nil {
 			_ = s.logFile.Close()
 		}

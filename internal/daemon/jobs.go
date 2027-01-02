@@ -534,10 +534,11 @@ func (l *hostLocks) acquire(ctx context.Context, jobID string, hosts []string, o
 // job can be driven without an SSH host.
 type jobDispatchFunc func(ctx context.Context, req proto.Request, src string) proto.Response
 
-// jobArgs reads the arguments of a job op: the JSON object the client put in
-// Request.Args, or the request line's own fields when a hand-written client
-// wrote them at the top level.
-func jobArgs(raw json.RawMessage) json.RawMessage {
+// opArgs reads the JSON arguments of an op that takes a JSON object — the job
+// ops (cluster_run, runbook_run) and the forward ops: the object the client
+// put in Request.Args, or the request line's own fields when a hand-written
+// client wrote them at the top level.
+func opArgs(raw json.RawMessage) json.RawMessage {
 	var outer struct {
 		Args json.RawMessage `json:"args"`
 	}
@@ -706,7 +707,7 @@ func jobIDOf(req proto.Request, raw json.RawMessage) string {
 	var a struct {
 		Job string `json:"job"`
 	}
-	if err := json.Unmarshal(jobArgs(raw), &a); err == nil {
+	if err := json.Unmarshal(opArgs(raw), &a); err == nil {
 		return strings.TrimSpace(a.Job)
 	}
 	return ""
@@ -789,7 +790,7 @@ func (s *Server) clusterJobTargets(ctx context.Context, src, clusterName string,
 // at once; the matrix runs on the server.
 func (s *Server) startClusterJob(ctx context.Context, req proto.Request, raw json.RawMessage) proto.Response {
 	var a clusterJobArgs
-	if err := json.Unmarshal(jobArgs(raw), &a); err != nil {
+	if err := json.Unmarshal(opArgs(raw), &a); err != nil {
 		return fail(proto.ErrUsage, "cluster_run: the arguments are not a JSON object", req.Host)
 	}
 	if (strings.TrimSpace(a.Command) == "") == (strings.TrimSpace(a.Runbook) == "") {
@@ -917,7 +918,7 @@ func jobOutcome(ctx context.Context, ok bool, summary string) (string, string) {
 // startRunbookJob answers runbook_run: one host, one runbook, as a job.
 func (s *Server) startRunbookJob(ctx context.Context, req proto.Request, raw json.RawMessage) proto.Response {
 	var a runbookJobArgs
-	if err := json.Unmarshal(jobArgs(raw), &a); err != nil {
+	if err := json.Unmarshal(opArgs(raw), &a); err != nil {
 		return fail(proto.ErrUsage, "runbook_run: the arguments are not a JSON object", req.Host)
 	}
 	a.Host = strings.TrimSpace(a.Host)

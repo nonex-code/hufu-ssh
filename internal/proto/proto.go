@@ -277,8 +277,11 @@ type Response struct {
 	// runbook_run): the work runs on the server from there on. Jobs is what
 	// job_get, job_list and job_cancel answer with (its first element is the
 	// job the request named). Both are additive (#154).
-	Job  string    `json:"job,omitempty"`
-	Jobs []JobInfo `json:"jobs,omitempty"`
+	Job string `json:"job,omitempty"`
+	// ForwardID and Forwards answer the forward_* ops (design W3-A4).
+	ForwardID string        `json:"forward_id,omitempty"`
+	Forwards  []ForwardInfo `json:"forwards,omitempty"`
+	Jobs      []JobInfo     `json:"jobs,omitempty"`
 
 	// JumpPath is the ProxyJump chain used for this request, oldest hop first.
 	// It is also written to the audit entry.
