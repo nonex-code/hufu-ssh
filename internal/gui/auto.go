@@ -160,6 +160,16 @@ type promptAnswer struct {
 	err      error
 }
 
+// applyTheme themes one of the agent's windows: the theme chosen in the app
+// (the prefs saved beside the geometry), not the stock light/dark pair c.Theme()
+// starts with, so the unlock prompt, the approval dialog and the failure window
+// are drawn in 树影 or 灯火 like the main window.
+func (u *autoUI) applyTheme(c *ui.Context) *ui.Theme {
+	ensureFonts()
+	c.SetTheme(appThemeFor(c.Theme(), u.prefs.normalized().Theme))
+	return c.Theme()
+}
+
 func (u *autoUI) run() error {
 	vp := u.opts.VaultPath
 	if needsBootstrap(vp) {
@@ -271,9 +281,7 @@ func (u *autoUI) showPrompt(create bool, ch chan promptAnswer) {
 }
 
 func (u *autoUI) promptView(c *ui.Context) {
-	ensureFonts()
-	t := appTheme(c.Theme())
-	c.SetTheme(t)
+	t := u.applyTheme(c)
 	st := u.prompt
 	if st == nil {
 		return
@@ -497,9 +505,7 @@ func (u *autoUI) syncApprovalWindow() {
 }
 
 func (u *autoUI) approvalView(c *ui.Context) {
-	ensureFonts()
-	t := appTheme(c.Theme())
-	c.SetTheme(t)
+	t := u.applyTheme(c)
 
 	u.mu.Lock()
 	pending := append([]proto.Approval(nil), u.pending...)
@@ -580,8 +586,7 @@ func (u *autoUI) fail(err error) {
 			DisableResize: true,
 			AlwaysOnTop:   true,
 			Content: ui.View(func(c *ui.Context) {
-				t := appTheme(c.Theme())
-				c.SetTheme(t)
+				t := u.applyTheme(c)
 				ui.Column(c).Fill().Background(t.Background).Padding(24).Gap(gapMid).Children(func() {
 					ui.Text(c, tr("无法启动")).FontSize(fontPage).Bold()
 					ui.Text(c, msg).FontSize(fontBody).TextColor(t.Danger)

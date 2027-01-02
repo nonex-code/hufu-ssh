@@ -2,6 +2,7 @@ package gui
 
 import (
 	_ "embed"
+	"fmt"
 	"sync"
 
 	"github.com/egoist/mygo/plugins/terminal"
@@ -507,10 +508,13 @@ func themeBackground(key string) ui.ImageSource {
 // layers are Absolute with ZIndex(-1): they sit above the page color and under
 // every sibling, and IgnoreInput leaves clicks to the controls over them.
 //
-// Only the main window shows the picture. The settings window, the panels and
-// the dialogs keep the same theme's plain colors: a photograph behind a form's
-// labels and small print is harder to read, and every dialog would carry the
-// two extra layers for no gain.
+// The main window lays it — views.go — and a torn-out tab's window lays it too
+// (detached.go). The pages live inside the main window, so a page root must not
+// paint the plain page color over the whole area: that would cover these two
+// layers and turn the window back into one flat color. Dialogs — the approval,
+// unlock, connection form, group and host key sheets — keep the theme's plain
+// colors: a photograph behind a form's labels and small print is harder to
+// read.
 func themeBackdrop(c *ui.Context, key string) bool {
 	src := themeBackground(key)
 	if src == nil {
@@ -521,6 +525,12 @@ func themeBackdrop(c *ui.Context, key string) bool {
 	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 		Background(themeSpecFor(key).Palette.Scrim).ZIndex(-1).IgnoreInput(true)
 	return true
+}
+
+// cssColor writes a palette color as the #rrggbb CSS the help page and the web
+// view background take: the colors are opaque, so the alpha is dropped.
+func cssColor(c ui.Color) string {
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 }
 
 // shadow is the soft lift under cards and sheets.

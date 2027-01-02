@@ -44,7 +44,7 @@ func (a *App) openCompleterPanel() {
 func (a *App) completerPanelView(c *ui.Context) {
 	t := a.applyTheme(c)
 
-	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().Children(func() {
 		ui.Row(c).Padding(24, 18).Gap(gapMid).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tr("命令补全")).FontSize(fontPage).Bold()
 			ui.Text(c, tr("来自本机历史，零预置；Ctrl+1…8 或点击接受，回车永远交给 shell")).FontSize(fontSmall).TextColor(t.TextMuted)

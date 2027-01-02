@@ -2,6 +2,7 @@ package gui
 
 import (
 	_ "embed"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +40,12 @@ type helpState struct {
 	// has one. Tests set it to exercise the fallback path; nothing in the app
 	// sets it.
 	forceFallback bool
+	// colored is the palette block the web view was last loaded with. When
+	// the app theme changes the next frame the page draws sees a different
+	// block and loads the document again in the new colors (helpRecolor);
+	// savePrefs empties it so a theme switch always repaints. Main thread
+	// only.
+	colored string
 }
 
 var helpStates sync.Map
@@ -90,6 +97,7 @@ func (a *App) closeHelpView() {
 	st.view = nil
 	st.fallback = false
 	st.err = ""
+	st.colored = ""
 }
 
 // helpDetach is the help page leaving the main window for a window of its own:
@@ -102,12 +110,13 @@ func (a *App) helpDetach() {
 	}
 	st.view = nil
 	st.fallback = true
+	st.colored = ""
 }
 
 // helpEnsureView creates the web view the first frame the page is drawn in the
 // main window. It falls back to the text view when there is no web view, no
 // window (headless), or creating one failed.
-func (a *App) helpEnsureView() *helpState {
+func (a *App) helpEnsureView(t *ui.Theme) *helpState {
 	st := a.helpState()
 	if st.fallback || st.view != nil {
 		return st
@@ -117,10 +126,10 @@ func (a *App) helpEnsureView() *helpState {
 		st.fallback = true
 		return st
 	}
-	// The page follows the window's light/dark appearance by itself
-	// (color-scheme), and the two backgrounds hold the same two tones the
-	// document paints, so nothing flashes white before the page paints.
-	v, err := w.NewWebView(mygo.WebViewOptions{BackgroundColor: "light-dark(#fbfaf7, #14161a)"})
+	// The page is coloured from the app theme and not from the document's own
+	// fixed light / dark pair, and the web view's background is the same color
+	// the document paints, so nothing flashes white before the page paints.
+	v, err := w.NewWebView(mygo.WebViewOptions{BackgroundColor: cssColor(t.Background)})
 	if err != nil {
 		// No usable web view after all (a runtime that is installed but
 		// cannot start, say): show the native text instead of an empty page.
@@ -128,24 +137,103 @@ func (a *App) helpEnsureView() *helpState {
 		st.err = err.Error()
 		return st
 	}
-	v.Page().LoadHTML(helpDocHTML, "")
+	st.colored = helpPaletteCSS(t)
+	v.Page().LoadHTML(helpDocFor(st.colored), "")
 	st.view = v
 	return st
+}
+
+// helpRecolor loads the guide again when the app theme changed under the web
+// view: the palette block and the web view's own background follow the theme
+// the rest of the window is drawn with.
+func (a *App) helpRecolor(st *helpState, t *ui.Theme) {
+	css := helpPaletteCSS(t)
+	if st.view == nil || st.view.IsDestroyed() || st.colored == css {
+		return
+	}
+	st.colored = css
+	_ = st.view.SetBackgroundColor(cssColor(t.Background))
+	st.view.Page().LoadHTML(helpDocFor(css), "")
 }
 
 // helpView draws the help page: the embedded document in the web view, or the
 // same document as native scrolled text when there is no web view.
 func (a *App) helpView(c *ui.Context) {
 	t := a.applyTheme(c)
-	st := a.helpEnsureView()
+	st := a.helpEnsureView(t)
 
-	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().Children(func() {
 		if st.view != nil && !st.fallback && !st.view.IsDestroyed() {
+			a.helpRecolor(st, t)
 			ui.WebView(c, st.view).Grow(1).FillWidth()
 			return
 		}
 		a.helpTextView(c, t, st)
 	})
+}
+
+// helpPaletteCSS is the :root block that colours the guide from an app theme:
+// every variable the document defines for its own fixed light / dark pair is
+// set from the palette the rest of the window draws with, so the page is
+// 树影's greens or 灯火's lamp light like the page around it. The tints
+// (code, tables, callouts) are mixed from the page color and the theme's own
+// text and signal colors, which keeps them readable in all six themes.
+func helpPaletteCSS(t *ui.Theme) string {
+	bg := t.Background
+	panel := t.Surface.Over(bg)
+	line := t.Border.Over(bg)
+	side := bg.Mix(panel, 0.6)
+	scheme := "light"
+	if t.Dark {
+		scheme = "dark"
+	}
+	return fmt.Sprintf("  :root {\n"+
+		"    color-scheme: %s;\n"+
+		"    --bg: %s;\n"+
+		"    --panel: %s;\n"+
+		"    --side: %s;\n"+
+		"    --side-line: %s;\n"+
+		"    --text: %s;\n"+
+		"    --muted: %s;\n"+
+		"    --line: %s;\n"+
+		"    --accent: %s;\n"+
+		"    --accent-soft: %s;\n"+
+		"    --code-bg: %s;\n"+
+		"    --th-bg: %s;\n"+
+		"    --zebra: %s;\n"+
+		"    --kbd-bg: %s;\n"+
+		"    --note-bg: %s;\n"+
+		"    --note-bar: %s;\n"+
+		"    --note-ink: %s;\n"+
+		"    --warn-bg: %s;\n"+
+		"    --warn-bar: %s;\n"+
+		"    --warn-ink: %s;\n"+
+		"    --tip-bg: %s;\n"+
+		"    --tip-bar: %s;\n"+
+		"    --tip-ink: %s;\n"+
+		"  }\n",
+		scheme,
+		cssColor(bg), cssColor(panel), cssColor(side), cssColor(line),
+		cssColor(t.Text), cssColor(t.TextMuted), cssColor(line),
+		cssColor(t.Accent), cssColor(bg.Mix(t.Accent, 0.16)),
+		cssColor(bg.Mix(t.Text, 0.06)), cssColor(bg.Mix(t.Text, 0.05)),
+		cssColor(bg.Mix(t.Text, 0.03)), cssColor(bg.Mix(t.Text, 0.08)),
+		cssColor(bg.Mix(t.Warning, 0.14)), cssColor(t.Warning), cssColor(t.Warning),
+		cssColor(bg.Mix(t.Danger, 0.14)), cssColor(t.Danger), cssColor(t.Danger),
+		cssColor(bg.Mix(t.Accent, 0.14)), cssColor(t.Accent), cssColor(t.Accent))
+}
+
+// helpDocFor puts a generated :root block last inside the document's own
+// <style>: the fixed light palette and its @media (prefers-color-scheme: dark)
+// twin stay as the fallback for anyone opening the file itself, and the
+// generated block — same specificity, later in the sheet — wins in the web
+// view.
+func helpDocFor(css string) string {
+	i := strings.Index(helpDocHTML, "</style>")
+	if i < 0 {
+		return helpDocHTML
+	}
+	return helpDocHTML[:i] + css + helpDocHTML[i:]
 }
 
 // helpTextView is the fallback: the document as native scrolled text, so the

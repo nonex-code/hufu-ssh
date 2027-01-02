@@ -10,8 +10,8 @@ import (
 )
 
 // File kinds, as a file manager colors them: what it is comes before what it
-// is called. The colors are tuned for the black and white themes, so they stay
-// legible on both pages.
+// is called. The colors come from the app theme (fileColor), so they stay
+// legible in every theme and follow it rather than a fixed light/dark pair.
 type fileKind int
 
 const (
@@ -75,40 +75,28 @@ func kindOf(e agent.FileEntry) fileKind {
 	return fileNormal
 }
 
-// fileColor is the name's color in the file pane.
+// fileColor is the name's color in the file pane: every color is taken from or
+// mixed out of the app theme, so the six themes keep their own look (树影's
+// greens, 灯火's lamp light) instead of the fixed GitHub hexes that only knew
+// light from dark. The reading stays the one a file manager uses: folders wear
+// the accent, executables the theme's success color, archives its warning,
+// special files its danger; links and media files take a mix of the accent
+// with the success / danger side so each kind has its own color; hidden names
+// stay muted and ordinary files keep the text color.
 func fileColor(e agent.FileEntry, t *ui.Theme) ui.Color {
-	if t.Dark {
-		switch kindOf(e) {
-		case fileDir:
-			return ui.Hex("#58a6ff")
-		case fileLink:
-			return ui.Hex("#39c5cf")
-		case fileExec:
-			return ui.Hex("#3fb950")
-		case fileArchive:
-			return ui.Hex("#d29922")
-		case fileMedia:
-			return ui.Hex("#bc8cff")
-		case fileSpecial:
-			return ui.Hex("#ff7b72")
-		case fileHidden:
-			return t.TextMuted
-		}
-		return t.Text
-	}
 	switch kindOf(e) {
 	case fileDir:
-		return ui.Hex("#0969da")
+		return t.Accent
 	case fileLink:
-		return ui.Hex("#1b7c83")
+		return t.Accent.Mix(t.Success, 0.5)
 	case fileExec:
-		return ui.Hex("#1a7f37")
+		return t.Success
 	case fileArchive:
-		return ui.Hex("#9a6700")
+		return t.Warning
 	case fileMedia:
-		return ui.Hex("#8250df")
+		return t.Accent.Mix(t.Danger, 0.5)
 	case fileSpecial:
-		return ui.Hex("#cf222e")
+		return t.Danger
 	case fileHidden:
 		return t.TextMuted
 	}

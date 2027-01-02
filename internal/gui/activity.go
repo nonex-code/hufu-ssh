@@ -42,7 +42,7 @@ func (a *App) activityView(c *ui.Context) {
 	st := a.activityFilter()
 	entries := filterAudit(s.activity, st.filter)
 
-	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().Children(func() {
 		ui.Row(c).Padding(20, 18).Gap(gapMid).AlignItems(ui.Center).Children(func() {
 			ui.Textf(c, tr("活动日志 · %d"), len(entries)).FontSize(fontPage).Bold()
 			ui.Spacer(c)
