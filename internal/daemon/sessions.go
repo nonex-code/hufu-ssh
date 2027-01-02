@@ -339,9 +339,14 @@ func (st *sessionStore) startReaper(done <-chan struct{}) {
 }
 
 // closeAll kills every session still open. The server is going away, so its
-// PTYs are; the reason is the same one a session_close sends.
+// PTYs are; the reason is the same one a session_close sends. The readers are
+// dropped first: nobody is left to read, and shutdown must not block on a
+// client that stopped reading.
 func (st *sessionStore) closeAll() {
 	for _, s := range st.snapshot() {
+		s.mu.Lock()
+		s.outs = map[string]*sessionOut{}
+		s.mu.Unlock()
 		s.finish("killed")
 	}
 }
