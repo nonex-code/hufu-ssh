@@ -114,11 +114,19 @@ func cmdServerRestore(args []string) int {
 	if dir == "" {
 		return failResp(op, proto.ErrUsage, "--data-dir is required\n"+restoreUsage)
 	}
-	// A server answering on the default endpoint while we restore into the
-	// default data directory would keep writing to files we are replacing.
-	if ep, eerr := endpointFor(f); eerr == nil && sameDir(dir, defaultDataDir()) && endpointAlive(ep) {
-		return failResp(op, proto.ErrBlocked,
-			"a server is answering on the endpoint: stop it before restoring into its data directory")
+	// A server answering on the endpoint while we restore into a directory
+	// that already looks like a data directory (a vault or server.json is
+	// there) would keep writing files we are replacing — and the default
+	// endpoint's lock lives in the runtime directory, not in this one, so the
+	// directory check alone cannot see it. Refuse unless --force, which
+	// proceeds with a warning.
+	warnLive := false
+	if ep, eerr := endpointFor(f); eerr == nil && looksLikeDataDir(dir) && endpointAlive(ep) {
+		if !f.bool("force") {
+			return failResp(op, proto.ErrBlocked,
+				"a server is answering on the endpoint and "+dir+" looks like a data directory (vault or server.json is there): stop the server first, or pass --force to overwrite it while it runs")
+		}
+		warnLive = true
 	}
 	res, err := backup.Restore(backup.RestoreOptions{Archive: f.pos[0], DataDir: dir, Force: f.bool("force")})
 	if err != nil {
@@ -131,17 +139,20 @@ func cmdServerRestore(args []string) int {
 			return failResp(op, proto.ErrConfig, err.Error())
 		}
 	}
-	return writeJSONLine(map[string]any{
+	out := map[string]any{
 		"ok": true, "action": op, "archive": f.pos[0], "data_dir": dir,
 		"files": res.Files, "monitor_files": res.MonitorFiles, "ai_sessions": res.AISessions,
 		"manifest": res.Manifest,
 		"note": fmt.Sprintf("includes ai-sessions (%d conversations) and monitor/ (%d files, raw remote output kept as the daemon wrote it)",
 			res.AISessions, res.MonitorFiles),
-	})
+	}
+	if warnLive {
+		out["warning"] = "a server was answering on the endpoint while this restore ran: restart it so it reads the restored files instead of what it still holds"
+	}
+	return writeJSONLine(out)
 }
 
-// backupDataDir resolves --data-dir, defaulting to ~/.hufu-ssh like every other
-// server subcommand.
+// backupDataDir resolves --data-dir, defaulting to ~/.hufu-ssh like every other server subcommand.
 func backupDataDir(f *flags) (string, error) {
 	if d := strings.TrimSpace(f.str("data-dir", "")); d != "" {
 		return d, nil
@@ -149,26 +160,18 @@ func backupDataDir(f *flags) (string, error) {
 	return appdir.Dir()
 }
 
-// defaultDataDir is the data directory a server uses when nobody names one;
-// the restore guard compares the target against it.
-func defaultDataDir() string {
-	d, err := appdir.Dir()
-	if err != nil {
-		return ""
+// looksLikeDataDir reports whether dir already holds what every server data
+// directory has: the vault or the server identity. It is how the restore guard
+// tells "a directory a server may be using" from a fresh target — the endpoint
+// probe alone cannot, because a server may run from any --data-dir while the
+// default endpoint is the one answering.
+func looksLikeDataDir(dir string) bool {
+	for _, name := range []string{"vault", "server.json"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
 	}
-	return d
-}
-
-func sameDir(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	aa, err1 := filepath.Abs(a)
-	bb, err2 := filepath.Abs(b)
-	if err1 != nil || err2 != nil {
-		return a == b
-	}
-	return strings.EqualFold(aa, bb)
+	return false
 }
 
 // endpointAlive reports whether something answers a dial on ep. It is a

@@ -185,7 +185,7 @@ func usage(w *os.File) {
         one JSON object with the pairing URL, the server pin and the expiry.
   hufu-ssh server device list | revoke <id> [--data-dir DIR]
         (on the server machine) Show the pairing ledger (server.json) or
-$1
+        revoke one device; a revoked device is refused at its next handshake.
   hufu-ssh server backup --out FILE [--data-dir DIR] [--no-ai-sessions]
                         [--no-facts] [--monitor-days N]
         Archive one server data directory (server.json, the vault as ciphertext
@@ -197,7 +197,10 @@ $1
         0 = all).
   hufu-ssh server restore FILE --data-dir DIR [--force]
         Unpack a backup into a data directory. Refuses a directory a server is
-        using and a non-empty target without --force; checks every file against
+        using (the endpoint lock inside it, or a server answering on the endpoint
+        when the target already holds a vault or server.json — stop the server
+        first, or pass --force and read the warning) and a non-empty target
+        without --force; checks every file against
         MANIFEST.json before writing; rebuilds 0700 directories and 0600 files;
         never restores server-state.json; never starts a server (the vault is
         unlocked by the next serve). Prints one JSON object with the counts and

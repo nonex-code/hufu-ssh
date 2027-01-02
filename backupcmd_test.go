@@ -46,6 +46,7 @@ type backupCLIOut struct {
 	Files   int    `json:"files"`
 	AISess  int    `json:"ai_sessions"`
 	Monitor int    `json:"monitor_files"`
+	Warning string `json:"warning"`
 	Error   *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
@@ -191,38 +192,50 @@ func TestServerRestoreCLIRefusals(t *testing.T) {
 	}
 }
 
-// TestServerRestoreCLIEndpointGuard: restoring into the default data directory
-// while a server answers on the endpoint is refused before anything is read.
+// TestServerRestoreCLIEndpointGuard: a server answering on the endpoint while
+// the restore target already looks like a data directory is refused; a fresh
+// target is never refused, and --force goes through with a warning.
 func TestServerRestoreCLIEndpointGuard(t *testing.T) {
 	src := backupFixture(t)
 	archive := filepath.Join(t.TempDir(), "backup.tgz")
 	if code, got, _ := runBackupCLI(t, "backup", "--data-dir", src, "--out", archive); code != 0 || !got.OK {
 		t.Fatalf("backup failed: %d %+v", code, got.Error)
 	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
 	old := endpointAlive
 	endpointAlive = func(ipc.Endpoint) bool { return true }
 	t.Cleanup(func() { endpointAlive = old })
 
-	defaultDir := filepath.Join(home, ".hufu-ssh")
-	code, got, _ := runBackupCLI(t, "restore", archive, "--data-dir", defaultDir)
+	liveDir := t.TempDir()
+	writeTree(t, liveDir, "vault", "OLD-CIPHERTEXT")
+	code, got, _ := runBackupCLI(t, "restore", archive, "--data-dir", liveDir)
 	if code != 5 || got.OK || got.Error == nil || got.Error.Code != "blocked" {
-		t.Fatalf("live endpoint: exit=%d ok=%v err=%+v, want blocked/5", code, got.OK, got.Error)
+		t.Fatalf("live endpoint + data dir: exit=%d ok=%v err=%+v, want blocked/5", code, got.OK, got.Error)
 	}
-	if _, err := os.Stat(filepath.Join(defaultDir, "vault")); err == nil {
-		t.Fatalf("the guarded restore wrote anyway")
+	if body, _ := os.ReadFile(filepath.Join(liveDir, "vault")); string(body) != "OLD-CIPHERTEXT" {
+		t.Fatalf("blocked restore changed the vault: %q", body)
 	}
 
-	// with the endpoint quiet the same command restores into the default dir.
-	endpointAlive = func(ipc.Endpoint) bool { return false }
-	code, got, _ = runBackupCLI(t, "restore", archive, "--data-dir", defaultDir)
-	if code != 0 || !got.OK {
-		t.Fatalf("quiet endpoint: exit=%d ok=%v err=%+v", code, got.OK, got.Error)
+	code, got, _ = runBackupCLI(t, "restore", archive, "--data-dir", liveDir, "--force")
+	if code != 0 || !got.OK || got.Warning == "" {
+		t.Fatalf("--force with live endpoint: exit=%d ok=%v warning=%q err=%+v", code, got.OK, got.Warning, got.Error)
 	}
-	if _, err := os.Stat(filepath.Join(defaultDir, "vault")); err != nil {
-		t.Fatalf("restore into the default dir did not write the vault: %v", err)
+	if body, _ := os.ReadFile(filepath.Join(liveDir, "vault")); string(body) != "CIPHERTEXT" {
+		t.Fatalf("forced restore did not write the vault: %q", body)
+	}
+
+	// a fresh target is not refused: nothing there can belong to a running server
+	fresh := filepath.Join(t.TempDir(), "brand-new")
+	code, got, _ = runBackupCLI(t, "restore", archive, "--data-dir", fresh)
+	if code != 0 || !got.OK || got.Warning != "" {
+		t.Fatalf("fresh target with live endpoint: exit=%d ok=%v warning=%q err=%+v", code, got.OK, got.Warning, got.Error)
+	}
+
+	// with the endpoint quiet the same data-looking target restores quietly
+	endpointAlive = func(ipc.Endpoint) bool { return false }
+	quiet := t.TempDir()
+	writeTree(t, quiet, "vault", "OLD")
+	code, got, _ = runBackupCLI(t, "restore", archive, "--data-dir", quiet, "--force")
+	if code != 0 || !got.OK || got.Warning != "" {
+		t.Fatalf("quiet endpoint: exit=%d ok=%v warning=%q err=%+v", code, got.OK, got.Warning, got.Error)
 	}
 }

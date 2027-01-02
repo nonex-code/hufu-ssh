@@ -112,7 +112,14 @@ var ErrTargetNotEmpty = errors.New("restore target is not empty (use --force to 
 var ErrInUse = errors.New("restore target is in use by a running server (stop it first)")
 
 // InUse reports whether dir holds the markers of a server that is up: the
-// single-instance lock or an endpoint socket.
+// single-instance lock or an endpoint socket inside the directory itself.
+//
+// The default endpoint lives in the runtime directory, not in the data
+// directory, so on a stock install this check is false even while a server
+// runs: the CLI also probes the endpoint (see cmdServerRestore) and refuses a
+// live server whose data directory looks like this target. A server placed
+// with its endpoint inside its data directory is caught here, before anything
+// is read.
 func InUse(dir string) bool {
 	for _, name := range []string{LockName, SocketName} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
