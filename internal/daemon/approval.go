@@ -190,8 +190,9 @@ func (h *approvalHub) ask(ctx context.Context, ap proto.Approval) (allow bool, c
 	}
 }
 
-// pendingList returns every approval still waiting for an answer, oldest
-// first. It is the answer to the approval_list op.
+// pendingList returns every approval still waiting for an answer, in id
+// order (deterministic; proto.Approval carries no creation time, so the order
+// says nothing about age). It is the answer to the approval_list op.
 func (h *approvalHub) pendingList() []proto.Approval {
 	h.mu.Lock()
 	type entry struct {

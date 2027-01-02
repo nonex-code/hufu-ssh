@@ -246,13 +246,27 @@ func New(opts Options) (*Server, error) {
 		// that exists right now.
 		s.protectedPrefixes = append(s.protectedPrefixes, filepath.Clean(auditPath))
 	}
-	if dir, derr := appdir.Dir(); derr == nil {
-		// Server-side state the client has no business reading or overwriting:
-		// the copilot transcripts and the monitor history.
+	// Server-side state the client has no business reading or overwriting: the
+	// copilot transcripts and the monitor history. They live beside the vault,
+	// so a server started with --vault /srv/hufu/vault keeps them under
+	// /srv/hufu — the data directory is derived from the vault path, with the
+	// per-user default as a second candidate for a vault stored elsewhere.
+	seenState := map[string]bool{}
+	addStateDirs := func(dir string) {
+		if dir == "" || seenState[dir] {
+			return
+		}
+		seenState[dir] = true
 		s.protected = append(s.protected,
 			filepath.Join(dir, "ai-sessions"),
 			filepath.Join(dir, "monitor"),
 		)
+	}
+	if opts.VaultPath != "" {
+		addStateDirs(filepath.Dir(opts.VaultPath))
+	}
+	if dir, derr := appdir.Dir(); derr == nil {
+		addStateDirs(dir)
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		s.protected = append(s.protected, filepath.Join(home, ".ssh"))

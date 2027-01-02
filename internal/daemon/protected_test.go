@@ -51,6 +51,20 @@ func TestProtectedPathsCoverAuditArchivesAndServerState(t *testing.T) {
 		}
 	}
 
+	// A server started with --vault /srv/hufu/vault keeps its state beside the
+	// vault; those directories are protected too, not just ~/.hufu-ssh.
+	if _, err := s.checkLocalPath(filepath.Join(dir, "ai-sessions", "chat-1.jsonl"), nil, false); err == nil {
+		t.Fatal("the vault's own data directory must be protected as well (ai-sessions)")
+	} else {
+		var ce *CodedError
+		if !errors.As(err, &ce) || ce.Code != proto.ErrPathDenied {
+			t.Fatalf("ai-sessions beside the vault: error = %v, want path_denied", err)
+		}
+	}
+	if _, err := s.checkLocalPath(filepath.Join(dir, "monitor", "web1", "raw.jsonl.gz"), nil, false); err == nil {
+		t.Fatal("the vault's own data directory must be protected as well (monitor)")
+	}
+
 	allowed := []string{
 		filepath.Join(dir, "audit.log2"), // shares the prefix letters only
 		filepath.Join(dir, "notes.txt"),
