@@ -18,6 +18,11 @@ func init() {
 		"分屏格":      "Pane",
 		"新建标签页":    "New tab page",
 		"关闭 ":      "Close ",
+		// The crash record (crash.go).
+		"界面绘制出错（已记入崩溃日志）":                              "This view failed to draw (recorded in the crash log)",
+		"程序仍在运行；重新打开窗口或重启后若仍出现，请把上面的 crash.log 发给开发者。": "The app is still running; if it keeps happening, send the crash.log above to the developers.",
+		"上次异常退出（": "The last run ended with a crash (",
+		"），详情见 ":  "), details in ",
 	} {
 		if _, ok := enCatalog[zh]; !ok {
 			enCatalog[zh] = en

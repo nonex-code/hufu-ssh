@@ -483,10 +483,14 @@ func (tb *terminalTab) mode() tabMode {
 func (tb *terminalTab) isLocal() bool { return tb.localShell != nil }
 
 func (a *App) activeTerminal() *terminalTab {
-	if a.activeTab < 0 || a.activeTab >= len(a.tabs) {
+	// One snapshot of the header: a check and an index against two loads of
+	// a.tabs can go out of range when another goroutine closes a tab (the AI's
+	// terminal tools read this off the main thread).
+	tabs, i := a.tabs, a.activeTab
+	if i < 0 || i >= len(tabs) {
 		return nil
 	}
-	return a.tabs[a.activeTab]
+	return tabs[i]
 }
 
 // --- view --------------------------------------------------------------------

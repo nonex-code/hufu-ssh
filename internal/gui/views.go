@@ -27,6 +27,9 @@ func (a *App) view(c *ui.Context) {
 			a.unlockPane(c, t, s.phase, s.needsVault, s.errMsg)
 			return
 		}
+		// A stale active index / pane reference / page in front is put right
+		// before anything reads it (split.go: validateSplit).
+		a.validateSplit()
 		a.syncTitle()
 		a.tabStrip(c, t, s)
 
@@ -939,6 +942,9 @@ func (a *App) startPage(c *ui.Context, t *ui.Theme, s uiState) {
 				a.addServerButton(c, t, s.hosts)
 			})
 			ui.Text(c, a.quickHint(s.hosts)).FontSize(fontSmall).TextColor(t.TextMuted)
+			if notice := a.crashNotice(); notice != "" {
+				ui.Text(c, notice).FontSize(fontSmall).TextColor(t.Warning)
+			}
 			a.flashLine(c, t)
 			a.localShellRow(c, t)
 			a.hostList(c, t, s)

@@ -93,7 +93,11 @@ type App struct {
 	// opened). Main thread only, like the tabs.
 	split      *tabSplit
 	focusQuick bool
-	nextTab    int // id allocator for tabs
+	// crashAtStart is when the crash log was last written before this launch,
+	// when that was recent: the start page says the last run ended badly
+	// (crash.go). Guarded by the mutex.
+	crashAtStart time.Time
+	nextTab      int // id allocator for tabs
 	// refocusTerm asks the frame being built to give the active tab's
 	// terminal the keyboard (issue #20): a click on a toolbar button or a
 	// tab, or the terminal coming back into view, moves or replaces the
@@ -342,8 +346,12 @@ func Run(opts Options) error {
 		// included). The view keeps clear of them via Context.TitleBar.
 		TitleBarStyle:  mygo.TitleBarHidden,
 		TitleBarHeight: int(titleBarH),
-		Content:        ui.View(a.view),
+		// A panic inside a frame is recorded (crash.go) and the frame draws a
+		// short line: one bad frame must not take the window down.
+		Content: ui.View(guardedView("main window view", a.view)),
 	}
+	// A crash record from the last run is news worth one line on the start page.
+	a.noteCrashAtStart()
 
 	update.CleanupOld()
 	mygo.App.WhenReady(func() {
@@ -441,13 +449,23 @@ func (a *App) invalidate() {
 }
 
 // onMain runs fn on the main thread in the real app, and inline when there is
-// no window (tests).
+// no window (tests). A panic inside fn is recorded in the crash log instead of
+// ending the process: these are the callbacks the agent, the dial and the
+// terminal hand back to the window.
 func (a *App) onMain(fn func()) {
-	if a.window() == nil {
+	guarded := func() {
+		defer func() {
+			if r := recover(); r != nil {
+				RecordCrash("onMain", r, nil)
+			}
+		}()
 		fn()
+	}
+	if a.window() == nil {
+		guarded()
 		return
 	}
-	mygo.RunOnMain(fn)
+	mygo.RunOnMain(guarded)
 }
 
 // --- state accessors ---------------------------------------------------------

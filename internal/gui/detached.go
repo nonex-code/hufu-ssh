@@ -152,7 +152,7 @@ func (a *App) openDetachedWindow(d *detachedWindow, at ui.Point, w, h int) {
 		MinHeight: detachedMinH,
 		X:         a.detachX(at),
 		Y:         a.detachY(at),
-		Content:   ui.View(func(c *ui.Context) { a.detachedWindowView(c, d) }),
+		Content:   ui.View(guardedView("detached window view", func(c *ui.Context) { a.detachedWindowView(c, d) })),
 	}
 	win := newWin(opts)
 	if win == nil {

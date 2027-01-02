@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -28,6 +29,18 @@ import (
 )
 
 func main() {
+	// Nothing may vanish without a trace: a panic on the way up is written to
+	// ~/.hufu-ssh/crash.log (the window has no console to print to) and the
+	// process leaves with status 3. Fatal errors that cannot be recovered at
+	// all (a concurrent map write, a panic in a goroutine nobody recovers) go
+	// to the same file through the runtime's own crash output.
+	defer func() {
+		if r := recover(); r != nil {
+			gui.RecordCrash("main", r, debug.Stack())
+			os.Exit(3)
+		}
+	}()
+	gui.EnableFatalCrashOutput()
 	// An install upgraded from the pre-rename build keeps its vault: move
 	// ~/.ai-ssh to ~/.hufu-ssh once, before anything reads it.
 	_ = appdir.Migrate()
@@ -515,6 +528,9 @@ func cmdGUI(args []string) int {
 	if err := vtlib.Ensure(); err != nil {
 		log.Printf("terminal library: %v", err)
 	}
+	// The window has no console: point the runtime's crash output at crash.log
+	// as well, so even a fatal error leaves a stack behind.
+	gui.EnableFatalCrashOutput()
 	if err := gui.Run(gui.Options{
 		VaultPath: vp,
 		Endpoint:  ep,
