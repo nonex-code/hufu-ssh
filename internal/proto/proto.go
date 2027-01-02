@@ -180,8 +180,12 @@ const (
 	// ErrAlreadyDecided: the approval was already answered (or timed out)
 	// before this answer arrived. First answer wins.
 	ErrAlreadyDecided = "approval_already_decided"
-	ErrInternal       = "internal"
-	ErrLocked         = "locked"
+	// ErrConfigStale: a config_edit carried if_rev but the catalogue has moved
+	// on since (another writer saved first). The response carries the current
+	// rev beside the error; the edit was not applied.
+	ErrConfigStale = "config_stale"
+	ErrInternal    = "internal"
+	ErrLocked      = "locked"
 	// ErrUnlockRequired: the vault is locked and nobody could be asked for
 	// the master password (no window, no terminal, no askpass helper).
 	ErrUnlockRequired = "unlock_required"
@@ -267,6 +271,11 @@ type Response struct {
 	Action   string `json:"action,omitempty"`
 	Host     string `json:"host,omitempty"`
 	ExitCode *int   `json:"exit_code,omitempty"`
+	// Rev is the catalogue revision the reply was read or written at: set on
+	// OpHosts (hosts and clusters travel together), on a successful
+	// config_edit and beside a config_stale refusal. Nil where it means
+	// nothing. A pointer so rev 0 is still written.
+	Rev *int64 `json:"rev,omitempty"`
 
 	Stdout      string `json:"stdout,omitempty"`
 	Stderr      string `json:"stderr,omitempty"`

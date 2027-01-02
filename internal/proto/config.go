@@ -48,6 +48,12 @@ type ConfigEdit struct {
 	Host    *HostEdit    `json:"host,omitempty"`
 	Cluster *ClusterEdit `json:"cluster,omitempty"`
 	Forward *ForwardEdit `json:"forward,omitempty"`
+	// IfRev is the catalogue revision the caller read before building this
+	// edit (the rev field of the hosts / config_edit reply). When set and the
+	// catalogue has moved on, the edit is refused with config_stale and
+	// nothing is written. Nil means last-write-wins (an older client that
+	// never saw a rev keeps working unchanged).
+	IfRev *int64 `json:"if_rev,omitempty"`
 }
 
 // HostEdit is the part of one host a host_save changes. Scalar fields are
