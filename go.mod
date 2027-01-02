@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/egoist/mygo v0.8.3
+	github.com/egoist/mygo v0.11.1
 	github.com/go-gocel/gocel v0.10.0
 	github.com/pkg/sftp v1.13.12
 	golang.org/x/crypto v0.58.0
