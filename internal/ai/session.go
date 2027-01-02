@@ -56,6 +56,7 @@ type ToolCallEnd struct {
 type Session struct {
 	agent        *gocel.Agent
 	conv         conversation.Conversation
+	ctxConv      *ctxConversation
 	cfg          config.AIConfig
 	systemPrompt string
 	ctxProvider  ContextProvider
@@ -66,6 +67,81 @@ type Session struct {
 	deltas   chan FrameDelta
 	cancel   context.CancelFunc
 	done     chan struct{} // closed when send goroutine exits
+}
+
+// ctxConversation wraps the window conversation and appends this turn's
+// dynamic context as one temporary user message at the END of the context the
+// model receives — never appended to the conversation itself.
+//
+// Why at the end: a provider's prompt prefix cache keys on the request prefix.
+// The system charter is the first message and the tool schemas follow it; if
+// the per-turn context (active host, terminal state, last command, health
+// summary) were merged into the system prompt, that prefix would change every
+// turn and every step and every cached prefix would miss. Appending the
+// context last leaves system + tools + history byte-identical, so the cache
+// keeps hitting on everything except the tail.
+//
+// Because the message is never appended to the window it does not enter the
+// transcript, the compaction boundary or a saved session: Transcript,
+// Compaction and Restore are forwarded to the window unchanged.
+type ctxConversation struct {
+	conversation.Conversation
+	mu  sync.Mutex
+	ctx string // this turn's snapshot; "" = append nothing
+}
+
+// set replaces the turn's snapshot; "" clears it (at turn end).
+func (c *ctxConversation) set(s string) {
+	c.mu.Lock()
+	c.ctx = s
+	c.mu.Unlock()
+}
+
+// snapshot returns the current turn's context text ("" when none).
+func (c *ctxConversation) snapshot() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ctx
+}
+
+// Context returns the conversation's model context (system charter first,
+// then the bounded history) with this turn's dynamic context appended as the
+// last user message. An empty snapshot returns the conversation's own context
+// untouched.
+func (c *ctxConversation) Context(ctx context.Context) []*model.Message {
+	base := c.Conversation.Context(ctx)
+	s := c.snapshot()
+	if s == "" {
+		return base
+	}
+	out := make([]*model.Message, 0, len(base)+1)
+	out = append(out, base...)
+	out = append(out, model.NewUserMessage("## 当前上下文\n"+s))
+	return out
+}
+
+// Transcript forwards the window's own transcript, so Snapshot() and a saved
+// session never see the temporary context message.
+func (c *ctxConversation) Transcript() []*model.Message {
+	if t, ok := c.Conversation.(interface{ Transcript() []*model.Message }); ok {
+		return t.Transcript()
+	}
+	return nil
+}
+
+// Compaction forwards the window's compaction checkpoint.
+func (c *ctxConversation) Compaction() *window.Compaction {
+	if w, ok := c.Conversation.(interface{ Compaction() *window.Compaction }); ok {
+		return w.Compaction()
+	}
+	return nil
+}
+
+// Restore forwards a saved checkpoint to the window.
+func (c *ctxConversation) Restore(cp *window.Compaction) {
+	if w, ok := c.Conversation.(interface{ Restore(*window.Compaction) }); ok {
+		w.Restore(cp)
+	}
 }
 
 // SessionMessage is a UI-agnostic message in the session log.
@@ -92,9 +168,11 @@ func newSession(agent *gocel.Agent, cfg config.AIConfig, systemPrompt string, pr
 	if len(providers) > 0 {
 		provider = providers[0]
 	}
+	conv := &ctxConversation{Conversation: agent.NewConversation()}
 	return &Session{
 		agent:        agent,
-		conv:         agent.NewConversation(),
+		conv:         conv,
+		ctxConv:      conv,
 		cfg:          cfg,
 		systemPrompt: systemPrompt,
 		ctxProvider:  provider,
@@ -103,19 +181,21 @@ func newSession(agent *gocel.Agent, cfg config.AIConfig, systemPrompt string, pr
 	}
 }
 
-// turnPrompt adds this turn's dynamic context to the static system prompt.
-// The context is per turn, so it never accumulates in the saved transcript.
-func (s *Session) turnPrompt() string {
-	base := s.systemPrompt
+// turnContext snapshots this turn's dynamic context: the active host, the
+// terminal state, the last command and the health summary the window supplies.
+// It is sent as a temporary user message at the end of the model context (see
+// ctxConversation) instead of being merged into the system prompt, so the
+// cached request prefix (system charter + tool schemas + history) stays the
+// same every turn and every step. Empty when there is nothing to say.
+func (s *Session) turnContext() string {
 	if s.ctxProvider == nil {
-		return base
+		return ""
 	}
 	ctx := strings.TrimSpace(s.ctxProvider())
 	if ctx == "" {
-		return base
+		return ""
 	}
-	ctx = TruncateContext(ctx, MaxContextBytes)
-	return JoinContext(base, "## 当前上下文\n"+ctx)
+	return TruncateContext(ctx, MaxContextBytes)
 }
 
 // Send submits a user message and runs one turn asynchronously.
@@ -141,11 +221,22 @@ func (s *Session) Send(ctx context.Context, userText string) error {
 
 	input := s.agent.TurnInput(userText)
 	input.StreamMode = true
-	input.SystemPrompt = s.turnPrompt()
+	// The system charter is the request's prefix and must not change between
+	// turns or steps: a provider's prompt prefix cache keys on it. This turn's
+	// dynamic context is snapshotted once, here, and travels as a temporary
+	// message at the end of the model context (ctxConversation), so every step
+	// of the turn sends the same text and the prefix stays byte-identical.
+	input.SystemPrompt = s.systemPrompt
+	if s.ctxConv != nil {
+		s.ctxConv.set(s.turnContext())
+	}
 
 	go func() {
 		defer cancel()
 		defer func() {
+			if s.ctxConv != nil {
+				s.ctxConv.set("") // the turn is over: the context message goes with it
+			}
 			s.mu.Lock()
 			s.running = false
 			if len(s.messages) > 0 && s.messages[len(s.messages)-1].Role == "ai" {

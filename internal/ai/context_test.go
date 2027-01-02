@@ -1,8 +1,11 @@
 package ai
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/go-gocel/gocel/model"
 )
 
 func TestTruncateContextKeepsRunes(t *testing.T) {
@@ -16,15 +19,66 @@ func TestTruncateContextKeepsRunes(t *testing.T) {
 	}
 }
 
-func TestSessionTurnPromptIncludesContext(t *testing.T) {
+// The turn's dynamic context is a value of its own now: it no longer goes into
+// the system prompt (which must stay constant for the provider's prefix cache)
+// but rides at the end of the model context as a temporary user message.
+func TestSessionTurnContextCarriesTheBlocks(t *testing.T) {
 	s := &Session{
 		systemPrompt: "base",
 		ctxProvider:  func() string { return "host: prod" },
 	}
-	got := s.turnPrompt()
-	if !strings.Contains(got, "base") || !strings.Contains(got, "当前上下文") || !strings.Contains(got, "host: prod") {
-		t.Fatalf("prompt = %q", got)
+	got := s.turnContext()
+	if !strings.Contains(got, "host: prod") {
+		t.Fatalf("turn context = %q", got)
 	}
+	// The static system prompt is never touched by the turn's context.
+	if s.systemPrompt != "base" {
+		t.Fatalf("system prompt changed: %q", s.systemPrompt)
+	}
+
+	// A conversation without a snapshot is passed through unchanged; with one
+	// the temporary message is appended last and never enters the transcript.
+	inner := &stubConversation{sys: "base"}
+	inner.Append(model.NewUserMessage("hi"))
+	conv := &ctxConversation{Conversation: inner}
+	if n := len(conv.Context(context.Background())); n != 2 {
+		t.Fatalf("context without a snapshot = %d messages, want 2", n)
+	}
+	conv.set(got)
+	msgs := conv.Context(context.Background())
+	if len(msgs) != 3 {
+		t.Fatalf("context with a snapshot = %d messages, want 3", len(msgs))
+	}
+	last := msgs[len(msgs)-1]
+	if last.Role != model.RoleUser || !strings.HasPrefix(last.Content, "## 当前上下文\n") || !strings.Contains(last.Content, "host: prod") {
+		t.Fatalf("temporary context message = %+v", last)
+	}
+	if n := len(conv.Transcript()); n != 1 {
+		t.Fatalf("the temporary message leaked into the transcript: %d messages", n)
+	}
+	conv.set("")
+	if n := len(conv.Context(context.Background())); n != 2 {
+		t.Fatalf("context after clearing = %d messages, want 2", n)
+	}
+}
+
+// stubConversation is a minimal conversation.Conversation that also carries the
+// window's Transcript, so the wrapper's forwarding can be checked.
+type stubConversation struct {
+	sys  string
+	msgs []*model.Message
+}
+
+func (c *stubConversation) SetSystemPrompt(p string)      { c.sys = p }
+func (c *stubConversation) Compact(context.Context) error { return nil }
+func (c *stubConversation) Append(m ...*model.Message)    { c.msgs = append(c.msgs, m...) }
+func (c *stubConversation) Transcript() []*model.Message  { return c.msgs }
+func (c *stubConversation) Context(context.Context) []*model.Message {
+	out := make([]*model.Message, 0, len(c.msgs)+1)
+	if c.sys != "" {
+		out = append(out, model.NewSystemMessage(c.sys))
+	}
+	return append(out, c.msgs...)
 }
 
 // A blown context must lose the low-priority blocks whole (and say so), not
@@ -71,7 +125,7 @@ func TestContextBudgetDropsLowPriority(t *testing.T) {
 	}
 	joined := JoinContext("base", "## 当前上下文\n"+got)
 	if TruncateContext(joined, MaxContextBytes) != joined {
-		t.Fatal("turnPrompt's TruncateContext fired: the reserve was not kept")
+		t.Fatal("the session's TruncateContext fired on the turn context: the reserve was not kept")
 	}
 }
 
