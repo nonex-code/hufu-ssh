@@ -1628,6 +1628,7 @@
       <li><strong>关键系统服务任何人不可写</strong>：AI 的服务 / timer 写工具对 sshd、网络栈、logind / journald、dbus、防火墙、auditd 一律拒绝（任何 <code>ai</code> 声明与全局设置都放不开），服务子页也不提供这些 unit 的写操作——要动它们请在终端自己敲 <code>systemctl</code>。</li>
       <li><strong>AI 不碰的写操作</strong>：vault 与密钥材料、审计日志、daemon 策略与审批配置、窗口命令策略都没有 AI 工具可写（也不允许添加）；「AI 参与程度」只加在 59 个 plan-first 写工具（AI 与 <code>hufu_op</code> 两面同一道闸门）与 <code>runbook_run</code> 上，<code>ssh_exec</code> / <code>ssh_upload</code> / <code>ssh_download</code> / <code>ssh_safe_*</code> 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束。<strong>明确没有开放的操作</strong>：打开 / 停止端口转发（隧道只在窗口里开，AI 只能改 <code>forwards</code> 配置）、AI / MCP 设置本身（<code>ai.*</code> / <code>mcp.*</code>，含参与程度与 MCP 服务器——那是自我扩权，硬禁）、钉主机密钥（应由人核对指纹）、临时主机、在面板里新开 / 实时对话的 AI 会话（<code>ai_session_delete</code> 只删已保存的会话文件）。</li>
       <li><strong>体检历史的边界</strong>：每台主机最多留最近 20 次体检（更早的自动滚掉），存在 <code>~/.hufu-ssh/ops-status.json</code>（v3）；只有真正跑了体检才追加，「用上次采集离线复算」不追加（但会更新这台主机的「上次结论」）；v1 / v2 旧文件读入即迁移（v2 的上次结论算 1 条，没有计数或没有目标包的老快照不做对比）；换策略包 / 配置档时不做「上次 vs 本次」对比；「已修复」只算上一次 FAIL 且这一次 PASS（这一次 SKIP / WARN 或包里已无这条 id 都不算）；趋势只能看这 20 次，历史报告写到 <code>~/.hufu-ssh/exports/</code>。</li>
+      <li><strong>服务器形态尚未联网</strong>：<code>hufu-ssh serve --listen</code> 今天只做校验并拒绝（TLS 监听、配对与远程客户端属于后续版本），本版本只有本地 IPC 端点；<strong>0.3.x 的桌面窗口不要与 0.4 的 <code>serve</code> 同机同端点并用</strong>（旧窗口会抢走端点并终结服务端）。详见第 19 节「服务器形态」。</li>
     </ol>
   </section>
 
@@ -1670,12 +1671,26 @@ hufu-ssh exec --hosts a,b,c [--concurrency N] [--fail-fast] [--output FILE] -- &
 hufu-ssh exec --tag env=prod [--group NAME] [--keyword TEXT] -- &lt;command...&gt;
 hufu-ssh upload &lt;host&gt; &lt;local&gt; &lt;remote&gt; [--mkdir] [--mode 0644] [--verify]
 hufu-ssh download &lt;host&gt; &lt;remote&gt; &lt;local&gt; [--mode 0644] [--verify]
-hufu-ssh daemon [--vault PATH] [--idle-lock 30m]
-hufu-ssh agent --auto                      # 内部：CLI/MCP 按需拉起
+hufu-ssh serve [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock]
+                                            # 服务端形态：前台常驻（= 旧的 daemon）
+hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
+                                            # 内嵌服务端：单机零配置，CLI/MCP 按需拉起
+hufu-ssh daemon [--vault PATH] [--idle-lock 30m]   # 别名（= serve）
+hufu-ssh agent --auto                       # 别名（= server embedded），旧客户端仍按这个名字拉起
 hufu-ssh doctor [--json]                   # 别名：diag；不解锁 vault
 hufu-ssh replay &lt;recording.cast&gt;           # 需要本机装了 asciinema
 hufu-ssh rollback                          # 恢复上次更新留下的 .old 可执行文件
 hufu-ssh version</code></pre>
+
+    <h3>服务器形态：<code>serve</code> 与 <code>server embedded</code></h3>
+    <p>同一个二进制有两种形态。<strong>客户端形态</strong>是窗口、CLI 与 MCP；<strong>服务端形态</strong>是 <code>hufu-ssh serve</code>——前台常驻、持有 vault 与凭据，客户端只拿结果。单机零配置用的是内嵌服务端 <code>hufu-ssh server embedded</code>（旧名 <code>hufu-ssh agent --auto</code>，由 CLI / MCP 在本地端点没人应答时按需拉起，诊断写 <code>~/.hufu-ssh/agent.log</code>，不接受 <code>--listen</code>）。</p>
+    <ul>
+      <li><strong>旧名字保留</strong>：<code>hufu-ssh daemon</code> 等价 <code>serve</code>，<code>hufu-ssh agent --auto</code> 等价 <code>server embedded</code>；<code>HUFU_NO_AUTOSTART</code> 语义不变（只探测、不自动拉起）。</li>
+      <li><strong>网络监听尚未开放</strong>：<code>serve --listen HOST:PORT</code> 今天只做校验（回环地址也一样），随后一律拒绝并说明网络传输（TLS）还没实现；非回环地址还要先给 <code>--allow-remote</code>。本版本只服务本地 IPC 端点；远程客户端、配对、<code>tls://</code> 端点都在后续版本。</li>
+      <li><strong>单实例</strong>：端点目录里有一个 <code>agent.lock</code> 文件锁；已有活着的服务端在监听同一个端点时，第二个 <code>serve</code> 拒绝启动，不会删掉别人的 socket；只有没人应答的 socket 才被清掉重建。Windows 靠命名管道本身（同名管道建不出来）。</li>
+      <li><strong>端点守卫</strong>（unix socket 端点，Linux / macOS）：<code>serve</code> 每 30 秒核对自己绑的 socket 身份（inode / dev），被换掉或删掉就写一条审计（<code>op</code> 是 <code>endpoint_stolen</code>，<code>actor=system</code>）并停止监听。Windows 用命名管道，别的进程顶替不了它，这项检查在 Windows 上不开。</li>
+      <li><strong>版本兼容</strong>：0.3.1 的 CLI / MCP 走本地 IPC 照旧可用；<strong>0.3.x 的桌面窗口不要与 0.4 的 <code>serve</code> 同机同端点并用</strong>——旧窗口的接管会先发 <code>lock</code> 再自己绑上端点（本版本的 <code>serve</code> 仍响应 <code>lock</code> 并退出），旧窗口赢、服务端停掉；<code>tls://</code> 端点尚未支持，0.3.1 客户端会把它当成 unix socket 路径，得到「agent 不可用」（退出码 6）。</li>
+    </ul>
 
     <h3>退出码</h3>
     <table>
