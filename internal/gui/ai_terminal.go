@@ -113,6 +113,126 @@ func aiTerminalGate(mode aiTerminalMode, t *aiTerminalTarget, exec bool) string 
 	return ""
 }
 
+// ── the per-host AI switches ─────────────────────────────────────────────────
+
+// The confirmation leases 「AI 连接时需要确认」 opens in this window, one per
+// host: after a human says yes, further AI requests to that host do not ask
+// again until the lease runs out. The daemon keeps its own leases for every
+// request that reaches it; these cover the two tools that never do.
+var (
+	aiHostLeaseMu sync.Mutex
+	aiHostLeases  = map[string]time.Time{}
+)
+
+// aiHostLeaseValid reports whether a human's yes still covers alias.
+func aiHostLeaseValid(alias string, now time.Time) bool {
+	aiHostLeaseMu.Lock()
+	defer aiHostLeaseMu.Unlock()
+	until, ok := aiHostLeases[alias]
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		delete(aiHostLeases, alias)
+		return false
+	}
+	return true
+}
+
+// aiHostLeaseOpen remembers a yes for the host's confirmation window.
+func aiHostLeaseOpen(alias string, until time.Time) {
+	aiHostLeaseMu.Lock()
+	aiHostLeases[alias] = until
+	aiHostLeaseMu.Unlock()
+}
+
+// resetAIHostLeases drops every lease (tests).
+func resetAIHostLeases() {
+	aiHostLeaseMu.Lock()
+	aiHostLeases = map[string]time.Time{}
+	aiHostLeaseMu.Unlock()
+}
+
+// confirmTerminalHost is the human gate for 「AI 连接时需要确认」 on a terminal
+// write. It runs on the AI tool goroutine, as approveTerminalWrite does: mygo
+// posts the question to the window thread. It is a variable so a headless test
+// can pin the answer without a dialog.
+var confirmTerminalHost = func(a *App, host, window string) bool {
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent:        a.window(),
+		Type:          mygo.MessageQuestion,
+		Title:         tr("AI 连接需要确认"),
+		Message:       host,
+		Detail:        fmt.Sprintf(tr("AI 请求连接 %s（确认后 %s 内不再询问）"), host, window),
+		Buttons:       []string{tr("拒绝"), tr("允许")},
+		DefaultButton: 1,
+		CancelButton:  0,
+	})
+	return err == nil && res.Button == 1
+}
+
+// aiTerminalHostGate is the per-host AI policy as this window can see it.
+//
+// Bytes written into a live shell never reach the daemon — termHost.Send hands
+// them to the shell directly — so the daemon's aiHostGate never runs for
+// terminal_fill or terminal_exec. The two switches still apply:
+//
+//   - 「允许 AI 操作」off: refused with the daemon's own sentence, word for
+//     word, so the model reads the same reason whichever side said no;
+//   - 「AI 连接时需要确认」on and no live lease: a human is asked once per
+//     confirmation window, and the lease is kept here, in the window holding
+//     the terminal.
+//
+// It returns "" when the write may go ahead. Without an agent (headless tests,
+// an older daemon) or for a host the catalogue does not know (a temporary
+// connection) there is no per-host policy to apply.
+func (a *App) aiTerminalHostGate(t *aiTerminalTarget) string {
+	if t == nil || t.name == "" {
+		return ""
+	}
+	ag := a.agentRef()
+	if ag == nil {
+		return ""
+	}
+	cfg := ag.Config()
+	if cfg == nil {
+		return ""
+	}
+	h := cfg.Hosts[t.name]
+	if h == nil {
+		return ""
+	}
+	if !cfg.AIHostAllowed(h) {
+		return fmt.Sprintf("AI 不允许操作主机 %s（服务器管理里「允许 AI 操作」已关闭）", t.name)
+	}
+	if !cfg.AIHostNeedsConfirm(h) {
+		return ""
+	}
+	now := time.Now()
+	if aiHostLeaseValid(t.name, now) {
+		return ""
+	}
+	window := cfg.AIHostConfirmWindow(h)
+	if !confirmTerminalHost(a, t.name, confirmWindowLabel(window)) {
+		return "用户 denied：AI 连接需要确认"
+	}
+	aiHostLeaseOpen(t.name, now.Add(window))
+	return ""
+}
+
+// confirmWindowLabel renders a confirmation window for the dialog: whole
+// minutes as 「N 分钟」, anything else as Go's own duration string. It is the
+// same wording the daemon's approval dialog uses.
+func confirmWindowLabel(d time.Duration) string {
+	if d >= time.Minute && d%time.Minute == 0 {
+		return fmt.Sprintf("%d 分钟", int(d/time.Minute))
+	}
+	if d >= time.Second && d%time.Second == 0 {
+		return fmt.Sprintf("%d 秒", int(d/time.Second))
+	}
+	return d.String()
+}
+
 // aiTerminalModeNow is the configured terminal policy, defaulting to fill:
 // filling the line lets the human press Enter, which is what issue #10 asked
 // for, and executing is an explicit opt-in.
@@ -176,6 +296,9 @@ func (a *App) aiTerminalFill(text string) (string, error) {
 	mode := a.aiTerminalModeNow()
 	t := a.aiTerminalTarget()
 	if why := aiTerminalGate(mode, t, false); why != "" {
+		return "", errors.New(why)
+	}
+	if why := a.aiTerminalHostGate(t); why != "" {
 		return "", errors.New(why)
 	}
 	a.aiTerminalSend(t, clean, false)
@@ -291,6 +414,9 @@ func (a *App) aiTerminalExec(ctx context.Context, text string, timeout time.Dura
 	mode := a.aiTerminalModeNow()
 	t := a.aiTerminalTarget()
 	if why := aiTerminalGate(mode, t, true); why != "" {
+		return "", errors.New(why)
+	}
+	if why := a.aiTerminalHostGate(t); why != "" {
 		return "", errors.New(why)
 	}
 	// The gate already refused exec outside the execute mode; what is left is
