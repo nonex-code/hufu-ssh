@@ -257,7 +257,10 @@ func TestClusterSectionHoldsMatrixAndRunPanel(t *testing.T) {
 	}
 	a := clusterTestApp(t, clusterTestHosts("web-1", "web-2"), clusters, clusterTestFetch(t))
 	a.openServers()
-	tt := clusterTester(t, a, "prod", 1200, 1000)
+	// 900 wide: the single-list layout, where a member row is an expandable
+	// entry like every other row (the wide window selects the host instead;
+	// see the split tests in servers_split_test.go).
+	tt := clusterTester(t, a, "prod", 900, 1000)
 	clusterWaitRead(t, a, tt, "prod", 2)
 
 	line := func(label string) float32 {

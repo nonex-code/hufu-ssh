@@ -74,12 +74,14 @@ func serversRowApp() *App {
 // The manager fits the window at both sizes (#41 review: 1200x900 and 900x600)
 // and at its own default and minimum size (760x620, 560x420): nothing leaves
 // the window, nothing overlaps on a row, and every control keeps the page
-// padding on the right.
+// padding on the right. A wide window (1200) draws two columns — the list and
+// the selected host's pane (servers_split_test.go); the one-list layout this
+// test walks is the narrow one (900 and below), so the loop covers those.
 func TestServersViewFitsTheWindow(t *testing.T) {
 	for _, sz := range []struct {
 		name string
 		w, h int
-	}{{"1200x900", 1200, 900}, {"900x600", 900, 600}, {"760x620", 760, 620}, {"560x420", 560, 420}} {
+	}{{"900x600", 900, 600}, {"760x620", 760, 620}, {"560x420", 560, 420}} {
 		t.Run(sz.name, func(t *testing.T) {
 			a := serversRowApp()
 			tt := ui.NewTester(a.serversView, sz.w, sz.h)
@@ -254,7 +256,7 @@ func TestServersLongTextElidesAndKeepsTooltip(t *testing.T) {
 	for _, sz := range []struct {
 		name string
 		w, h int
-	}{{"1200x900", 1200, 900}, {"900x600", 900, 600}, {"560x420", 560, 420}} {
+	}{{"900x600", 900, 600}, {"560x420", 560, 420}} {
 		t.Run(sz.name, func(t *testing.T) {
 			a := readyApp(proto.HostInfo{
 				Alias: long, User: "deploy", Addr: "10.20.30.40:2222", Auth: "key",
