@@ -125,6 +125,8 @@ func run(args []string) int {
 		return cmdPasswd(rest)
 	case "config":
 		return cmdConfig(rest)
+	case "audit":
+		return cmdAudit(rest)
 	case "version", "--version", "-v":
 		fmt.Printf("hufu-ssh %s\n", version.Value)
 		return 0
@@ -358,6 +360,20 @@ func usage(w *os.File) {
         Alias of "hufu-ssh server embedded": the on-demand agent the CLI/MCP
         start. It asks for the master password (window, terminal, or askpass)
         and exits when idle.
+
+  hufu-ssh audit query [--since S] [--until S] [--host H] [--actor A]
+                     [--source S] [--op O] [--tool T] [--session S]
+                     [--result ok|failed|denied] [--device D]
+                     [--format json|jsonl|csv] [--limit N] [--cursor C]
+                     [--audit-log PATH] [--out FILE]
+        Read the local audit trail (audit.log and its rotated archives): nothing
+        is dialled and the vault is never opened. Prints one JSON object
+        {ok, action, audit:{format, entries[] or csv, next_cursor, truncated}};
+        an empty match answers entries:[] and exits 0, a usage error (an
+        unreadable bound, an unknown result or format, a cursor this trail did
+        not issue) exits 1. --format csv answers the nineteen export columns
+        as text in the audit.csv field. --out FILE also writes the page as text
+        (CSV or JSONL) to FILE.
 
 Exit codes: 0 ok, 1 usage, 2 unlock/connect/auth (including a locked vault),
             3 remote command failed, 4 transfer failed, 5 blocked by policy,
