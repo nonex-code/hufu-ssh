@@ -509,6 +509,79 @@ func TestServersSplitThreshold(t *testing.T) {
 	}
 }
 
+// TestServersPageCloseClearsTheSelection: closing the page — its tab's ✕ or the
+// window it was torn out into — forgets the selected host and folds the armed
+// 删除, the same way closeServers does; opening it again starts from the hint
+// and no confirmation. While the page is still shown somewhere (its window is
+// torn out), the selection stays.
+func TestServersPageCloseClearsTheSelection(t *testing.T) {
+	a := confirmAgentApp(t, func(cfg *config.Config) error {
+		cfg.Hosts["prod"] = &config.Host{
+			Addr: "10.0.0.5:22", User: "deploy",
+			Auth: config.Auth{Type: "key", Key: "/k"},
+		}
+		return nil
+	})
+	a.hosts = []proto.HostInfo{{Alias: "prod", User: "deploy", Addr: "10.0.0.5:22", Auth: "key"}}
+	a.newWindowFn = (&windowSpy{}).newWindow
+	a.openServers()
+	tt := ui.NewTester(a.serversView, 1200, 900)
+	tt.Frame()
+	if err := tt.Click("prod"); err != nil {
+		t.Fatalf("click the prod row: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("删除 prod"); err != nil {
+		t.Fatalf("click 删除 prod: %v", err)
+	}
+	tt.Frame()
+	if a.serversSel != "prod" || a.hostsUI.delAlias != "prod" {
+		t.Fatalf("before closing: serversSel=%q delAlias=%q", a.serversSel, a.hostsUI.delAlias)
+	}
+
+	// Closing the tab (the last view of the page) clears both.
+	a.closePage(pageServers)
+	if a.serversSel != "" || a.hostsUI.delAlias != "" {
+		t.Fatalf("closing the tab kept serversSel=%q delAlias=%q", a.serversSel, a.hostsUI.delAlias)
+	}
+	// Opening it again starts from the hint, with no confirmation bar.
+	a.openServers()
+	tt = ui.NewTester(a.serversView, 1200, 900)
+	tt.Frame()
+	if !tt.HasText(tr("左边选一台服务器，这里显示它的详情和操作")) {
+		t.Fatalf("the reopened page lost its hint: %v", tt.Texts())
+	}
+	for _, gone := range []string{"将执行：删除连接 prod", "编辑 prod", "连接 prod"} {
+		if tt.HasText(gone) {
+			t.Fatalf("the reopened page still shows %q: %v", gone, tt.Texts())
+		}
+	}
+
+	// The same through a torn-out window: while that window shows the page the
+	// selection stays; closing it clears both.
+	if err := tt.Click("prod"); err != nil {
+		t.Fatalf("click the prod row again: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("删除 prod"); err != nil {
+		t.Fatalf("click 删除 prod again: %v", err)
+	}
+	tt.Frame()
+	a.tearOffPage(pageServers, ui.Point{X: 1200, Y: 100})
+	if len(a.detached) != 1 {
+		t.Fatalf("the page was not torn out: %d windows", len(a.detached))
+	}
+	if a.serversSel != "prod" || a.hostsUI.delAlias != "prod" {
+		t.Fatalf("tearing the page out cleared the state early: serversSel=%q delAlias=%q",
+			a.serversSel, a.hostsUI.delAlias)
+	}
+	a.closeDetachedWindow(a.detached[0])
+	if a.serversSel != "" || a.hostsUI.delAlias != "" {
+		t.Fatalf("closing the torn-out window kept serversSel=%q delAlias=%q",
+			a.serversSel, a.hostsUI.delAlias)
+	}
+}
+
 // TestServersWideWindowKeepsTheClusterSectionInTheList: a cluster stays a
 // section of the left list, expanding to its matrix and run panel there; its
 // member rows select the host like any other row, and the pane then shows that
