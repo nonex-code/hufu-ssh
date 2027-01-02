@@ -66,10 +66,20 @@ const (
 	TopicConfig    = "config"
 	TopicSessions  = "sessions"
 	TopicMonitor   = "monitor"
+	TopicForwards  = "forwards"
 )
 
-// Topics is the closed list of subscription topics.
+// Topics is the closed list of subscription topics. A peer ignores a topic it
+// does not know (in a subscribe request) or was not subscribed to (in an event),
+// so adding one is backward compatible.
 var Topics = []string{
 	TopicApprovals, TopicAlerts, TopicJobs, TopicAudit,
-	TopicConfig, TopicSessions, TopicMonitor,
+	TopicConfig, TopicSessions, TopicMonitor, TopicForwards,
 }
+
+// The forwards topic's payload is one forward lifecycle event, forward.started,
+// forward.stopped or forward.error, shaped {forward_id, host, kind, listen,
+// target, error} — the forward code owns the exact wording. It is a topic
+// rather than a stream because a tunnel has no finite end frame: it lives until
+// it is stopped or fails. forward_save and forward_delete stay admin-level
+// configuration edits (op "config_edit") and are not forwarded events.
