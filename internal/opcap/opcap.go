@@ -170,15 +170,21 @@ func buildTable() map[string]rule {
 	add(forwardCap(), "forward_list")
 	add(forwardHuman(), "forward_start", "forward_stop")
 
-	// admin — the catalogue, the flows, the devices, and the two vault locks.
+	// admin — the catalogue, the flows, the schedules, the device ledger and the two
+	// vault locks. policy_save/policy_delete (design #123), schedule_save/
+	// schedule_delete (the scheduler pair) and device_list/device_revoke (#121)
+	// are named by the design before their implementation lands: reserving the
+	// name here means such an op is refused for the missing capability instead
+	// of being unknown, and device list/revoke stays out of a machine kind.
 	add(adminCap(),
 		"config_edit",
 		"host_save", "host_delete", "group_save", "group_delete", "host_move_group",
 		"forward_save", "forward_delete",
 		"script_save", "script_delete", "script_import",
 		"cluster_save", "cluster_delete",
+		"policy_save", "policy_delete", "schedule_save", "schedule_delete",
 	)
-	add(adminHuman(), "unlock", "vault_lock", "monitor_purge")
+	add(adminHuman(), "unlock", "vault_lock", "monitor_purge", "device_list", "device_revoke")
 
 	// copilot_send drives the server-side Copilot loop with the server's model
 	// key, so a machine kind is kept out of it: an AI must not puppet the

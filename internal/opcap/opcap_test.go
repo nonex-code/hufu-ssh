@@ -104,9 +104,15 @@ func TestRequiredTable(t *testing.T) {
 		{"script_save", []string{"admin"}, false},
 		{"script_import", []string{"admin"}, false},
 		{"cluster_delete", []string{"admin"}, false},
+		{"policy_save", []string{"admin"}, false},
+		{"policy_delete", []string{"admin"}, false},
+		{"schedule_save", []string{"admin"}, false},
+		{"schedule_delete", []string{"admin"}, false},
 		{"unlock", []string{"admin"}, true},
 		{"vault_lock", []string{"admin"}, true},
 		{"monitor_purge", []string{"admin"}, true},
+		{"device_list", []string{"admin"}, true},
+		{"device_revoke", []string{"admin"}, true},
 		// copilot
 		{"copilot_send", []string{"read"}, true},
 		// local
@@ -144,8 +150,8 @@ func TestGroupCounts(t *testing.T) {
 		"session+human": 11,
 		"forward":       1,
 		"forward+human": 2,
-		"admin":         13,
-		"admin+human":   3,
+		"admin":         17,
+		"admin+human":   5,
 		"local":         6,
 	}
 	got := map[string]int{}
