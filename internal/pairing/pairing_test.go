@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"encoding/json"
 	"os"
 	"runtime"
 	"strings"
@@ -184,5 +185,27 @@ func TestRedeemIsSerialised(t *testing.T) {
 	close(wins)
 	if got := len(wins); got != 1 {
 		t.Fatalf("%d of %d concurrent redeems succeeded, want exactly 1", got, n)
+	}
+}
+
+func TestServersJSONUsesPinnedFP(t *testing.T) {
+	dir := t.TempDir()
+	e := Server{Addr: "10.0.0.5:7443", Pin: "SHA256:aaa", DeviceID: "d-1", PairedAt: time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)}
+	if err := UpsertServer(dir, e); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(ServersPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "pinned_fp") {
+		t.Fatalf("servers.json has no pinned_fp key: %s", raw)
+	}
+	var back Servers
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("servers.json does not parse: %v", err)
+	}
+	if len(back.Servers) != 1 || back.Servers[0].Pin != "SHA256:aaa" {
+		t.Fatalf("round trip lost the pin: %+v", back)
 	}
 }
