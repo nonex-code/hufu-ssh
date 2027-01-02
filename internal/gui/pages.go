@@ -243,7 +243,14 @@ func (a *App) invalidatePage(id string) {
 // the page is in front, or the body of a window the page was torn out into.
 // The page's own state and its view are what they always were when it was a
 // window; only the frame around it changed.
+// pageView draws the page in front. The state table (connstate.go) owns the
+// gate: a page whose content needs a server that is not there draws the
+// state's own view instead of an empty list.
 func (a *App) pageView(c *ui.Context, t *ui.Theme, id string) {
+	if ok, _ := pageUsable(id, a.connState()); !ok {
+		a.pageGuard(c, t, id)
+		return
+	}
 	switch id {
 	case pageSettings:
 		a.settingsView(c)
