@@ -1,23 +1,21 @@
 package gui
 
 import (
-	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/auditlog"
 )
 
 // auditEntry mirrors the JSONL the daemon appends. The GUI only reads it: the
 // daemon owns the file, so an agent cannot rewrite history.
+//
+// Reading, filtering and exporting all live in internal/auditlog — the same
+// implementation the audit_query operation and `hufu-ssh audit` use — so the
+// window cannot end up with a different view of the trail than the server.
 type auditEntry struct {
 	Time       string `json:"ts"`
 	Op         string `json:"op"`
@@ -39,10 +37,42 @@ type auditEntry struct {
 	DurationMs int64  `json:"duration_ms"`
 	Bytes      int64  `json:"bytes"`
 
-	// raw is the original JSONL line this entry was read from. Keeping it lets
-	// the JSONL export reproduce the daemon's record byte for byte, including
-	// fields this version does not know about and the exact omitempty choices.
+	// raw is the original JSONL line this entry was read from, so a JSONL
+	// export reproduces the daemon's record byte for byte.
 	raw []byte `json:"-"`
+}
+
+// toAuditlog turns a window entry into the shared reader's entry.
+func (e auditEntry) toAuditlog() auditlog.Entry {
+	return auditlog.Entry{
+		Time: e.Time, Op: e.Op, Actor: e.Actor, Source: e.Source, Tool: e.Tool,
+		SessionID: e.SessionID, Host: e.Host, JumpPath: e.JumpPath, Command: e.Command,
+		Detail: e.Detail, Local: e.Local, Remote: e.Remote, Elevated: e.Elevated,
+		Approval: e.Approval, OK: e.OK, ExitCode: e.ExitCode, ErrorCode: e.ErrorCode,
+		DurationMs: e.DurationMs, Bytes: e.Bytes, Raw: json.RawMessage(e.raw),
+	}
+}
+
+// fromAuditlog turns a shared entry back into the window's entry.
+func fromAuditlog(e auditlog.Entry) auditEntry {
+	return auditEntry{
+		Time: e.Time, Op: e.Op, Actor: e.Actor, Source: e.Source, Tool: e.Tool,
+		SessionID: e.SessionID, Host: e.Host, JumpPath: e.JumpPath, Command: e.Command,
+		Detail: e.Detail, Local: e.Local, Remote: e.Remote, Elevated: e.Elevated,
+		Approval: e.Approval, OK: e.OK, ExitCode: e.ExitCode, ErrorCode: e.ErrorCode,
+		DurationMs: e.DurationMs, Bytes: e.Bytes, raw: append([]byte(nil), e.Raw...),
+	}
+}
+
+func fromAuditlogAll(entries []auditlog.Entry) []auditEntry {
+	if entries == nil {
+		return nil
+	}
+	out := make([]auditEntry, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, fromAuditlog(e))
+	}
+	return out
 }
 
 // auditFilter is the activity page's filter bar. Empty fields mean "any";
@@ -54,48 +84,12 @@ type auditFilter struct {
 	Result string
 }
 
+// match applies the window's four filter fields through the shared filter, so
+// the page and audit_query agree on what "denied" or a substring means.
 func (f auditFilter) match(e auditEntry) bool {
-	if v := strings.TrimSpace(f.Actor); v != "" && !strings.Contains(strings.ToLower(entryActor(e)), strings.ToLower(v)) {
-		return false
-	}
-	if v := strings.TrimSpace(f.Source); v != "" && !strings.Contains(strings.ToLower(entrySource(e)), strings.ToLower(v)) {
-		return false
-	}
-	if v := strings.TrimSpace(f.Host); v != "" && !strings.Contains(strings.ToLower(e.Host), strings.ToLower(v)) {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(f.Result)) {
-	case "", "all":
-		return true
-	case "ok":
-		return e.OK
-	case "denied":
-		return auditDenied(e)
-	case "failed":
-		// Everything that did not succeed, refusals included: the bucket answers
-		// "did this work?", while "denied" answers "who stopped it?".
-		return !e.OK
-	default:
-		return true
-	}
-}
-
-// auditDenied says a person or a rule stopped this action, as opposed to the
-// remote failing at it: approval outcomes, shell-policy blocks, path and
-// elevation denials.
-func auditDenied(e auditEntry) bool {
-	if e.OK {
-		return false
-	}
-	if e.Approval == "denied" || e.Approval == "timeout" || e.Approval == "unavailable" {
-		return true
-	}
-	switch e.ErrorCode {
-	case proto.ErrApprovalDenied, proto.ErrApprovalTimeout, proto.ErrApprovalUnavailable,
-		proto.ErrBlocked, proto.ErrPathDenied, proto.ErrElevDenied:
-		return true
-	}
-	return false
+	return auditlog.Filter{
+		Actor: f.Actor, Source: f.Source, Host: f.Host, Result: f.Result,
+	}.Match(e.toAuditlog())
 }
 
 func filterAudit(entries []auditEntry, f auditFilter) []auditEntry {
@@ -108,192 +102,43 @@ func filterAudit(entries []auditEntry, f auditFilter) []auditEntry {
 	return out
 }
 
-// entryActor and entrySource give older records (written before F5.1.1) the
-// labels they would have received today.
-func entryActor(e auditEntry) string {
-	if e.Actor != "" {
-		return e.Actor
-	}
-	switch e.Source {
-	case proto.SourceAI, proto.SourceMCP:
-		return "ai"
-	default:
-		return "human"
-	}
-}
-
-func entrySource(e auditEntry) string {
-	if e.Source != "" {
-		return e.Source
-	}
-	return proto.SourceCLI
-}
-
 // readAudit returns the last n entries, reading only the tail of the file so a
 // long-lived audit log stays cheap to poll.
 func readAudit(path string, n int) []auditEntry {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	fi, err := f.Stat()
-	if err != nil {
-		return nil
-	}
-	const tailBytes = 256 << 10
-	midFile := false
-	if fi.Size() > tailBytes {
-		if _, err := f.Seek(fi.Size()-tailBytes, io.SeekStart); err != nil {
-			return nil
-		}
-		midFile = true
-	}
-	data, err := io.ReadAll(io.LimitReader(f, tailBytes))
-	if err != nil {
-		return nil
-	}
-
-	lines := auditTailLines(data, midFile)
-
-	out := make([]auditEntry, 0, n)
-	for _, line := range lines {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
-		}
-		var e auditEntry
-		if json.Unmarshal(line, &e) != nil {
-			continue
-		}
-		e.raw = append([]byte(nil), line...)
-		out = append(out, e)
-	}
-	if len(out) > n {
-		out = out[len(out)-n:]
-	}
-	return out
-}
-
-// auditTailLines decides where the usable records start when only the tail of
-// the file was read. Seeking into the middle usually lands inside a record, but
-// it can also land exactly on a record boundary; dropping that first line
-// unconditionally would lose a complete audit record.
-func auditTailLines(data []byte, midFile bool) [][]byte {
-	lines := bytes.Split(data, []byte("\n"))
-	if !midFile || len(lines) == 0 {
-		return lines
-	}
-	// Empty (the seam was a newline) or invalid JSON means the first line is
-	// the tail of a record that started before the window.
-	if first := bytes.TrimSpace(lines[0]); len(first) == 0 || !json.Valid(first) {
-		lines = lines[1:]
-	}
-	return lines
-}
-
-// auditFiles lists the active trail and its rotated siblings, oldest first. The
-// rotation suffix is a zero-padded timestamp, so a name sort is chronological;
-// the active file always comes last.
-func auditFiles(path string) []string {
-	rotated, _ := filepath.Glob(path + ".*")
-	sort.Strings(rotated)
-	return append(rotated, path)
+	return fromAuditlogAll(auditlog.ReadTail(path, auditlog.TailBytes, n))
 }
 
 // readAuditAll loads the complete trail, active file and rotated archives, for
-// an export. The total is deliberately bounded so a runaway log cannot exhaust
-// the GUI's memory.
+// an export.
 func readAuditAll(path string) []auditEntry {
-	const maxExport = 128 << 20
-	budget := int64(maxExport)
-	var out []auditEntry
-	for _, p := range auditFiles(path) {
-		if budget <= 0 {
-			break
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			continue // a pruned rotation or a missing trail is not an error
-		}
-		data, err := io.ReadAll(io.LimitReader(f, budget))
-		_ = f.Close()
-		if err != nil {
-			continue
-		}
-		budget -= int64(len(data))
-		for _, line := range bytes.Split(data, []byte("\n")) {
-			line = bytes.TrimSpace(line)
-			if len(line) == 0 {
-				continue
-			}
-			var e auditEntry
-			if json.Unmarshal(line, &e) == nil {
-				e.raw = append([]byte(nil), line...)
-				out = append(out, e)
-			}
-		}
-	}
-	return out
+	entries, _ := auditlog.Read(path)
+	return fromAuditlogAll(entries)
 }
 
 // exportAuditJSONL writes the entries as the same append-only JSONL shape the
 // daemon produces, so an exported file can be fed back into the viewer.
 func exportAuditJSONL(w io.Writer, entries []auditEntry) error {
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	for _, e := range entries {
-		// Records read from the daemon's file are already canonical JSONL:
-		// write them back verbatim so an export stays lossless.
-		if len(e.raw) > 0 && json.Valid(e.raw) {
-			if _, err := w.Write(e.raw); err != nil {
-				return err
-			}
-			if _, err := w.Write([]byte{'\n'}); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := enc.Encode(e); err != nil {
-			return err
-		}
-	}
-	return nil
+	return auditlog.WriteJSONL(w, toAuditlogAll(entries))
 }
 
-// exportAuditCSV writes one row per entry with a stable header, for
-// spreadsheets and incident reports.
+// exportAuditCSV writes one row per entry with the shared nineteen-column
+// header — the column list lives in internal/auditlog and does not change here.
 func exportAuditCSV(w io.Writer, entries []auditEntry) error {
-	cw := csv.NewWriter(w)
-	defer cw.Flush()
-	header := []string{
-		"ts", "actor", "source", "tool", "session_id", "host", "op",
-		"command", "detail", "local", "remote", "elevated", "approval",
-		"ok", "exit_code", "error_code", "duration_ms", "bytes", "jump_path",
-	}
-	if err := cw.Write(header); err != nil {
-		return err
-	}
+	return auditlog.WriteCSV(w, toAuditlogAll(entries))
+}
+
+func toAuditlogAll(entries []auditEntry) []auditlog.Entry {
+	out := make([]auditlog.Entry, 0, len(entries))
 	for _, e := range entries {
-		row := []string{
-			e.Time, entryActor(e), entrySource(e), e.Tool, e.SessionID, e.Host, e.Op,
-			e.Command, e.Detail, e.Local, e.Remote,
-			strconv.FormatBool(e.Elevated), e.Approval, strconv.FormatBool(e.OK),
-			strconv.Itoa(e.ExitCode), e.ErrorCode, strconv.FormatInt(e.DurationMs, 10),
-			strconv.FormatInt(e.Bytes, 10), e.JumpPath,
-		}
-		if err := cw.Write(row); err != nil {
-			return err
-		}
+		out = append(out, e.toAuditlog())
 	}
-	return cw.Error()
+	return out
 }
 
 // auditExportName gives the save dialog a useful default.
-func auditExportName(format string) string {
+func auditExportName(kind string) string {
 	stamp := time.Now().Format("20060102-150405")
-	if format == "csv" {
+	if kind == "csv" {
 		return "hufu-audit-" + stamp + ".csv"
 	}
 	return "hufu-audit-" + stamp + ".jsonl"
@@ -334,5 +179,6 @@ func (e auditEntry) summary() string {
 		flag = "sudo"
 	}
 	return fmt.Sprintf("%s  %-5s %-4s %-10s %-8s %-5s %-12s %6dms  %s",
-		ts, entryActor(e), entrySource(e), host, e.Op, flag, status, e.DurationMs, what)
+		ts, auditlog.Entry{Source: e.Source, Actor: e.Actor}.ActorName(),
+		auditlog.Entry{Source: e.Source}.SourceName(), host, e.Op, flag, status, e.DurationMs, what)
 }
