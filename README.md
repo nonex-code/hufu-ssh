@@ -490,7 +490,7 @@ hufu-ssh.app/Contents/{Info.plist,MacOS/hufu-ssh,Resources/logo.icns}
 
 - 推送 `v*` tag 触发；
 - 先跑 `make vet test`；
-- 矩阵构建 `linux/amd64`、`linux/arm64`、`darwin/arm64`、`windows/amd64`；
+- 矩阵构建 `linux/amd64`、`linux/arm64`、`darwin/amd64`、`darwin/arm64`、`windows/amd64`、`windows/arm64`；
 - 每个 job 上传自己的压缩包 artifact；
 - release job 下载全部 artifact，运行 `make checksums`，自动创建 GitHub Release 并上传
   压缩包和 `SHA256SUMS.txt`。
