@@ -35,10 +35,16 @@ const (
 	pageCompleter = "completer"
 	pageHelp      = "help"
 	pageCopilot   = "copilot"
+	// The three pages the server/client design adds (design #109/#112): the
+	// overview the home tab shows, the approval inbox, and the cross-host
+	// monitor.
+	pageOverview = "overview"
+	pageInbox    = "inbox"
+	pageMonitor  = "monitor"
 )
 
 // pageIDs is every page a tab can show, in the order the tab tests walk them.
-var pageIDs = []string{pageSettings, pageServers, pageOps, pagePolicy, pageActivity, pageCompleter, pageHelp, pageCopilot}
+var pageIDs = []string{pageSettings, pageServers, pageOps, pagePolicy, pageActivity, pageCompleter, pageHelp, pageCopilot, pageOverview, pageInbox, pageMonitor}
 
 // pageTitle is the name a page goes by: the tab label, the window title while
 // it is in front, and the title of a window it is torn out into.
@@ -60,6 +66,12 @@ func pageTitle(id string) string {
 		return tr("帮助")
 	case pageCopilot:
 		return tr("AI Copilot")
+	case pageOverview:
+		return tr("总览")
+	case pageInbox:
+		return tr("审批收件箱")
+	case pageMonitor:
+		return tr("监控")
 	}
 	return id
 }
@@ -84,6 +96,12 @@ func pageIcon(id string) string {
 		return "help"
 	case pageCopilot:
 		return "log"
+	case pageOverview:
+		return "home"
+	case pageInbox:
+		return "alert"
+	case pageMonitor:
+		return "gauge"
 	}
 	return "file"
 }
@@ -107,6 +125,12 @@ func (a *App) pageOpen(id string) bool { return a.pageIndex(id) >= 0 }
 // singleton the old window was: the tab is already there, it just comes
 // forward.
 func (a *App) openPage(id string) {
+	// A page the current server's capabilities do not allow does not open at
+	// all: no tab appears for a page that could only show a refusal
+	// (caps.go: pageAllowed).
+	if !a.pageAllowed(id) {
+		return
+	}
 	if !a.pageOpen(id) {
 		a.pages = append(a.pages, id)
 	}
@@ -251,6 +275,12 @@ func (a *App) pageView(c *ui.Context, t *ui.Theme, id string) {
 		a.pageGuard(c, t, id)
 		return
 	}
+	// A missing capability is a sentence inside the page, not a vanishing
+	// tab (design #147: 缺 audit 的审计页写「未授予 audit 权能」).
+	if note := a.pageCapNote(id); note != "" {
+		a.capNoteView(c, t, note)
+		return
+	}
 	switch id {
 	case pageSettings:
 		a.settingsView(c)
@@ -268,5 +298,11 @@ func (a *App) pageView(c *ui.Context, t *ui.Theme, id string) {
 		a.helpView(c)
 	case pageCopilot:
 		a.aiPageView(c, t)
+	case pageOverview:
+		a.overviewPageView(c, t)
+	case pageInbox:
+		a.inboxView(c, t)
+	case pageMonitor:
+		a.monitorPageView(c, t)
 	}
 }

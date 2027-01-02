@@ -99,6 +99,10 @@ func TestPanelsFoldDrawsTheTablesMarker(t *testing.T) {
 // collapsible's arrow.
 func TestAIPanelFoldsUseTheSameMarker(t *testing.T) {
 	a := readyApp(demoHosts...)
+	// A session in front, so the main area is the terminal and not the home
+	// page: its server rows carry fold markers of their own (panelsRow).
+	a.tabs = []*terminalTab{{id: 1, host: "prod", status: tabLive, forwardPane: newForwardPane()}}
+	a.activeTab = 0
 	a.aiPanel.open = true
 	a.aiEng = &ai.Engine{}
 	a.aiPanel.messages = []aiPanelMsg{

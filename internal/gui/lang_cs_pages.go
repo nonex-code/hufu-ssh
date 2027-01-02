@@ -1,0 +1,61 @@
+package gui
+
+// The English text of the three server/client pages (overview.go, inbox.go,
+// monitor_page.go) and of the capability gates (caps.go).
+func init() {
+	for zh, en := range map[string]string{
+		// pages.go titles
+		"总览":    "Overview",
+		"审批收件箱": "Approval inbox",
+		"监控":    "Monitoring",
+
+		// caps.go
+		"缺少权能": "Missing capability",
+		"本设备未授予 audit 权能：审计与对话记录读不了。":   "This device is not granted the audit capability: the audit log and the transcripts cannot be read.",
+		"本设备未授予 approve 权能：不能作答审批。":     "This device is not granted the approve capability: approvals cannot be answered.",
+		"本设备未授予 exec 权能：不能改动服务端的脚本与策略。": "This device is not granted the exec capability: the server's scripts and policies cannot be changed.",
+		"权能未知（等服务端握手）":                  "Capabilities unknown (waiting for the server handshake)",
+		"本设备权能：":                        "Capabilities: ",
+
+		// overview.go
+		"当前服务端":              "Current server",
+		"主机 %d 台 · 待审批 %d 条": "%d hosts · %d approvals waiting",
+		"全部服务端":              "All servers",
+		"这台窗口还没有服务端：用状态带的「使用本机内嵌」，或在设置里添加一台。": "This window has no server yet: pick the embedded server in the status band, or add one in the settings.",
+		"%d 待审批":  "%d waiting",
+		"类型":      "Kind",
+		"设为当前服务端": "Make this the current server",
+		"页面与标签随当前服务端切换": "Pages and tabs switch with the current server",
+		"TLS 远端": "Remote (TLS)",
+
+		// inbox.go
+		"审批收件箱 · %d":        "Approval inbox · %d",
+		"服务端的审批都在这里：谁先答谁生效": "The server's approvals all land here: the first answer wins",
+		"没有等待回答的审批。":        "No approval is waiting for an answer.",
+		"%ds 后超时":           "times out in %ds",
+		"为什么需要审批":           "Why it needs approval",
+		"批准":                "Allow",
+		"允许这一次操作":           "Allow this one action",
+		"拒绝":                "Deny",
+		"拒绝这一次操作":           "Deny this one action",
+		"只做预检":              "Dry run only",
+		"先跑一次只读预检":          "Run a read-only pre-check first",
+		"只做预检要服务端支持 dry-run（尚未接入）；现在只能用「批准」或「拒绝」作答。": "A dry run needs server-side support (not wired yet); for now answer with Allow or Deny.",
+		"命令行":  "Command line",
+		"窗口":   "Window",
+		"未知来源": "Unknown source",
+
+		// monitor_page.go
+		"单机详情在会话的「详情」面板": "Per-host detail lives in the session's Details pane",
+		"跨主机采样要服务端的常驻采集（尚未接入）：下表是这台服务端的主机，数值留空。": "Cross-host samples need the server's resident collector (not wired yet): the hosts of this server are listed below, with the numbers left empty.",
+		"这台服务端还没有主机。": "This server has no hosts yet.",
+		"主机":          "Host",
+		"状态":          "State",
+		"未采集":         "Not sampled",
+		"服务端列表读取失败":   "Could not read the server list",
+	} {
+		if _, ok := enCatalog[zh]; !ok {
+			enCatalog[zh] = en
+		}
+	}
+}

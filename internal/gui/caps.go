@@ -1,0 +1,120 @@
+package gui
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// The seven capabilities a server grants a device (design #144/#188). The
+// window degrades on them exactly as the design's table says: a page whose
+// read is missing does not open, a page that needs audit or approve opens on a
+// sentence naming the capability instead of an empty list (#147).
+const (
+	capRead    = "read"
+	capExec    = "exec"
+	capSession = "session"
+	capForward = "forward"
+	capApprove = "approve"
+	capAudit   = "audit"
+	capAdmin   = "admin"
+)
+
+// allCaps is what the embedded server's connection carries: on the local IPC
+// endpoint the socket's own permissions are the authentication (design #188).
+var allCaps = []string{capRead, capExec, capSession, capForward, capApprove, capAudit, capAdmin}
+
+// serverCaps is the current server's device capabilities.
+//
+//   - the embedded server is a local connection and carries all seven;
+//   - a paired server carries what pairing recorded in servers.json;
+//   - nil means unknown (a server paired before caps were recorded, or no
+//     server at all): the window has nothing to degrade on yet — the hello
+//     handshake (W4-C) will always fill it — so everything reads as allowed.
+func (a *App) serverCaps() []string {
+	e := a.currentServer()
+	if e == nil {
+		return nil
+	}
+	if e.Kind == "local" {
+		return allCaps
+	}
+	if len(e.Caps) == 0 {
+		return nil
+	}
+	return e.Caps
+}
+
+// hasCap reports whether the current server's device may use cap.
+func (a *App) hasCap(cap string) bool {
+	caps := a.serverCaps()
+	if caps == nil {
+		return true // unknown: no degradation to apply (see serverCaps)
+	}
+	for _, c := range caps {
+		if c == cap {
+			return true
+		}
+	}
+	return false
+}
+
+// capsKnown reports whether the server's capabilities are real rather than the
+// unknown placeholder (a paired server whose caps have not arrived yet).
+func (a *App) capsKnown() bool { return a.serverCaps() != nil }
+
+// pageAllowed reports whether a page may exist as a tab at all. Client-local
+// pages always may; every server-backed page reads the server, so a device
+// without read gets none of them. The audit log and the approval inbox are
+// different: they still open without their capability and say why inside
+// (pageCapNote), because a missing capability is worth a sentence and not a
+// vanishing tab (design #147).
+func (a *App) pageAllowed(id string) bool {
+	if pageClientLocal(id) {
+		return true
+	}
+	return a.hasCap(capRead)
+}
+
+// pageCapNote is what a page says when its own capability is missing, or ""
+// when the page may show its content. It is checked before the page draws,
+// after the connection-state gate.
+func (a *App) pageCapNote(id string) string {
+	switch id {
+	case pageActivity, pageCopilot:
+		if !a.hasCap(capAudit) {
+			return tr("本设备未授予 audit 权能：审计与对话记录读不了。")
+		}
+	case pageInbox:
+		if !a.hasCap(capApprove) {
+			return tr("本设备未授予 approve 权能：不能作答审批。")
+		}
+	case pageOps, pagePolicy:
+		// Both pages write the server's runbooks and policies; without exec
+		// their buttons would be refused, so the page names the capability
+		// instead of drawing them.
+		if !a.hasCap(capExec) {
+			return tr("本设备未授予 exec 权能：不能改动服务端的脚本与策略。")
+		}
+	}
+	return ""
+}
+
+// capNoteView is the page's own sentence for a missing capability: it names
+// the capability, never an empty list.
+func (a *App) capNoteView(c *ui.Context, t *ui.Theme, note string) {
+	ui.Column(c).Grow(1).FillWidth().Padding(24).Gap(gapSmall).Children(func() {
+		ui.Text(c, tr("缺少权能")).FontSize(fontBody).Bold().TextColor(t.Text)
+		ui.Text(c, note).FontSize(fontSmall).TextColor(t.TextMuted)
+	})
+}
+
+// capsSummary is the one line the overview and the settings page show about
+// the device's capabilities.
+func (a *App) capsSummary() string {
+	caps := a.serverCaps()
+	if caps == nil {
+		return tr("权能未知（等服务端握手）")
+	}
+	return tr("本设备权能：") + strings.Join(caps, " / ")
+}

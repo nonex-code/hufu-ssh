@@ -956,6 +956,10 @@ func (a *App) startPage(c *ui.Context, t *ui.Theme, s uiState) {
 				ui.Text(c, notice).FontSize(fontSmall).TextColor(t.Warning)
 			}
 			a.flashLine(c, t)
+			// The overview: the current server, the servers one row each, then
+			// the field and the list that open a session.
+			a.overviewSummary(c, t, s)
+			a.overviewServers(c, t)
 			a.localShellRow(c, t)
 			a.hostList(c, t, s)
 		})
