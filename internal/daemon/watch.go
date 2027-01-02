@@ -163,7 +163,11 @@ func (s *Server) recordWorkerAlerts(alias string, alerts []health.Alert, firstAt
 			firstAt[key] = start
 		}
 		rec := alertRecordOf(alias, al, start, now, monitorWorkerTrigger, monitorWorkerSource, s.redact)
-		if dir != "" && policy.Save {
+		// The alert record is always kept for an always-mode host: it is the
+		// judgement (a few rows per incident), not the raw samples, and the
+		// panel's alerts view reads it. monitor.save only governs the raw
+		// samples.
+		if dir != "" {
 			if err := appendAlert(dir, rec); err != nil {
 				s.log.Printf("alerts: host %s: %v", alias, err)
 			}
