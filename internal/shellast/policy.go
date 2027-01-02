@@ -1,6 +1,9 @@
 package shellast
 
-import "strings"
+import (
+	"path"
+	"strings"
+)
 
 // Policy for all hosts. Nil or empty lists mean the layer is disabled.
 type Policy struct {
@@ -9,9 +12,17 @@ type Policy struct {
 }
 
 // Rule matches a command. Non-empty fields are ANDed.
-// Cmd matches the command name. Arg matches against all arguments
-// (substring match on any arg). Path matches against arguments
-// that look like file paths (prefix match).
+//
+// Each field understands three forms:
+//
+//   - a value starting with "=" matches exactly (Cmd: the command name equals
+//     it; Arg: an argument equals it; Path: a path-like argument equals it, so
+//     path:"=/" matches only the root directory);
+//   - a value containing "*" is a glob (path.Match syntax) that must match the
+//     whole field value (e.g. cmd:"mkfs*");
+//   - anything else keeps the original fuzzy semantics: Cmd matches the
+//     command name exactly, Arg is a substring match on any argument, Path is
+//     a prefix match on any path-like argument.
 type Rule struct {
 	Cmd  string `json:"cmd"`
 	Arg  string `json:"arg,omitempty"`
@@ -68,13 +79,13 @@ func (p *Policy) decide(run Run) Verdict {
 }
 
 func (r *Rule) match(run Run) bool {
-	if r.Cmd != "" && r.Cmd != run.Cmd {
+	if r.Cmd != "" && !matchCmd(run.Cmd, r.Cmd) {
 		return false
 	}
 	if r.Arg != "" {
 		found := false
 		for _, a := range run.Args {
-			if a == r.Arg || strings.Contains(a, r.Arg) {
+			if matchArg(a, r.Arg) {
 				found = true
 				break
 			}
@@ -86,7 +97,7 @@ func (r *Rule) match(run Run) bool {
 	if r.Path != "" {
 		found := false
 		for _, a := range run.Args {
-			if matchPathStr(a, r.Path) {
+			if matchPath(a, r.Path) {
 				found = true
 				break
 			}
@@ -96,6 +107,45 @@ func (r *Rule) match(run Run) bool {
 		}
 	}
 	return true
+}
+
+// matchCmd applies the Cmd field's three forms to the command name.
+func matchCmd(cmd, pattern string) bool {
+	if rest, ok := strings.CutPrefix(pattern, "="); ok {
+		return cmd == rest
+	}
+	if strings.Contains(pattern, "*") {
+		ok, err := path.Match(pattern, cmd)
+		return err == nil && ok
+	}
+	return cmd == pattern
+}
+
+// matchArg applies the Arg field's three forms to one argument: exact when
+// prefixed with "=", whole-value glob when it contains "*", substring
+// otherwise.
+func matchArg(arg, pattern string) bool {
+	if rest, ok := strings.CutPrefix(pattern, "="); ok {
+		return arg == rest
+	}
+	if strings.Contains(pattern, "*") {
+		ok, err := path.Match(pattern, arg)
+		return err == nil && ok
+	}
+	return arg == pattern || strings.Contains(arg, pattern)
+}
+
+// matchPath applies the Path field's three forms to one argument: exact when
+// prefixed with "=", whole-value glob when it contains "*", prefix otherwise.
+func matchPath(arg, pattern string) bool {
+	if rest, ok := strings.CutPrefix(pattern, "="); ok {
+		return arg == rest
+	}
+	if strings.Contains(pattern, "*") {
+		ok, err := path.Match(pattern, arg)
+		return err == nil && ok
+	}
+	return matchPathStr(arg, pattern)
 }
 
 func matchPathStr(path, prefix string) bool {

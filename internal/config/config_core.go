@@ -410,9 +410,16 @@ func (r Reconnect) BackoffOr(def time.Duration) time.Duration {
 }
 
 // Policy mirrors shellast.Policy in the config wire format.
+//
+// Enabled selects built-in command policies by their stable id (see
+// BuiltinPolicies). It has no omitempty on purpose so an unset value (nil,
+// marshalled as null) stays distinguishable from an explicit empty list
+// (marshalled as []): nil means "use the default set", [] turns every
+// built-in policy off. Block and Review are user-defined rules on top.
 type Policy struct {
-	Block  []PolicyRule `json:"block,omitempty"`
-	Review []PolicyRule `json:"review,omitempty"`
+	Enabled []string     `json:"enabled"`
+	Block   []PolicyRule `json:"block,omitempty"`
+	Review  []PolicyRule `json:"review,omitempty"`
 }
 
 // PolicyRule is one entry in the block or review list.
@@ -425,6 +432,13 @@ type PolicyRule struct {
 // validate checks that every rule can match at least one thing.
 // An all-empty rule would match every command.
 func (p *Policy) validate() error {
+	if p.Enabled != nil {
+		for i, id := range p.Enabled {
+			if _, ok := BuiltinPolicyByID(id); !ok {
+				return fmt.Errorf("defaults.policy.enabled[%d]: unknown built-in policy %q", i, id)
+			}
+		}
+	}
 	for i, r := range p.Block {
 		if r.Cmd == "" && r.Arg == "" && r.Path == "" {
 			return fmt.Errorf("defaults.policy.block[%d]: rule is empty and would match every command", i)

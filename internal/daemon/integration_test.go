@@ -398,6 +398,9 @@ type harnessCfg struct {
 	mfaPrompt     daemon.MFAPrompt
 	dialTimeout   string
 	noReconnect   bool
+	// policyJSON overrides the default defaults.policy block (which blocks
+	// reboot) when non-empty.
+	policyJSON string
 }
 
 func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
@@ -466,7 +469,11 @@ func newHarnessCfg(t *testing.T, hc harnessCfg) *harness {
 		defaultsFields = append(defaultsFields, `"reconnect": {"enabled": false}`)
 	}
 	// Global shell policy: block reboot everywhere (replaces legacy per-host deny).
-	defaultsFields = append(defaultsFields, `"policy": {"block": [{"cmd": "reboot"}]}`)
+	if hc.policyJSON != "" {
+		defaultsFields = append(defaultsFields, `"policy": `+hc.policyJSON)
+	} else {
+		defaultsFields = append(defaultsFields, `"policy": {"block": [{"cmd": "reboot"}]}`)
+	}
 
 	hostFields := []string{
 		fmt.Sprintf(`"addr": %q`, sshSrv.addr),
