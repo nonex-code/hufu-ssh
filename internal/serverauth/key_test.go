@@ -10,12 +10,16 @@ import (
 	"time"
 )
 
+// keyName is the file name the tests use; the real path comes from
+// internal/servconf's KeyPath.
+const keyName = "server.key"
+
 func TestServerKeyRoundTrip(t *testing.T) {
 	_, key, err := GenerateServerKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), ServerKeyFile)
+	path := filepath.Join(t.TempDir(), keyName)
 	if err := SaveServerKey(path, key); err != nil {
 		t.Fatal(err)
 	}
@@ -38,12 +42,12 @@ func TestServerKeyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != ServerKeyFile {
+	if len(entries) != 1 || entries[0].Name() != keyName {
 		names := make([]string, 0, len(entries))
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}
-		t.Fatalf("directory holds %v, want just %s", names, ServerKeyFile)
+		t.Fatalf("directory holds %v, want just %s", names, keyName)
 	}
 }
 
@@ -55,7 +59,7 @@ func TestLoadServerKeyRefusesALooseFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), ServerKeyFile)
+	path := filepath.Join(t.TempDir(), keyName)
 	if err := SaveServerKey(path, key); err != nil {
 		t.Fatal(err)
 	}
@@ -69,15 +73,44 @@ func TestLoadServerKeyRefusesALooseFile(t *testing.T) {
 	}
 }
 
+func TestLoadServerKeyRefuses0400(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not carry POSIX permission bits")
+	}
+	_, key, err := GenerateServerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), keyName)
+	if err := SaveServerKey(path, key); err != nil {
+		t.Fatal(err)
+	}
+	// 0400 was accepted before; the rule is exactly 0600, the same as
+	// internal/servconf's CheckKeyPerm.
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadServerKey(path); err == nil {
+		t.Fatal("a 0400 key file was accepted; the mode must be exactly 0600")
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+}
+
 func TestLoadOrGenerateServerKey(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ServerKeyFile)
-	first, created, err := LoadOrGenerateServerKey(path)
+	path := filepath.Join(t.TempDir(), keyName)
+	first, load, created, err := LoadOrGenerateServerKey(path)
 	if err != nil || !created {
 		t.Fatalf("first call: created=%v err=%v", created, err)
 	}
-	second, created, err := LoadOrGenerateServerKey(path)
+	if runtime.GOOS == "windows" && load.Warning == "" {
+		t.Error("first call on Windows gave no permission Warning")
+	}
+	second, load2, created, err := LoadOrGenerateServerKey(path)
 	if err != nil || created {
 		t.Fatalf("second call: created=%v err=%v", created, err)
+	}
+	if runtime.GOOS == "windows" && load2.Warning == "" {
+		t.Error("second call on Windows gave no permission Warning")
 	}
 	if !first.Equal(second) {
 		t.Fatal("the second call generated a different key")
@@ -177,7 +210,7 @@ func TestLoadServerKeyCheckedReportsPermissionTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), ServerKeyFile)
+	path := filepath.Join(t.TempDir(), keyName)
 	if err := SaveServerKey(path, key); err != nil {
 		t.Fatal(err)
 	}

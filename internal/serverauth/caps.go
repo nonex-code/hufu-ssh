@@ -52,7 +52,8 @@ var AllCaps = []Cap{CapRead, CapExec, CapSession, CapForward, CapApprove, CapAud
 // in-app Copilot loop. ai is a machine kind exactly like mcp — both are
 // refused the human-only capabilities — and keeping them apart is what lets
 // the audit trail say which of the two acted. This list is the one definition
-// of the kinds; nothing else in the tree enumerates them.
+// of what a kind means; internal/wire mirrors the strings in its hello frame
+// and a cross-package test locks the two lists together.
 const (
 	KindDesktop = "desktop"
 	KindCLI     = "cli"

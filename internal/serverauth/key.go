@@ -17,12 +17,11 @@ import (
 	"time"
 )
 
-// ServerKeyFile is the name of the server's Ed25519 private key beside the
-// vault. Only the name and its file mode live here; where the state files
-// sit and how server.json is guarded belongs to internal/servconf.
-const ServerKeyFile = "server.key"
-
-// ServerKeyMode is the only mode a key file may have.
+// ServerKeyMode is the only mode a key file may have. The file's name and
+// directory are internal/servconf's business (KeyPath); this package works on
+// the path its caller hands in, and verifies the mode is exactly this value
+// (0400 is refused too: a key the owner cannot rewrite is a key a rotation
+// cannot replace).
 const ServerKeyMode os.FileMode = 0o600
 
 // CertLifetime is how long the self-signed certificate stands in for the
@@ -114,8 +113,8 @@ func LoadServerKeyChecked(path string) (ed25519.PrivateKey, KeyLoad, error) {
 	if runtime.GOOS == "windows" {
 		info.Warning = fmt.Sprintf("%s: permissions cannot be verified on windows (no acl check); mode reported as %04o", path, st.Mode().Perm())
 	} else {
-		if perm := st.Mode().Perm(); perm&0o077 != 0 {
-			return nil, info, fmt.Errorf("%s has mode %04o; a server key must be 0600", path, perm)
+		if perm := st.Mode().Perm(); perm != ServerKeyMode {
+			return nil, info, fmt.Errorf("%s has mode %04o; a server key must be %04o", path, perm, ServerKeyMode)
 		}
 		info.PermChecked = true
 	}
@@ -150,22 +149,31 @@ func LoadServerKey(path string) (ed25519.PrivateKey, error) {
 }
 
 // LoadOrGenerateServerKey reads the key at path, or generates and saves one
-// when the file does not exist. The private key never leaves the server.
-func LoadOrGenerateServerKey(path string) (ed25519.PrivateKey, bool, error) {
+// when the file does not exist. It returns the KeyLoad as well, because this
+// is the server's startup path: a permission Warning has to reach the server's
+// log, and a caller that only calls LoadServerKey would drop it. The private
+// key never leaves the server.
+func LoadOrGenerateServerKey(path string) (ed25519.PrivateKey, KeyLoad, bool, error) {
+	var info KeyLoad
 	if _, err := os.Stat(path); err == nil {
-		key, lerr := LoadServerKey(path)
-		return key, false, lerr
+		key, load, lerr := LoadServerKeyChecked(path)
+		return key, load, false, lerr
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, false, err
+		return nil, info, false, err
 	}
 	_, key, err := GenerateServerKey()
 	if err != nil {
-		return nil, false, err
+		return nil, info, false, err
 	}
 	if err := SaveServerKey(path, key); err != nil {
-		return nil, false, err
+		return nil, info, false, err
 	}
-	return key, true, nil
+	if runtime.GOOS == "windows" {
+		info.Warning = fmt.Sprintf("%s: permissions cannot be verified on windows (no acl check)", path)
+	} else {
+		info.PermChecked = true
+	}
+	return key, info, true, nil
 }
 
 // Identity is the server's own identity as the transport layer uses it: the
