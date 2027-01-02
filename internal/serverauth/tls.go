@@ -80,21 +80,8 @@ func ClientTLSConfig(devKey ed25519.PrivateKey, deviceName string, pin [PairPinB
 		Certificates: []tls.Certificate{cert},
 		// The pin check in VerifyPeerCertificate is the verification; see the
 		// doc comment above.
-		InsecureSkipVerify: true,
-		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-			if len(rawCerts) == 0 {
-				return errors.New("server presented no certificate")
-			}
-			cert, err := x509.ParseCertificate(rawCerts[0])
-			if err != nil {
-				return fmt.Errorf("server certificate: %v", err)
-			}
-			got := SPKIBytes(cert)
-			if got != pin {
-				return fmt.Errorf("server fingerprint %s does not match the pinned %s", FormatPin(got), FormatPin(pin))
-			}
-			return nil
-		},
+		InsecureSkipVerify:    true,
+		VerifyPeerCertificate: pinVerifier(pin),
 	}, nil
 }
 
