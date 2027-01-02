@@ -59,6 +59,11 @@ func (e Endpoint) Dial(ctx context.Context) (net.Conn, error) {
 // ErrNoDaemon is returned when nothing is listening on the endpoint.
 var ErrNoDaemon = errors.New("hufu-ssh daemon is not running")
 
+// ErrEndpointInUse is returned by Listen when another server is already
+// serving this endpoint (an exclusive lock is held, or the socket still
+// answers). The second server refuses to start instead of stealing it.
+var ErrEndpointInUse = errors.New("another hufu-ssh agent is already listening on this endpoint")
+
 // An endpoint can be absent for a moment while an agent is being handed over:
 // the desktop window takes over from an on-demand agent by asking it to stop
 // (the old pipe is closed) and then binding the same name, and a restarted

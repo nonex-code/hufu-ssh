@@ -56,24 +56,35 @@ type Options struct {
 	// false positive changes what the user sees. HUFU_REDACT_TOKENS=1 turns
 	// it on without changing the caller.
 	RedactTokens bool
+	// EndpointGuard is how often the server checks that the endpoint socket is
+	// still the one it bound. 0 uses defaultEndpointGuard. A negative value
+	// disables the check (tests that forge the endpoint on purpose).
+	EndpointGuard time.Duration
 }
+
+// defaultEndpointGuard is how often a unix-socket endpoint is re-checked
+// against the file the server bound. A stolen endpoint is noticed within this
+// window, and the server then stops instead of sharing the vault.
+const defaultEndpointGuard = 30 * time.Second
 
 // Server holds the only copy of the credentials in the whole system. The client
 // process never sees them: it can only submit proto.Request values.
 type Server struct {
-	cfgMu    sync.RWMutex
-	cfg      *config.Config
-	ep       ipc.Endpoint
-	log      *log.Logger
-	logFile  *os.File
-	ln       net.Listener
-	idle     time.Duration
-	sem      chan struct{}
-	lastUse  atomic.Int64
-	closed   chan struct{}
-	closeOne sync.Once
-	audit    *auditLog
-	hub      *approvalHub
+	cfgMu   sync.RWMutex
+	cfg     *config.Config
+	ep      ipc.Endpoint
+	log     *log.Logger
+	logFile *os.File
+	ln      net.Listener
+	idle    time.Duration
+	// endpointGuard is the interval of the endpoint takeover check; <0 off.
+	endpointGuard time.Duration
+	sem           chan struct{}
+	lastUse       atomic.Int64
+	closed        chan struct{}
+	closeOne      sync.Once
+	audit         *auditLog
+	hub           *approvalHub
 	// sessionInit adds the ls alias to an interactive shell when it starts;
 	// the probe's answer is cached per host.
 	sessionInit   bool
@@ -156,6 +167,7 @@ func New(opts Options) (*Server, error) {
 		onConfigWrite: opts.OnConfigWrite,
 		ep:            opts.Endpoint,
 		log:           opts.Logger,
+		endpointGuard: opts.EndpointGuard,
 		logFile:       logFile,
 		idle:          opts.Config.Defaults.IdleLock.Or(config.DefaultIdleLock),
 		sem:           make(chan struct{}, max),
@@ -377,6 +389,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	if s.onListen != nil {
 		s.onListen()
 	}
+	s.startEndpointGuard()
 
 	go func() {
 		<-ctx.Done()
@@ -795,4 +808,61 @@ func (s *Server) record(req proto.Request, resp proto.Response, reqID string) {
 		"duration_ms", resp.DurationMs,
 		"bytes", resp.Bytes,
 	)
+}
+
+// startEndpointGuard watches the endpoint socket for a takeover. Another
+// process (an older hufu-ssh window, say) can unlink the socket file and bind
+// its own; from then on every new client reaches that process instead of this
+// server, while this one keeps running with the vault open. Two writers on one
+// vault is the one state we refuse to stay in: notice it, leave a trace in the
+// audit log, and stop listening.
+func (s *Server) startEndpointGuard() {
+	interval := s.endpointGuard
+	if interval == 0 {
+		interval = defaultEndpointGuard
+	}
+	if interval < 0 {
+		return
+	}
+	want, ok := endpointIdentity(s.ep.Addr)
+	if !ok {
+		return // not a unix socket (a pipe cannot be replaced this way)
+	}
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-s.closed:
+				return
+			case <-t.C:
+			}
+			got, ok := endpointIdentity(s.ep.Addr)
+			if ok && got == want {
+				continue
+			}
+			s.reportEndpointStolen(want, got, ok)
+			s.Shutdown()
+			return
+		}
+	}()
+}
+
+// reportEndpointStolen records the takeover in the audit trail and the log.
+func (s *Server) reportEndpointStolen(want, got string, present bool) {
+	detail := fmt.Sprintf("endpoint %s now resolves to %s (was %s): another process replaced the socket; stopping the listener",
+		s.ep.Addr, got, want)
+	if !present {
+		detail = fmt.Sprintf("endpoint %s is gone (was %s): another process removed the socket; stopping the listener",
+			s.ep.Addr, want)
+	}
+	s.audit.write(auditEntry{
+		Time:   time.Now().UTC().Format(time.RFC3339Nano),
+		Op:     "endpoint_stolen",
+		Actor:  "system",
+		Source: "server",
+		Detail: s.redact(detail),
+		OK:     false,
+	})
+	s.serverLogEvent(logWarn, "daemon", "", "endpoint stolen, stopping", "endpoint", s.ep.Addr)
 }
