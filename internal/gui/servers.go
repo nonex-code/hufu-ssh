@@ -676,7 +676,10 @@ func (a *App) serverRowWide(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent
 	if selected {
 		bg, border = t.SurfaceHover, t.Accent
 	}
-	row := ui.ButtonBase(c.Key(key)).Label(h.Alias).Tooltip(h.Alias).
+	// The row is one button. Its accessible name carries its role (服务器 prod)
+	// so the alias text stays a text of its own — the tooltip and the name
+	// both keep the whole alias.
+	row := ui.ButtonBase(c.Key(key)).Label(tr("服务器 ")+h.Alias).Tooltip(h.Alias).
 		FillWidth().Gap(gapSmall).Radius(radiusTab).Padding(4, 4).
 		AlignItems(ui.Center).Background(bg).Border(1, border)
 	row.Children(func() {

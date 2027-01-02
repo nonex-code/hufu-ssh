@@ -13,6 +13,8 @@ func init() {
 		"最近连接":    "Last connection",
 		"临时":      "Temporary",
 		"%d 条：%s": "%d: %s",
+		// The wide list's host row: its accessible name says what it is.
+		"服务器 ": "Server ",
 	}
 	for zh, en := range catalog {
 		if _, ok := enCatalog[zh]; !ok {

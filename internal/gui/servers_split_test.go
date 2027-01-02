@@ -130,8 +130,8 @@ func TestServersWideWindowMarksTheSelectedRow(t *testing.T) {
 	pal := themePaletteOf("light")
 	acc := pal.Accent
 	border := pal.Border
-	// The row is one button labelled with its alias: its box is the whole row.
-	sel, ok := tt.Access("prod")
+	// The row is one button named 服务器 <alias>: its box is the whole row.
+	sel, ok := tt.AccessByRole(ui.RoleButton, tr("服务器 ")+"prod")
 	if !ok {
 		t.Fatalf("no accessible prod row: %v", tt.Texts())
 	}
@@ -141,7 +141,7 @@ func TestServersWideWindowMarksTheSelectedRow(t *testing.T) {
 		t.Errorf("the selected row's left border is (%d,%d,%d), want the accent (%d,%d,%d)",
 			c.R, c.G, c.B, acc.R, acc.G, acc.B)
 	}
-	other, ok := tt.Access("staging")
+	other, ok := tt.AccessByRole(ui.RoleButton, tr("服务器 ")+"staging")
 	if !ok {
 		t.Fatalf("no accessible staging row: %v", tt.Texts())
 	}
@@ -336,6 +336,151 @@ func TestServersWideWindowEnglishHasNoChinese(t *testing.T) {
 	for _, want := range []string{"Connect prod", "Edit prod", "Delete prod", "Last connection"} {
 		if !tt.HasText(want) {
 			t.Errorf("the English pane is missing %q: %v", want, tt.Texts())
+		}
+	}
+}
+
+// TestServersWideWindowFitsTheWindow: at 1200x900 the two-column manager stays
+// inside the window — the header, filter and bulk rows are full width and keep
+// the page padding, the list ends before the pane, the pane keeps its own right
+// padding, and no laid-out text runs past either edge.
+func TestServersWideWindowFitsTheWindow(t *testing.T) {
+	const w, h = 1200, 900
+	a := serversRowApp()
+	tt := ui.NewTester(a.serversView, w, h)
+	tt.Frame()
+	if err := tt.Click("prod"); err != nil {
+		t.Fatalf("click the prod row: %v", err)
+	}
+	tt.Frame()
+	paneLeft := float32(w) - serversDetailW
+
+	// The rows above the split are full width: they keep the page padding at
+	// the right edge of the window, not the pane's.
+	bulk := serversInside(t, tt, "批量传输", w, h, gapWide)
+	serversInside(t, tt, "添加服务器", w, h, gapWide)
+	splitY := bulk.Y + bulk.H
+
+	// The list stays left of the pane: the selected row's box ends before the
+	// pane's hairline (which sits at paneLeft).
+	if row, ok := tt.AccessByRole(ui.RoleButton, tr("服务器 ")+"prod"); !ok {
+		t.Fatalf("no accessible prod row: %v", tt.Texts())
+	} else if row.Bounds.X+row.Bounds.W > paneLeft+0.5 {
+		t.Errorf("the prod row (ends x=%.0f) runs into the pane (starts %.0f)",
+			row.Bounds.X+row.Bounds.W, paneLeft)
+	}
+
+	// The pane's own pieces start at the pane and keep the page padding on the
+	// right.
+	for _, name := range []string{"最近连接", "删除 prod", "认证"} {
+		r := serversInside(t, tt, name, w, h, gapWide)
+		if r.X < paneLeft-0.5 {
+			t.Errorf("%q sits at x=%.0f, outside the pane (starts %.0f)", name, r.X, paneLeft)
+		}
+	}
+
+	// No laid-out text leaves the window, and below the split none crosses
+	// from the list into the pane's column: a text belongs to one column.
+	seen := map[string]bool{}
+	for _, txt := range tt.Texts() {
+		if seen[txt] {
+			continue
+		}
+		seen[txt] = true
+		r, ok := tt.Find(txt)
+		if !ok || r.H <= 0 {
+			continue
+		}
+		if r.X < -0.5 || r.X+r.W > float32(w)+0.5 {
+			t.Errorf("%q leaves the window sideways: (%.0f,%.0f) %.0fx%.0f", txt, r.X, r.Y, r.W, r.H)
+		}
+		if r.Y+r.H > float32(h)+0.5 {
+			t.Errorf("%q leaves the window downwards: y=%.0f h=%.0f", txt, r.Y, r.H)
+		}
+		if r.Y > splitY && r.X < paneLeft-0.5 && r.X+r.W > paneLeft+0.5 {
+			t.Errorf("%q (x=%.0f..%.0f) straddles the split at %.0f", txt, r.X, r.X+r.W, paneLeft)
+		}
+	}
+}
+
+// TestServersWideWindowLongTextElides: a long alias, group, tag list and note
+// still elide to one line in the 1200-wide list (the whole text in the
+// tooltip), and the pane the click opens keeps its text inside the pane —
+// wrapped, never running off the right edge.
+func TestServersWideWindowLongTextElides(t *testing.T) {
+	const w, h = 1200, 900
+	long := strings.Repeat("prod-eu-central-1-", 5)
+	group := strings.Repeat("生产环境核心", 8)
+	tags := []string{"env=prod", "role=web", "region=eu-central-1", "team=platform"}
+	notes := strings.Repeat("the main gateway ", 8)
+	a := readyApp(proto.HostInfo{
+		Alias: long, User: "deploy", Addr: "10.20.30.40:2222", Auth: "key",
+		Group: group, Tags: tags, Notes: notes, Favorite: true,
+	})
+	tt := ui.NewTester(a.serversView, w, h)
+	tt.Frame()
+	paneLeft := float32(w) - serversDetailW
+
+	// The row's lines elide to one line inside the list column. The row's own
+	// name is 服务器 <alias>, so the alias text is found by its own text and
+	// the row's tooltip carries the whole alias.
+	alias := mustFind(t, tt, long)
+	if alias.H > 20 {
+		t.Errorf("the long alias wrapped onto %.0fpx instead of eliding", alias.H)
+	}
+	if alias.X+alias.W > paneLeft+0.5 {
+		t.Errorf("the long alias (ends x=%.0f) runs into the pane (starts %.0f)", alias.X+alias.W, paneLeft)
+	}
+	if ai, ok := tt.Access(tr("服务器 ") + long); !ok || ai.Description != long {
+		t.Errorf("row tooltip = %q (found=%v), want the whole alias", ai.Description, ok)
+	}
+	for _, name := range []string{"deploy@10.20.30.40:2222", strings.Join(tags, " "), notes, group} {
+		r := mustFind(t, tt, name)
+		if r.H > 20 {
+			t.Errorf("%q wrapped onto %.0fpx instead of eliding in the list", name, r.H)
+		}
+		if r.X+r.W > paneLeft+0.5 {
+			t.Errorf("%q (ends x=%.0f) runs into the pane (starts %.0f)", name, r.X+r.W, paneLeft)
+		}
+	}
+
+	// Selecting it fills the pane: the long values are there, and the pane
+	// keeps them inside its own column and the window's right padding.
+	if err := tt.Click(long); err != nil {
+		t.Fatalf("click the long row: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"标签", "备注", "分组", "最近连接", "编辑 " + long} {
+		serversPaneRightOf(t, tt, w, want)
+	}
+	// Nothing may be painted in the page padding at the right edge below the
+	// split (the full-width divider line above the columns is not part of this):
+	// a wrapped or elided value in the pane that overflowed would show there.
+	addr := serversPaneRightOf(t, tt, w, "地址")
+	splitY := int(addr.Y) - 10
+	if splitY < 0 {
+		splitY = 0
+	}
+	img := tt.Image()
+	pal := themePaletteOf("light")
+	bg := pal.Background
+	for y := splitY; y < h; y++ {
+		for x := w - gapWide + 2; x < w; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R != bg.R || c.G != bg.G || c.B != bg.B {
+				t.Fatalf("ink at (%d,%d) inside the window's right padding: (%d,%d,%d) vs background (%d,%d,%d)",
+					x, y, c.R, c.G, c.B, bg.R, bg.G, bg.B)
+			}
+		}
+	}
+	// And no laid-out text leaves the window.
+	for _, txt := range tt.Texts() {
+		r, ok := tt.Find(txt)
+		if !ok || r.H <= 0 {
+			continue
+		}
+		if r.X < -0.5 || r.X+r.W > float32(w)+0.5 || r.Y+r.H > float32(h)+0.5 {
+			t.Errorf("%q leaves the window: (%.0f,%.0f) %.0fx%.0f", txt, r.X, r.Y, r.W, r.H)
 		}
 	}
 }
