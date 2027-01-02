@@ -42,6 +42,12 @@ func TestWireDeviceKindsMatchAllKinds(t *testing.T) {
 		if err := ValidateCaps(k, []string{"read"}); err != nil {
 			t.Errorf("wire kind %q is refused by ValidateCaps: %v", k, err)
 		}
+		// The machine kinds are exactly mcp and ai: the rule that keeps an AI
+		// process away from approve/audit/session/forward/admin hangs on this.
+		wantMachine := k == wire.DeviceMCP || k == wire.DeviceAI
+		if got := IsMachineKind(k); got != wantMachine {
+			t.Errorf("IsMachineKind(%q) = %v, want %v", k, got, wantMachine)
+		}
 	}
 	if wire.DeviceLocal == "" {
 		t.Fatal("wire.DeviceLocal is empty")
