@@ -92,12 +92,28 @@ func stateGuidance(s ConnState) string {
 // pages.go; the state table below already has its rules.
 const pageInboxID = "inbox"
 
+// pageClientLocal reports whether a page only touches this machine: its
+// content is this client's own state (gui.json, local history, the help text),
+// so no server state may gate it — not even "no server at all" (ownership table
+// #110 D2). It is also the only way back into the settings page to add a
+// server, so gating it would make the guidance card's own button dead.
+func pageClientLocal(page string) bool {
+	switch page {
+	case pageSettings, pageCompleter, pageHelp:
+		return true
+	}
+	return false
+}
+
 // pageUsable answers whether a page may render its normal content in this
 // state, and what it says instead when it may not. A false answer means the
 // page draws the state's own view (guidance card, sign-in card, version card)
 // — never an empty list. It is a pure function so the whole table is testable
 // without a window.
 func pageUsable(page string, s ConnState) (bool, string) {
+	if pageClientLocal(page) {
+		return true, ""
+	}
 	switch s {
 	case ConnConnected:
 		return true, ""
@@ -121,9 +137,10 @@ func pageUsable(page string, s ConnState) (bool, string) {
 
 // pageReadOnly answers whether the page's write actions must be disabled in
 // this state: the snapshot a page shows while offline or locked is readable
-// but never a place to write from.
+// but never a place to write from. A client-local page writes nothing to a
+// server, so it is never held back by one.
 func pageReadOnly(page string, s ConnState) bool {
-	if s == ConnConnected {
+	if pageClientLocal(page) || s == ConnConnected {
 		return false
 	}
 	return true

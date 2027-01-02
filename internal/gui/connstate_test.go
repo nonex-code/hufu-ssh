@@ -14,8 +14,24 @@ import (
 // empty list.
 func TestPageUsableTable(t *testing.T) {
 	setLanguage("zh")
-	pages := []string{pageSettings, pageServers, pageOps, pagePolicy, pageActivity, pageCompleter, pageHelp, pageCopilot}
-	for _, p := range pages {
+	// Client-local pages only touch this machine: no server state may gate
+	// them, or the settings page could never be opened to add the server that
+	// is missing (the guidance card's own button would be dead).
+	for _, p := range []string{pageSettings, pageCompleter, pageHelp} {
+		if !pageClientLocal(p) {
+			t.Fatalf("%s must be client-local", p)
+		}
+		for _, st := range allStates() {
+			if ok, note := pageUsable(p, st); !ok || note != "" {
+				t.Fatalf("%s in state %d: ok=%v note=%q, want it usable with no note", p, st, ok, note)
+			}
+			if pageReadOnly(p, st) {
+				t.Fatalf("%s in state %d must never be read-only: it writes nothing to a server", p, st)
+			}
+		}
+	}
+	// Server-backed pages.
+	for _, p := range []string{pageServers, pageOps, pagePolicy, pageActivity, pageCopilot} {
 		if ok, note := pageUsable(p, ConnConnected); !ok || note != "" {
 			t.Fatalf("connected %s: ok=%v note=%q, want ok with no note", p, ok, note)
 		}
@@ -38,9 +54,11 @@ func TestPageUsableTable(t *testing.T) {
 			t.Fatalf("inbox in state %d: ok=%v note=%q, want the no-answer note", st, ok, note)
 		}
 	}
-	if pageReadOnly(pageSettings, ConnConnected) {
-		t.Fatal("the connected state must not be read-only")
-	}
+}
+
+// allStates is every connection state the window can be in.
+func allStates() []ConnState {
+	return []ConnState{ConnNoServer, ConnConnected, ConnOffline, ConnUnauth, ConnReconnecting, ConnVersionMismatch, ConnLocked}
 }
 
 // TestNoServerBandIsGuidanceCard is the rule the whole design leans on: with no
@@ -192,5 +210,33 @@ func TestPageGateDrawsTheStateNotAnEmptyList(t *testing.T) {
 	}
 	if _, ok := tb.Find("新建分组"); !ok {
 		t.Fatalf("the servers page did not draw: %v", tb.Texts())
+	}
+}
+
+// TestGuidanceCardOpensTheSettingsPage: the no-server band's "添加服务端…"
+// button must really open the settings page's server half. The page gate may
+// not turn it into the guard sentence — otherwise the only way to add a server
+// would be a dead button.
+func TestGuidanceCardOpensTheSettingsPage(t *testing.T) {
+	a := readyApp()
+	a.servers = []serverEntry{}
+	tt := ui.NewTester(a.view, 1000, 700)
+	if err := tt.Click("添加服务端…"); err != nil {
+		t.Fatalf("clicking the guidance card's add-server button: %v", err)
+	}
+	if a.activePage != pageSettings {
+		t.Fatalf("activePage = %q, want %q", a.activePage, pageSettings)
+	}
+	if a.settingsScope != scopeServer {
+		t.Fatalf("settingsScope = %q, want %q", a.settingsScope, scopeServer)
+	}
+	tt.Frame()
+	for _, want := range []string{"本客户端", "本服务端"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the settings scope switch is missing %q: %v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("还没有服务端：先添加服务端，或直接用本机内嵌。") {
+		t.Fatalf("the page gate replaced the settings page with the guard: %v", tt.Texts())
 	}
 }

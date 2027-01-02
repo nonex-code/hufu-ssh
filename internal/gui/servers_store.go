@@ -1,6 +1,8 @@
 package gui
 
 import (
+	"log"
+
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/pairing"
 )
@@ -52,7 +54,15 @@ func localServerEntry() serverEntry {
 func (a *App) loadServers() {
 	entries := make([]serverEntry, 0, 4)
 	if dir, err := appdir.Dir(); err == nil {
-		if sf, err := pairing.LoadServers(dir); err == nil {
+		// A missing servers.json is an empty list (pairing.LoadServers says so
+		// with a nil error); an error here is a file that exists and cannot be
+		// read or parsed, and the paired servers would otherwise vanish
+		// silently, so it is worth the one line.
+		sf, err := pairing.LoadServers(dir)
+		if err != nil {
+			log.Printf("hufu-ssh: %s: %v", pairing.ServersPath(dir), err)
+		}
+		if err == nil {
 			for _, s := range sf.Servers {
 				entries = append(entries, serverEntry{
 					ID:   serverKey(s),
