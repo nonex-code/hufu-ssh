@@ -207,6 +207,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 `关于` 页从 GitHub Releases 检查更新（默认启动时每天一次，可关闭），也可以手动检查。
 发现新版本后可以下载并安装；更新包会校验发布页的 `SHA256SUMS.txt` 和包内校验和，
 替换当前可执行文件，重启后生效。自动下载安装默认关闭。
+服务器/客户端模式下，窗口多了三个页面标签：**总览**（这一台服务端的概况与设备权能摘要）、**审批收件箱**（服务端上挂起的审批，按 id 排序，可就地作答）、**监控**（监控与告警）。权能不足时页面不会消失，而是说明原因：缺 `read` 时所有读服务端的页面都不可用；缺 `approve` 时审批收件箱只能看不能答；缺 `audit` 时活动日志与 AI 对话记录读不了；缺 `exec` 时脚本库与命令策略页不给改动按钮。
 
 ## 服务器 / 客户端
 
@@ -227,6 +228,7 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 **服务单元。** `hufu-ssh server --print-unit systemd|launchd|windows` 把 unit / plist / Windows 服务定义的文本打到 stdout（只打印、不落盘），重定向到哪个文件由你决定。
 
 **协议能力（客户端可见的部分）。** 网络路径是 NDJSON 的 `hello` + 多路复用帧，可订阅 8 个主题：`approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config`（每个主题还要对得上的权能）。其中 `jobs` 主题**目前没有事件**：作业注册表随执行面在后续版本落地。交互会话是协议能力：`session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close`——目前只有经客户端协议（后续客户端）可用，CLI 还没有对应命令。
+**只读查询与并发约定。** `audit_query` 读审计：`{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}`，`format` 是 `json` / `jsonl` / `csv`（CSV 仍是 19 列）；告警查询 `alerts_query` 见后续版本。写配置的 `config_edit` 可以带 `if_rev`：目录在上次读取之后被改过就回 `config_stale`（退出码 1，响应里带当前 `rev`，改动**没有**生效）；成功的读写响应都带 `rev`，目录一改就广播 `config_changed`。
 
 **单实例。** 端点目录下有一个 `agent.lock` 文件锁：已有活着的服务端在监听同一个端点时，第二个 `serve` 会被拒绝启动，而不再把别人的 socket 删掉顶替；只有没人应答的 socket（上次异常退出留下的）才会被清掉重建。Windows 上同名命名管道本身建不出来，结果一样是起不了第二个。
 
@@ -365,6 +367,7 @@ vault 内的 JSON 结构：
   **不需要 `~/.ssh/known_hosts`**；`known_hosts` 模式找不到文件时按“首次连接”处理，不报错，
   但那个文件属于 OpenSSH，hufu-ssh 只读不写。
 - `approval`：`auto` / `elevate` / `always`。
+- `approval_timeout`（默认 120s）：已经弹出去的审批在最后一个前端（窗口 / 终端 / 附着流）断开之后**不会**立刻被拒，而是等到这个时限，超时以 `approval_timeout` 失败（CLI 退出码 124）；一个前端都没有时**新**到的审批请求仍然立刻回 `approval_unavailable`（退出码 5）。
 - `hosts.<别名>.ai` / `ai_confirm` / `ai_confirm_window`：每台主机的 AI 开关，只约束 AI Copilot 与 MCP
   （人的 CLI / GUI 请求不走这道闸）。`ai` 缺省或 `"allow"` = 允许 AI 操作这台主机；`"deny"` = 这台主机对
   AI 不可见（`ssh_hosts` 里不出现），点名它的每个 AI / MCP 请求都被 daemon 拒绝（「AI 不允许操作主机 <别名>…」，

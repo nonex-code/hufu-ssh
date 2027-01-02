@@ -1,0 +1,26 @@
+version: 2
+
+# Two ecosystems, one pull request each per week: the Go modules the binary is
+# built from, and the actions the two workflows run. Opening the bumps is half
+# the point; the other half is that the CI gate runs on the PR before anybody
+# merges it.
+updates:
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      go-modules:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"

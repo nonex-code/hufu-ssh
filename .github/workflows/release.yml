@@ -5,15 +5,16 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-
+# No workflow-level permissions: every job takes only what it needs. The test
+# and build jobs read the repository; only publish writes to it.
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -22,6 +23,8 @@ jobs:
 
   build:
     needs: test
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -46,17 +49,37 @@ jobs:
             goarch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
 
-      - name: Install make (Windows)
+      # The Windows runner has no make, and installing one from a community
+      # Chocolatey feed is a supply-chain dependency this workflow does not
+      # need: the same steps run through the tool the Makefile itself calls.
+      - name: Build release archive (Windows)
         if: runner.os == 'Windows'
-        run: choco install make -y --no-progress
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          goos=${{ matrix.goos }}
+          goarch=${{ matrix.goarch }}
+          native="build/native/${goos}-${goarch}"
+          stage="build/pkg/${goos}-${goarch}"
+          bin="build/${goos}-${goarch}/hufu-ssh.exe"
+          go run scripts/fetchnative/main.go -goos "$goos" -goarch "$goarch" -out "$native"
+          go run ./scripts/buildtool embedvt -goos "$goos" -goarch "$goarch" -native "$native" -out internal/vtlib
+          go run ./scripts/buildtool mkdir "build/${goos}-${goarch}"
+          go run ./scripts/buildtool build -goos "$goos" -goarch "$goarch" -version "$version" \
+            -out "$bin" -tags hufu_ssh_embedvt -windowsgui
+          go run ./scripts/buildtool package -goos "$goos" -goarch "$goarch" -version "$version" \
+            -bin "$bin" -stage "$stage" -out build
 
       - name: Build release archive
+        if: runner.os != 'Windows'
         shell: bash
         env:
           TAG: ${{ github.ref_name }}
@@ -64,7 +87,7 @@ jobs:
           version="${TAG#v}"
           make package VERSION="$version" GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hufu-ssh-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
@@ -75,14 +98,16 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: build
           pattern: hufu-ssh-*
@@ -91,11 +116,22 @@ jobs:
       - name: Write SHA256SUMS.txt
         run: make checksums
 
-      - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+      # The gate the checksum step cannot be: one archive for every platform in
+      # releasePlatforms, and a SHA256SUMS.txt that covers all of them.
+      - name: Verify the release is complete
+        env:
+          TAG: ${{ github.ref_name }}
+        run: go run ./scripts/buildtool verify -dir build -version "${TAG#v}"
+
+      # Draft on purpose: the archives are uploaded and the notes are written,
+      # but nothing is visible to users until a person opens the draft and
+      # publishes it.
+      - name: Publish GitHub release (draft)
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ github.ref_name }}
           name: hufu-ssh ${{ github.ref_name }}
+          draft: true
           body_path: packaging/release-notes.txt
           generate_release_notes: true
           files: |
