@@ -159,6 +159,16 @@ func TestCreateManifestAndContents(t *testing.T) {
 	if len(m.Excluded) != 1 || m.Excluded[0] != "server-state.json" {
 		t.Fatalf("excluded = %v, want [server-state.json]", m.Excluded)
 	}
+	// The long-term TLS key never travels in an unencrypted archive; the
+	// manifest names it so a restore can tell the operator what is missing.
+	if strings.Join(m.NotCarried, ",") != "server.key" {
+		t.Fatalf("not_carried = %v, want [server.key]", m.NotCarried)
+	}
+	for _, p := range manifestPaths(m) {
+		if p == "server.key" {
+			t.Fatalf("server.key is in the archive")
+		}
+	}
 	if m.AISessions != 2 {
 		t.Fatalf("ai_sessions = %d, want 2", m.AISessions)
 	}

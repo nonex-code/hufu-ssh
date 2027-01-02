@@ -52,6 +52,9 @@ const (
 	schedulerDir      = "scheduler"
 	schedulerJobsName = "scheduler/jobs.json"
 	schedulerRunsDir  = "scheduler/runs"
+	// ServerKeyName is the server's long-term TLS private key (servconf names
+	// it). It never travels in a backup: the archive is not encrypted.
+	ServerKeyName = "server.key"
 	// LockName is the single-instance lock a server keeps while it runs.
 	LockName = "agent.lock"
 	// SocketName is the local endpoint socket when one is placed in this
@@ -100,8 +103,14 @@ type Manifest struct {
 	Omitted []string `json:"omitted,omitempty"`
 	// Excluded names the files never carried: server-state.json is disposable
 	// runtime state and restoring it would resurrect stale locks.
-	Excluded []string    `json:"excluded"`
-	Files    []FileEntry `json:"files"`
+	// NotCarried names the files deliberately left out of the archive that a
+	// server needs to run: server.key, the long-term TLS private key. A backup
+	// is not encrypted, so the key every client has pinned does not travel in
+	// it; a server restored from a backup generates a new key and the clients
+	// that pinned the old one have to pair again.
+	NotCarried []string    `json:"not_carried,omitempty"`
+	Excluded   []string    `json:"excluded"`
+	Files      []FileEntry `json:"files"`
 }
 
 // ErrTargetNotEmpty is returned when the restore target already holds files
@@ -164,6 +173,7 @@ func collect(dir string, opts Options) (paths []string, m Manifest, err error) {
 		ServerVersion: opts.Version,
 		MonitorDays:   opts.MonitorDays,
 		Excluded:      []string{stateFileName},
+		NotCarried:    []string{ServerKeyName},
 		Files:         []FileEntry{},
 	}
 	if raw, err := os.ReadFile(filepath.Join(dir, "server.json")); err == nil {

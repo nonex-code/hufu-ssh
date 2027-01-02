@@ -39,16 +39,17 @@ func backupFixture(t *testing.T) string {
 }
 
 type backupCLIOut struct {
-	OK      bool   `json:"ok"`
-	Action  string `json:"action"`
-	Archive string `json:"archive"`
-	DataDir string `json:"data_dir"`
-	Note    string `json:"note"`
-	Files   int    `json:"files"`
-	AISess  int    `json:"ai_sessions"`
-	Monitor int    `json:"monitor_files"`
-	Warning string `json:"warning"`
-	Error   *struct {
+	OK        bool   `json:"ok"`
+	Action    string `json:"action"`
+	Archive   string `json:"archive"`
+	DataDir   string `json:"data_dir"`
+	Note      string `json:"note"`
+	Files     int    `json:"files"`
+	AISess    int    `json:"ai_sessions"`
+	Monitor   int    `json:"monitor_files"`
+	ServerKey string `json:"server_key"`
+	Warning   string `json:"warning"`
+	Error     *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
@@ -97,6 +98,9 @@ func TestServerBackupRestoreCLI(t *testing.T) {
 	}
 	if !strings.Contains(res.Note, "ai-sessions (1") || !strings.Contains(res.Note, "monitor/") {
 		t.Fatalf("note does not say what was restored: %q", res.Note)
+	}
+	if !strings.Contains(res.ServerKey, "server.key") || !strings.Contains(res.ServerKey, "pair again") {
+		t.Fatalf("restore output does not say what the backup leaves out: %q", res.ServerKey)
 	}
 	body, err := os.ReadFile(filepath.Join(dst, "vault"))
 	if err != nil || string(body) != "CIPHERTEXT" {
