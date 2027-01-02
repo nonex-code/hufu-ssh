@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"fmt"
 	"log"
 
@@ -75,7 +76,7 @@ func (a *App) loadServers() {
 					Addr: s.Addr,
 					Kind: "tls",
 					Caps: append([]string(nil), s.Caps...),
-					conn: &placeholderConn{state: ConnOffline},
+					conn: newRemoteConn(s.Addr),
 				})
 			}
 		}
@@ -137,6 +138,11 @@ func (a *App) selectServer(id string) {
 		return
 	}
 	a.curServer = id
+	// A paired remote server is dialed when it becomes the current one; the
+	// embedded server needs no dial (its local IPC path is the attach stream).
+	if e := a.currentServer(); e != nil {
+		a.connectRemote(*e)
+	}
 	// A page the new server's capabilities do not allow leaves the strip: a
 	// tab for a page that can only show a refusal is not a tab.
 	kept := a.pages[:0]
@@ -160,4 +166,44 @@ func (a *App) useLocalServer() {
 		a.servers = append(a.servers, localServerEntry())
 	}
 	a.selectServer(localServerID)
+}
+
+// connectRemote dials a paired remote server off the main thread. The dial and
+// the hello are internal/ipc's (the pin, the device certificate, the
+// negotiation); what comes back lands in the connection the picker, the status
+// band and the capability gates read.
+func (a *App) connectRemote(e serverEntry) {
+	rc, ok := e.conn.(*remoteConn)
+	if !ok {
+		return
+	}
+	if st := rc.State(); st == ConnConnected || st == ConnLocked {
+		return
+	}
+	rc.set(ConnReconnecting, "", nil, "", false)
+	a.invalidate()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), remoteDialTimeout)
+		defer cancel()
+		_ = rc.Connect(ctx, a)
+		a.onMain(func() { a.invalidate() })
+	}()
+}
+
+// canReconnect reports whether the status band should offer a retry: a paired
+// remote server that is not connected can always be dialed again.
+func (a *App) canReconnect() bool {
+	e := a.currentServer()
+	if e == nil {
+		return false
+	}
+	rc, ok := e.conn.(*remoteConn)
+	if !ok {
+		return false
+	}
+	switch rc.State() {
+	case ConnConnected, ConnReconnecting:
+		return false
+	}
+	return true
 }

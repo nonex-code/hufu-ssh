@@ -52,6 +52,9 @@ func init() {
 		"主机":          "Host",
 		"状态":          "State",
 		"未采集":         "Not sampled",
+		"重连":          "Reconnect",
+		"重新连接这台服务端":   "Dial this server again",
+		"作答没有送到服务端：":  "The answer did not reach the server: ",
 		"服务端列表读取失败":   "Could not read the server list",
 	} {
 		if _, ok := enCatalog[zh]; !ok {

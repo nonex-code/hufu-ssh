@@ -66,6 +66,15 @@ func (a *App) statusBand(c *ui.Context, t *ui.Theme) {
 						a.openSettings()
 					})
 			})
+		} else if a.canReconnect() {
+			// A paired remote server that is not connected can always be dialed
+			// again: the band is where the state is said, so it is where the way
+			// back lives.
+			e := *a.currentServer()
+			ui.Row(c).Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ctButton(c, t, "band:reconnect", tr("重连"), ctButtonPlain,
+					tr("重新连接这台服务端"), func() { a.connectRemote(e) })
+			})
 		}
 	})
 	ui.Divider(c)
