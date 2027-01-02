@@ -652,7 +652,9 @@ you expand on demand (hosts push every tool's name, description and JSON schema
 into the model's context, so dozens of tools are pure overhead):
 
 - **`ssh_hosts`**, **`ssh_ping`**, **`ssh_exec`**: list hosts, ping, run a
-  command (`ssh_exec` supports `sudo`, PTY, timeouts and output limits)
+  command (`ssh_exec` supports `sudo`, PTY, timeouts and output limits).
+  `ssh_hosts` lists only the hosts whose 「允许 AI 操作」 is on: a host turned off
+  for the AI is left out, and any MCP call naming it is refused by the daemon
 - **`ssh_transfer`**: send or receive a file —
   `{host, direction: "upload"|"download", local, remote, mkdir?, mode?, verify?}`;
   with `upload` `local` is this machine and `remote` is the host, and the other
@@ -777,6 +779,9 @@ The JSON inside the vault looks like this:
       "host_key": "tofu",
       "workdir": "/srv/app",
       "approval": "always",
+      "ai": "allow",
+      "ai_confirm": true,
+      "ai_confirm_window": "15m",
       "elevate": {
         "mode": "sudo",
         "password": "env:HUFU_PROD_SUDO"
@@ -817,6 +822,18 @@ The JSON inside the vault looks like this:
   `known_hosts` mode a missing file is treated as a first connection, not an
   error, and that file stays OpenSSH's: hufu-ssh reads it and never writes it.
 - `approval`: `auto`, `elevate` or `always`.
+- `hosts.<alias>.ai` / `ai_confirm` / `ai_confirm_window`: the per-host AI
+  switches. They bind the AI copilot and MCP only — human CLI and GUI traffic
+  is untouched. `ai` unset or `"allow"` lets the AI work on the host; `"deny"`
+  makes the host invisible to the AI (`ssh_hosts` leaves it out) and every AI
+  or MCP request naming it is refused by the daemon (「AI 不允许操作主机 <alias>…」,
+  passed through to the model verbatim). With `ai_confirm` on, the AI is asked
+  for a human's yes before it may connect; a yes covers further requests for
+  `ai_confirm_window` (inherits `ai.policy.confirm_window`, else 15 minutes;
+  must be > 0 and ≤ 24h), and the question comes back once the window expires
+  or the host's switches / window changed. A yes is audited as `ai_confirm`
+  (「AI 确认空窗期开启 <alias> N 分钟」). Both switches live in the config for
+  now (`hufu-ssh config edit`); the window has no switch for them yet.
 - `upload_roots` / `download_roots`: optional local path allow-lists. Empty means
   no directory restriction (the vault, audit log and `~/.ssh` are always
   blocked); set them to confine AI/CLI local files to those directories.
@@ -863,6 +880,9 @@ The JSON inside the vault looks like this:
   `file:` references too); `models` lists selectable models and `active_model`
   picks the current one; `ai.policy.approval` is the approval stance for AI
   actions (`auto` / `elevate` / `always`) and `max_concurrent` caps concurrency;
+  `ai.policy.confirm_window` is the confirmation window for a host's
+  `ai_confirm` (15 minutes by default, 24h at most; a host's
+  `ai_confirm_window` overrides it);
   `ai.policy.terminal` decides whether the AI may write into the active
   terminal (`fill` allows only `terminal_fill` / `execute` also allows
   `terminal_exec`, and asks first / `off`);
@@ -905,6 +925,9 @@ Implemented:
   reads and safe wrappers) and checked by the global command policy (the
   built-in policies plus `block` / `review`), `ai.policy.approval`, optional
   path roots and approvals;
+- each host carries its own AI switches: `hosts.<alias>.ai: "deny"` keeps the AI
+  and MCP from seeing it at all, and `ai_confirm: true` asks a human before the
+  AI connects (once per confirmation window);
 - host key checks and approvals never pass through the AI;
 - a first connection to an unpinned host is verified by a person at the window,
   or, when nobody is there (AI, MCP, scripts), trusted once by the daemon,
