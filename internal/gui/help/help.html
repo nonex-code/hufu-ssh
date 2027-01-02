@@ -426,7 +426,7 @@
   <!-- ─────────────────────────── 2. 标题栏与窗口 ─────────────────────────── -->
   <section>
     <h2 id="window"><span class="sec-num">2.</span> 标题栏与窗口</h2>
-    <p class="lead">窗口的标题条是自绘的，分两行：上面是<strong>菜单行</strong>（同时兼任标题条），下面是<strong>标签行</strong>。标签再多也只在自己的行里横向滚动，不会挤走菜单。标签行里既有会话标签，也有页面标签（设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 帮助 / AI Copilot）：那七个工具是主窗口里的<strong>页面标签</strong>，不再各开一个窗口；会话标签和页面标签都可以拖出主窗口，拆成独立窗口。</p>
+    <p class="lead">窗口的标题条是自绘的，分两行：上面是<strong>菜单行</strong>（同时兼任标题条），下面是<strong>标签行</strong>。标签再多也只在自己的行里横向滚动，不会挤走菜单。标签行里既有会话标签，也有页面标签（设置 / 服务器 / 脚本库 / 命令策略 / 活动日志 / 命令补全 / 帮助 / AI Copilot）：那八个工具是主窗口里的<strong>页面标签</strong>，不再各开一个窗口；会话标签和页面标签都可以拖出主窗口，拆成独立窗口。</p>
 
     <h3>菜单行（第一行）</h3>
     <ul>
@@ -440,6 +440,7 @@
         <tr><td>工具</td><td>活动日志</td><td>打开<strong>活动日志</strong>页面标签：审计记录的过滤与导出（见第 13 节）。</td></tr>
         <tr><td>工具</td><td>命令补全</td><td>补全管理页面标签：Top 命令、缩写表、数据开关（见第 6 节）。全局常驻，没有打开会话也能点。</td></tr>
         <tr><td>工具</td><td>脚本库</td><td>打开<strong>脚本库</strong>页面标签：只维护脚本（内置与自定义的策略包、配置档、Runbook），宽窗左栏是脚本列表、右栏是选中脚本的完整定义与编辑器；没有主机下拉、不连主机、不采集，也<strong>没有任何执行按钮</strong>。它是普通按钮：没有状态点，也没有右键菜单。<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd> 同一入口。执行脚本在会话标签的「脚本」面板里，详见第 9 节。</td></tr>
+        <tr><td>工具</td><td>命令策略</td><td>打开<strong>命令策略</strong>页面标签（盾形图标）：<strong>内置策略</strong>按组勾选启用（默认只开 4 条 <code>block</code>，「恢复默认」回到默认集）加上<strong>你自己加的规则</strong>（阻止 / 审阅两组，可删可加）；写的就是 <code>defaults.policy</code> 的 <code>enabled</code> / <code>block</code> / <code>review</code>（字段说明见第 19 节）。</td></tr>
         <tr><td>工具</td><td>AI Copilot</td><td>打开<strong>AI Copilot</strong> 页面标签（单例；只在 AI 已配置时出现；侧栏开着或该页面在前时按钮高亮）。面板的另一种形态是会话区右侧的侧栏，由页面顶栏的「停靠为侧栏 / 取消侧栏」切换（见第 10 节）。</td></tr>
         <tr><td>集成</td><td>复制 MCP 配置</td><td>把本机实际路径的 MCP 配置复制到剪贴板（复制后图标变为对勾）。</td></tr>
         <tr><td>外观</td><td>主题（太阳 / 月亮）</td><td>点击弹出菜单，一次列出全部 9 个主题（基础 3 项 + 6 个主题，每项带色块预览，当前项打勾）；右键弹出同一个菜单，底部「更多主题设置…」进入 设置 → 外观。</td></tr>
@@ -449,13 +450,13 @@
         <tr><td>系统</td><td>锁定</td><td>立即锁定 vault。</td></tr>
       </tbody>
     </table>
-    <p>这七个工具（服务器管理 / 活动日志 / 命令补全 / 脚本库 / 设置 / 帮助 / AI Copilot）都是主窗口标签栏里的<strong>页面标签</strong>，不再各开一个窗口：同一页面只有一个标签，菜单按钮或快捷键再点一次只把它切到前面；页面标签的 <code>✕</code> 关掉它，页面自己的状态留在程序里，再开还是原来那样（AI Copilot 只在 AI 已配置时出现在菜单行上）。集群不是页面：它在「服务器」页面的列表最上面，见第 7、14 节。</p>
+    <p>这八个工具（服务器管理 / 活动日志 / 命令补全 / 脚本库 / 命令策略 / 设置 / 帮助 / AI Copilot）都是主窗口标签栏里的<strong>页面标签</strong>，不再各开一个窗口：同一页面只有一个标签，菜单按钮或快捷键再点一次只把它切到前面；页面标签的 <code>✕</code> 关掉它，页面自己的状态留在程序里，再开还是原来那样（AI Copilot 只在 AI 已配置时出现在菜单行上）。集群不是页面：它在「服务器」页面的列表最上面，见第 7、14 节。</p>
 
     <h3>标签行（第二行）</h3>
     <ul>
       <li><strong>主页标签</strong>固定存在，点它回到主页（直连框与连接列表）。</li>
       <li><strong>会话标签</strong>：一个连接一个标签，同一台主机可以多开。状态点：灰=连接中，绿=在线，红=失败。</li>
-      <li><strong>页面标签</strong>：设置 / 服务器 / 脚本库 / 活动日志 / 命令补全 / 帮助 / AI Copilot（只在 AI 已配置时出现在菜单行上）七个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样（关掉最后一处展示时会跑页面自己的清理，见下条）。</li>
+      <li><strong>页面标签</strong>：设置 / 服务器 / 脚本库 / 命令策略 / 活动日志 / 命令补全 / 帮助 / AI Copilot（只在 AI 已配置时出现在菜单行上）八个页面就是主窗口里的页面标签，不再各开一个窗口。打开它们时标签栏里多出一个标签（图标 + 标题 + <code>✕</code>），排在会话标签后面；选中它，内容区整块换成这个页面（AI 侧面板属于会话侧，页面在前时不画），主窗口标题写 <code>hufu-ssh — &lt;页面名&gt;</code>。<strong>同一个页面是单例</strong>：再点菜单按钮或再按快捷键只会把已开的标签切到前面，不会开第二个。点 <code>✕</code> 关掉标签；页面自己的状态留在程序里，关掉再开还是原来那样（关掉最后一处展示时会跑页面自己的清理，见下条）。</li>
       <li><strong>Esc 与标签快捷键</strong>：页面标签在前时 <code>Esc</code> 回到会话区（<strong>不关</strong>页面标签；服务器管理页有筛选时先清筛选，再按一次才回会话区）；关页面标签用它标签上的 <code>✕</code> 或 <code>Ctrl</code>+<code>Shift</code>+<code>W</code> —— <code>Ctrl</code>+<code>Shift</code>+<code>W</code> 关的是<strong>当前标签</strong>：页面在前时关页面标签，会话在前时关会话标签。<code>Ctrl</code>+<code>Tab</code> / <code>Ctrl</code>+<code>Shift</code>+<code>Tab</code> 循环的是主页与会话标签（页面标签不在循环里），<code>Ctrl</code>+<code>Alt</code>+数字选中第 n 个会话标签；<strong>页面在前时按它们会离开页面、切回会话区</strong>，显示对应的会话并把键盘焦点交回终端（编号超出会话数时什么也不做）。<code>Ctrl</code>+<code>Shift</code>+<code>T</code>（回首页）也是标签键：页面在前时同样离开页面、切回会话区并显示首页（页面标签保留）。点一个会话标签（或主页标签）同样离开页面，回到会话区并把键盘焦点交给终端。</li>
       <li><strong>拖出成独立窗口</strong>：把会话标签或页面标签拖出主窗口（松手在窗口外）→ 新开一个独立窗口，一窗一标签：会话窗口只显示这一个终端（没有主窗口的分屏、工具栏和 文件 / 转发 / 详情 / 容器 / 系统 / 脚本 面板），页面窗口就是那一个页面本身；主窗口里这条标签同时消失。在窗口内松手只是没拖动，标签留在原处。</li>
       <li><strong>独立窗口的关闭</strong>：窗口顶部一行是标签名字与一个 <code>✕</code>（关闭窗口）；关它，会话走和关标签一样的断开流程。页面窗口关掉时，如果这个页面没有开在别处，会像关页面标签一样跑页面自己的清理（取消在途的快照读取与正在跑的那次运行、清掉设置页已输入一半的主密码表单、销毁帮助页的视图），页面自己的状态（当前页签、筛选、选中的集群或脚本）还在，从菜单再开是一个新标签。<strong>同一个页面可以同时在两处</strong>（拖出成窗口后再从菜单打开，就是一个窗口加一个标签）：关掉其中一处不清任何状态，最后一处关掉才清理。拖出去的标签<strong>不能拖回主窗口</strong>合并；关主窗口时拆出去的窗口一起关。拆出去的会话不算主窗口的标签：<code>Ctrl</code>+<code>Tab</code>、<code>Ctrl</code>+<code>Alt</code>+数字、<code>F5</code>、工具栏和标题同步都看不到它；分屏格里的标签被拖出时那一格随之消失、另一格回整页（见上面「标签分屏」）；帮助页拆出去时用内置的文本视图（网页视图属于主窗口）。</li>
@@ -1545,7 +1546,7 @@
   <!-- ─────────────────────────── 16. 设置 ─────────────────────────── -->
   <section>
     <h2 id="settings"><span class="sec-num">16.</span> 设置</h2>
-    <p class="lead">标题栏菜单行的齿轮（或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>）在主窗口标签栏里打开「设置」页面标签：左侧导航、右侧内容；<kbd>Esc</kbd> 回到会话区，不关这个标签。共 9 页。</p>
+    <p class="lead">标题栏菜单行的齿轮（或 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>）在主窗口标签栏里打开「设置」页面标签：左侧导航、右侧内容；<kbd>Esc</kbd> 回到会话区，不关这个标签。共 8 页（命令策略不在设置里：它在标题栏的「命令策略」页，见第 2 节）。</p>
     <table>
       <thead><tr><th>页面</th><th>内容</th></tr></thead>
       <tbody>
@@ -1553,7 +1554,6 @@
         <tr><td>外观</td><td><strong>主题画廊</strong>：跟随系统 / 白 / 黑，以及六个主题——暖纸、薄荷、墨蓝、暖炭为纯色，树影、灯火带背景图；点一张卡片立即应用，当前主题带强调色边框。跟随系统会随系统浅色 / 深色切换，原生标题栏按钮也跟着变；带背景图的主题在主窗口、各页面（服务器管理 / 命令补全 / 设置 / 活动日志 / 脚本库 / 帮助，以及会话里的「脚本」面板）和拖出的独立窗口里铺背景图，只有弹窗保持纯色。帮助页的配色也跟随所选主题（切主题时立即重绘，没有 WebView 时的纯文本视图同样跟主题）；终端配色默认跟随主题（背景色、文字色、光标与选中色都取自当前主题）；在带背景图的主题下新开的终端，背景图也会透进来。</td></tr>
         <tr><td>终端</td><td>终端配色预设（默认「跟随主题」，也可选 Catppuccin / Tokyo Night / One Dark / Solarized）与 16 色预览；字体说明（界面 Inter，中文回落系统 UI 字体；终端 JetBrains Mono；两者均以 SIL OFL 随程序分发）。</td></tr>
         <tr><td>快捷键</td><td>当前全部窗口级快捷键的一览（分组列出），与按钮 tooltip 上显示的键名一致。</td></tr>
-        <tr><td>命令策略</td><td>只读展示<strong>你自己写的</strong>阻止列表与审阅列表，以及「未列出的命令直接放行」。这一页只列你自己的规则：<code>defaults.policy.enabled</code> 选中的内置策略不在这里显示（默认集是 4 条 <code>block</code>：<code>rm-rf-root</code> / <code>mkfs</code> / <code>dd-write-device</code> / <code>wipefs</code>），但 <code>enabled</code> 缺省时它们照样生效。窗口里<strong>不能编辑</strong>：用 <code>hufu-ssh config edit</code> 在 <code>defaults</code> 下改 <code>policy.enabled</code> / <code>policy.block</code> / <code>policy.review</code>，保存后 vault 重新加密。</td></tr>
         <tr><td>安全</td><td>用当前密码重新加密 vault（主密码只进入本机 agent）。</td></tr>
         <tr><td>AI Copilot</td><td>LLM 连接与策略（端点、密钥、模型、审批口径、终端策略（<code>fill</code> / <code>execute</code> / <code>off</code>）、<strong>AI 参与程度</strong>（<code>ask 只规划</code> / <code>allow 可执行</code> / <code>deny 仅人处理</code>）、上下文、记忆）；删模型在该模型卡片里二次确认（「确认删除模型 &lt;id&gt;？」）。</td></tr>
         <tr><td>MCP</td><td>外部 MCP 服务器列表：增删、测试、导入 / 导出；测试的回答与删除的二次确认都在那张服务器卡片里。</td></tr>
@@ -1610,7 +1610,7 @@
       <li><strong>告警只在采样时评估</strong>：阈值是百分比（默认 warn 80 / crit 90），冷却默认 5 分钟；只有应用内横幅与可选的桌面通知，没有邮件 / webhook 等外部渠道；一次采集失败不会被当成连接断开。</li>
       <li><strong>没有窗口时首次连接会被信任一次</strong>（AI / MCP / 脚本）：否则无人值守的机器无法工作；这一次信任记入审计（含指纹）并同时钉住指纹，之后的密钥变化永远报错。拥有窗口时首次连接由人核对指纹。</li>
       <li><strong>安全边界</strong>：没有硬件根签名 / TPM / Secure Enclave；运行中的进程与已解锁的 agent 内存仍可能被同用户权限的恶意程序读取；本地文件路径默认不设白名单（除 vault、审计日志和 <code>~/.ssh</code>），需要时配 <code>upload_roots</code> / <code>download_roots</code>。</li>
-      <li><strong>命令策略</strong>：窗口内只读，编辑用 <code>hufu-ssh config edit</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。<code>defaults.policy.enabled</code> 缺省（没有这个键或写 <code>null</code>）等于默认集，所以老配置升级后 <code>rm -rf /</code>、<code>mkfs*</code>、<code>dd of=/dev/…</code>、<code>wipefs</code> 立刻被全局拦下；显式写 <code>[]</code> 才是全关，写不认识的 id 会被配置校验拒绝。</li>
+      <li><strong>命令策略</strong>：在标题栏的「命令策略」页里编辑（内置策略按组勾选 / 「恢复默认」，自定义规则增删，添加规则填命令 / 参数 / 路径选阻止或审阅），也可以照旧用 <code>hufu-ssh config edit</code> 改 <code>defaults.policy</code>；基于 AST 的静态分析，含变量或嵌套过深的命令一律进 review（不拦，但要人确认）。<code>defaults.policy.enabled</code> 缺省（没有这个键或写 <code>null</code>）等于默认集，所以老配置升级后 <code>rm -rf /</code>、<code>mkfs*</code>、<code>dd of=/dev/…</code>、<code>wipefs</code> 立刻被全局拦下；显式写 <code>[]</code> 才是全关，写不认识的 id 会被配置校验拒绝。</li>
       <li><strong>分屏</strong>：标签分屏（内容区两格，每格一个标签）不持久化，重启回到单格；一个标签同一时刻只在一格里（选到另一格正在显示的标签时两格互换）；分屏时不画 AI 侧栏；旧版的「一个标签里多分屏」已移除。</li>
       <li><strong>本地会话</strong>：不经过 agent、不暴露给 AI；没有文件 / 转发 / 详情 / 容器 / 系统 / 脚本面板（标题栏的「脚本库」窗口仍然能开——它只维护脚本、不连主机）；<code>mdview</code> / <code>xup</code> / <code>xdn</code> 与命令补全在本地 shell 标签同样可用，但 cmd / PowerShell 读不到当前目录，相对路径会被拒绝并提示用绝对路径。</li>
       <li><strong>容器升级只做能精确还原的重建</strong>：无法安全还原的配置会被拒绝并逐条列出原因（健康检查、compose 管理的容器、按镜像 ID 创建、特权 / 能力 / 设备 / 安全选项 / 资源限额 / 日志驱动 / 自定义网络 / 多段入口点等），不会静默丢配置；拒绝时不执行任何改动，compose 管理的容器请到 Compose 子页用 <code>up -d</code> 重建。</li>
