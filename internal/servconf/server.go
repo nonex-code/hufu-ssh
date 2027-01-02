@@ -114,6 +114,12 @@ func (l ServerLoad) TrustedDevices() []Device {
 // is told the guarantee was not verified. Checking the ACL belongs with the
 // rest of the Windows credential work, not here.
 //
+// Until that check exists, a server that puts a network listener on Windows
+// must not act on allow_remote_unlock=true: the warning this function returns
+// is the flag the caller has to honour (and to print at start-up and in
+// server doctor), so that remote unlock is never opened on a file whose
+// permissions nobody verified.
+//
 // It is a pure function of (mode, goos) so tests can drive both branches on
 // any platform.
 func trustPerms(mode os.FileMode, goos string) (ok bool, warning string) {
@@ -133,6 +139,11 @@ func trustPerms(mode os.FileMode, goos string) (ok bool, warning string) {
 // start. Any other failure (an unreadable or unparsable file) is returned so
 // the caller refuses to start: guessing here would mean running with a device
 // ledger nobody can vouch for.
+//
+// A file this binary cannot read -- a schema newer than SchemaVersion, or no
+// schema at all -- is an error too, and it is refused here rather than left to
+// a second call: a caller that forgot CheckSchema would otherwise start on a
+// layout it does not understand.
 //
 // A file whose mode is not 0600 (on POSIX) is still returned, but with
 // AllowRemoteUnlock forced false and Devices emptied, PermOK false and a
@@ -158,6 +169,12 @@ func loadServerFor(dir, goos string) (ServerLoad, error) {
 	var s Server
 	if err := json.Unmarshal(data, &s); err != nil {
 		return ServerLoad{}, fmt.Errorf("servconf: parse %s: %w", path, err)
+	}
+	// Refuse a layout this binary does not understand, here and not only in
+	// CheckSchema: that second call is easy to forget, and forgetting it would
+	// mean starting up on a newer schema.
+	if err := CheckSchema(&s); err != nil {
+		return ServerLoad{}, fmt.Errorf("servconf: %s: %w", path, err)
 	}
 	ok, warning := trustPerms(info.Mode(), goos)
 	out := ServerLoad{Server: &s, Exists: true, PermOK: ok, Warning: warning}

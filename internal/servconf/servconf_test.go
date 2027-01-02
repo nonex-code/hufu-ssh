@@ -372,6 +372,28 @@ func TestCheckSchema(t *testing.T) {
 	}
 }
 
+// TestLoadServerRefusesAnUnreadableSchema is the belt to CheckSchema's braces:
+// a file written by a newer server (or one with no schema at all) must fail
+// the load itself, so a caller that never calls CheckSchema still refuses to
+// start instead of reading a layout it does not understand.
+func TestLoadServerRefusesAnUnreadableSchema(t *testing.T) {
+	dir := t.TempDir()
+	future := sampleServer()
+	future.Schema = SchemaVersion + 1
+	mustSaveServer(t, dir, future)
+	if _, err := LoadServer(dir); !errors.Is(err, ErrSchemaTooNew) {
+		t.Fatalf("LoadServer on a newer schema = %v, want ErrSchemaTooNew", err)
+	}
+
+	// A file with no schema number has no basis for being read either.
+	if err := os.WriteFile(ServerPath(dir), []byte(`{"server_id":"srv-x"}`), FileMode); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadServer(dir); !errors.Is(err, ErrSchemaUnknown) {
+		t.Fatalf("LoadServer on a schema-less file = %v, want ErrSchemaUnknown", err)
+	}
+}
+
 func sampleState() State {
 	return State{
 		Devices: map[string]DeviceState{
