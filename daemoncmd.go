@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -73,7 +76,127 @@ func cmdDaemon(args []string) int {
 	if len(f.pos) > 0 {
 		fatalf("unexpected argument %q", f.pos[0])
 	}
+	return runServerForeground(f)
+}
 
+// cmdServe is the server form: the credential holder, run in the foreground on
+// a server or a jump host. It behaves like "hufu-ssh daemon" today (same vault,
+// same endpoint, same local IPC protocol). --listen is validated here so that
+// "a non-loopback bind needs --allow-remote" is pinned now, but the network
+// transport itself (TLS) is not in this build: --listen is refused instead of
+// being accepted and silently serving nothing.
+func cmdServe(args []string) int {
+	spec := map[string]bool{
+		"vault": true, "endpoint": true,
+		"idle-lock": true, "no-idle-lock": false, "audit-log": true,
+		"listen": true, "allow-remote": false,
+	}
+	f, err := parseFlags(args, spec)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	if len(f.pos) > 0 {
+		fatalf("unexpected argument %q", f.pos[0])
+	}
+	if err := checkServeListen(f.str("listen", ""), f.bool("allow-remote")); err != nil {
+		fatalf("%v", err)
+	}
+	return runServerForeground(f)
+}
+
+// Errors checkServeListen can return, so tests can tell the policy refusal
+// from "the feature is not built yet".
+var (
+	errListenNeedsAllowRemote = errors.New("a non-loopback --listen needs --allow-remote")
+	errListenNotBuilt         = errors.New("--listen is not available in this build: the network transport (TLS) is not implemented yet")
+)
+
+// checkServeListen validates --listen / --allow-remote. Binding anything but
+// loopback exposes the credential holder to the network, so it takes the
+// explicit --allow-remote; every other --listen is refused until TLS exists.
+func checkServeListen(listen string, allowRemote bool) error {
+	if listen == "" {
+		return nil
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || port == "" {
+		return fmt.Errorf("--listen %q: want host:port", listen)
+	}
+	if !isLoopbackHost(host) && !allowRemote {
+		return fmt.Errorf("--listen %s: %w", listen, errListenNeedsAllowRemote)
+	}
+	return errListenNotBuilt
+}
+
+// isLoopbackHost reports whether host names this machine only. An empty host
+// (":7443") binds every interface, so it is not loopback.
+func isLoopbackHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// cmdServer is the server form's subcommand group. There is one subcommand
+// today: "embedded", the local server a desktop client starts for itself.
+func cmdServer(args []string) int {
+	if len(args) == 0 {
+		fatalf("usage: hufu-ssh server embedded [--vault PATH] [--endpoint ADDR]")
+	}
+	switch args[0] {
+	case "embedded":
+		return cmdServerEmbedded(args[1:])
+	default:
+		fatalf("unknown server subcommand %q (want \"embedded\")", args[0])
+		return proto.ExitUsage
+	}
+}
+
+// cmdServerEmbedded is the single-machine form (zero config): the client
+// starts it on demand when nothing is listening on the local endpoint. It is
+// the same program as "hufu-ssh agent --auto" — same prompt chain, same idle
+// lock, same lifetime — and the old name stays because a client spawned by an
+// older build still asks for it. It never listens on the network: --listen is
+// not in its flag table, so it is refused as an unknown flag. Diagnostics go
+// to ~/.hufu-ssh/agent.log, the file the on-demand agent already writes.
+// embeddedFlags is the whole flag surface of the embedded server. --listen is
+// deliberately absent: the single-machine form never listens on the network,
+// so asking for one is an unknown-flag error rather than a silent no-op.
+var embeddedFlags = map[string]bool{
+	"vault": true, "endpoint": true,
+	"idle-lock": true, "no-idle-lock": false, "audit-log": true,
+}
+
+func cmdServerEmbedded(args []string) int {
+	f, err := parseFlags(args, embeddedFlags)
+	if err != nil {
+		fatalf("server embedded: %v", err)
+	}
+	if len(f.pos) > 0 {
+		fatalf("unexpected argument %q", f.pos[0])
+	}
+	lg := log.New(openAgentLog(), "hufu-ssh server embedded: ", log.LstdFlags)
+	return runAutoAgent(f, lg)
+}
+
+// openAgentLog opens ~/.hufu-ssh/agent.log for the embedded server. A failure
+// is not fatal: stderr is still a destination (and is already the agent log
+// when a client spawned us).
+func openAgentLog() io.Writer {
+	f, err := os.OpenFile(onagent.AgentLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return os.Stderr
+	}
+	return f
+}
+
+// runServerForeground is the shared body of "serve" and "daemon": unlock, log
+// the effective settings, serve until interrupted or idle-locked.
+func runServerForeground(f *flags) int {
 	ep, err := endpointFor(f)
 	if err != nil {
 		fatalf("%v", err)

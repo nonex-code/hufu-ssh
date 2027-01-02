@@ -100,6 +100,10 @@ func run(args []string) int {
 		return cmdAgent(rest)
 	case "daemon":
 		return cmdDaemon(rest)
+	case "serve":
+		return cmdServe(rest)
+	case "server":
+		return cmdServer(rest)
 	case "doctor", "diag":
 		return cmdDoctor(rest)
 	case "replay":
@@ -303,9 +307,21 @@ func usage(w *os.File) {
         are a verified sha256 prefix of the source; anything else restarts the
         copy, so a resumed file is never spliced together from two contents.
 
+  hufu-ssh serve [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock]
+        The server form: hold the vault and serve clients in the foreground, on
+        a server or a jump host. Behaves like "hufu-ssh daemon" today.
+        --listen HOST:PORT is validated (anything but loopback needs
+        --allow-remote) but refused in this build: the network transport is not
+        implemented yet, so only the local endpoint is served.
+
+  hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
+        The single-machine form: the local server a desktop client starts for
+        itself when nothing is listening. Same program as "agent --auto"; never
+        listens on the network; diagnostics go to ~/.hufu-ssh/agent.log.
+
   hufu-ssh daemon [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
-        Run the agent in the foreground yourself, for servers and debugging.
-        Normally the CLI/MCP start it on demand instead.
+        Alias of "hufu-ssh serve": run the server in the foreground yourself,
+        for servers and debugging. Normally the CLI/MCP start it on demand.
 
   hufu-ssh doctor [--vault PATH] [--endpoint ADDR] [--json]
         Print version, vault/config paths, endpoint, audit log, log target and
@@ -319,8 +335,9 @@ func usage(w *os.File) {
         start. No effect (and an error) when no backup exists.
 
   hufu-ssh agent --auto
-        Internal: the on-demand agent started by the CLI/MCP. It asks for the
-        master password (window, terminal, or askpass) and exits when idle.
+        Alias of "hufu-ssh server embedded": the on-demand agent the CLI/MCP
+        start. It asks for the master password (window, terminal, or askpass)
+        and exits when idle.
 
 Exit codes: 0 ok, 1 usage, 2 unlock/connect/auth (including a locked vault),
             3 remote command failed, 4 transfer failed, 5 blocked by policy,
@@ -554,9 +571,17 @@ func cmdAgent(args []string) int {
 		return 1
 	}
 	if !f.bool("auto") {
-		fmt.Fprintln(os.Stderr, "hufu-ssh: the agent starts on demand; use \"hufu-ssh daemon\" for a foreground daemon")
+		fmt.Fprintln(os.Stderr, "hufu-ssh: the agent starts on demand; use \"hufu-ssh serve\" for a foreground server")
 		return proto.ExitUsage
 	}
+	return runAutoAgent(f, log.New(os.Stderr, "hufu-ssh agent: ", log.LstdFlags))
+}
+
+// runAutoAgent is the on-demand (embedded) agent: it unlocks through the
+// prompt window, the terminal or an askpass helper, serves requests and exits
+// when idle. It is shared by "agent --auto" (the name an older client still
+// spawns) and "server embedded".
+func runAutoAgent(f *flags, lg *log.Logger) int {
 	vp, err := agent.DefaultVaultPath(f.str("vault", ""))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hufu-ssh: %v\n", err)
@@ -582,7 +607,7 @@ func cmdAgent(args []string) int {
 		AuditPath:       f.str("audit-log", ""),
 		IdleLock:        idle,
 		DisableIdleLock: f.bool("no-idle-lock"),
-		Logger:          log.New(os.Stderr, "hufu-ssh agent: ", log.LstdFlags),
+		Logger:          lg,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hufu-ssh agent: %v\n", err)
