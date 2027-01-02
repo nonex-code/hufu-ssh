@@ -622,7 +622,7 @@ The gear button (or `Ctrl+Shift+E`) opens the 设置 page tab in the main window
 | Page | Contents |
 |---|---|
 | Language | 中文 / English / Follow system; applies immediately |
-| Appearance | Follow system / Light / Dark + 6 themes (Warm Paper / Mint / Ink Navy / Warm Charcoal / Forest / Night Lights); the title-bar theme button picks any of the 9 in one click |
+| Appearance | Follow system / Light / Dark + 6 themes (Warm Paper / Mint / Ink Navy / Warm Charcoal are flat colours; Forest / Night Lights carry a background picture); the title-bar theme button picks any of the 9 in one click. A picture theme lays its picture in the main window, on every page (servers, command completion, settings, activity log, script library, help, and the Scripts panel inside a session) and in a torn-out window; only dialogs stay solid. The help page takes the selected theme's palette — it repaints on a theme switch, and the plain-text fallback follows the theme too |
 | Terminal | Palette (follows the theme by default), 16-colour preview, font notes |
 | Security | Change the vault master password in place |
 | AI Copilot | Endpoint / key / models / approval stance / terminal policy (`fill` / `execute` / `off`) / global “AI participation” (`ask 只规划` / `allow 可执行` / `deny 仅人处理`) / context / memory |
@@ -717,8 +717,8 @@ The operations are the same `internal/opstools` implementation the panel and `ai
 use; `runbook_run`'s `dry_run` defaults to true; the MCP process never opens the
 vault and therefore defaults to `ask`, so `dry_run=false` is refused — pass
 `HUFU_AI_PARTICIPATION=allow|ask|deny` to lift it. Every action is checked
-against the host's `policy` `block`/`review`, `approval` and optional path
-roots; MCP callers can additionally set `allow` / `approval` / `deny` per
+against the global `policy` (built-in policies plus `block`/`review`), `approval`
+and optional path roots; MCP callers can additionally set `allow` / `approval` / `deny` per
 `server`, `server.tool` or `*` through `mcp.permissions`.
 
 For a host that cannot expand on demand, start with `hufu-ssh mcp --flat-tools`:
@@ -754,9 +754,10 @@ The JSON inside the vault looks like this:
     "download_roots": [],
     "audit_log": "",
     "policy": {
+      "enabled": ["rm-rf-root", "mkfs", "dd-write-device", "wipefs"],
       "block": [
         {"cmd": "reboot"}, {"cmd": "shutdown"}, {"cmd": "mkfs"},
-        {"cmd": "rm", "arg": "-rf", "path": "/"}
+        {"cmd": "rm", "arg": "-rf", "path": "=/"}
       ],
       "review": [
         {"cmd": "systemctl", "arg": "restart"}, {"cmd": "kill"}
@@ -828,12 +829,35 @@ The JSON inside the vault looks like this:
   free-form role name; `notes` is free text. An explicit alias that is not in
   the catalogue is kept rather than silently dropped (the member line reports
   it); names and members are trimmed and empty names dropped.
-- `defaults.policy`: the global shell command policy, parsed from an AST.
-  Commands matching `block` are refused; commands matching `review` open an
-  approval window for a human; anything in neither list runs. Rule fields are
-  `cmd` (command name), `arg` (argument substring) and `path` (path prefix); an
-  empty field means no restriction. Commands containing variables or nested too
-  deeply for static analysis always go to review.
+- `defaults.policy`: the global shell command policy, parsed from an AST and
+  enforced by the daemon on every `OpExec` (people, AI and MCP all go through
+  the same one). What is in force is the **built-in policies** (selected by id
+  through `enabled`) plus **your own rules**: a `block` match is refused, a
+  `review` match opens an approval window for a human, and anything in neither
+  list runs.
+  - `enabled`: the ids of the built-in policies that are on. **Unset (absent or
+    `null`) means the default set**; an explicit `[]` turns them all off; an
+    unknown id fails config validation. So an upgraded config starts enforcing
+    the 4 default `block` built-ins straight away.
+  - Built-in policies (only which ones you turn on; your own rules stay yours):
+    - `block`, on by default: `rm-rf-root` (`rm` + `-rf` + a path that is
+      exactly `/`), `mkfs` (`mkfs*`), `dd-write-device` (`dd` + an argument
+      containing `of=/dev/`), `wipefs`.
+    - `review`, off by default: `power-control` (`reboot` / `shutdown` /
+      `poweroff` / `halt`), `chmod-777` (`chmod` + `777`), `firewall-flush`
+      (`iptables -F` / `ufw disable`), `sshd-stop` (`systemctl` / `service` /
+      `pkill` / `killall` + `sshd`), `docker-prune` (`docker` + `prune`),
+      `kubectl-delete` (`kubectl` + `delete`), `sql-drop-table` (an argument
+      containing `DROP TABLE` / `drop table`).
+  - Rule fields: `cmd` (command name), `arg` (argument) and `path` (path
+    argument); an empty field means no restriction. Each field takes three
+    forms: a leading `=` is an **exact match** (e.g. `path: "=/"` hits only
+    the root directory); a value containing `*` is a **glob** (`path.Match`,
+    matching the whole value; `*` does not cross `/`, e.g. `cmd: "mkfs*"`);
+    anything else keeps the original fuzzy semantics (`cmd` exact, `arg` a
+    substring, `path` a prefix). `=` wins over `*`.
+  - Commands containing variables or nested too deeply for static analysis
+    always go to review.
 - `ai`: settings for the embedded Copilot. `enabled` turns the panel on;
   `endpoint` / `api_key` point at the model service (the key accepts `env:` /
   `file:` references too); `models` lists selectable models and `active_model`
@@ -878,8 +902,9 @@ Implemented:
 - interactive shells exist only inside the GUI process, never on the AI
   socket;
 - AI operations are limited to specific actions (exec, upload, download, state
-  reads and safe wrappers) and checked by the host policy's `block` / `review`,
-  `ai.policy.approval`, optional path roots and approvals;
+  reads and safe wrappers) and checked by the global command policy (the
+  built-in policies plus `block` / `review`), `ai.policy.approval`, optional
+  path roots and approvals;
 - host key checks and approvals never pass through the AI;
 - a first connection to an unpinned host is verified by a person at the window,
   or, when nobody is there (AI, MCP, scripts), trusted once by the daemon,
