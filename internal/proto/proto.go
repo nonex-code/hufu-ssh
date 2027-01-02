@@ -365,6 +365,9 @@ type Response struct {
 	Config *ConfigEditResult `json:"config,omitempty"`
 	// Audit is the answer to OpAuditQuery: one page of the trail.
 	Audit *AuditPage `json:"audit,omitempty"`
+	// Copilot is the answer to OpCopilotSend: the conversation id, the reply
+	// text and the tools the turn ran.
+	Copilot *CopilotTurn `json:"copilot,omitempty"`
 	// Files is the answer to fs_list (the directory's entries) and fs_stat
 	// (that one entry): the remote files a session's SFTP channel reported
 	// (design #117).
