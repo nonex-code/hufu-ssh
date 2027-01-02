@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/facts"
+	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/runbook"
 )
@@ -44,6 +45,25 @@ func cmdRun(args []string) int {
 	}
 
 	runID := fmt.Sprintf("run-%s-%s", rb.ID, time.Now().UTC().Format("20060102-150405"))
+	// On a network endpoint the runbook runs on the server as a job (#115); the
+	// report printed and the exit code are the same as the local path's.
+	if ep.Network == ipc.NetworkTLS {
+		args := map[string]any{
+			"host": host, "runbook": ref, "run_id": runID,
+			"dry_run": f.bool("dry-run"), "report_dir": f.str("report", ""),
+		}
+		rep, jobResp, status := runbookRunJob(context.Background(), ep, host, runID, args)
+		switch status {
+		case jobStatusDone:
+			if code := writeJSONLine(rep); code != proto.ExitOK {
+				return code
+			}
+			return runbookExit(rep)
+		case jobStatusError:
+			return emit(jobResp)
+		}
+		// jobStatusUnsupported: a server without jobs; run it from here.
+	}
 	exec := func(ctx context.Context, host, script string, execute bool, tool, sessionID string) runbook.StepOutput {
 		resp := callAgent(ctx, ep, proto.Request{
 			Op:              proto.OpExec,
@@ -87,6 +107,12 @@ func cmdRun(args []string) int {
 	if code := writeJSONLine(rep); code != proto.ExitOK {
 		return code
 	}
+	return runbookExit(rep)
+}
+
+// runbookExit turns a finished runbook report into the process exit code: a
+// blocked run exits 5, any other failure 3.
+func runbookExit(rep runbook.Report) int {
 	switch rep.Result {
 	case runbook.ResultBlocked:
 		return proto.ExitBlocked
