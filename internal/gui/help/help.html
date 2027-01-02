@@ -1625,7 +1625,8 @@
       <li><strong>关键系统服务任何人不可写</strong>：AI 的服务 / timer 写工具对 sshd、网络栈、logind / journald、dbus、防火墙、auditd 一律拒绝（任何 <code>ai</code> 声明与全局设置都放不开），服务子页也不提供这些 unit 的写操作——要动它们请在终端自己敲 <code>systemctl</code>。</li>
       <li><strong>AI 不碰的写操作</strong>：vault 与密钥材料、审计日志、daemon 策略与审批配置、窗口命令策略都没有 AI 工具可写（也不允许添加）；「AI 参与程度」只加在 59 个 plan-first 写工具（AI 与 <code>hufu_op</code> 两面同一道闸门）与 <code>runbook_run</code> 上，<code>ssh_exec</code> / <code>ssh_upload</code> / <code>ssh_download</code> / <code>ssh_safe_*</code> 与既有的容器 / K8s / Compose 写工具照旧只由主机策略、审批门与审计约束。<strong>明确没有开放的操作</strong>：打开 / 停止端口转发（隧道只在窗口里开，AI 只能改 <code>forwards</code> 配置）、AI / MCP 设置本身（<code>ai.*</code> / <code>mcp.*</code>，含参与程度与 MCP 服务器——那是自我扩权，硬禁）、钉主机密钥（应由人核对指纹）、临时主机、在面板里新开 / 实时对话的 AI 会话（<code>ai_session_delete</code> 只删已保存的会话文件）。</li>
       <li><strong>体检历史的边界</strong>：每台主机最多留最近 20 次体检（更早的自动滚掉），存在 <code>~/.hufu-ssh/ops-status.json</code>（v3）；只有真正跑了体检才追加，「用上次采集离线复算」不追加（但会更新这台主机的「上次结论」）；v1 / v2 旧文件读入即迁移（v2 的上次结论算 1 条，没有计数或没有目标包的老快照不做对比）；换策略包 / 配置档时不做「上次 vs 本次」对比；「已修复」只算上一次 FAIL 且这一次 PASS（这一次 SKIP / WARN 或包里已无这条 id 都不算）；趋势只能看这 20 次，历史报告写到 <code>~/.hufu-ssh/exports/</code>。</li>
-    </ol>
+          <li><strong>崩溃与崩溃日志</strong>：每一帧界面绘制（主窗口与拖出的独立窗口）都包了 recover——某一帧抛 panic 只掉那一帧（屏上写「界面绘制出错（已记入崩溃日志）」+ 出事位置 + 日志路径，程序继续运行），记录追加到 <code>~/.hufu-ssh/crash.log</code>（时间、版本、pid、位置、panic 值与完整 goroutine 栈；找不到主目录时退到系统临时目录）。主入口的 panic 记入同一个文件后以退出码 3 退出；运行时的致命错误（并发写 map、没人 recover 的 goroutine panic）也被指向这个 crash.log。启动时若 crash.log 在 24 小时内被写过，首页会写一行「上次异常退出（MM-DD HH:MM），详情见 &lt;路径&gt;」。帧层 panic 目前没有节流（同一个坏帧每帧都记一条）。</li>
+</ol>
   </section>
 
   <!-- ─────────────────────────── 19. 附录 ─────────────────────────── -->
