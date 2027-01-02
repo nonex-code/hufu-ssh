@@ -24,6 +24,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
+	"github.com/nonex-code/hufu-ssh/internal/xfer"
 )
 
 // Options configures a daemon instance.
@@ -108,6 +109,9 @@ type Server struct {
 	// forwardOpen opens one tunnel for forward_start; nil means the real
 	// StartForward. A test replaces it with a fake.
 	forwardOpen func(ctx context.Context, host, kind, listen, target string) (*Forward, error)
+	// fsOpen opens the SFTP channel behind the fs_* ops of a session; nil
+	// means the shell's own channel. A test hands in an os-backed remote.
+	fsOpen func(se *session) (xfer.Remote, error)
 	// jobs is the registry of server-side jobs (cluster_run, runbook_run) and
 	// locks the per-host change lock; jobDispatch is nil in production (the
 	// job's requests go through dispatch) and a fake transport in tests.
