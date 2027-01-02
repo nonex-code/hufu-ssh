@@ -474,6 +474,10 @@ type Config struct {
 	Clusters map[string]Cluster `json:"clusters,omitempty"`
 	AI       *AIConfig          `json:"ai,omitempty"`
 	MCP      MCPConfig          `json:"mcp,omitempty"`
+	// Notify is the outbound notification policy (the minimal webhook). It is
+	// human-only configuration: no op and no AI tool may write it, the same
+	// way the vault and the approval policy are off limits.
+	Notify *NotifyConfig `json:"notify,omitempty"`
 
 	// Derived, never marshalled.
 	Dir     string `json:"-"`
@@ -501,6 +505,9 @@ func Parse(data []byte, dir string) (*Config, error) {
 		return nil, err
 	}
 	if err := c.prepareMCP(); err != nil {
+		return nil, err
+	}
+	if err := c.prepareNotify(); err != nil {
 		return nil, err
 	}
 	return &c, nil
@@ -638,6 +645,15 @@ func (c *Config) Redacted() *Config {
 		if c.AI.rawAPIKey == "" && c.AI.APIKey != "" {
 			out.AI.APIKey = "***"
 		}
+	}
+	if c.Notify != nil && c.Notify.Webhook != nil {
+		w := *c.Notify.Webhook
+		if w.URL != "" && !hasSecretRef(w.URL) {
+			// A literal webhook URL usually carries a token in its query
+			// string; env:/file: references stay visible.
+			w.URL = "***"
+		}
+		out.Notify = &NotifyConfig{Webhook: &w}
 	}
 	return out
 }
@@ -1235,4 +1251,72 @@ func (c *Config) Host(alias string) (*Host, error) {
 		return nil, fmt.Errorf("unknown host %q", alias)
 	}
 	return h, nil
+}
+
+// NotifyConfig is the outbound notification policy: one optional webhook a
+// Fresh alert (firing or cleared) is POSTed to. Off unless enabled, and never
+// writable by an op or an AI tool.
+type NotifyConfig struct {
+	Webhook *WebhookConfig `json:"webhook,omitempty"`
+}
+
+// WebhookConfig is the single webhook target.
+type WebhookConfig struct {
+	// URL is the target. A literal URL is registered as a secret (addSecret)
+	// so it is scrubbed from logs, audit and exports; env:NAME and file:PATH
+	// are kept as written and never resolved here.
+	URL string `json:"url,omitempty"`
+	// Enabled turns delivery on (default off).
+	Enabled bool `json:"enabled,omitempty"`
+	// MinSeverity is the lowest severity that is sent: "warning" (default)
+	// or "critical".
+	MinSeverity string `json:"min_severity,omitempty"`
+}
+
+// WebhookEnabled reports whether a webhook should be delivered for this
+// severity: enabled, a URL, and the severity at or above min_severity.
+func (c *Config) WebhookEnabled(severity string) bool {
+	if c == nil || c.Notify == nil || c.Notify.Webhook == nil {
+		return false
+	}
+	w := c.Notify.Webhook
+	if !w.Enabled || strings.TrimSpace(w.URL) == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(w.MinSeverity), "critical") {
+		return severity == "critical"
+	}
+	return true
+}
+
+// prepareNotify validates the notify block and registers a literal webhook URL
+// as a secret (it usually carries a token in its query string).
+func (c *Config) prepareNotify() error {
+	if c.Notify == nil || c.Notify.Webhook == nil {
+		return nil
+	}
+	w := c.Notify.Webhook
+	w.URL = strings.TrimSpace(w.URL)
+	if w.Enabled && w.URL == "" {
+		return errors.New("notify.webhook.enabled needs notify.webhook.url")
+	}
+	if w.URL != "" && !hasSecretRef(w.URL) {
+		if !strings.HasPrefix(w.URL, "http://") && !strings.HasPrefix(w.URL, "https://") {
+			return fmt.Errorf("notify.webhook.url must start with http:// or https:// (got %q)", w.URL)
+		}
+		// Never let the URL (and the token inside it) reach a log, an audit
+		// row, an export or an AI-readable reply.
+		c.addSecret(w.URL)
+	}
+	switch strings.ToLower(strings.TrimSpace(w.MinSeverity)) {
+	case "", "warning", "critical":
+	default:
+		return fmt.Errorf("notify.webhook.min_severity must be warning or critical (got %q)", w.MinSeverity)
+	}
+	return nil
+}
+
+// hasSecretRef reports whether s uses the env:/file: reference form.
+func hasSecretRef(s string) bool {
+	return strings.HasPrefix(s, "env:") || strings.HasPrefix(s, "file:")
 }

@@ -22,6 +22,9 @@ const (
 	// OpHealth returns a HealthSnapshot for one host (or the most recently
 	// active session). A3 implements the sampler behind it.
 	OpHealth = "health"
+	// OpAlertsQuery reads the recorded alert state changes (the alerts store).
+	// Read-only, needs the read capability.
+	OpAlertsQuery = "alerts_query"
 )
 
 // Request sources — the whole set is ai, cli, gui, mcp, server, tls.
@@ -133,6 +136,13 @@ type Request struct {
 	// own connection with proto.Decision and does not use them.
 	Approval string `json:"approval,omitempty"`
 	Allow    *bool  `json:"allow,omitempty"`
+
+	// alerts_query filters (op "alerts_query"): severity (warning|critical)
+	// and state (firing|cleared). Host, SinceS and UntilS are the shared
+	// fields above; Limit caps the rows returned.
+	Severity string `json:"severity,omitempty"`
+	State    string `json:"state,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
 
 	// Passphrase is the payload of the mux-path "unlock" op: the master
 	// passphrase that opens a locked vault, sent only over TLS by a paired
@@ -347,6 +357,9 @@ type Response struct {
 	// Approvals is the answer to approval_list: every approval still waiting
 	// for an answer, oldest first. Other ops leave it nil.
 	Approvals []Approval `json:"approvals,omitempty"`
+	// Alerts is the answer to alerts_query: recorded alert state changes
+	// (firing and cleared), oldest first.
+	Alerts []AlertEvent `json:"alerts,omitempty"`
 	// Config is the answer to OpConfigEdit: the action applied and a one-line
 	// summary of what changed.
 	Config *ConfigEditResult `json:"config,omitempty"`
@@ -396,4 +409,29 @@ func (r Response) ExitCodeFor() int {
 	default:
 		return ExitUsage
 	}
+}
+
+// AlertEvent is one recorded alert state change: the row the alerts store
+// keeps (alerts-YYYY-MM-DD.jsonl.gz) and the shape alerts_query returns.
+type AlertEvent struct {
+	TS        string        `json:"ts"`
+	Host      string        `json:"host"`
+	Kind      string        `json:"kind"`
+	Target    string        `json:"target,omitempty"`
+	Severity  string        `json:"severity"`
+	Value     float64       `json:"value,omitempty"`
+	Message   string        `json:"message"`
+	State     string        `json:"state"` // firing | cleared
+	FirstAt   string        `json:"first_at,omitempty"`
+	ClearedAt *string       `json:"cleared_at"`
+	Trigger   *AlertTrigger `json:"trigger,omitempty"`
+	Source    string        `json:"source,omitempty"`
+}
+
+// AlertTrigger says which connection produced the sample the alert was judged
+// on: a paired client device, or the server's own monitor worker.
+type AlertTrigger struct {
+	ClientID   string `json:"client_id"`
+	ClientName string `json:"client_name"`
+	User       string `json:"user"`
 }

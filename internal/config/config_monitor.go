@@ -18,6 +18,19 @@ const (
 	DefaultMonitorRetainDays   = 0 // 0 = never delete automatically
 )
 
+// Monitor modes: when the daemon samples a host.
+const (
+	// MonitorModeWhileSession is the default and the pre-existing behaviour:
+	// samples only while a window session is open.
+	MonitorModeWhileSession = "while_session"
+	// MonitorModeAlways runs a background worker with no session at all: it
+	// samples, evaluates the alerts and notifies (the server-side monitoring
+	// an unattended server needs).
+	MonitorModeAlways = "always"
+	// MonitorModeOff samples nothing (what an explicit Enabled=false means).
+	MonitorModeOff = "off"
+)
+
 // MonitorSettings configures server monitoring: the heartbeat, the optional
 // deep sample, and the optional persistence under ~/.hufu-ssh/monitor.
 //
@@ -27,6 +40,10 @@ const (
 type MonitorSettings struct {
 	// Enabled false turns sampling off for this host.
 	Enabled *bool `json:"enabled,omitempty"`
+	// Mode is when the daemon samples: while_session (default), always or
+	// off. An explicit Enabled=false still means off; Mode wins when both
+	// are set to something meaningful.
+	Mode string `json:"mode,omitempty"`
 	// Save persists samples to disk (default false: memory only).
 	Save bool `json:"save,omitempty"`
 	// Interval is the heartbeat interval; 0 follows health.interval.
@@ -45,6 +62,7 @@ type MonitorSettings struct {
 // ResolvedMonitor is the effective monitoring policy for one host.
 type ResolvedMonitor struct {
 	Enabled      bool
+	Mode         string
 	Save         bool
 	Interval     time.Duration
 	DeepInterval time.Duration
@@ -58,6 +76,7 @@ type ResolvedMonitor struct {
 func (c *Config) MonitorFor(alias string) ResolvedMonitor {
 	res := ResolvedMonitor{
 		Enabled:  true,
+		Mode:     MonitorModeWhileSession,
 		Interval: DefaultHealthInterval,
 		Dir:      defaultMonitorDir(),
 	}
@@ -69,6 +88,9 @@ func (c *Config) MonitorFor(alias string) ResolvedMonitor {
 			}
 			if ms.Enabled != nil {
 				res.Enabled = *ms.Enabled
+			}
+			if m := strings.ToLower(strings.TrimSpace(ms.Mode)); m != "" {
+				res.Mode = m
 			}
 			if ms.Save {
 				res.Save = true
@@ -99,6 +121,12 @@ func (c *Config) MonitorFor(alias string) ResolvedMonitor {
 			apply(h.Health.Monitor)
 		}
 	}
+	// Enabled=false is the older spelling of mode=off; either one turns
+	// sampling off, and "off" is the only mode that does.
+	if !res.Enabled || res.Mode == "" {
+		res.Mode = MonitorModeOff
+	}
+	res.Enabled = res.Mode != MonitorModeOff
 	if v := strings.TrimSpace(os.Getenv("HUFU_MONITOR_DIR")); v != "" {
 		res.Dir = v
 	}
@@ -188,6 +216,12 @@ func mergeMonitor(base, over *MonitorSettings) MonitorSettings {
 // validateMonitor uses the same bounds as the health table: a sampling
 // interval is 1s..1h, and nothing is allowed to be negative.
 func validateMonitor(where string, ms MonitorSettings) error {
+	switch strings.ToLower(strings.TrimSpace(ms.Mode)) {
+	case "", MonitorModeWhileSession, MonitorModeAlways, MonitorModeOff:
+	default:
+		return fmt.Errorf("%s.mode must be %s, %s or %s (got %q)", where,
+			MonitorModeWhileSession, MonitorModeAlways, MonitorModeOff, ms.Mode)
+	}
 	if ms.Interval < 0 {
 		return fmt.Errorf("%s.interval must not be negative", where)
 	}

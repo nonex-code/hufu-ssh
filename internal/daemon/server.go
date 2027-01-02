@@ -565,6 +565,10 @@ func (s *Server) Serve(ctx context.Context) error {
 		s.Shutdown()
 	}()
 	go s.watchIdle()
+	// Hosts whose monitor.mode is "always" get a background worker (no
+	// session, no audit row per sample): server-side monitoring for
+	// unattended servers.
+	s.startMonitorWorkers(ctx)
 
 	errCh := make(chan error, 2)
 	var wg sync.WaitGroup
@@ -813,6 +817,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handlePing(ctx, req)
 	case proto.OpHealth:
 		return s.handleHealth(ctx, req)
+	case proto.OpAlertsQuery:
+		return s.handleAlertsQuery(req)
 	case proto.OpMonitorHistory:
 		return s.handleMonitorHistory(ctx, req)
 	case proto.OpMonitorPurge:
