@@ -247,3 +247,14 @@ func (a *App) canReconnect() bool {
 	}
 	return true
 }
+
+// redialRemote dials the paired server at addr again, but only while it is
+// still the one in front: a server the human left is not dialed in the
+// background.
+func (a *App) redialRemote(addr string) {
+	e := a.currentServer()
+	if e == nil || e.Addr != addr {
+		return
+	}
+	a.dialRemote(*e)
+}

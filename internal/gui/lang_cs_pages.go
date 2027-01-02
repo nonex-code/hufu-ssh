@@ -53,6 +53,7 @@ func init() {
 		"状态":           "State",
 		"未采集":          "Not sampled",
 		"页面":           "Pages",
+		"与服务端的事件流已断开":  "The event stream to the server has ended",
 		"在服务端解锁":       "Unlock on the server",
 		"在服务端解开 vault": "Unlock the vault on the server",
 		"解锁没有送到服务端：":   "The unlock did not reach the server: ",

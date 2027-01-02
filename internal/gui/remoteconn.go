@@ -40,6 +40,9 @@ type remoteConn struct {
 	// pending timer (nil when none). Guarded by mu.
 	attempt int
 	timer   *time.Timer
+	// closed is set when the window itself closed the session, so the end of
+	// the event stream is not reported as the server going away.
+	closed bool
 }
 
 // newRemoteConn is a paired remote server that has not been dialed yet: the
@@ -144,8 +147,12 @@ func (rc *remoteConn) Connect(ctx context.Context, a *App) error {
 		rc.set(st, reason, nil, "", false)
 		return err
 	}
-	// The connection is up: the backoff starts over for the next failure.
+	// The connection is up: the backoff starts over for the next failure, and
+	// a stream ending means the server went away again.
 	rc.resetRetry()
+	rc.mu.Lock()
+	rc.closed = false
+	rc.mu.Unlock()
 	info := sess.Info
 	caps := append([]string(nil), info.Device.Caps...)
 	rc.mu.Lock()
@@ -188,11 +195,10 @@ func (rc *remoteConn) Connect(ctx context.Context, a *App) error {
 func (rc *remoteConn) drain(a *App, sub *ipc.Subscription) {
 	for ev := range sub.Events {
 		if ev.Err != nil {
-			// Continuity lost (the topic's epoch moved): stop rather than
-			// pretend the stream is intact.
-			rc.mu.Lock()
-			rc.reason = ev.Err.Error()
-			rc.mu.Unlock()
+			// Continuity lost (the topic's epoch moved, or the session died):
+			// the stream is over, and the window must stop saying it is
+			// connected.
+			rc.lost(a, ev.Err.Error())
 			return
 		}
 		var pe proto.Event
@@ -217,6 +223,28 @@ func (rc *remoteConn) drain(a *App, sub *ipc.Subscription) {
 			a.onMain(func() { a.dropPending(id) })
 		}
 	}
+	// The channel closes when the session ends. A close the window asked for
+	// (Close, on teardown) means nothing to say; anything else is the server
+	// going away while the band still said 已连接.
+	rc.lost(a, "")
+}
+
+// lost puts the connection back to offline when its event stream ends without
+// the window asking for it (#521): the band then says so and offers 重连, and
+// the backoff dials again for as long as this server is the one in front.
+func (rc *remoteConn) lost(a *App, reason string) {
+	rc.mu.Lock()
+	closed := rc.closed
+	rc.mu.Unlock()
+	if closed {
+		return
+	}
+	if reason == "" {
+		reason = tr("与服务端的事件流已断开")
+	}
+	rc.set(ConnOffline, reason, nil, "", false)
+	rc.scheduleRetry(func() { a.onMain(func() { a.redialRemote(rc.addr) }) })
+	a.onMain(func() { a.invalidate() })
 }
 
 // errRemoteNotConnected is the answer when the connection is gone before the
@@ -268,6 +296,8 @@ func (rc *remoteConn) Close() {
 	rc.mu.Lock()
 	sub, sess := rc.sub, rc.sess
 	rc.sub, rc.sess = nil, nil
+	// Our own close: the end of the event stream is not the server going away.
+	rc.closed = true
 	rc.mu.Unlock()
 	rc.resetRetry()
 	if sub != nil {

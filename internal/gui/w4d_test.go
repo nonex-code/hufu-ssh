@@ -211,3 +211,71 @@ func TestBackoffFor(t *testing.T) {
 		}
 	}
 }
+
+// TestStreamEndPutsTheConnectionOffline (#521): when the approvals stream ends
+// without the window asking, the connection goes back to offline — the band
+// says so (with its reason), offers 重连, and that button dials at once instead
+// of waiting for the backoff.
+func TestStreamEndPutsTheConnectionOffline(t *testing.T) {
+	a := readyApp(demoHosts...)
+	rc := newRemoteConn("127.0.0.1:1") // nothing listens there: a dead address
+	rc.set(ConnConnected, "", capStrings([]serverauth.Cap{capRead, capApprove}), "0.4.0", true)
+	a.servers = []serverEntry{{
+		ID: "tls:127.0.0.1:1", Name: "127.0.0.1:1", Addr: "127.0.0.1:1", Kind: "tls",
+		conn: rc,
+	}}
+	a.curServer = a.servers[0].ID
+	t.Cleanup(func() { rc.resetRetry(); rc.Close() })
+
+	ch := make(chan ipc.Event)
+	sub := &ipc.Subscription{Events: ch}
+	done := make(chan struct{})
+	go func() { rc.drain(a, sub); close(done) }()
+	close(ch) // the server went away: the stream ends
+	<-done
+
+	if got := rc.State(); got != ConnOffline {
+		t.Fatalf("state after the stream ended = %d, want ConnOffline", got)
+	}
+	streamReason := rc.Reason()
+	if streamReason == "" {
+		t.Fatal("the offline state after the stream ended has no reason")
+	}
+	tt := ui.NewTester(a.view, 1000, 700)
+	for _, want := range []string{"离线", "重连"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the band after the stream ended is missing %q: %v", want, tt.Texts())
+		}
+	}
+
+	// 重连 dials at once: the state moves to 重连中, or the dial fails and the
+	// reason changes from the stream's to the dial's own words.
+	if err := tt.Click("重连"); err != nil {
+		t.Fatalf("click 重连: %v", err)
+	}
+	waitUntil(t, "the redial to be attempted", func() bool {
+		st, reason := rc.State(), rc.Reason()
+		return st == ConnReconnecting || reason != streamReason
+	})
+}
+
+// TestLocallyClosedStreamKeepsTheState: a stream the window closed itself (a
+// server switch, a teardown) is not the server going away, so the state is not
+// flipped to offline behind the window's back.
+func TestLocallyClosedStreamKeepsTheState(t *testing.T) {
+	a := readyApp(demoHosts...)
+	rc := newRemoteConn("10.0.0.5:7443")
+	rc.set(ConnConnected, "", capStrings([]serverauth.Cap{capRead}), "0.4.0", true)
+	rc.closed = true // what Close() sets before the channel ends
+
+	ch := make(chan ipc.Event)
+	sub := &ipc.Subscription{Events: ch}
+	done := make(chan struct{})
+	go func() { rc.drain(a, sub); close(done) }()
+	close(ch)
+	<-done
+
+	if got := rc.State(); got != ConnConnected {
+		t.Fatalf("state after our own close = %d, want ConnConnected (nothing to report)", got)
+	}
+}
