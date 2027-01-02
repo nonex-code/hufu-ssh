@@ -499,6 +499,35 @@ func cmdClusterRun(args []string) int {
 		ReportDir:    f.str("report-dir", ""),
 	}
 	var report daemon.BatchReport
+	// On a network endpoint the server runs the matrix as a job: it answers
+	// with the job id and we wait by asking job_get, so the run survives a
+	// dropped connection. The JSON and the exit code are the same as the
+	// local path's (#115).
+	if ep.Network == ipc.NetworkTLS && len(c.Members) > 0 {
+		args := map[string]any{
+			"cluster": name, "hosts": c.Members, "task_id": taskID,
+			"concurrency": concurrency, "fail_fast": opts.FailFast, "batch_size": batchSize,
+			"pause_ms": pause.Milliseconds(), "timeout_s": int(timeout.Seconds()),
+			"report_dir": f.str("report-dir", ""),
+		}
+		if task.Kind == cluster.KindCommand {
+			args["cmd"] = cmdLine
+		} else {
+			args["runbook"] = runbookRef
+			args["dry_run"] = task.DryRun
+		}
+		jobReport, jobResp, status := clusterRunJob(context.Background(), ep, name, taskID, args)
+		switch status {
+		case jobStatusDone:
+			if code := writeJSONLine(clusterRunJSON{Cluster: name, TaskID: taskID, BatchReport: jobReport}); code != proto.ExitOK {
+				return code
+			}
+			return clusterRunExit(jobReport)
+		case jobStatusError:
+			return emit(jobResp)
+		}
+		// jobStatusUnsupported: a server without jobs; run the matrix from here.
+	}
 	if len(c.Members) == 0 {
 		// An empty cluster is a valid cluster with nothing to run: the matrix is
 		// empty, nothing failed and the command exits 0 (the same reading

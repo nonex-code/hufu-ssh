@@ -51,6 +51,11 @@ type BatchOptions struct {
 	// the old behaviour: one wave over every target.
 	BatchSize    int
 	PauseBetween time.Duration
+	// OnRow, when set, is called as each host's row is finished (by the
+	// worker that ran it), so a front end can show the matrix filling in
+	// instead of waiting for the whole run. It is called from several
+	// workers at once and must be safe for concurrent use.
+	OnRow func(BatchResult)
 }
 
 func (o BatchOptions) workers(n int) int {
@@ -253,6 +258,9 @@ waves:
 					}
 					row.DurationMs = time.Since(begin).Milliseconds()
 					results[i] = row
+					if opts.OnRow != nil {
+						opts.OnRow(row)
+					}
 					if opts.FailFast && row.Status != BatchOK {
 						stop.Store(true)
 					}

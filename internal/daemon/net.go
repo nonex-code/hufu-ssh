@@ -276,8 +276,8 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 		return s.handleSubscribe(mc, id, raw), ""
 	case "unsubscribe":
 		return s.handleUnsubscribe(mc, raw), ""
-	case "job_get", "job_list", "job_cancel":
-		return s.handleJobOp(dev, req, raw), ""
+	case "job_get", "job_list", "job_cancel", "cluster_run", "runbook_run":
+		return s.handleJobOp(ctx, req, raw), ""
 	case "session_open", "attach_session", "session_input", "session_resize", "session_lease", "session_close":
 		return s.handleSessionOp(ctx, mc, req, raw)
 	case "server_info":
