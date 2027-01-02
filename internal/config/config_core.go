@@ -325,6 +325,14 @@ type Host struct {
 	Elevate  *Elevate  `json:"elevate,omitempty"`
 	// Approval overrides defaults.approval for this host.
 	Approval string `json:"approval,omitempty"`
+	// AI is this host's「允许 AI 操作」switch: "" or "allow" (default) lets
+	// the AI copilot and MCP work on it; "deny" hides it from their host
+	// list and refuses every request naming it. AIConfirm asks a human once
+	// per confirmation window before the AI may connect; AIConfirmWindow
+	// overrides ai.policy.confirm_window (zero inherits).
+	AI              string   `json:"ai,omitempty"`
+	AIConfirm       bool     `json:"ai_confirm,omitempty"`
+	AIConfirmWindow Duration `json:"ai_confirm_window,omitempty"`
 
 	// Per-host connection overrides. Zero means "inherit the default".
 	DialTimeout      Duration `json:"dial_timeout,omitempty"`
@@ -897,6 +905,9 @@ func (c *Config) prepareHost(h *Host) error {
 		if err := validateApproval(fmt.Sprintf("host %q approval", h.Alias), h.Approval); err != nil {
 			return err
 		}
+	}
+	if err := validateHostAIFields(h); err != nil {
+		return err
 	}
 	// Workdir is a *remote* path: never resolve it against the local FS.
 	h.Workdir = strings.TrimSpace(h.Workdir)

@@ -201,7 +201,8 @@ func (s *Server) initialize(params json.RawMessage) any {
 		"instructions": "SSH access on behalf of the user. Credentials are held by the hufu-ssh agent, " +
 			"a separate process; you can only ask it to run commands and move files. " +
 			"If no agent is running, the first call starts one and may open a window asking the user " +
-			"for the master password: wait for that call instead of retrying. Call ssh_hosts first. " +
+			"for the master password: wait for that call instead of retrying. Call ssh_hosts first; only the hosts it lists are reachable, " +
+			"a host the user turned off for AI is not listed and any call naming it is refused (do not substitute another alias). " +
 			"Results are JSON with ok/exit_code/stdout/stderr/truncated/approval. " +
 			"If truncated is true, narrow the command or use ssh_transfer (direction \"download\") instead of dumping big output. " +
 			"The top-level tools are ssh_hosts, ssh_exec, ssh_transfer, ssh_ping and hufu_op: hufu_op op \"list\" " +

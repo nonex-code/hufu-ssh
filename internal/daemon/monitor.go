@@ -104,8 +104,12 @@ func (w *monitorWriter) closeRun(id string, at time.Time) {
 // on the request goroutine and the window calls monitorHistory from its own
 // goroutine (never the UI thread).
 func (s *Server) handleMonitorHistory(ctx context.Context, req proto.Request) proto.Response {
-	if _, err := s.hostFor(req.Host); err != nil {
+	h, err := s.hostFor(req.Host)
+	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
+	}
+	if denied := s.aiHostGate(ctx, req, h); denied != nil {
+		return *denied
 	}
 	hist, err := s.monitorHistory(ctx, req.Host, req.Range, req.SinceS, req.UntilS, req.StepS)
 	if err != nil {
@@ -124,6 +128,9 @@ func (s *Server) handleMonitorPurge(ctx context.Context, req proto.Request) prot
 	h, err := s.hostFor(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
+	}
+	if denied := s.aiHostGate(ctx, req, h); denied != nil {
+		return *denied
 	}
 	approval, denied := s.gate(ctx, h, proto.Approval{
 		Op:      proto.OpMonitorPurge,

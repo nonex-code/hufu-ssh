@@ -39,7 +39,7 @@ func str(desc string) map[string]any {
 func hostsDef() tool {
 	return tool{
 		Name:        "ssh_hosts",
-		Description: "List the servers the user has made available to you. Returns aliases, login user and whether sudo is available. Addresses are hidden unless the user enabled them. A host flagged temporary was opened from the window without being saved: it works now and disappears once its session closes.",
+		Description: "List the servers the user has made available to you. Returns aliases, login user and whether sudo is available. Addresses are hidden unless the user enabled them. A host flagged temporary was opened from the window without being saved: it works now and disappears once its session closes. A server the user turned off for AI is not listed, and every call naming it is refused: do not guess or substitute an alias.",
 		InputSchema: object(nil),
 	}
 }

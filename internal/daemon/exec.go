@@ -28,6 +28,9 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
 	}
+	if denied := s.aiHostGate(ctx, req, h); denied != nil {
+		return *denied
+	}
 	raw := joinCommand(req.Command)
 	if raw == "" {
 		return fail(proto.ErrUsage, "empty command", req.Host)
@@ -215,20 +218,7 @@ func (s *Server) gate(ctx context.Context, h *config.Host, ap proto.Approval, fo
 	if allow {
 		return "approved", nil
 	}
-
-	label := "denied"
-	msg := "the user denied this action"
-	switch code {
-	case proto.ErrApprovalUnavailable:
-		label = "unavailable"
-		msg = "this host requires human approval, but no front end is attached: open hufu-ssh and unlock it"
-	case proto.ErrApprovalTimeout:
-		label = "timeout"
-		msg = fmt.Sprintf("nobody approved the action within %s", wait)
-	}
-	resp := fail(code, msg, h.Alias)
-	resp.Approval = label
-	return label, &resp
+	return approvalRefusal(code, h.Alias, wait)
 }
 
 // elevation builds the remote command line for a privileged invocation.
