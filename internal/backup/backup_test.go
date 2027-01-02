@@ -41,6 +41,7 @@ func fixtureDataDir(t *testing.T) string {
 	writeFile(t, dir, "audit.log", `{"ts":"2027-01-01T00:00:00Z","op":"exec","ok":true,"duration_ms":1}`+"\n")
 	writeFile(t, dir, "audit.log.20260101T000000.000000000", `{"ts":"2026-01-01T00:00:00Z","op":"hosts","ok":true,"duration_ms":1}`+"\n")
 	writeFile(t, dir, "policies/ssh-baseline.json", `{"id":"ssh-baseline"}`)
+	writeFile(t, dir, "runbooks/openssh-upgrade.json", `{"id":"openssh-upgrade"}`)
 	writeFile(t, dir, "ops-status.json", `{"version":3,"hosts":{}}`)
 	writeFile(t, dir, "scheduler/jobs.json", `{"jobs":[]}`)
 	writeFile(t, dir, "scheduler/runs/daily-2027-01-01.jsonl", `{"ok":true}`+"\n")
@@ -164,7 +165,7 @@ func TestCreateManifestAndContents(t *testing.T) {
 	paths := manifestPaths(m)
 	for _, want := range []string{
 		"server.json", "vault", "audit.log", "audit.log.20260101T000000.000000000",
-		"policies/ssh-baseline.json", "ops-status.json", "scheduler/jobs.json",
+		"policies/ssh-baseline.json", "runbooks/openssh-upgrade.json", "ops-status.json", "scheduler/jobs.json",
 		"scheduler/runs/daily-2027-01-01.jsonl", "ai-sessions/s-1.jsonl", "ai-sessions/s-2.jsonl",
 		"facts/web1.json", "monitor/web1/meta.json", "monitor/web1/runs.jsonl",
 		"monitor/web1/raw-2027-01-01.123.jsonl.gz",
@@ -399,5 +400,28 @@ func TestRestoreRefusesNonEmptyTargetAndInUse(t *testing.T) {
 	}
 	if InUse(t.TempDir()) {
 		t.Errorf("InUse(empty dir) = true, want false")
+	}
+}
+
+// A data directory with no runbooks/ (or no policies/, no monitor/) still backs
+// up: every optional directory is skipped when it is not there.
+func TestCreateWithoutOptionalDirectories(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "vault", "CIPHERTEXT")
+	out := filepath.Join(t.TempDir(), "backup.tgz")
+	m, err := Create(Options{DataDir: dir, Out: out, MonitorDays: 30,
+		Now: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := manifestPaths(m); len(got) != 1 || got[0] != "vault" {
+		t.Fatalf("manifest = %v, want only vault", got)
+	}
+	dst := filepath.Join(t.TempDir(), "restored")
+	if _, err := Restore(RestoreOptions{Archive: out, DataDir: dst}); err != nil {
+		t.Fatalf("restore of a minimal backup: %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(dst, "vault")); err != nil || string(body) != "CIPHERTEXT" {
+		t.Fatalf("vault not restored: %q %v", body, err)
 	}
 }

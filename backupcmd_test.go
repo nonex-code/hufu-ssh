@@ -33,6 +33,7 @@ func backupFixture(t *testing.T) string {
 	writeTree(t, dir, "audit.log", `{"ts":"2027-01-01T00:00:00Z","op":"exec","ok":true,"duration_ms":1}`+"\n")
 	writeTree(t, dir, "ai-sessions/s-1.jsonl", `{"role":"user"}`+"\n")
 	writeTree(t, dir, "facts/web1.json", `{"host":"web1"}`)
+	writeTree(t, dir, "runbooks/my-flow.json", `{"id":"my-flow"}`)
 	writeTree(t, dir, "monitor/web1/raw-2027-01-01.7.jsonl.gz", "raw")
 	return dir
 }
@@ -102,6 +103,9 @@ func TestServerBackupRestoreCLI(t *testing.T) {
 		t.Fatalf("vault not restored: %q %v", body, err)
 	}
 	if _, err := os.Stat(filepath.Join(dst, "server-state.json")); err == nil {
+		if body, err := os.ReadFile(filepath.Join(dst, "runbooks", "my-flow.json")); err != nil || string(body) != `{"id":"my-flow"}` {
+			t.Fatalf("runbooks not restored: %q %v", body, err)
+		}
 		t.Fatalf("server-state.json was restored")
 	}
 }

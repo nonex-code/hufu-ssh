@@ -44,7 +44,7 @@ func cmdServerBackupRestore(args []string) (int, bool) {
 // cmdServerBackup is "hufu-ssh server backup --out FILE ...".
 //
 // It packs server.json, the vault as ciphertext (so no master passphrase is
-// ever needed), audit.log and its archives, policies/, ops-status.json,
+// ever needed), audit.log and its archives, policies/, runbooks/, ops-status.json,
 // scheduler/, ai-sessions/ (--no-ai-sessions leaves it out), facts/
 // (--no-facts), monitor/ (--monitor-days N, default 30, 0 = all) and
 // MANIFEST.json. server-state.json is never carried: it is disposable runtime

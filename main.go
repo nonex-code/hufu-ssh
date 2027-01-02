@@ -190,7 +190,7 @@ func usage(w *os.File) {
                         [--no-facts] [--monitor-days N]
         Archive one server data directory (server.json, the vault as ciphertext
         — no master passphrase is needed —, audit.log and its archives,
-        policies/, ops-status.json, scheduler/, ai-sessions/, facts/, monitor/
+        policies/, runbooks/, ops-status.json, scheduler/, ai-sessions/, facts/, monitor/
         and MANIFEST.json with every sha256). server-state.json is never carried.
         --no-ai-sessions and --no-facts leave those directories out;
         --monitor-days N keeps monitor files dated within N days (default 30,

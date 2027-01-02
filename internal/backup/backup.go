@@ -4,10 +4,10 @@
 // A backup carries the server's identity and device ledger (server.json), the
 // vault **as ciphertext** — so taking or moving a backup never needs the
 // master passphrase — the audit trail and its rotated archives, the policy
-// packs, the checkup status, the scheduler jobs and runs, the AI transcripts,
-// the facts cache and the monitor store. It never carries server-state.json:
-// that file is disposable runtime state (last-seen times, unlock throttles) and
-// restoring it would resurrect stale locks.
+// packs and user runbooks, the checkup status, the scheduler jobs and runs, the AI
+// transcripts, the facts cache and the monitor store. It never carries
+// server-state.json: it is disposable runtime state (last-seen times, unlock
+// throttles) and restoring it would resurrect stale locks.
 //
 // Restore is deliberately strict: every file's sha256 is checked against the
 // manifest before a byte lands, a schema newer than this build is refused, a
@@ -45,6 +45,7 @@ const (
 	auditLogName      = "audit.log"
 	opsStatusName     = "ops-status.json"
 	policiesDir       = "policies"
+	runbooksDir       = "runbooks"
 	aiSessionsDir     = "ai-sessions"
 	factsDir          = "facts"
 	monitorDir        = "monitor"
@@ -230,6 +231,9 @@ func collect(dir string, opts Options) (paths []string, m Manifest, err error) {
 		return n, err
 	}
 	if _, err := walk(policiesDir, nil); err != nil {
+		return nil, m, err
+	}
+	if _, err := walk(runbooksDir, nil); err != nil {
 		return nil, m, err
 	}
 	if _, err := walk(schedulerRunsDir, nil); err != nil {
