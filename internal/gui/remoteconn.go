@@ -369,24 +369,41 @@ func (rc *remoteConn) LockVault() error {
 	return nil
 }
 
-// errUnlockOverMux is what unlocking a remote server returns today.
-//
-// The server reads the passphrase from the raw request line ("passphrase",
-// daemon/net.go: handleUnlock). Neither proto.Request nor ipc.MuxSession can
-// put that key on the wire, so the window can show that the vault is locked
-// (and who may unlock it) but cannot type the passphrase into the server yet.
-// It never keeps the passphrase: there is nowhere to send it.
-var errUnlockOverMux = errors.New("unlock over the mux needs internal/ipc to send the passphrase")
-
-// Unlock opens the server's vault. The passphrase is passed straight to the
-// caller's seam and never stored.
-func (rc *remoteConn) Unlock(passphrase string) error {
-	return errUnlockOverMux
+// remoteUnlockCall is the one call that sends a passphrase to the server: the
+// mux session's Unlock puts {op:"unlock", passphrase} on the connection
+// (internal/ipc: MuxSession.Unlock). It is a package variable so a test can
+// answer without a server.
+var remoteUnlockCall = func(ctx context.Context, sess *ipc.MuxSession, passphrase string) (proto.Response, error) {
+	return sess.Unlock(ctx, passphrase)
 }
 
-// remoteUnlock is the band's 在服务端解锁: only a device with admin may ask,
-// and only a paired remote server can be asked at all (the embedded server is
-// unlocked by the window's own vault pane).
+// Unlock opens the server's vault. The passphrase goes straight onto the
+// connection and is not kept: the caller clears its own field right after.
+func (rc *remoteConn) Unlock(passphrase string) error {
+	rc.mu.Lock()
+	sess := rc.sess
+	rc.mu.Unlock()
+	if sess == nil {
+		return errRemoteNotConnected
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), remoteAnswerTimeout)
+	defer cancel()
+	resp, err := remoteUnlockCall(ctx, sess, passphrase)
+	if err != nil {
+		return err
+	}
+	if resp.Error != nil {
+		return errors.New(resp.Error.Code + ": " + resp.Error.Message)
+	}
+	// The server's vault is open now: the connection reads as connected again
+	// (the caps and the version came with the hello and stay).
+	rc.set(ConnConnected, "", nil, "", true)
+	return nil
+}
+
+// remoteUnlock asks the server to open its vault with the passphrase the human
+// typed in the band. Only a device with admin is offered the prompt (the band
+// checks); the server decides in the end (allow_remote_unlock, human-only).
 func (a *App) remoteUnlock() {
 	e := a.currentServer()
 	if e == nil {
@@ -396,13 +413,44 @@ func (a *App) remoteUnlock() {
 	if !ok {
 		return
 	}
-	err := rc.Unlock("")
-	if err != nil {
-		a.unlockNote = tr("解锁没有送到服务端：") + err.Error()
+	pw := a.unlockPass
+	// Never keep the passphrase: the field is cleared before the request goes
+	// out, so a failed unlock leaves nothing behind.
+	a.unlockPass = ""
+	a.unlockPrompt = false
+	a.invalidate()
+	if pw == "" {
+		a.unlockNote = tr("解锁没有送到服务端：") + tr("口令为空")
 		a.invalidate()
 		return
 	}
+	go func() {
+		err := rc.Unlock(pw)
+		a.onMain(func() {
+			if err != nil {
+				a.unlockNote = tr("解锁没有送到服务端：") + err.Error()
+				a.invalidate()
+				return
+			}
+			a.unlockNote = ""
+			a.invalidate()
+		})
+	}()
+}
+
+// askUnlock shows the passphrase row under the band's locked state: the one
+// place the prompt belongs is next to the sentence that says the vault is
+// locked (MEMORY #1), not a dialog of its own.
+func (a *App) askUnlock() {
+	a.unlockPrompt = true
 	a.unlockNote = ""
+	a.invalidate()
+}
+
+// cancelUnlock hides the prompt and forgets anything typed.
+func (a *App) cancelUnlock() {
+	a.unlockPrompt = false
+	a.unlockPass = ""
 	a.invalidate()
 }
 
