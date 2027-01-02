@@ -64,8 +64,12 @@ hufu-ssh                      # 打开桌面窗口（同 hufu-ssh gui）
 hufu-ssh gui [--vault PATH] [--endpoint ADDR]
 hufu-ssh mcp                  # 在 stdin/stdout 上说 MCP，无凭据
 hufu-ssh mcp --flat-tools     # 平铺工具面：旧的 113 个独立工具
-hufu-ssh daemon               # 前台常驻 agent
-hufu-ssh agent --auto         # 内部：CLI/MCP 按需拉起
+hufu-ssh serve [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-idle-lock]
+                              # 服务端形态：前台常驻、持有 vault（等价旧的 daemon）
+hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
+                              # 内嵌服务端：单机零配置，由 CLI/MCP 按需拉起
+hufu-ssh daemon               # 别名（= serve），旧脚本照旧
+hufu-ssh agent --auto         # 别名（= server embedded），旧客户端仍按这个名字拉起
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import
@@ -194,6 +198,26 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 `关于` 页从 GitHub Releases 检查更新（默认启动时每天一次，可关闭），也可以手动检查。
 发现新版本后可以下载并安装；更新包会校验发布页的 `SHA256SUMS.txt` 和包内校验和，
 替换当前可执行文件，重启后生效。自动下载安装默认关闭。
+
+## 服务器 / 客户端
+
+同一个二进制有两种形态，用子命令区分：
+
+- **客户端形态**：`hufu-ssh`（无参数）或 `hufu-ssh gui` 打开桌面窗口；`hufu-ssh mcp` 与 `exec` / `hosts` / `cluster` 等 CLI 子命令也是客户端，靠 `--endpoint` / `HUFU_ENDPOINT` 找服务端。
+- **服务端形态**：`hufu-ssh serve`，前台常驻、持有 vault 与凭据（也就是以前的本地 agent）。同一台机器零配置用的「客户端自带服务端」是 `hufu-ssh server embedded`——CLI / MCP 在本地端点没人应答时按需拉起它，诊断写 `~/.hufu-ssh/agent.log`，不接受 `--listen`。
+- **旧名字保留**：`hufu-ssh daemon` 等价 `serve`，`hufu-ssh agent --auto` 等价 `server embedded`（旧客户端仍按这个名字拉起它）；`HUFU_NO_AUTOSTART` 语义不变——设了它只探测、不自动拉起。
+
+**网络监听尚未开放。** `serve --listen HOST:PORT` 今天只做校验：非回环地址先要求 `--allow-remote`，随后一律被拒绝并说明网络传输（TLS）还没有实现。本版本的 `serve` 只服务本地 IPC 端点（unix socket / Windows 命名管道）；远程客户端、配对与 `tls://` 端点都在后续版本里。
+
+**单实例。** 端点目录下有一个 `agent.lock` 文件锁：已有活着的服务端在监听同一个端点时，第二个 `serve` 会被拒绝启动，而不再把别人的 socket 删掉顶替；只有没人应答的 socket（上次异常退出留下的）才会被清掉重建。Windows 上同名命名管道本身建不出来，结果一样是起不了第二个。
+
+**端点守卫。** 在 unix socket 端点（Linux / macOS）上，`serve` 每 30 秒核对一次自己绑的 socket 身份（inode / dev）：发现它被别的进程换掉或删掉，就写一条审计（`op` 是 `endpoint_stolen`，`actor=system`）并停止监听——宁可停，也不让两个进程长期各持一份 vault。Windows 用的是命名管道，别的进程顶替不了它（同名管道建不出来），所以这项检查在 Windows 上不开。
+
+**版本兼容。**
+
+- 0.3.1 的 CLI / MCP 走本地 IPC 照旧可用（同一份 `Request` / `Response` 协议，退出码不变）。
+- **0.3.x 的桌面窗口不得与 0.4 的 `serve` 同机同端点并用。** 旧窗口的连接接管会先向端点发 `lock`、再自己绑上去；本版本的 `serve` 仍会响应 `lock` 并退出，于是旧窗口赢、`serve` 停掉。请升级窗口，或让 `serve` 独占这个端点。
+- `tls://` 端点（计划中）需要 ≥ 0.4 的客户端：0.3.1 的客户端不认这个写法，会把它当成 unix socket 路径去连接，得到「agent 不可用」（退出码 6）。
 
 ## MCP
 
@@ -496,6 +520,8 @@ hufu-ssh.app/Contents/{Info.plist,MacOS/hufu-ssh,Resources/logo.icns}
   压缩包和 `SHA256SUMS.txt`。
 - tag 的 `v` 前缀会在版本里去掉：`v0.1.0` → `hufu-ssh-0.1.0-*`。
 
+同一个仓库还有 `.github/workflows/ci.yml`，对每个 pull request 和推到 main 的提交跑门禁：`gofmt -l`（只列已跟踪的 `.go` 文件，不写回）、`go vet ./...`、`go test ./...`、`CGO_ENABLED=1 go test -race`（在 workflow 里显式打开 cgo——Makefile 顶层的 `export CGO_ENABLED := 0` 是给静态发布包用的，race 探针需要 cgo），以及 6 个平台的 `go build ./...`（不带 embed 标签，不联网下载终端库）。`internal/gui` 与 `internal/op*` 两个包今天有已知的数据竞态，跑在非阻断的 `race-known` job 里，其余包在阻断的 `race` job 里；文件注释写了修好之后怎么收。
+
 ## 使用的开源项目
 
 | 项目 | 许可证 | 用途 |
@@ -537,7 +563,7 @@ scripts/buildtool       跨平台 staging、zip/tar.gz、SHA256SUMS
 scripts/fetchnative     按目标平台下载终端库
 scripts/genicon         logo.svg → ico / icns / png
 packaging/              Linux desktop/install、macOS Info.plist
-.github/workflows/      tag 自动测试、矩阵构建、发布
+.github/workflows/      ci（PR 与 main 门禁）、release（tag 测试、矩阵构建、发布）
 ```
 
 ## 已知限制
