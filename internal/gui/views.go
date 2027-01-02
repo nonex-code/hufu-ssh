@@ -224,6 +224,10 @@ func (a *App) tabStrip(c *ui.Context, t *ui.Theme, s uiState) {
 			// (built-in and custom) and never connects to a host, so it sits
 			// beside the other window-wide tools with a plain button.
 			a.stripButton(c, t, "ops", "wrench", tr("脚本库"), t.TextMuted, func() { a.openOps() })
+			// 命令策略 is a window-wide tool too, and it moved out of the settings
+			// window onto this row (#962): the surface the AI and scripts execute
+			// on deserves a button of its own, not a row inside a form.
+			a.stripButton(c, t, "policy", "shield", tr("命令策略"), t.TextMuted, func() { a.openPolicy() })
 			if a.aiEng != nil {
 				clr := t.TextMuted
 				if a.aiPanel.open || a.activePage == pageCopilot {
