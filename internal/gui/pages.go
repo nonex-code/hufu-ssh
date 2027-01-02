@@ -30,6 +30,7 @@ const (
 	pageSettings  = "settings"
 	pageServers   = "servers"
 	pageOps       = "ops"
+	pagePolicy    = "policy"
 	pageActivity  = "activity"
 	pageCompleter = "completer"
 	pageHelp      = "help"
@@ -37,7 +38,7 @@ const (
 )
 
 // pageIDs is every page a tab can show, in the order the tab tests walk them.
-var pageIDs = []string{pageSettings, pageServers, pageOps, pageActivity, pageCompleter, pageHelp, pageCopilot}
+var pageIDs = []string{pageSettings, pageServers, pageOps, pagePolicy, pageActivity, pageCompleter, pageHelp, pageCopilot}
 
 // pageTitle is the name a page goes by: the tab label, the window title while
 // it is in front, and the title of a window it is torn out into.
@@ -49,6 +50,8 @@ func pageTitle(id string) string {
 		return tr("服务器")
 	case pageOps:
 		return tr("脚本库")
+	case pagePolicy:
+		return tr("命令策略")
 	case pageActivity:
 		return tr("活动日志")
 	case pageCompleter:
@@ -71,6 +74,8 @@ func pageIcon(id string) string {
 		return "server"
 	case pageOps:
 		return "wrench"
+	case pagePolicy:
+		return "shield"
 	case pageActivity:
 		return "audit"
 	case pageCompleter:
@@ -172,6 +177,10 @@ func (a *App) pageClosed(id string) {
 		st.cancelRun()
 	case pageOps:
 		a.ensureOps().open = false
+	case pagePolicy:
+		// The half-typed rule and the last save error belong to the page being
+		// shown: opening it again starts with empty inputs.
+		a.policyUI = policyUIState{}
 	case pageCompleter:
 		a.completerUI.loaded = false
 	case pageHelp:
@@ -242,6 +251,8 @@ func (a *App) pageView(c *ui.Context, t *ui.Theme, id string) {
 		a.serversView(c)
 	case pageOps:
 		a.opsWindowView(c)
+	case pagePolicy:
+		a.policyView(c)
 	case pageActivity:
 		a.activityView(c)
 	case pageCompleter:
