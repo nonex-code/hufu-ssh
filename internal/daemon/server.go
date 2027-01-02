@@ -93,15 +93,20 @@ type Server struct {
 	// endpointGuard is the interval of the endpoint takeover check; <0 off.
 	endpointGuard time.Duration
 	// The network side (C/S mode) and the vault the server form holds.
-	net           *NetworkOptions
-	netLn         net.Listener
-	netAddr       atomic.Value // string: the address the TLS listener bound
-	vaultPath     string
-	vaultMu       sync.Mutex
-	vaultSaveMu   sync.Mutex
-	vaultKey      string
-	locked        atomic.Bool
-	epochs        map[string]string
+	net         *NetworkOptions
+	netLn       net.Listener
+	netAddr     atomic.Value // string: the address the TLS listener bound
+	vaultPath   string
+	vaultMu     sync.Mutex
+	vaultSaveMu sync.Mutex
+	vaultKey    string
+	locked      atomic.Bool
+	epochs      map[string]string
+	bus         *eventBus
+	sessions    *sessionStore
+	// sessionPTY starts the PTY of a new session; nil means the real SSH
+	// shell (OpenShell). A test replaces it with a fake ptySession.
+	sessionPTY    func(ctx context.Context, host string, cols, rows int) (ptySession, error)
 	unlockLimiter *serverauth.Limiter
 	sem           chan struct{}
 	lastUse       atomic.Int64
@@ -199,6 +204,8 @@ func New(opts Options) (*Server, error) {
 		vaultPath:     opts.VaultPath,
 		vaultKey:      opts.VaultKey,
 		epochs:        epochs,
+		bus:           newEventBus(epochs),
+		sessions:      newSessionStore(),
 		unlockLimiter: serverauth.NewLimiter(),
 		endpointGuard: opts.EndpointGuard,
 		logFile:       logFile,
@@ -231,6 +238,9 @@ func New(opts Options) (*Server, error) {
 
 	s.sessionInit = opts.SessionInit
 	s.mfaPrompt = opts.MFAPrompt
+	// The idle reaper: without a ticker nothing would ever call reap and the
+	// ten-minute timeout would not exist (#392). It stops with the server.
+	s.sessions.startReaper(s.closed)
 	s.initCache = map[string]string{}
 	s.aiLeases = map[string]time.Time{}
 	s.healthByID = map[string]*healthSampler{}
@@ -533,6 +543,8 @@ func (s *Server) Shutdown() {
 		if s.pool != nil {
 			s.pool.closeAll()
 		}
+		// The PTYs go with the server: a session whose server stopped is over.
+		s.sessions.closeAll()
 		if s.logFile != nil {
 			_ = s.logFile.Close()
 		}
@@ -930,6 +942,13 @@ func (s *Server) record(ctx context.Context, req proto.Request, resp proto.Respo
 	req.Source = sourceFor(ctx, req)
 	entry := auditFromRequest(req, resp, s.redact)
 	s.audit.write(entry)
+	s.logRequest(req, entry, resp, reqID)
+}
+
+// logRequest is the daemon-log half of record, split out so a caller that
+// builds its own audit entry (recordMux, for the session ops) logs the same
+// line.
+func (s *Server) logRequest(req proto.Request, entry auditEntry, resp proto.Response, reqID string) {
 	s.serverLogEvent(logInfo, "daemon", reqID, "request",
 		"op", req.Op,
 		"host", req.Host,

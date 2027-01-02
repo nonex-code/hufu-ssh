@@ -1,0 +1,244 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"sync"
+
+	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
+)
+
+// eventRingCap is how many events per topic the bus keeps so a reconnecting
+// subscriber can resume with `since`. Older events are dropped; the seq jump
+// the subscriber then sees is how it learns there is a hole (design #143/#369:
+// events carry their gap in the sequence numbers, there is no gap frame).
+const eventRingCap = 256
+
+// eventRec is one retained event: its sequence number and the payload as it
+// was sent (seq and epoch already inside).
+type eventRec struct {
+	seq int64
+	raw json.RawMessage
+}
+
+// eventSink writes one frame to a mux connection. It reports false when the
+// connection is gone, in which case the bus drops the subscription.
+type eventSink func(frame *wire.Frame) bool
+
+// eventSub is one live subscription: the sub id (the subscribe request's id),
+// the owning connection and the topics it follows.
+type eventSub struct {
+	id     string
+	owner  string
+	topics map[string]bool
+	sink   eventSink
+}
+
+// eventBus is the server's publish/subscribe hub for the eight wire topics.
+// Every topic has a monotonic seq and an epoch (the same value hello and
+// server_info report); both live inside the event payload, never on the wire
+// envelope (wire.Event has no room for them, wire.go:139).
+type eventBus struct {
+	mu     sync.Mutex
+	epochs map[string]string
+	seq    map[string]int64
+	ring   map[string][]eventRec
+	subs   map[string]*eventSub
+}
+
+func newEventBus(epochs map[string]string) *eventBus {
+	return &eventBus{
+		epochs: epochs,
+		seq:    map[string]int64{},
+		ring:   map[string][]eventRec{},
+		subs:   map[string]*eventSub{},
+	}
+}
+
+// publish adds seq and epoch to event and delivers it to every subscriber of
+// the topic. Delivery happens outside the lock; a sink that reports a dead
+// connection has its subscription dropped.
+func (b *eventBus) publish(topic string, event map[string]any) {
+	b.mu.Lock()
+	b.seq[topic]++
+	seq := b.seq[topic]
+	event["seq"] = seq
+	event["epoch"] = b.epochs[topic]
+	raw, err := json.Marshal(event)
+	if err != nil {
+		b.mu.Unlock()
+		return
+	}
+	ring := append(b.ring[topic], eventRec{seq: seq, raw: raw})
+	if len(ring) > eventRingCap {
+		ring = ring[len(ring)-eventRingCap:]
+	}
+	b.ring[topic] = ring
+	type target struct {
+		id   string
+		sink eventSink
+	}
+	targets := make([]target, 0, len(b.subs))
+	for _, sub := range b.subs {
+		if sub.topics[topic] {
+			targets = append(targets, target{id: sub.id, sink: sub.sink})
+		}
+	}
+	b.mu.Unlock()
+
+	for _, t := range targets {
+		ok := t.sink(&wire.Frame{Kind: wire.KindEvent, Event: &wire.Event{
+			Sub: t.id, Topic: topic, Event: raw,
+		}})
+		if !ok {
+			b.dropSub(t.id)
+		}
+	}
+}
+
+// subscribe registers a subscription and replays the retained events of each
+// topic whose `since` entry is present (an explicit 0 means "from the oldest
+// event still retained"; an omitted topic means "from now on").
+func (b *eventBus) subscribe(subID, owner string, topics []string, since map[string]int64, sink eventSink) {
+	b.mu.Lock()
+	sub := &eventSub{id: subID, owner: owner, topics: map[string]bool{}, sink: sink}
+	for _, t := range topics {
+		sub.topics[t] = true
+	}
+	b.subs[subID] = sub
+	type replay struct {
+		topic string
+		raw   json.RawMessage
+	}
+	var replayFrames []replay
+	for _, t := range topics {
+		from, ok := since[t]
+		if !ok {
+			continue
+		}
+		for _, rec := range b.ring[t] {
+			if rec.seq > from {
+				replayFrames = append(replayFrames, replay{topic: t, raw: rec.raw})
+			}
+		}
+	}
+	b.mu.Unlock()
+
+	for _, f := range replayFrames {
+		sink(&wire.Frame{Kind: wire.KindEvent, Event: &wire.Event{Sub: subID, Topic: f.topic, Event: f.raw}})
+	}
+}
+
+// dropSub removes one subscription.
+func (b *eventBus) dropSub(subID string) {
+	b.mu.Lock()
+	delete(b.subs, subID)
+	b.mu.Unlock()
+}
+
+// dropOwner removes every subscription a connection created (the client is
+// gone; there is nobody to tell).
+func (b *eventBus) dropOwner(owner string) {
+	b.mu.Lock()
+	for id, sub := range b.subs {
+		if sub.owner == owner {
+			delete(b.subs, id)
+		}
+	}
+	b.mu.Unlock()
+}
+
+// parseSince reads the `since` map of a subscribe request: values are numbers
+// (map[string]int64); a number written as a JSON string is accepted too so an
+// older client is not refused for a formatting detail.
+func parseSince(raw json.RawMessage) (map[string]int64, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var loose map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &loose); err != nil {
+		return nil, fmt.Errorf("since must be an object of topic -> sequence number")
+	}
+	out := make(map[string]int64, len(loose))
+	for k, v := range loose {
+		var n int64
+		if err := json.Unmarshal(v, &n); err == nil {
+			out[k] = n
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			parsed, perr := strconv.ParseInt(s, 10, 64)
+			if perr != nil {
+				return nil, fmt.Errorf("since[%q] is not a number", k)
+			}
+			out[k] = parsed
+			continue
+		}
+		return nil, fmt.Errorf("since[%q] is not a number", k)
+	}
+	return out, nil
+}
+
+// handleSubscribe creates the subscription whose id is the request id: events
+// and the closing frame are addressed by it (design #369).
+func (s *Server) handleSubscribe(mc *muxConn, id string, raw json.RawMessage) proto.Response {
+	var body struct {
+		Topics []string        `json:"topics"`
+		Since  json.RawMessage `json:"since"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return fail(proto.ErrUsage, "malformed subscribe request", "")
+	}
+	if len(body.Topics) == 0 {
+		return fail(proto.ErrUsage, "subscribe needs at least one topic", "")
+	}
+	if perr := subscribeGate(mc.dev, body.Topics); perr != nil {
+		return proto.Response{Error: perr}
+	}
+	since, err := parseSince(body.Since)
+	if err != nil {
+		return fail(proto.ErrUsage, err.Error(), "")
+	}
+	for t := range since {
+		if !topicKnown(t) {
+			return fail(proto.ErrUsage, fmt.Sprintf("unknown subscription topic %q in since", t), "")
+		}
+	}
+	s.bus.subscribe(id, mc.id, body.Topics, since, mc.sink)
+	return proto.Response{OK: true}
+}
+
+// handleUnsubscribe ends the subscriptions named by sub id. It answers the
+// request and then sends one {sub, closed:true} per subscription, so a client
+// reading either the response or the stream learns the same thing.
+func (s *Server) handleUnsubscribe(mc *muxConn, raw json.RawMessage) proto.Response {
+	var body struct {
+		Subs []string `json:"subs"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return fail(proto.ErrUsage, "malformed unsubscribe request", "")
+	}
+	if len(body.Subs) == 0 {
+		return fail(proto.ErrUsage, "unsubscribe needs at least one sub id", "")
+	}
+	for _, sub := range body.Subs {
+		s.bus.dropSub(sub)
+	}
+	for _, sub := range body.Subs {
+		mc.sink(&wire.Frame{Kind: wire.KindClosed, Closed: &wire.Closed{Sub: sub, Closed: true}})
+	}
+	return proto.Response{OK: true}
+}
+
+// topicKnown reports whether topic is one of the eight wire topics.
+func topicKnown(topic string) bool {
+	for _, t := range wire.Topics {
+		if t == topic {
+			return true
+		}
+	}
+	return false
+}
