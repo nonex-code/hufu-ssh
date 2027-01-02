@@ -56,9 +56,13 @@ type AuditQuery struct {
 // (header plus rows): the columns are fixed at nineteen; a new column is a
 // contract change (csv_version) and does not happen here.
 //
-// Truncated reports that more records follow this page; NextCursor is empty
-// exactly when it is false. An empty match answers entries:[] and
-// truncated:false — not null, not an error.
+// Truncated reports that this page is not the end of the matching records.
+// Two things set it: more records follow this page (then NextCursor is the
+// cursor of the next page), or the server's read budget (128 MiB of trail per
+// query) cut the read short — in that case there is no next page and
+// NextCursor stays empty on purpose, so the caller must narrow the filter
+// instead of paging on. An empty match answers entries:[] and truncated:false
+// — not null, not an error.
 type AuditPage struct {
 	Format     string            `json:"format"`
 	Entries    []json.RawMessage `json:"entries"`

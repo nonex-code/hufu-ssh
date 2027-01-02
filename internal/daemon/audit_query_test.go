@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -352,5 +356,79 @@ func TestAuditQueryNeedsAuditCapability(t *testing.T) {
 	machine := wire.DeviceIdentity{ID: "d-2", Kind: "mcp", Caps: []string{"read", "exec", "audit"}}
 	if perr := s.muxGate(machine, proto.OpAuditQuery); perr == nil || perr.Code != proto.ErrBlocked {
 		t.Fatalf("mcp with audit: %+v, want ErrBlocked", perr)
+	}
+}
+
+// guiExportAuditHeader reads the nineteen column names out of the window's own
+// export (internal/gui/audit.go, the header table of exportAuditCSV) by
+// parsing the source file. Importing internal/gui would drag the GUI library
+// into the daemon's test binary (go list -deps ./internal/daemon must stay
+// free of mygo), and the point of this test is exactly to compare two copies
+// that can drift apart.
+func guiExportAuditHeader(t *testing.T) []string {
+	t.Helper()
+	path := filepath.Join("..", "gui", "audit.go")
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	for _, decl := range f.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Name.Name != "exportAuditCSV" || fd.Body == nil {
+			continue
+		}
+		var out []string
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			as, ok := n.(*ast.AssignStmt)
+			if !ok || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+				return true
+			}
+			id, ok := as.Lhs[0].(*ast.Ident)
+			if !ok || id.Name != "header" {
+				return true
+			}
+			cl, ok := as.Rhs[0].(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			for _, e := range cl.Elts {
+				bl, ok := e.(*ast.BasicLit)
+				if !ok {
+					continue
+				}
+				s, err := strconv.Unquote(bl.Value)
+				if err != nil {
+					continue
+				}
+				out = append(out, s)
+			}
+			return false
+		})
+		if len(out) > 0 {
+			return out
+		}
+	}
+	t.Fatalf("no header table found in exportAuditCSV in %s", path)
+	return nil
+}
+
+// TestAuditCSVHeaderMatchesWindowExport keeps the three copies of the column
+// list equal: the daemon's auditCSVHeader, the golden written out in this
+// test, and the window's exportAuditCSV. A change to the window's columns that
+// does not reach audit_query turns this test red instead of silently giving
+// two different CSV shapes.
+func TestAuditCSVHeaderMatchesWindowExport(t *testing.T) {
+	mine := strings.Join(auditCSVHeader, ",")
+	golden := strings.Join(auditCSVColumns, ",")
+	theirs := strings.Join(guiExportAuditHeader(t), ",")
+	if len(auditCSVHeader) != 19 {
+		t.Fatalf("auditCSVHeader has %d columns, want 19", len(auditCSVHeader))
+	}
+	if mine != golden {
+		t.Errorf("audit_query header != test golden:\n %s\n %s", mine, golden)
+	}
+	if mine != theirs {
+		t.Errorf("audit_query header != window export header:\n daemon: %s\n window: %s", mine, theirs)
 	}
 }
