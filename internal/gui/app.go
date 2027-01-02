@@ -191,6 +191,12 @@ type App struct {
 	// hostsUI carries the server manager's tag filter, multi-selection and the
 	// bulk exec/transfer dialog. Main thread only.
 	hostsUI hostAssets
+	// serversSel is the host the server manager's wide window shows in its
+	// right-hand pane (the alias, "" when the list has none selected). It is
+	// cleared when the host leaves the list (deleted, filtered out) or when
+	// the page closes; a narrower window does not use it (its rows expand
+	// under themselves instead). Main thread only.
+	serversSel string
 	// filesUI is the file panel's own view state (issue #35): the side the
 	// keyboard acts on and whether the transfer queue is folded. It lives on
 	// the App and not in terminalTab, whose size is capped at its 1024-byte

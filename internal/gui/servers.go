@@ -21,15 +21,40 @@ func (a *App) openServers() {
 }
 
 func (a *App) closeServers() {
+	// A closed page forgets which host it had selected: opening it again starts
+	// with the list and the hint.
+	a.serversSel = ""
+	a.hostsUI.delAlias = ""
 	a.closePage(pageServers)
 }
 
+// The server manager's two columns: from serversSplitMinW DIPs of window width
+// up the list takes the left and the selected host's details and actions the
+// right; a narrower window keeps the one list whose rows expand under
+// themselves (serverRowScoped). serversDetailW is the right column's width.
+const (
+	serversSplitMinW         = 960
+	serversDetailW   float32 = 440
+)
+
+// serversWide reports whether the manager draws the two columns: the window is
+// at least serversSplitMinW DIPs wide.
+func serversWide(c *ui.Context) bool {
+	w, _ := c.Size()
+	return w >= serversSplitMinW
+}
+
 // serversView is the manager's page: a header (title, groups, 新建分组, 添加服务器),
-// the error banner, the filter row, the selection/bulk row, and the list: the
-// clusters the config defines first (each a section of its own, servers.go:
+// the error banner, the filter row, the selection/bulk row, and then the list:
+// the clusters the config defines first (each a section of its own, cluster.go:
 // serverClusterSection), then the group sections. The filters and the bulk
 // actions sit on two rows of their own so neither can push the other out of a
 // narrow window.
+//
+// A wide window splits the part under the divider in two: the list on the left
+// (clusters, groups, hosts) and the selected host's pane on the right. A narrow
+// one keeps the single scrolling list, where a host row opens its actions under
+// itself.
 func (a *App) serversView(c *ui.Context) {
 	t := a.applyTheme(c)
 	s := a.snapshot()
@@ -37,6 +62,24 @@ func (a *App) serversView(c *ui.Context) {
 	hosts := a.filterHosts(s.hosts, query)
 	sections := groupSections(s.groups, hosts, query == "")
 	clusters := a.clusterSections()
+	wide := serversWide(c)
+
+	// The selected host has to still be in the list: a host that was deleted,
+	// or that the filter no longer matches, loses the selection (nothing is
+	// auto-selected in its place). Moving a host to another group keeps it.
+	sel, hasSel := proto.HostInfo{}, false
+	if a.serversSel != "" {
+		for _, h := range hosts {
+			if h.Alias == a.serversSel {
+				sel, hasSel = h, true
+				break
+			}
+		}
+		if !hasSel {
+			a.serversSel = ""
+			a.hostsUI.delAlias = ""
+		}
+	}
 
 	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
 		a.serversHeader(c, t, hosts, sections)
@@ -53,13 +96,175 @@ func (a *App) serversView(c *ui.Context) {
 			a.serversEmpty(c, t)
 			return
 		}
-		ui.Scroll(c).Grow(1).Padding(gapSmall, gapWide, gapSmall, gapWide).Gap(2).Children(func() {
-			a.serverClusterSections(c, t, clusters, hosts, s.recent)
-			for _, g := range sections {
-				a.serverGroupSection(c, t, g, s.recent)
+		a.serversListAndDetail(c, t, s, sections, clusters, hosts, sel, hasSel, wide)
+	})
+}
+
+// serversListAndDetail lays the part under the divider out: one scrolling list
+// in a narrow window, the list beside the selected host's pane in a wide one.
+func (a *App) serversListAndDetail(c *ui.Context, t *ui.Theme, s uiState, sections []hostGroup, clusters []clusterEntry,
+	hosts []proto.HostInfo, sel proto.HostInfo, hasSel, wide bool) {
+	list := func() {
+		a.serverClusterSections(c, t, clusters, hosts, s.recent)
+		for _, g := range sections {
+			a.serverGroupSection(c, t, g, s.recent)
+		}
+	}
+	if !wide {
+		ui.Scroll(c).Grow(1).Padding(gapSmall, gapWide, gapSmall, gapWide).Gap(2).Children(list)
+		return
+	}
+	ui.Row(c).FillWidth().Grow(1).Children(func() {
+		ui.Column(c).Grow(1).FillHeight().Children(func() {
+			ui.Scroll(c).Grow(1).FillWidth().Padding(gapSmall, gapWide, gapSmall, gapWide).Gap(2).Children(list)
+		})
+		a.serversDetailPane(c, t, sel, hasSel, s.recent)
+	})
+}
+
+// serversDetailPane is the wide window's right column: the selected host's
+// details and actions, or the hint to pick one. It scrolls on its own and is
+// separated from the list by a hairline, so a long alias or a long note never
+// squeezes the list.
+func (a *App) serversDetailPane(c *ui.Context, t *ui.Theme, h proto.HostInfo, hasSel bool, recent []recentConn) {
+	ui.Column(c).Width(serversDetailW).Shrink(0).FillHeight().
+		BorderWidth(0, 0, 0, 1).BorderColor(t.Border).Children(func() {
+		ui.Scroll(c).Grow(1).FillWidth().Padding(gapMid, gapWide).Gap(gapSmall).Children(func() {
+			if !hasSel {
+				ui.Column(c).FillWidth().Gap(gapSmall).Padding(0, 4).Children(func() {
+					ui.Icon(c, icon("server")).Size(32, 32).TextColor(t.TextMuted.Alpha(0.45))
+					ui.Text(c, tr("左边选一台服务器，这里显示它的详情和操作")).
+						FontSize(fontBody).TextColor(t.TextMuted)
+				})
+				return
 			}
+			a.serverDetailBody(c, t, h, recent)
 		})
 	})
+}
+
+// serverDetailBody is one host's pane: its name and badges, what the catalogue
+// says about it, and the four things one does with a server — 连接 (the main
+// one), 编辑, 移到分组 and 删除. 删除 asks once more in a strip under those
+// buttons (inlineConfirmBar, the same bar the narrow window's row panel draws).
+func (a *App) serverDetailBody(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []recentConn) {
+	ui.Column(c).FillWidth().Gap(gapSmall).Children(func() {
+		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(2).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, h.Alias).FontSize(fontCard).Bold().SingleLine().Tooltip(h.Alias)
+			if h.Favorite {
+				ui.Text(c, "★").FontSize(fontSmall).TextColor(t.Warning).Tooltip(tr("收藏"))
+			}
+			if h.Auth != "" {
+				ctBadge(c, t, h.Auth, t.TextMuted, 0)
+			}
+			if a.hostConnected(h.Alias) {
+				ctBadge(c, t, tr("已连接"), t.Success, 0)
+			}
+			if h.Temporary {
+				ctBadge(c, t, tr("临时"), t.Warning, 0)
+			}
+		})
+		ui.Divider(c)
+		dash := func(v string) string {
+			if strings.TrimSpace(v) == "" {
+				return "—"
+			}
+			return v
+		}
+		a.serverDetailRow(c, t, tr("地址"), dash(h.Addr))
+		a.serverDetailRow(c, t, tr("用户"), dash(h.User))
+		a.serverDetailRow(c, t, tr("认证"), dash(h.Auth))
+		a.serverDetailRow(c, t, tr("分组"), groupLabel(h.Group))
+		a.serverDetailRow(c, t, tr("标签"), dash(strings.Join(h.Tags, " ")))
+		a.serverDetailRow(c, t, tr("备注"), dash(h.Notes))
+		fav := "—"
+		if h.Favorite {
+			fav = "★"
+		}
+		a.serverDetailRow(c, t, tr("收藏"), fav)
+		a.serverDetailRow(c, t, tr("转发"), a.hostForwardsText(h.Alias))
+		last := "—"
+		if at, seen := lastConnected(recent, h.Alias); seen {
+			last = shortAgo(at)
+		}
+		a.serverDetailRow(c, t, tr("最近连接"), last)
+		ui.Divider(c)
+		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
+			serversActionButton(c, t, "srv:open:"+h.Alias, tr("连接 ")+h.Alias,
+				"terminal", tr("连接"), true, func() { a.openTerminal(h.Alias) })
+			serverPanelButton(c, t, "srv:edit:"+h.Alias, tr("编辑"),
+				tr("编辑 ")+h.Alias, ctButtonRow, func() { a.openEditor(h.Alias) })
+			a.groupButton(c, t, h, "srv:")
+			serverPanelButton(c, t, "srv:del:"+h.Alias, tr("删除"),
+				tr("删除 ")+h.Alias, ctButtonRowDanger, func() { a.confirmDeleteHost(h.Alias) })
+		})
+		// 删除 asks once more under the buttons (#513), not in a window.
+		if a.hostsUI.delAlias == h.Alias {
+			inlineConfirmBar(c, t, "srv:del:"+h.Alias,
+				tr("删除连接 ")+h.Alias,
+				tr("认证、提权口令和隧道配置会一起消失，不能撤销；正在运行的会话不会被断开。"),
+				tr("确认删除"),
+				func() {
+					a.hostsUI.delAlias = ""
+					a.deleteHostByAlias(h.Alias)
+				},
+				func() {
+					a.hostsUI.delAlias = ""
+					a.invalidateServers()
+				})
+		}
+	})
+}
+
+// serverDetailRow is one line of the host pane: the label in a fixed column,
+// the value beside it, wrapped and selectable by eye (the whole text is in the
+// tooltip for a value the window cuts).
+func (a *App) serverDetailRow(c *ui.Context, t *ui.Theme, label, value string) {
+	ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, label).Width(serversDetailLabelW).FontSize(fontMicro).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, value).Grow(1).Shrink(1).FontSize(fontSmall).TextColor(t.Text).Tooltip(value)
+	})
+}
+
+// serversDetailLabelW is the label column of one line in the host pane.
+const serversDetailLabelW float32 = 76
+
+// hostForwardsText is what the host pane says about a host's tunnels: the
+// count and each one, read from the config the manager already has, or a dash
+// for a host without any.
+func (a *App) hostForwardsText(alias string) string {
+	ag := a.agentRef()
+	if ag == nil {
+		return "—"
+	}
+	cfg := ag.Config()
+	if cfg == nil {
+		return "—"
+	}
+	h := cfg.Hosts[alias]
+	if h == nil || len(h.Forwards) == 0 {
+		return "—"
+	}
+	parts := make([]string, 0, len(h.Forwards))
+	for _, fw := range h.Forwards {
+		one := fw.Kind + " " + fw.Listen
+		if strings.TrimSpace(fw.Target) != "" {
+			one += " → " + fw.Target
+		}
+		parts = append(parts, one)
+	}
+	return fmt.Sprintf(tr("%d 条：%s"), len(parts), strings.Join(parts, "；"))
+}
+
+// selectServerHost makes alias the host the wide window's pane shows. The
+// armed 删除 belonged to the host that was selected before, so it is dropped.
+func (a *App) selectServerHost(alias string) {
+	if a.serversSel == alias {
+		return
+	}
+	a.serversSel = alias
+	a.hostsUI.delAlias = ""
+	a.invalidateServers()
 }
 
 // serversHeader is the title line: how many servers the list shows, how many
@@ -373,12 +578,13 @@ func (a *App) serverClusterSections(c *ui.Context, t *ui.Theme, entries []cluste
 	}
 }
 
-// serverRow is one connection: a list entry only — the alias, its favourite
-// mark, the auth pill and the 已连接 pill above, the user@address, tags, notes
-// and last connection below, and a chevron at the end. A click on the row opens
-// its actions (连接 / 编辑 / 移到分组 / 删除) in a panel right under it, one row
-// at a time (#533 原则 2); both lines elide with the window and keep the whole
-// text in their tooltip.
+// serverRow is one connection: in a narrow window a list entry only — the
+// alias, its favourite mark, the auth pill and the 已连接 pill above, the
+// user@address, tags, notes and last connection below, and a chevron at the
+// end, a click opening its actions (连接 / 编辑 / 移到分组 / 删除) in a panel
+// right under it, one row at a time (#533 原则 2); in a wide window the same
+// row selects the host for the pane on the right (serverRowWide). Both lines
+// elide with the window and keep the whole text in their tooltip.
 func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []recentConn) {
 	a.serverRowScoped(c, t, h, recent, "srv:")
 }
@@ -387,7 +593,16 @@ func (a *App) serverRow(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []r
 // once under its host group and, while its cluster's section is open, once
 // under the cluster too; the two rows act alike and carry different keys, so
 // neither shadows the other.
+//
+// In a wide window the row is a list entry only — a click selects the host and
+// the pane on the right shows its details and actions (serverRowWide); in a
+// narrow one the same click opens those actions under the row (#533 原则 2).
+// Both shapes use the same key, and only one of them is drawn at a time.
 func (a *App) serverRowScoped(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []recentConn, prefix string) {
+	if serversWide(c) {
+		a.serverRowWide(c, t, h, recent, prefix)
+		return
+	}
 	key := prefix + "row:" + h.Alias
 	open := a.hostsUI.openRow == key
 	clicked := panelsRow(c, t, key, open, func() {
@@ -447,6 +662,56 @@ func (a *App) serverRowScoped(c *ui.Context, t *ui.Theme, h proto.HostInfo, rece
 				})
 		}
 	})
+}
+
+// serverRowWide is one host in the wide manager's list: a list entry only —
+// the whole row is the click target and a click selects the host, whose details
+// and actions show in the pane on the right. It keeps the row's own key
+// (prefix + row:<alias>) and the checkbox the bulk actions read; the selected
+// row carries the accent border and the hover ground, like the library's list.
+func (a *App) serverRowWide(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent []recentConn, prefix string) {
+	key := prefix + "row:" + h.Alias
+	selected := a.serversSel == h.Alias
+	bg, border := t.Surface, t.Border
+	if selected {
+		bg, border = t.SurfaceHover, t.Accent
+	}
+	row := ui.ButtonBase(c.Key(key)).Label(h.Alias).Tooltip(h.Alias).
+		FillWidth().Gap(gapSmall).Radius(radiusTab).Padding(4, 4).
+		AlignItems(ui.Center).Background(bg).Border(1, border)
+	row.Children(func() {
+		state := a.hostCheckState(h.Alias)
+		cb := a.selectionCheckbox(c, t, prefix+"sel:"+h.Alias, fmt.Sprintf(tr("选择 %s"), h.Alias), &state)
+		if cb.Changed() {
+			a.setHostSelected(h.Alias, state == ui.CheckOn)
+			a.invalidateServers()
+		}
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Row(c).FillWidth().Gap(gapSmall).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, h.Alias).FontSize(fontBody).Bold().SingleLine().Tooltip(h.Alias)
+				if h.Favorite {
+					ui.Text(c, "★").FontSize(fontSmall).TextColor(t.Warning).Tooltip(tr("收藏"))
+				}
+				if h.Auth != "" {
+					ctBadge(c, t, h.Auth, t.TextMuted, 0)
+				}
+				if a.hostConnected(h.Alias) {
+					ctBadge(c, t, tr("已连接"), t.Success, 0)
+				}
+				if h.Temporary {
+					ctBadge(c, t, tr("临时"), t.Warning, 0)
+				}
+			})
+			at, seen := lastConnected(recent, h.Alias)
+			serverRowNote(c, t, h, at, seen)
+		})
+	})
+	if row.Hovered() && !selected {
+		row.Background(t.SurfacePressed)
+	}
+	if row.Clicked() && !selected {
+		a.selectServerHost(h.Alias)
+	}
 }
 
 // serverPanelButton is one row action inside an open row's panel: the compact
