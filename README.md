@@ -70,6 +70,15 @@ hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
                               # 内嵌服务端：单机零配置，由 CLI/MCP 按需拉起
 hufu-ssh daemon               # 别名（= serve），旧脚本照旧
 hufu-ssh agent --auto         # 别名（= server embedded），旧客户端仍按这个名字拉起
+hufu-ssh connect <pair-url> [--name NAME] [--data-dir DIR]
+                              # 设备侧：核对 pin 后兑换配对串，成功才写 device.key / servers.json（0600）
+hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent
+                              --caps a,b --addr HOST:PORT [--data-dir DIR]
+                              # 服务端侧：签发一次性配对串（10 分钟过期）
+hufu-ssh server device list | revoke <id> [--data-dir DIR]
+                              # 服务端侧：设备台账 / 吊销（下一次握手就拒）
+hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint ADDR]
+                              # 只打印服务单元文本（systemd / launchd / Windows），不落盘
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import
@@ -207,7 +216,17 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 - **服务端形态**：`hufu-ssh serve`，前台常驻、持有 vault 与凭据（也就是以前的本地 agent）。同一台机器零配置用的「客户端自带服务端」是 `hufu-ssh server embedded`——CLI / MCP 在本地端点没人应答时按需拉起它，诊断写 `~/.hufu-ssh/agent.log`，不接受 `--listen`。
 - **旧名字保留**：`hufu-ssh daemon` 等价 `serve`，`hufu-ssh agent --auto` 等价 `server embedded`（旧客户端仍按这个名字拉起它）；`HUFU_NO_AUTOSTART` 语义不变——设了它只探测、不自动拉起。
 
-**网络监听尚未开放。** `serve --listen HOST:PORT` 今天只做校验：非回环地址先要求 `--allow-remote`，随后一律被拒绝并说明网络传输（TLS）还没有实现。本版本的 `serve` 只服务本地 IPC 端点（unix socket / Windows 命名管道）；远程客户端、配对与 `tls://` 端点都在后续版本里。
+**网络监听（TLS 1.3）。** `hufu-ssh serve --listen 127.0.0.1:7443` 让服务端在自己的 IPC 端点之外再开一个 TLS 1.3 的监听端口；不带 `--listen` 时只服务本地端点，`--listen` 是显式的 opt-in。绑非回环地址（含 `:7443`、`0.0.0.0:7443`）必须再加 `--allow-remote`——把凭据持有者暴露到网络是一个决定，不是默认值。配对过的设备用 `--endpoint tls://host:port` 连它，本地 IPC 端点同时照常服务；`tls://` 端点不会自动拉起 agent：网络那头是别人机器上的服务端，连不上就是连不上。
+
+**配对与设备。** 在服务端那台机器上：`hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent --caps a,b --addr HOST:PORT [--data-dir DIR]` 打一个 JSON（`pair_url` / `pin` / `expires_at`），配对串形如 `hufu-pair://host:port#<base32(pin‖secret)>`，一次性、10 分钟过期。在客户端那台机器上：`hufu-ssh connect <pair-url> [--name NAME] [--data-dir DIR]` 先核对服务端的 pin（不符就失败，退出码 2），再送一次性 secret，**成功后**才写 `device.key` 与 `servers.json`（都是 0600）。`hufu-ssh server device list` 看台账，`hufu-ssh server device revoke <id>` 吊销一个设备——**即时生效**，它下一次握手就被拒。
+
+**七枚权能。** `read` / `exec` / `session` / `forward` / `approve` / `audit` / `admin`。`mcp` 与 `ai` 是机器类型，永远不能持有 `approve` / `audit` / `session` / `forward` / `admin`：配对时就拒，台账里写了也会在每次调用时再拒一次。
+
+**`server_info` / `unlock` / `vault_lock`。** vault 锁着时只放行这三个 op，其余一律回 `locked`。`unlock` 只在服务端 `server.json` 的 `allow_remote_unlock` 为 `true`（**默认关**）且该设备有 `admin` 时可用；口令从请求里读，不写日志、不进审计。`vault_lock` 只丢掉内存里的密钥，**进程与监听都不退**。`server.json` 的权限检查在 POSIX 上是硬的：不是 0600 就连设备台账与远程解锁开关都不采信（并告警）；Windows 上核对不了权限，只打一行 `warning:` 并**强制关闭远程解锁**（设备台账仍按文件内容采用，ACL 校验待补）。
+
+**服务单元。** `hufu-ssh server --print-unit systemd|launchd|windows` 把 unit / plist / Windows 服务定义的文本打到 stdout（只打印、不落盘），重定向到哪个文件由你决定。
+
+**协议能力（客户端可见的部分）。** 网络路径是 NDJSON 的 `hello` + 多路复用帧，可订阅 8 个主题：`approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config`（每个主题还要对得上的权能）。其中 `jobs` 主题**目前没有事件**：作业注册表随执行面在后续版本落地。交互会话是协议能力：`session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close`——目前只有经客户端协议（后续客户端）可用，CLI 还没有对应命令。
 
 **单实例。** 端点目录下有一个 `agent.lock` 文件锁：已有活着的服务端在监听同一个端点时，第二个 `serve` 会被拒绝启动，而不再把别人的 socket 删掉顶替；只有没人应答的 socket（上次异常退出留下的）才会被清掉重建。Windows 上同名命名管道本身建不出来，结果一样是起不了第二个。
 
@@ -215,9 +234,10 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 **版本兼容。**
 
-- 0.3.1 的 CLI / MCP 走本地 IPC 照旧可用（同一份 `Request` / `Response` 协议，退出码不变）。
-- **0.3.x 的桌面窗口不得与 0.4 的 `serve` 同机同端点并用。** 旧窗口的连接接管会先向端点发 `lock`、再自己绑上去；本版本的 `serve` 仍会响应 `lock` 并退出，于是旧窗口赢、`serve` 停掉。请升级窗口，或让 `serve` 独占这个端点。
-- `tls://` 端点（计划中）需要 ≥ 0.4 的客户端：0.3.1 的客户端不认这个写法，会把它当成 unix socket 路径去连接，得到「agent 不可用」（退出码 6）。
+- 0.3.1 的 CLI / MCP 走本地 IPC 照旧可用（同一份 `Request` / `Response` 协议，退出码不变）；本地这条老路径仍接受 `lock`（会停掉服务端），所以下一条禁令还在。
+- **0.3.x 的桌面窗口不得与 0.4 的 `serve` 同机同端点并用。** 旧窗口的连接接管会先向端点发 `lock`、再自己绑上去；本地老路径仍会响应 `lock` 并退出，于是旧窗口赢、`serve` 停掉。请升级窗口，或让 `serve` 独占这个端点。
+- `tls://` 端点需要 ≥ 0.4 的客户端：0.3.1 的客户端不认这个写法，会把它当成 unix socket 路径去连接，得到「agent 不可用」（退出码 6）。
+- 网络路径（协议 2）里 `lock` 已废除：收到会回 `unsupported`，请用 `vault_lock`（丢密钥、不退进程）。
 
 ## MCP
 
