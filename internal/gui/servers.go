@@ -163,6 +163,7 @@ func (a *App) serverDetailBody(c *ui.Context, t *ui.Theme, h proto.HostInfo, rec
 			if h.Temporary {
 				ctBadge(c, t, tr("临时"), t.Warning, 0)
 			}
+			hostAIBadges(c, t, h)
 		})
 		ui.Divider(c)
 		dash := func(v string) string {
@@ -188,6 +189,8 @@ func (a *App) serverDetailBody(c *ui.Context, t *ui.Theme, h proto.HostInfo, rec
 			last = shortAgo(at)
 		}
 		a.serverDetailRow(c, t, tr("最近连接"), last)
+		ui.Divider(c)
+		a.serverAIPanel(c, t, h, "srv:", true)
 		ui.Divider(c)
 		ui.Row(c).FillWidth().Wrap().GapX(gapSmall).GapY(gapSmall).AlignItems(ui.Center).Children(func() {
 			serversActionButton(c, t, "srv:open:"+h.Alias, tr("连接 ")+h.Alias,
@@ -624,6 +627,7 @@ func (a *App) serverRowScoped(c *ui.Context, t *ui.Theme, h proto.HostInfo, rece
 				if a.hostConnected(h.Alias) {
 					ctBadge(c, t, tr("已连接"), t.Success, 0)
 				}
+				hostAIBadges(c, t, h)
 			})
 			at, seen := lastConnected(recent, h.Alias)
 			serverRowNote(c, t, h, at, seen)
@@ -646,6 +650,9 @@ func (a *App) serverRowScoped(c *ui.Context, t *ui.Theme, h proto.HostInfo, rece
 			serverPanelButton(c, t, prefix+"del:"+h.Alias, tr("删除"),
 				tr("删除 ")+h.Alias, ctButtonRowDanger, func() { a.confirmDeleteHost(h.Alias) })
 		})
+		// The same AI switches the wide window's pane shows, under the row's
+		// own panel: a narrow window works on one host at a time too.
+		a.serverAIPanel(c, t, h, prefix, false)
 		// 删除 asks once more in this panel (#513), not in a window.
 		if a.hostsUI.delAlias == h.Alias {
 			inlineConfirmBar(c, t, prefix+"del:"+h.Alias,
@@ -704,6 +711,7 @@ func (a *App) serverRowWide(c *ui.Context, t *ui.Theme, h proto.HostInfo, recent
 				if h.Temporary {
 					ctBadge(c, t, tr("临时"), t.Warning, 0)
 				}
+				hostAIBadges(c, t, h)
 			})
 			at, seen := lastConnected(recent, h.Alias)
 			serverRowNote(c, t, h, at, seen)
