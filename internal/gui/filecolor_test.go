@@ -61,6 +61,42 @@ func TestFileColors(t *testing.T) {
 	}
 }
 
+// TestFileColorsOnEveryTheme: the file pane's colors come from the theme it is
+// drawn in, not from a fixed light / dark pair of GitHub hexes: every kind has
+// a color of its own and stays readable on the page in all six themes.
+func TestFileColorsOnEveryTheme(t *testing.T) {
+	entries := map[string]agent.FileEntry{
+		"dir":     {Name: "src", Dir: true, Mode: "drwxr-xr-x"},
+		"link":    {Name: "run", Link: true, Mode: "Lrwxrwxrwx"},
+		"exec":    {Name: "run.sh", Mode: "-rwxr-xr-x"},
+		"archive": {Name: "app.zip", Mode: "-rw-r--r--"},
+		"media":   {Name: "shot.png", Mode: "-rw-r--r--"},
+		"special": {Name: "sock", Mode: "Srwxrwxrwx"},
+		"hidden":  {Name: ".env", Mode: "-rw-------"},
+	}
+	for _, spec := range themeSpecs {
+		if spec.Palette == (themePalette{}) {
+			continue // system, light and dark: the black and white pair
+		}
+		th := appThemeFor(ui.LightTheme(), spec.Key)
+		page := terminalPageColor(spec.Palette)
+		seen := map[ui.Color]string{}
+		for name, e := range entries {
+			c := fileColor(e, th)
+			if other, ok := seen[c]; ok {
+				t.Errorf("%s: %s and %s share the color %v", spec.Key, name, other, c)
+			}
+			seen[c] = name
+			if r := contrastRatio(c, page); r < 3 {
+				t.Errorf("%s: %s on the page is only %.1f:1, too faint to read", spec.Key, name, r)
+			}
+		}
+		if got, want := fileColor(agent.FileEntry{Name: "notes.txt", Mode: "-rw-r--r--"}, th), th.Text; got != want {
+			t.Errorf("%s: an ordinary file is %v, want the text color %v", spec.Key, got, want)
+		}
+	}
+}
+
 func TestModeColorAndText(t *testing.T) {
 	light := ui.LightTheme()
 
@@ -116,14 +152,15 @@ func TestFilePaneIsColored(t *testing.T) {
 		}
 		return n
 	}
-	for name, c := range map[string]ui.Color{
-		"dir":     ui.Hex("#0969da"),
-		"exec":    ui.Hex("#1a7f37"),
-		"archive": ui.Hex("#9a6700"),
-		"media":   ui.Hex("#8250df"),
-		"link":    ui.Hex("#1b7c83"),
+	th := appThemeFor(ui.LightTheme(), "")
+	for name, e := range map[string]agent.FileEntry{
+		"dir":     {Name: "bin", Dir: true, Mode: "drwxr-xr-x"},
+		"exec":    {Name: "run.sh", Mode: "-rwxr-xr-x"},
+		"archive": {Name: "release.tar.gz", Mode: "-rw-r--r--"},
+		"media":   {Name: "logo.png", Mode: "-rw-r--r--"},
+		"link":    {Name: "current", Link: true, Mode: "Lrwxrwxrwx"},
 	} {
-		if got := near(c, 24); got < 10 {
+		if got := near(fileColor(e, th), 24); got < 10 {
 			t.Fatalf("%s: only %d pixels of its color in the pane", name, got)
 		}
 	}

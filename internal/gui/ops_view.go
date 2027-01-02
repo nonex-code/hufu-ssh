@@ -176,7 +176,7 @@ func (a *App) opsWindowView(c *ui.Context) {
 	t := a.applyTheme(c)
 	op := a.ensureOps()
 	op.load()
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column(c).Fill().Children(func() {
 		a.opsHeader(c, t, op)
 		ui.Divider(c)
 		ui.Column(c).Grow(1).FillWidth().Padding(gapSmall, gapWide).Gap(gapSmall).Children(func() {

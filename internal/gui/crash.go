@@ -114,9 +114,13 @@ func guardView(c *ui.Context, where string, draw func()) (crashed bool) {
 // line saying so and where the record is. It depends on nothing but the
 // context, so it cannot panic the same way the view just did.
 func crashFrameView(c *ui.Context, where string) {
+	muted := ui.Color{R: 0x88, G: 0x88, B: 0x88, A: 255}
+	if t := c.Theme(); t != nil {
+		muted = t.TextMuted
+	}
 	ui.Column(c).Fill().Padding(24).Gap(8).Children(func() {
 		ui.Text(c, tr("界面绘制出错（已记入崩溃日志）")).FontSize(fontPage).Bold()
-		ui.Text(c, where+" · "+crashFile()).FontSize(fontSmall).TextColor(ui.RGBA(0x88, 0x88, 0x88, 1))
+		ui.Text(c, where+" · "+crashFile()).FontSize(fontSmall).TextColor(muted)
 		ui.Text(c, tr("程序仍在运行；重新打开窗口或重启后若仍出现，请把上面的 crash.log 发给开发者。")).
 			FontSize(fontSmall)
 	})

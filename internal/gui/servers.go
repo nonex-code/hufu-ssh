@@ -81,7 +81,7 @@ func (a *App) serversView(c *ui.Context) {
 		}
 	}
 
-	ui.Column(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
+	ui.Column(c).Grow(1).FillWidth().Children(func() {
 		a.serversHeader(c, t, hosts, sections)
 		if s.serversErr != "" {
 			a.serversErrorBanner(c, t, s.serversErr)

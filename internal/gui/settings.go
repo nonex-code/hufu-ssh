@@ -58,7 +58,7 @@ func (a *App) settingsView(c *ui.Context) {
 		a.settingsTab = "appearance"
 	}
 
-	ui.Row(c).Grow(1).FillWidth().Background(t.Background).Children(func() {
+	ui.Row(c).Grow(1).FillWidth().Children(func() {
 		a.settingsSidebar(c, t)
 		ui.Box(c).Width(1).FillHeight().Background(t.Border)
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
@@ -165,7 +165,7 @@ func (a *App) appearanceSettings(c *ui.Context, t *ui.Theme) {
 		}
 	})
 	ui.Text(c, tr("跟随系统会随系统的浅色 / 深色切换；白和黑固定不变。原生标题栏按钮也跟着变。")+
-		tr("带背景图的主题只在主窗口铺背景图，设置和对话框保持纯色；终端配色跟随主题，在带图主题下新开的终端会透出背景图。")).
+		tr("带背景图的主题在主窗口、各页面和拖出的独立窗口里都铺背景图，只有弹窗（授权、解锁、连接表单等）保持纯色；终端配色跟随主题，在带图主题下新开的终端会透出背景图。")).
 		FontSize(fontSmall).TextColor(t.TextMuted)
 
 	section(c, t, tr("快速切换"))
@@ -581,4 +581,20 @@ func (a *App) savePrefs() {
 	if a.groupWin != nil {
 		a.groupWin.Invalidate()
 	}
+	if a.authWin != nil {
+		a.authWin.Invalidate()
+	}
+	if a.mfaWin != nil {
+		a.mfaWin.Invalidate()
+	}
+	if a.pickWin != nil {
+		a.pickWin.Invalidate()
+	}
+	if a.hostsUI.batchWin != nil {
+		a.hostsUI.batchWin.Invalidate()
+	}
+	// The help page's web view paints its own document: emptying the palette
+	// block it was colored with makes the next frame it draws load the guide
+	// again in the new theme's colors (helpRecolor).
+	a.helpState().colored = ""
 }
