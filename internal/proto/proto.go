@@ -3,6 +3,8 @@
 // describe an *action*, never a credential.
 package proto
 
+import "encoding/json"
+
 // Operations understood by the daemon. There is intentionally no "get
 // credential" operation, and adding one would defeat the point of hufu-ssh.
 const (
@@ -113,6 +115,13 @@ type Request struct {
 	// Config is the payload of OpConfigEdit: one catalogue edit (a host, a
 	// group, a cluster or a forward). Nothing else reads it.
 	Config *ConfigEdit `json:"config,omitempty"`
+
+	// Job names the job job_get and job_cancel act on. Args is the JSON
+	// object the job-producing ops take (cluster_run, runbook_run): the
+	// command, the cluster, the runbook, the flags. Both are additive and
+	// nothing but the job ops reads them.
+	Job  string          `json:"job,omitempty"`
+	Args json.RawMessage `json:"args,omitempty"`
 }
 
 // SourceOrDefault maps an empty source to cli. It belongs to the local IPC
@@ -263,6 +272,13 @@ type Response struct {
 	Session string `json:"session,omitempty"`
 	Writer  *bool  `json:"writer,omitempty"`
 	SeqFrom int64  `json:"seq_from,omitempty"`
+
+	// Job is the id a job-producing op answers with (cluster_run,
+	// runbook_run): the work runs on the server from there on. Jobs is what
+	// job_get, job_list and job_cancel answer with (its first element is the
+	// job the request named). Both are additive (#154).
+	Job  string    `json:"job,omitempty"`
+	Jobs []JobInfo `json:"jobs,omitempty"`
 
 	// JumpPath is the ProxyJump chain used for this request, oldest hop first.
 	// It is also written to the audit entry.

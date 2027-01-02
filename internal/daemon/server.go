@@ -104,6 +104,12 @@ type Server struct {
 	epochs      map[string]string
 	bus         *eventBus
 	sessions    *sessionStore
+	// jobs is the registry of server-side jobs (cluster_run, runbook_run) and
+	// locks the per-host change lock; jobDispatch is nil in production (the
+	// job's requests go through dispatch) and a fake transport in tests.
+	jobs        *jobStore
+	locks       *hostLocks
+	jobDispatch jobDispatchFunc
 	// sessionPTY starts the PTY of a new session; nil means the real SSH
 	// shell (OpenShell). A test replaces it with a fake ptySession.
 	sessionPTY    func(ctx context.Context, host string, cols, rows int) (ptySession, error)
@@ -241,6 +247,10 @@ func New(opts Options) (*Server, error) {
 	// The idle reaper: without a ticker nothing would ever call reap and the
 	// ten-minute timeout would not exist (#392). It stops with the server.
 	s.sessions.startReaper(s.closed)
+	// Jobs: the metadata of a previous run is loaded here, so a job that was
+	// running when the server stopped is reported as interrupted (#154).
+	s.jobs = newJobStore(jobStorePath(opts, auditPath))
+	s.locks = newHostLocks()
 	s.initCache = map[string]string{}
 	s.aiLeases = map[string]time.Time{}
 	s.healthByID = map[string]*healthSampler{}
