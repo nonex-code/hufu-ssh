@@ -60,7 +60,7 @@ type PendingFile struct {
 // Server is one entry of servers.json: a server this device has paired with.
 type Server struct {
 	Addr       string    `json:"addr"`
-	Pin        string    `json:"pin"`
+	Pin        string    `json:"pinned_fp"`
 	ServerID   string    `json:"server_id,omitempty"`
 	DeviceID   string    `json:"device_id"`
 	DeviceName string    `json:"device_name,omitempty"`
