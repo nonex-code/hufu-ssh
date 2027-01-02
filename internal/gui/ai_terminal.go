@@ -70,11 +70,23 @@ type aiTerminalTarget struct {
 // nil only when there is no tab at all: whether the tab may be written to is
 // the gate's business, so the refusals stay distinguishable.
 func (a *App) aiTerminalTarget() *aiTerminalTarget {
-	tb := a.activeTerminal()
+	tb := a.mainActiveTerminal()
 	if tb == nil {
 		return nil
 	}
 	return &aiTerminalTarget{tb: tb, host: tb.cmdHost, name: tb.host}
+}
+
+// mainActiveTerminal reads the tab in front on the main thread. The AI's
+// terminal tools run on the AI engine's goroutine: reading a.tabs / a.activeTab
+// there while the window closes a tab is a data race (and a torn slice header
+// would be an out-of-range panic in a goroutine nobody recovers), so the read
+// is handed to the main thread. Headless (a test, no window) onMain runs
+// inline.
+func (a *App) mainActiveTerminal() *terminalTab {
+	var tb *terminalTab
+	a.onMain(func() { tb = a.activeTerminal() })
+	return tb
 }
 
 // aiTerminalGate says why the AI may not write to this terminal, or "" when it
@@ -329,12 +341,19 @@ func (a *App) aiTerminalExec(ctx context.Context, text string, timeout time.Dura
 		case <-tick.C:
 		}
 
-		// The human took the terminal back: stop waiting, leave the command.
-		if a.activeTerminal() != t.tb {
+		// The human took the terminal back, or the tab went away: stop
+		// waiting. Both are read on the main thread — this loop is the AI
+		// engine's goroutine (see mainActiveTerminal).
+		var switched, gone bool
+		a.onMain(func() {
+			switched = a.activeTerminal() != t.tb
+			gone = t.tb.closed || t.tb.term == nil
+		})
+		if switched {
 			return answered(scr.Text(), false, false, true,
 				"用户切换了标签页，已停止等待；命令可能还在原终端里跑，不要当成已失败")
 		}
-		if t.tb.closed || t.tb.term == nil {
+		if gone {
 			return answered(scr.Text(), false, false, false,
 				"终端已被关闭，已停止等待；看不到后续输出")
 		}

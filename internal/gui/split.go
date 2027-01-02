@@ -7,6 +7,30 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// validateSplit drops a pane reference that no longer points at a live tab: a
+// session tab that left a.tabs (closed, torn out, replaced by a test) or a page
+// that is no longer open. A stale reference would draw a dead tab; the pane
+// falls back to the new-tab page instead. It also clamps an active index that
+// went stale. Cheap, and it runs once per frame before the panes are drawn.
+func (a *App) validateSplit() {
+	if a.activeTab >= len(a.tabs) {
+		a.activeTab = len(a.tabs) - 1
+	}
+	sp := a.split
+	if sp == nil {
+		return
+	}
+	if sp.other.tab != nil && !slices.Contains(a.tabs, sp.other.tab) {
+		sp.other = tabPaneRef{}
+	}
+	if sp.other.page != "" && !a.pageOpen(sp.other.page) {
+		sp.other = tabPaneRef{}
+	}
+	if a.activePage != "" && !a.pageOpen(a.activePage) {
+		a.activePage = ""
+	}
+}
+
 // The tab split.
 //
 // A tab is one thing (a session, a page, or the new-tab page) and the content
@@ -284,6 +308,7 @@ func (a *App) closeSplitPane(p int) {
 // mygo's split boxes (the divider drags, and a double click resets it to half),
 // or only the active pane while it is enlarged.
 func (a *App) splitView(c *ui.Context, t *ui.Theme, s uiState) {
+	a.validateSplit()
 	sp := a.split
 	if sp == nil {
 		return
