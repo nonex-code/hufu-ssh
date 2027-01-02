@@ -852,7 +852,10 @@ The JSON inside the vault looks like this:
   「需确认」. The two AI terminal tools (`terminal_fill` / `terminal_exec`) never
   reach the daemon — the window applies the same pair of switches itself (a
   `deny` host answers with the same sentence, `ai_confirm` asks in a dialog and
-  keeps the window's own lease). The clusters AI and MCP see are trimmed the
+  keeps the window's own lease). The two leases are independent: a yes in the
+  terminal dialog only covers `terminal_fill` / `terminal_exec`, while requests
+  that do reach the daemon (`ssh_exec` and the rest) still go through the
+  daemon's approval and its own lease. The clusters AI and MCP see are trimmed the
   same way: members, declaration and roles drop the hosts AI may not touch, and
   a cluster with no visible member disappears (human CLI and GUI keep the full
   clusters). The config still works too (`hufu-ssh config edit`).

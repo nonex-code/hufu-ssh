@@ -330,7 +330,8 @@ vault 内的 JSON 结构：
   窗口里在**服务器管理**改：宽窗详情栏 / 窄窗展开行的「AI」节有「允许 AI 操作」「AI 连接时需要确认」两个勾选框
   + 「确认空窗期（分钟）」（留空＝继承全局，整数分钟 1..1440，只在「需要确认」勾着时可填）+「保存」；
   列表与详情上会标「AI 不可见」/「需确认」。AI 写终端（`terminal_fill` / `terminal_exec`）不过 daemon，
-  窗口自己按同一对开关判（`deny` 回同一句拒绝文案，`ai_confirm` 弹窗确认并记窗口内的空窗期）。
+  窗口自己按同一对开关判（`deny` 回同一句拒绝文案，`ai_confirm` 弹窗确认并记窗口自己的一份空窗期）。两边的空窗期**各自独立**：
+  终端这边批准一次只放开 `terminal_fill` / `terminal_exec`，同一主机走 daemon 的操作（`ssh_exec` 等）仍按 daemon 的审批与空窗期来，互不代签。
   AI / MCP 看到的 clusters 也按同一开关裁剪：成员 / 声明 / 角色里被关掉的主机不出现，一个可见成员都不剩的 cluster 整条不返回。
   配置里照旧可以写（`hufu-ssh config edit`）。
 - `upload_roots` / `download_roots`：本地文件路径的可选白名单。留空表示不限制目录
