@@ -522,12 +522,3 @@ func (s *MuxSession) requestWithLine(ctx context.Context, id string, line map[st
 		return proto.Response{}, ctx.Err()
 	}
 }
-
-// sessionDeadline is kept for callers that still want a bounded read; the
-// reader loop owns the connection's deadline now.
-func (s *MuxSession) sessionDeadline(d time.Duration) {
-	if s == nil || s.conn == nil {
-		return
-	}
-	_ = s.conn.SetReadDeadline(time.Now().Add(d))
-}
