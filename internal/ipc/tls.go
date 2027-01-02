@@ -220,6 +220,17 @@ func (s *MuxSession) Decide(ctx context.Context, id string, allow bool) (proto.R
 	return s.Do(ctx, proto.Request{Op: proto.OpDecide, Approval: id, Allow: &allow})
 }
 
+// Unlock sends the master passphrase to open a locked vault over this session.
+// Only a paired admin device on a server with server.allow_remote_unlock may
+// use it; the reply is OK, or the server's error (blocked when the switch is
+// off or the device is not human, auth_failed for a wrong passphrase).
+func (s *MuxSession) Unlock(ctx context.Context, passphrase string) (proto.Response, error) {
+	if passphrase == "" {
+		return proto.Response{}, errors.New("unlock needs the master passphrase")
+	}
+	return s.Do(ctx, proto.Request{Op: "unlock", Passphrase: passphrase})
+}
+
 // Close ends the session: the connection goes, the reader stops, and every
 // waiting request or subscription is woken with ErrSessionClosed.
 func (s *MuxSession) Close() error {
