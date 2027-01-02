@@ -2,11 +2,11 @@ package gui
 
 func init() {
 	for zh, en := range map[string]string{
-		"actor：human/ai":    "actor: human/ai",
-		"来源：ai/cli/gui/mcp": "source: ai/cli/gui/mcp",
-		"主机":                "Host",
-		"全部结果":              "All results",
-		"成功":                "OK",
+		"actor：human/ai":               "actor: human/ai",
+		"来源：ai/cli/gui/mcp/server/tls": "source: ai/cli/gui/mcp/server/tls",
+		"主机":                           "Host",
+		"全部结果":                         "All results",
+		"成功":                           "OK",
 		// The filter labels are deliberately distinct keys: "失败" and "拒绝"
 		// are shared with approval buttons and queue states, whose wording must
 		// not change when this page needs a different word.

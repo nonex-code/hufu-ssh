@@ -22,13 +22,30 @@ const (
 	OpHealth = "health"
 )
 
-// Request sources. The daemon uses them to pick an approval policy: AI traffic
-// follows ai.policy.approval, humans follow the host and defaults policy.
+// Request sources — the whole set is ai, cli, gui, mcp, server, tls.
+//
+// The daemon uses a source to pick an approval policy: AI traffic follows
+// ai.policy.approval, humans follow the host and defaults policy. That is why
+// only the first four may be claimed by a client, and only on the local IPC
+// path: ai, cli, gui and mcp are the four entry points a local front end
+// reports (an older client that sends nothing is read as cli, see
+// SourceOrDefault).
+//
+// server is written by the daemon itself for its own background events — the
+// endpoint guard's endpoint_stolen entry, a monitor worker — and never by a
+// client. tls is written for an entry recorded before any device is
+// authenticated: a pairing accepted or refused on the TLS listener. Neither
+// server nor tls is ever chosen as an approval policy, and neither may appear
+// on a post-authenticated request: on the network path the source of a request
+// is derived from the authenticated device kind (opcap.SourceFor) and the
+// Source field the client sent is ignored.
 const (
-	SourceAI  = "ai"
-	SourceCLI = "cli"
-	SourceGUI = "gui"
-	SourceMCP = "mcp"
+	SourceAI     = "ai"
+	SourceCLI    = "cli"
+	SourceGUI    = "gui"
+	SourceMCP    = "mcp"
+	SourceServer = "server"
+	SourceTLS    = "tls"
 )
 
 // Event types pushed to attached front ends.
@@ -98,7 +115,11 @@ type Request struct {
 	Config *ConfigEdit `json:"config,omitempty"`
 }
 
-// SourceOrDefault maps an empty source to cli.
+// SourceOrDefault maps an empty source to cli. It belongs to the local IPC
+// path: on the network path the source is derived from the authenticated
+// device kind (opcap.SourceFor) and the Source field a request carries is
+// ignored, so a paired machine device cannot ask for the human policy by
+// claiming to be a cli.
 func (r Request) SourceOrDefault() string {
 	if r.Source == "" {
 		return SourceCLI

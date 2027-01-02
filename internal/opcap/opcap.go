@@ -318,3 +318,35 @@ func Names() []string {
 	sort.Strings(out)
 	return out
 }
+
+// LocalKind is the transport pseudo-kind a local IPC connection reports: it is
+// wire.DeviceLocal and never a device ledger entry (see internal/serverauth).
+const LocalKind = "local"
+
+// SourceFor maps an authenticated device kind onto the audit source a request
+// from that device is recorded with — and, more importantly, the source the
+// approval policy is chosen by.
+//
+// A request does not get to pick its own source on the network path: the
+// server derives it here from the device it authenticated. Without that, a
+// paired mcp device could send "source: cli" and land on the human approval
+// policy instead of ai.policy.approval.
+//
+// The values match proto's Source* constants: desktop reports gui, cli, agent
+// and the local socket report cli, mcp reports mcp, ai reports ai. An unknown
+// kind returns the empty string and the caller must refuse the request: an
+// unmapped kind is a bug, not a human.
+func SourceFor(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case serverauth.KindDesktop:
+		return "gui"
+	case serverauth.KindCLI, serverauth.KindAgent, LocalKind:
+		return "cli"
+	case serverauth.KindMCP:
+		return "mcp"
+	case serverauth.KindAI:
+		return "ai"
+	default:
+		return ""
+	}
+}
