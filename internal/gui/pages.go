@@ -158,7 +158,12 @@ func (a *App) pageClosed(id string) {
 		a.resetPasswd()
 	case pageServers:
 		// The cluster sections live on this page: the matrix read and the run
-		// in flight belong to the page being gone.
+		// in flight belong to the page being gone. The wide window's selected
+		// host and its armed 删除 go with it too — closing the tab (or the
+		// window it was torn out into) forgets which host was picked, the same
+		// way closeServers does.
+		a.serversSel = ""
+		a.hostsUI.delAlias = ""
 		st := a.ensureCluster()
 		st.open = false
 		st.cancelRead()
