@@ -122,6 +122,8 @@ func (s *Server) ownPinHostKey(alias, fingerprint string) error {
 			return nil
 		}
 		h.HostKey = fingerprint
+		// Pinning a key rewrites the vault: it is a catalogue revision too.
+		cfg.ConfigRev++
 		return nil
 	})
 }
