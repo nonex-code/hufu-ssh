@@ -87,6 +87,15 @@ hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
                               # embedded server: zero-config single machine, started on demand
 hufu-ssh daemon               # alias (= serve), old scripts keep working
 hufu-ssh agent --auto         # alias (= server embedded), what an older client still spawns
+hufu-ssh connect <pair-url> [--name NAME] [--data-dir DIR]
+                              # device side: check the pin, then redeem; writes device.key / servers.json (0600)
+hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent
+                              --caps a,b --addr HOST:PORT [--data-dir DIR]
+                              # server side: issue a one-time pairing URL (10 minute expiry)
+hufu-ssh server device list | revoke <id> [--data-dir DIR]
+                              # server side: the device ledger / revoke one device (live at its next handshake)
+hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint ADDR]
+                              # print the service unit text only (systemd / launchd / Windows)
 hufu-ssh init [--vault PATH] [--force]
 hufu-ssh passwd [--vault PATH] [--endpoint ADDR]
 hufu-ssh config show|edit|import
@@ -657,7 +666,17 @@ One binary, two forms, chosen by the subcommand:
 - **Server form**: `hufu-ssh serve`, in the foreground, holding the vault and the credentials (that is the local agent of earlier releases). The zero-configuration single-machine shape is `hufu-ssh server embedded`: started on demand by the CLI / MCP when nothing answers on the local endpoint, diagnostics in `~/.hufu-ssh/agent.log`, and it takes no `--listen`.
 - **The old names still work**: `hufu-ssh daemon` is `serve`, `hufu-ssh agent --auto` is `server embedded` (an older client still spawns it under that name); `HUFU_NO_AUTOSTART` still means probe only, never spawn.
 
-**Network listening is not available yet.** `serve --listen HOST:PORT` is validated only: a non-loopback address first needs `--allow-remote`, and then every `--listen` is refused with the message that the network transport (TLS) is not implemented. This release serves the local IPC endpoint only (unix socket / Windows named pipe); remote clients, pairing and `tls://` endpoints come in later releases.
+**Network listening (TLS 1.3).** `hufu-ssh serve --listen 127.0.0.1:7443` adds a TLS 1.3 listener next to the server's own IPC endpoint; without `--listen` it serves the local endpoint only, so binding a port is an explicit opt-in. A non-loopback address (including `:7443` and `0.0.0.0:7443`) needs `--allow-remote` on top — exposing the credential holder to the network is a decision, not a default. A paired device reaches it with `--endpoint tls://host:port`, while the local IPC endpoint keeps serving as before; a `tls://` endpoint never autostarts an agent: the server on the other end of the network is somebody else's machine, so a failed dial is reported as such.
+
+**Pairing and devices.** On the server machine, `hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent --caps a,b --addr HOST:PORT [--data-dir DIR]` prints one JSON object (`pair_url` / `pin` / `expires_at`); the pairing URL looks like `hufu-pair://host:port#<base32(pin‖secret)>`, is one-time and expires after 10 minutes. On the client machine, `hufu-ssh connect <pair-url> [--name NAME] [--data-dir DIR]` checks the server's pin first (a mismatch fails, exit code 2), sends the one-time secret, and only on success writes `device.key` and `servers.json` (both 0600). `hufu-ssh server device list` shows the ledger; `hufu-ssh server device revoke <id>` revokes one device — it takes effect immediately, at that device's next handshake.
+
+**Seven capabilities.** `read` / `exec` / `session` / `forward` / `approve` / `audit` / `admin`. The `mcp` and `ai` kinds are machine kinds and can never hold `approve` / `audit` / `session` / `forward` / `admin`: refused at pairing time, and refused again on every call even if the ledger says otherwise.
+
+**`server_info` / `unlock` / `vault_lock`.** While the vault is locked only those three ops are served; everything else answers `locked`. `unlock` works only when the server's `server.json` has `allow_remote_unlock` set to `true` (off by default) and the device holds `admin`; the passphrase is read from the request and never written to the log or the audit trail. `vault_lock` drops the key from memory — the process and its listeners stay up. The permission check on `server.json` is strict on POSIX: a mode other than 0600 means neither the device ledger nor the remote-unlock switch is trusted (with a warning); on Windows the mode cannot be verified, so `serve` logs a `warning:` and forces remote unlock off (the device ledger is still taken from the file; the ACL check is still to come).
+
+**Service units.** `hufu-ssh server --print-unit systemd|launchd|windows` prints the unit, plist or Windows service definition to stdout (print only, nothing is written); redirect it wherever you like.
+
+**Protocol capabilities (what a client can use).** The network path is NDJSON `hello` plus multiplexed frames, with 8 subscribable topics: `approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config` (each topic also needs the matching capability). The `jobs` topic carries no events yet — the job registry lands with the exec plane in a later release. Interactive sessions are protocol operations: `session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close` — available over the client protocol only; the CLI has no command for them yet.
 
 **One server per endpoint.** A file lock (`agent.lock`) sits in the endpoint directory: when a live server is already listening there, a second `serve` refuses to start instead of deleting the socket of the one that is running; only a socket nobody answers on (left by an unclean shutdown) is replaced. On Windows the named pipe itself cannot be created twice, which gives the same result.
 
@@ -665,9 +684,10 @@ One binary, two forms, chosen by the subcommand:
 
 **Version compatibility.**
 
-- The 0.3.1 CLI / MCP keeps working over the local IPC endpoint (same `Request` / `Response` protocol, same exit codes).
-- **A 0.3.x desktop window must not share an endpoint with a 0.4 `serve` on the same machine.** The old window's takeover sends `lock` to the endpoint and then binds it itself; this build's `serve` still honours `lock` and exits, so the window wins and the server stops. Upgrade the window, or let `serve` own the endpoint.
-- `tls://` endpoints (planned) need a client 0.4 or newer: a 0.3.1 client does not know that form, treats it as a unix socket path and reports the agent as unavailable (exit code 6).
+- The 0.3.1 CLI / MCP keeps working over the local IPC endpoint (same `Request` / `Response` protocol, same exit codes); that legacy local path still accepts `lock` (it stops the server), which is why the next rule stands.
+- **A 0.3.x desktop window must not share an endpoint with a 0.4 `serve` on the same machine.** The old window's takeover sends `lock` to the endpoint and then binds it itself; the legacy local path still honours `lock` and exits, so the window wins and the server stops. Upgrade the window, or let `serve` own the endpoint.
+- `tls://` endpoints need a client 0.4 or newer: a 0.3.1 client does not know that form, treats it as a unix socket path and reports the agent as unavailable (exit code 6).
+- On the network path (protocol 2) `lock` is gone: it answers `unsupported`, use `vault_lock` instead (drops the key, the process stays up).
 
 ## MCP
 

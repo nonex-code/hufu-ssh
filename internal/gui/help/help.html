@@ -1677,6 +1677,10 @@ hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
                                             # 内嵌服务端：单机零配置，CLI/MCP 按需拉起
 hufu-ssh daemon [--vault PATH] [--idle-lock 30m]   # 别名（= serve）
 hufu-ssh agent --auto                       # 别名（= server embedded），旧客户端仍按这个名字拉起
+hufu-ssh connect &lt;pair-url&gt; [--name NAME] [--data-dir DIR]
+hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent --caps a,b --addr HOST:PORT [--data-dir DIR]
+hufu-ssh server device list | revoke &lt;id&gt; [--data-dir DIR]
+hufu-ssh server --print-unit systemd|launchd|windows [--vault PATH] [--endpoint ADDR]
 hufu-ssh doctor [--json]                   # 别名：diag；不解锁 vault
 hufu-ssh replay &lt;recording.cast&gt;           # 需要本机装了 asciinema
 hufu-ssh rollback                          # 恢复上次更新留下的 .old 可执行文件
@@ -1686,10 +1690,15 @@ hufu-ssh version</code></pre>
     <p>同一个二进制有两种形态。<strong>客户端形态</strong>是窗口、CLI 与 MCP；<strong>服务端形态</strong>是 <code>hufu-ssh serve</code>——前台常驻、持有 vault 与凭据，客户端只拿结果。单机零配置用的是内嵌服务端 <code>hufu-ssh server embedded</code>（旧名 <code>hufu-ssh agent --auto</code>，由 CLI / MCP 在本地端点没人应答时按需拉起，诊断写 <code>~/.hufu-ssh/agent.log</code>，不接受 <code>--listen</code>）。</p>
     <ul>
       <li><strong>旧名字保留</strong>：<code>hufu-ssh daemon</code> 等价 <code>serve</code>，<code>hufu-ssh agent --auto</code> 等价 <code>server embedded</code>；<code>HUFU_NO_AUTOSTART</code> 语义不变（只探测、不自动拉起）。</li>
-      <li><strong>网络监听尚未开放</strong>：<code>serve --listen HOST:PORT</code> 今天只做校验（回环地址也一样），随后一律拒绝并说明网络传输（TLS）还没实现；非回环地址还要先给 <code>--allow-remote</code>。本版本只服务本地 IPC 端点；远程客户端、配对、<code>tls://</code> 端点都在后续版本。</li>
+      <li><strong>网络监听（TLS 1.3）</strong>：<code>hufu-ssh serve --listen 127.0.0.1:7443</code> 在本地 IPC 端点之外再开一个 TLS 1.3 监听；不带 <code>--listen</code> 就只服务本地端点。绑非回环地址（含 <code>:7443</code>）必须再加 <code>--allow-remote</code>。配对过的设备用 <code>--endpoint tls://host:port</code> 连它，本地端点同时照常服务；<code>tls://</code> 端点不会自动拉起 agent。</li>
+      <li><strong>配对与设备</strong>：服务端机器上 <code>hufu-ssh server pair --device NAME --kind desktop|cli|mcp|ai|agent --caps a,b --addr HOST:PORT</code> 打一个 JSON（<code>pair_url</code> / <code>pin</code> / <code>expires_at</code>），配对串 <code>hufu-pair://host:port#…</code> 一次性、10 分钟过期；客户端机器上 <code>hufu-ssh connect &lt;pair-url&gt;</code> 先核对 pin（不符失败，退出码 2），成功才写 <code>device.key</code> 与 <code>servers.json</code>（0600）。<code>hufu-ssh server device list | revoke &lt;id&gt;</code> 看台账 / 吊销——<strong>吊销即时生效</strong>，下一次握手就拒。</li>
+      <li><strong>七枚权能</strong>：<code>read</code> / <code>exec</code> / <code>session</code> / <code>forward</code> / <code>approve</code> / <code>audit</code> / <code>admin</code>；<code>mcp</code> 与 <code>ai</code> 是机器类型，永远不能持有 <code>approve</code> / <code>audit</code> / <code>session</code> / <code>forward</code> / <code>admin</code>。</li>
+      <li><strong><code>server_info</code> / <code>unlock</code> / <code>vault_lock</code></strong>：vault 锁着时只放行这三个 op。<code>unlock</code> 只在服务端 <code>server.json</code> 的 <code>allow_remote_unlock=true</code>（默认关）且设备有 <code>admin</code> 时可用，口令不写日志、不进审计；<code>vault_lock</code> 只丢密钥，进程与监听都不退。<code>server.json</code> 的权限检查在 POSIX 上是硬的：不是 0600 就连设备台账与远程解锁开关都不采信（并告警）；Windows 核对不了权限，只打一行 <code>warning:</code> 并<strong>强制关闭远程解锁</strong>（设备台账仍按文件内容采用，ACL 校验待补）。</li>
+      <li><strong>服务单元</strong>：<code>hufu-ssh server --print-unit systemd|launchd|windows</code> 只打印 unit / plist / Windows 服务文本，不落盘。</li>
+      <li><strong>协议能力</strong>：网络路径可订阅 8 个主题（<code>approvals</code> / <code>audit</code> / <code>sessions</code> / <code>forwards</code> / <code>alerts</code> / <code>monitor</code> / <code>jobs</code> / <code>config</code>，各需对应权能）；<code>jobs</code> 主题目前没有事件（作业注册表随执行面在后续版本落地）；交互会话是协议能力 <code>session_open</code> / <code>attach_session</code> / <code>session_input</code> / <code>session_resize</code> / <code>session_lease</code> / <code>session_close</code>，CLI 还没有对应命令。</li>
       <li><strong>单实例</strong>：端点目录里有一个 <code>agent.lock</code> 文件锁；已有活着的服务端在监听同一个端点时，第二个 <code>serve</code> 拒绝启动，不会删掉别人的 socket；只有没人应答的 socket 才被清掉重建。Windows 靠命名管道本身（同名管道建不出来）。</li>
       <li><strong>端点守卫</strong>（unix socket 端点，Linux / macOS）：<code>serve</code> 每 30 秒核对自己绑的 socket 身份（inode / dev），被换掉或删掉就写一条审计（<code>op</code> 是 <code>endpoint_stolen</code>，<code>actor=system</code>）并停止监听。Windows 用命名管道，别的进程顶替不了它，这项检查在 Windows 上不开。</li>
-      <li><strong>版本兼容</strong>：0.3.1 的 CLI / MCP 走本地 IPC 照旧可用；<strong>0.3.x 的桌面窗口不要与 0.4 的 <code>serve</code> 同机同端点并用</strong>——旧窗口的接管会先发 <code>lock</code> 再自己绑上端点（本版本的 <code>serve</code> 仍响应 <code>lock</code> 并退出），旧窗口赢、服务端停掉；<code>tls://</code> 端点尚未支持，0.3.1 客户端会把它当成 unix socket 路径，得到「agent 不可用」（退出码 6）。</li>
+      <li><strong>版本兼容</strong>：0.3.1 的 CLI / MCP 走本地 IPC 照旧可用；<strong>0.3.x 的桌面窗口不要与 0.4 的 <code>serve</code> 同机同端点并用</strong>——旧窗口的接管会先发 <code>lock</code> 再自己绑上端点（本地老路径仍响应 <code>lock</code> 并退出），旧窗口赢、服务端停掉；<code>tls://</code> 端点需要 ≥ 0.4 的客户端，0.3.1 客户端会把它当成 unix socket 路径，得到「agent 不可用」（退出码 6）；网络路径（协议 2）里 <code>lock</code> 已废除，收到回 <code>unsupported</code>，请用 <code>vault_lock</code>。</li>
     </ul>
 
     <h3>退出码</h3>
