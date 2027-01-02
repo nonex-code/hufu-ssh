@@ -436,7 +436,6 @@ var enCatalog = map[string]string{
 	"先看阻止列表再看审阅列表：命中的命令直接拒绝，或弹出审批窗口让人确认。":                        "The block list is checked before the review list: a match is refused outright, or an approval prompt asks a human.",
 	"没命中的命令直接放行；含变量或子 shell 的动态命令一律转人工审阅。":                       "A command nothing matches runs without asking; dynamic commands with variables or subshells always go to a human for review.",
 	"（空规则）":                "(empty rule)",
-	"agent 未就绪":            "agent is not ready",
 	"（空）":                  "(empty)",
 	"10.0.0.5（端口可空，默认 22）": "10.0.0.5 (port optional, 22 by default)",
 	"只填主机即可；非 22 端口写 主机:端口": "just the host; use host:port for anything but 22",
