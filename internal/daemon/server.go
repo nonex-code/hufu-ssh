@@ -109,6 +109,12 @@ type Server struct {
 	// Temporary connections the window opened without saving them. They are
 	// resolved by hostFor alongside the catalogue, and are never written to it.
 	temp tempHosts
+
+	// AI host-confirmation leases: the moment a human's yes to a host's
+	// 「AI 连接时需要确认」 prompt stops covering further AI/MCP requests.
+	// Daemon memory only; SetConfig drops the ones whose host or window changed.
+	aiLeaseMu sync.Mutex
+	aiLeases  map[string]time.Time
 }
 
 // MFAPrompt asks the local human for keyboard-interactive answers, usually an
@@ -181,6 +187,7 @@ func New(opts Options) (*Server, error) {
 	s.sessionInit = opts.SessionInit
 	s.mfaPrompt = opts.MFAPrompt
 	s.initCache = map[string]string{}
+	s.aiLeases = map[string]time.Time{}
 	s.healthByID = map[string]*healthSampler{}
 	s.healthBySh = map[*Shell]*healthSampler{}
 	s.audit = newAuditLog(auditPath, s.log)
@@ -289,8 +296,12 @@ func (s *Server) config() *config.Config {
 // took, which is fine: it stays valid, just older.
 func (s *Server) SetConfig(cfg *config.Config) {
 	s.cfgMu.Lock()
+	old := s.cfg
 	s.cfg = cfg
 	s.cfgMu.Unlock()
+	// A host removed, or whose AI switch/window changed, must not inherit the
+	// previous human confirmation.
+	s.clearStaleAILeases(old, cfg)
 	// A password saved while the daemon runs must join the redaction set now,
 	// not after a restart, or it can leak into stdout, the audit trail and logs.
 	s.secretsMu.Lock()
@@ -549,7 +560,7 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 	case proto.OpDownload:
 		return s.handleDownload(ctx, req)
 	case proto.OpHosts:
-		return s.handleHosts()
+		return s.handleHosts(req)
 	case proto.OpPing:
 		return s.handlePing(ctx, req)
 	case proto.OpHealth:
@@ -573,23 +584,37 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 	}
 }
 
-func (s *Server) handleHosts() proto.Response {
-	saved := s.config().Aliases()
+// handleHosts answers OpHosts. Requests from AI/MCP only see the hosts whose
+// 「允许 AI 操作」 is on: a host the user turned off for AI is invisible to the
+// model, not merely unlisted. Human CLI and GUI requests list the full
+// catalogue, temporary connections included (marked temporary).
+func (s *Server) handleHosts(req proto.Request) proto.Response {
+	cfg := s.config()
+	aiFiltered := aiPolicyApplies(req)
+	saved := cfg.Aliases()
 	sort.Strings(saved)
 	out := make([]proto.HostInfo, 0, len(saved))
 	for _, a := range saved {
-		out = append(out, hostInfoOf(s.config().Hosts[a], false))
+		h := cfg.Hosts[a]
+		if aiFiltered && !cfg.AIHostAllowed(h) {
+			continue
+		}
+		out = append(out, hostInfoOf(cfg, h, false))
 	}
 	// Temporary connections are listed too: the AI's ssh_hosts has to see the
 	// host the human just opened. The flag says it is not in the catalogue, so
 	// a model never treats it as something that will still be there later.
 	for _, a := range s.tempAliases() {
-		out = append(out, hostInfoOf(s.tempHost(a), true))
+		h := s.tempHost(a)
+		if aiFiltered && !cfg.AIHostAllowed(h) {
+			continue
+		}
+		out = append(out, hostInfoOf(cfg, h, true))
 	}
 	// Clusters travel with the host list: the catalogue's clusters in name
 	// order, each with its members resolved against the catalogue (explicit
 	// members first, then the hosts the selector matches).
-	return proto.Response{OK: true, Hosts: out, Clusters: clusterInfos(s.config())}
+	return proto.Response{OK: true, Hosts: out, Clusters: clusterInfos(cfg)}
 }
 
 // clusterInfos is the wire view of the configured clusters: name order, the
@@ -631,26 +656,35 @@ func clusterInfos(cfg *config.Config) []proto.ClusterInfo {
 }
 
 // hostInfoOf is the catalogue entry a front end sees. temporary marks a host
-// that lives in this process only.
-func hostInfoOf(h *config.Host, temporary bool) proto.HostInfo {
+// that lives in this process only. The AI switches are the effective values
+// (AIHostAllowed/AIHostNeedsConfirm/AIHostConfirmWindow), so a front end can
+// render them without re-deriving the fallbacks.
+func hostInfoOf(cfg *config.Config, h *config.Host, temporary bool) proto.HostInfo {
 	elevate := ""
 	if h.Elevate != nil {
 		elevate = h.Elevate.Mode
 	}
+	aiState := config.HostAIAllow
+	if !cfg.AIHostAllowed(h) {
+		aiState = config.HostAIDeny
+	}
 	return proto.HostInfo{
-		Alias:     h.Alias,
-		Addr:      h.Addr,
-		User:      h.User,
-		Auth:      h.Auth.Type,
-		HostKey:   h.HostKey,
-		Workdir:   h.Workdir,
-		Elevate:   elevate,
-		Group:     h.Group,
-		Favorite:  h.Favorite,
-		Tags:      append([]string(nil), h.Tags...),
-		Notes:     h.Notes,
-		Jump:      append([]string(nil), h.Jump...),
-		Temporary: temporary,
+		Alias:           h.Alias,
+		Addr:            h.Addr,
+		User:            h.User,
+		Auth:            h.Auth.Type,
+		HostKey:         h.HostKey,
+		Workdir:         h.Workdir,
+		Elevate:         elevate,
+		Group:           h.Group,
+		Favorite:        h.Favorite,
+		Tags:            append([]string(nil), h.Tags...),
+		Notes:           h.Notes,
+		Jump:            append([]string(nil), h.Jump...),
+		Temporary:       temporary,
+		AI:              aiState,
+		AIConfirm:       cfg.AIHostNeedsConfirm(h),
+		AIConfirmWindow: int(cfg.AIHostConfirmWindow(h) / time.Second),
 	}
 }
 
@@ -658,6 +692,9 @@ func (s *Server) handlePing(ctx context.Context, req proto.Request) proto.Respon
 	h, err := s.hostFor(req.Host)
 	if err != nil {
 		return fail(proto.ErrUnknownHost, err.Error(), req.Host)
+	}
+	if denied := s.aiHostGate(ctx, req, h); denied != nil {
+		return *denied
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.config().Timeout(h))
 	defer cancel()

@@ -201,6 +201,14 @@ type HostInfo struct {
 	// its last session closes. An AI reading ssh_hosts needs to know that a
 	// host it sees now may be gone in the next turn.
 	Temporary bool `json:"temporary,omitempty"`
+	// AI, AIConfirm and AIConfirmWindow are the effective per-host AI
+	// switches (「允许 AI 操作」/「AI 连接时需要确认」): AI is "allow" or
+	// "deny"; AIConfirm says whether a human is asked before the AI connects;
+	// AIConfirmWindow is the effective confirmation window in seconds. A
+	// window of 0 (an older daemon) means the default 15 minutes.
+	AI              string `json:"ai,omitempty"`
+	AIConfirm       bool   `json:"ai_confirm,omitempty"`
+	AIConfirmWindow int    `json:"ai_confirm_window,omitempty"`
 }
 
 // Response is a single daemon -> client reply.

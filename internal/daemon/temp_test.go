@@ -123,7 +123,7 @@ func TestHostsListMarksTemporary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp := s.handleHosts()
+	resp := s.handleHosts(proto.Request{})
 	if !resp.OK {
 		t.Fatal("hosts list failed")
 	}
