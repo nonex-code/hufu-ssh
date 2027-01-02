@@ -166,6 +166,10 @@ type App struct {
 	// unlockNote is the last thing the band said about unlocking or locking
 	// the server's vault. Main thread only.
 	unlockNote string
+	// unlockPrompt shows the passphrase row under a locked remote vault, and
+	// unlockPass is what the human typed (cleared the moment it is sent).
+	unlockPrompt bool
+	unlockPass   string
 	// The 脚本库 page (issue #37). Main thread only: its state lives on the
 	// App, not on a session tab, because the page acts on the host its
 	// selector names.

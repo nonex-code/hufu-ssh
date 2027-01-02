@@ -182,24 +182,126 @@ func TestVaultLockAsksTheServer(t *testing.T) {
 	}
 }
 
-// TestRemoteUnlockSaysWhatIsMissing: the server reads the passphrase from the
-// request line and nothing on the client can send it yet, so the unlock reports
-// that — it does not pretend the vault opened.
-func TestRemoteUnlockSaysWhatIsMissing(t *testing.T) {
+// TestUnlockPromptOpensFromTheBand: 在服务端解锁 asks for the passphrase right
+// under the sentence that says the vault is locked — one row, a masked field
+// and the two buttons — and nothing is sent until 确认解锁.
+func TestUnlockPromptOpensFromTheBand(t *testing.T) {
+	a := readyApp(demoHosts...)
+	e := pairedServer(capRead, capAudit, capAdmin)
+	e.conn = &placeholderConn{state: ConnLocked}
+	a.servers = []serverEntry{e}
+	a.curServer = e.ID
+	tt := ui.NewTester(a.view, 1000, 700)
+	if tt.HasText("确认解锁") {
+		t.Fatalf("the prompt is open before anyone asked for it: %v", tt.Texts())
+	}
+	if err := tt.Click("在服务端解锁"); err != nil {
+		t.Fatalf("click 在服务端解锁: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"确认解锁", "取消"} {
+		if !tt.HasText(want) {
+			t.Fatalf("the unlock prompt is missing %q: %v", want, tt.Texts())
+		}
+	}
+	if !a.unlockPrompt || a.unlockPass != "" {
+		t.Fatalf("prompt=%v pass=%q, want an empty prompt", a.unlockPrompt, a.unlockPass)
+	}
+}
+
+// TestUnlockSendsThePassphrase: 确认解锁 puts the passphrase on the connection
+// through MuxSession.Unlock, clears the field at once, and the connection reads
+// as connected again once the server says so.
+func TestUnlockSendsThePassphrase(t *testing.T) {
 	a := readyApp(demoHosts...)
 	rc := newRemoteConn("10.0.0.5:7443")
 	rc.set(ConnLocked, "", capStrings([]serverauth.Cap{capRead, capAdmin}), "0.4.0", false)
+	rc.sess = &ipc.MuxSession{}
 	a.servers = []serverEntry{{
 		ID: "tls:10.0.0.5:7443", Name: "10.0.0.5:7443", Addr: "10.0.0.5:7443", Kind: "tls",
 		conn: rc,
 	}}
 	a.curServer = a.servers[0].ID
+
+	var got string
+	prev := remoteUnlockCall
+	remoteUnlockCall = func(ctx context.Context, sess *ipc.MuxSession, passphrase string) (proto.Response, error) {
+		got = passphrase
+		return proto.Response{OK: true}, nil
+	}
+	t.Cleanup(func() { remoteUnlockCall = prev })
+
+	a.unlockPrompt = true
+	a.unlockPass = "s3cret"
 	a.remoteUnlock()
-	if !strings.Contains(a.unlockNote, "passphrase") {
-		t.Fatalf("the note does not say what is missing: %q", a.unlockNote)
+	if a.unlockPass != "" || a.unlockPrompt {
+		t.Fatalf("the passphrase was kept: pass=%q prompt=%v", a.unlockPass, a.unlockPrompt)
+	}
+	waitUntil(t, "the vault to unlock", func() bool { return rc.State() == ConnConnected })
+	if got != "s3cret" {
+		t.Fatalf("the server was sent %q, want the typed passphrase", got)
+	}
+	if a.unlockNote != "" {
+		t.Fatalf("a successful unlock left a note: %q", a.unlockNote)
+	}
+}
+
+// TestUnlockRefusalIsNoted: a server that refuses (allow_remote_unlock off, a
+// non-human device, a wrong passphrase) keeps the vault locked and its own
+// words land in the band.
+func TestUnlockRefusalIsNoted(t *testing.T) {
+	a := readyApp(demoHosts...)
+	rc := newRemoteConn("10.0.0.5:7443")
+	rc.set(ConnLocked, "", capStrings([]serverauth.Cap{capRead, capAdmin}), "0.4.0", false)
+	rc.sess = &ipc.MuxSession{}
+	a.servers = []serverEntry{{
+		ID: "tls:10.0.0.5:7443", Name: "10.0.0.5:7443", Addr: "10.0.0.5:7443", Kind: "tls",
+		conn: rc,
+	}}
+	a.curServer = a.servers[0].ID
+	prev := remoteUnlockCall
+	remoteUnlockCall = func(ctx context.Context, sess *ipc.MuxSession, passphrase string) (proto.Response, error) {
+		return proto.Response{Error: &proto.Error{Code: proto.ErrBlocked, Message: "remote unlock is off"}}, nil
+	}
+	t.Cleanup(func() { remoteUnlockCall = prev })
+
+	a.unlockPass = "wrong"
+	a.remoteUnlock()
+	waitUntil(t, "the refusal to be noted", func() bool { return a.unlockNote != "" })
+	if !strings.Contains(a.unlockNote, proto.ErrBlocked) {
+		t.Fatalf("the note does not carry the server's error code: %q", a.unlockNote)
 	}
 	if rc.State() != ConnLocked {
-		t.Fatalf("a failed unlock changed the state to %d", rc.State())
+		t.Fatalf("a refused unlock changed the state to %d", rc.State())
+	}
+}
+
+// TestUnlockWithNoPassphraseSendsNothing: an empty field says so and never puts
+// an empty passphrase on the wire.
+func TestUnlockWithNoPassphraseSendsNothing(t *testing.T) {
+	a := readyApp(demoHosts...)
+	rc := newRemoteConn("10.0.0.5:7443")
+	rc.set(ConnLocked, "", capStrings([]serverauth.Cap{capRead, capAdmin}), "0.4.0", false)
+	rc.sess = &ipc.MuxSession{}
+	a.servers = []serverEntry{{
+		ID: "tls:10.0.0.5:7443", Name: "10.0.0.5:7443", Addr: "10.0.0.5:7443", Kind: "tls",
+		conn: rc,
+	}}
+	a.curServer = a.servers[0].ID
+	prev := remoteUnlockCall
+	remoteUnlockCall = func(ctx context.Context, sess *ipc.MuxSession, passphrase string) (proto.Response, error) {
+		t.Fatal("an empty passphrase must not be sent")
+		return proto.Response{}, nil
+	}
+	t.Cleanup(func() { remoteUnlockCall = prev })
+
+	a.unlockPrompt = true
+	a.remoteUnlock()
+	if a.unlockNote == "" {
+		t.Fatal("an empty passphrase left no note")
+	}
+	if rc.State() != ConnLocked {
+		t.Fatalf("state = %d, want ConnLocked", rc.State())
 	}
 }
 
