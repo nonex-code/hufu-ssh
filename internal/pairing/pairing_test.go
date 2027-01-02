@@ -4,6 +4,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -158,5 +159,30 @@ func TestServersRoundTripAndUpsert(t *testing.T) {
 		if strings.HasPrefix(en.Name(), ".hufu-") {
 			t.Fatalf("left a temp file behind: %s", en.Name())
 		}
+	}
+}
+
+func TestRedeemIsSerialised(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	if err := UpsertPending(dir, Pending{Name: "racer", Kind: "cli", SecretSHA: HashSecret("once"), ExpiresAt: now.Add(time.Minute)}, now); err != nil {
+		t.Fatal(err)
+	}
+	const n = 8
+	var wg sync.WaitGroup
+	wins := make(chan struct{}, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, ok, err := Redeem(dir, "once", now); err == nil && ok {
+				wins <- struct{}{}
+			}
+		}()
+	}
+	wg.Wait()
+	close(wins)
+	if got := len(wins); got != 1 {
+		t.Fatalf("%d of %d concurrent redeems succeeded, want exactly 1", got, n)
 	}
 }

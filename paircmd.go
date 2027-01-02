@@ -22,10 +22,6 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 )
 
-// deviceKeyName is this device's own key file inside the data directory. The
-// pairing files (pair-pending.json, servers.json) belong to internal/pairing.
-const deviceKeyName = "device.key"
-
 // pairDeviceOut is the device block of "server pair". It is also the shape the
 // pair request carries, minus the capabilities: those are decided on the
 // server (see pairPending).

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -154,7 +153,7 @@ func TestRunConnectSuccess(t *testing.T) {
 	if out.Server.ID != "srv-abc" {
 		t.Fatalf("server id = %q", out.Server.ID)
 	}
-	keyPath := filepath.Join(dir, deviceKeyName)
+	keyPath := pairing.DeviceKeyPath(dir)
 	key, err := serverauth.LoadServerKey(keyPath)
 	if err != nil {
 		t.Fatalf("device.key: %v", err)
@@ -209,7 +208,7 @@ func TestRunConnectRejectsAWrongPin(t *testing.T) {
 	if got := pairErrCode(err, ""); got != proto.ErrHostKey {
 		t.Fatalf("code = %q, want %q (host_key_mismatch)", got, proto.ErrHostKey)
 	}
-	if _, err := os.Stat(filepath.Join(dir, deviceKeyName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(pairing.DeviceKeyPath(dir)); !os.IsNotExist(err) {
 		t.Fatal("a failed pairing left a device key behind")
 	}
 }
@@ -228,7 +227,7 @@ func TestRunConnectReportsAServerRefusal(t *testing.T) {
 	if !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("message = %q, want the server's reason", err.Error())
 	}
-	if _, err := os.Stat(filepath.Join(dir, deviceKeyName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(pairing.DeviceKeyPath(dir)); !os.IsNotExist(err) {
 		t.Fatal("a refused pairing left a device key behind")
 	}
 	if _, err := os.Stat(pairing.ServersPath(dir)); !os.IsNotExist(err) {

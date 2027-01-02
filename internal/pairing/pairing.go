@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +29,8 @@ import (
 const (
 	FileNamePending = "pair-pending.json"
 	FileNameServers = "servers.json"
+	// DeviceKeyName is this device own private key file (client side).
+	DeviceKeyName = "device.key"
 
 	// Schema is the layout version both files are written with.
 	Schema = 1
@@ -77,6 +80,9 @@ func PendingPath(dir string) string { return filepath.Join(dir, FileNamePending)
 
 // ServersPath is where this device's paired servers live inside dir.
 func ServersPath(dir string) string { return filepath.Join(dir, FileNameServers) }
+
+// DeviceKeyPath is where this device own private key lives inside dir.
+func DeviceKeyPath(dir string) string { return filepath.Join(dir, DeviceKeyName) }
 
 // HashSecret hashes a pairing secret in its canonical form: the base32 fragment
 // of the pairing URL, trimmed and upper-cased. "server pair" and the server's
@@ -144,6 +150,13 @@ func UpsertPending(dir string, p Pending, now time.Time) error {
 // file untouched. The returned record is authoritative for name, kind and
 // caps — never the values the client sent in the request.
 func Redeem(dir, secret string, now time.Time) (Pending, bool, error) {
+	// Read, match, rewrite is not one atomic step on disk, so two concurrent
+	// redeems of the same secret could both see it. The server owns the data
+	// directory and answers pair requests in one process, so an in-process
+	// lock is enough to make a secret work exactly once; a second server on
+	// the same directory is already refused by the single-instance lock.
+	redeemMu.Lock()
+	defer redeemMu.Unlock()
 	pf, err := LoadPending(dir, now)
 	if err != nil {
 		return Pending{}, false, err
@@ -166,6 +179,9 @@ func Redeem(dir, secret string, now time.Time) (Pending, bool, error) {
 	}
 	return hit, true, nil
 }
+
+// redeemMu serialises Redeem inside the process (see the comment there).
+var redeemMu sync.Mutex
 
 // LoadServers reads servers.json. A missing file is an empty list.
 func LoadServers(dir string) (Servers, error) {

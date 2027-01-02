@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -152,7 +151,7 @@ func runConnect(dir, rawURL, deviceName string, now time.Time) (connectOut, erro
 
 	// Only now, with the server's acceptance in hand, is the device key
 	// written: a failed pairing leaves nothing behind.
-	keyPath := filepath.Join(dir, deviceKeyName)
+	keyPath := pairing.DeviceKeyPath(dir)
 	if err := serverauth.SaveServerKey(keyPath, priv); err != nil {
 		return out, &pairError{Code: proto.ErrConfig, Message: "save device key: " + err.Error()}
 	}
