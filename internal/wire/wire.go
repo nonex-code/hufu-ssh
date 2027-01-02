@@ -38,7 +38,7 @@
 //	        streams and subscriptions may share one connection.
 //	legacy  anything else — protocol 1: one JSON request in, one JSON response
 //	        out, no ids, no streams. The server allows this only on the local
-//	        IPC endpoint and treats it as proto 1.
+//	        IPC endpoint and treats it as proto 1 - check LegacyAllowed before accepting one.
 //
 // # Version negotiation
 //

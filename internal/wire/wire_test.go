@@ -471,3 +471,27 @@ func TestReaderIncompleteAfterGoodFrame(t *testing.T) {
 		t.Fatalf("err = %v, want ErrIncompleteLine", err)
 	}
 }
+
+func TestLegacyAllowedLocalTransports(t *testing.T) {
+	for _, n := range []string{`unix`, `pipe`, `UNIX`, ` pipe `, `Pipe`} {
+		if !LegacyAllowed(n) {
+			t.Errorf(`LegacyAllowed(%q) = false, want true`, n)
+		}
+	}
+}
+
+func TestLegacyAllowedNetworkTransports(t *testing.T) {
+	for _, n := range []string{`tls`, `tcp`, ``, `unix2`, `pipe-x`, `unix+tls`, `tls+unix`} {
+		if LegacyAllowed(n) {
+			t.Errorf(`LegacyAllowed(%q) = true, want false`, n)
+		}
+	}
+	// The gate this guard belongs to: the legacy path is exactly the case the
+	// accept loop must check with LegacyAllowed.
+	if p, v := PathFor(KindLegacy); p != PathLegacy || v != LegacyProto {
+		t.Fatalf(`PathFor(KindLegacy) = (%v,%d), want (PathLegacy,1)`, p, v)
+	}
+	if p, _ := PathFor(KindHello); p != PathMux {
+		t.Fatalf(`PathFor(KindHello) = %v, want PathMux`, p)
+	}
+}
