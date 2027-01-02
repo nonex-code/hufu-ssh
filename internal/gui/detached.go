@@ -192,7 +192,8 @@ func (a *App) detachY(at ui.Point) int {
 // the session's terminal, or the page itself.
 func (a *App) detachedWindowView(c *ui.Context, d *detachedWindow) {
 	t := a.applyTheme(c)
-	ui.Column(c).Fill().Background(t.Background).Children(func() {
+	ui.Column(c).Fill().Children(func() {
+		themeBackdrop(c, a.prefs.normalized().Theme)
 		ui.Row(c).FillWidth().Height(controlH+6).Padding(0, gapWide).Gap(gapSmall).
 			AlignItems(ui.Center).Children(func() {
 			ui.Text(c, d.tabTitle()).FontSize(fontBody).Bold().Grow(1).SingleLine().

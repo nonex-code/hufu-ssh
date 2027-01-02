@@ -54,7 +54,7 @@ func (a *App) scriptView(c *ui.Context, t *ui.Theme, tb *terminalTab) {
 	}
 	st.load()
 	st.loadSafeList()
-	ui.Column(c).FillWidth().FillHeight().Background(t.Background).Children(func() {
+	ui.Column(c).FillWidth().FillHeight().Children(func() {
 		// The selector row lives in the scrolled content, and the panels it
 		// opens right under it: what a button opens appears where the button
 		// is, not pinned to the top of a scroll that may be scrolled away
