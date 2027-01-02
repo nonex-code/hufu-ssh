@@ -166,6 +166,7 @@ func (s *Server) serveMux(conn net.Conn, body io.Reader, first *wire.Frame, dev 
 		return wire.Encode(conn, f) == nil
 	}
 	defer s.bus.dropOwner(mc.id)
+	defer s.sessions.detachOwner(mc.id)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -276,6 +277,8 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 		return s.handleUnsubscribe(mc, raw)
 	case "job_get", "job_list", "job_cancel":
 		return s.handleJobOp(dev, req, raw)
+	case "session_open", "attach_session", "session_input", "session_resize", "session_lease", "session_close":
+		return s.handleSessionOp(ctx, mc, req, raw)
 	case "server_info":
 		return proto.Response{OK: true, Host: req.Host}
 	case "unlock":
