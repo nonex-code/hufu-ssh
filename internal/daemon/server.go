@@ -870,7 +870,8 @@ func (s *Server) handleHosts(ctx context.Context, req proto.Request) proto.Respo
 	if aiFiltered {
 		clusters = filterClustersForAI(cfg, clusters)
 	}
-	return proto.Response{OK: true, Hosts: out, Clusters: clusters}
+	rev := cfg.ConfigRev
+	return proto.Response{OK: true, Hosts: out, Clusters: clusters, Rev: &rev}
 }
 
 // clusterInfos is the wire view of the configured clusters: name order, the

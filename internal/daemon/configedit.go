@@ -8,6 +8,7 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
 // OpConfigEdit changes the vault catalogue (hosts, groups, clusters, forwards)
@@ -37,6 +38,14 @@ func (s *Server) handleConfigEdit(ctx context.Context, req proto.Request) proto.
 		return fail(proto.ErrUnsupported,
 			"no catalogue writer in this daemon: hosts, groups, clusters and forwards can only be changed by the window process that holds the vault master key (agent.UpdateConfig) — open hufu-ssh and edit the catalogue there", req.Host)
 	}
+	// A stale edit is refused before anyone is asked to approve it: the rev
+	// the caller read is compared with the live catalogue here, and again
+	// inside the writer (serialised with every other save).
+	if edit.IfRev != nil {
+		if cur := s.config().ConfigRev; *edit.IfRev != cur {
+			return staleConfigResp(cur, *edit.IfRev, req.Host)
+		}
+	}
 	// A human approves a catalogue edit (the gate never lowers a policy: it
 	// only adds the RequireApproval reason on top of the configured ones).
 	target := configEditTarget(edit)
@@ -49,11 +58,26 @@ func (s *Server) handleConfigEdit(ctx context.Context, req proto.Request) proto.
 		return *denied
 	}
 	var summary string
+	var staleAt int64
 	err := s.onConfigWrite(func(cfg *config.Config) error {
+		// The check runs again against the copy being written: another save
+		// may have landed between the check above and this serialised write.
+		if edit.IfRev != nil && *edit.IfRev != cfg.ConfigRev {
+			staleAt = cfg.ConfigRev
+			return errConfigStale
+		}
 		var e error
 		summary, e = applyConfigEdit(cfg, edit)
-		return e
+		if e != nil {
+			return e
+		}
+		// The one place the revision moves: a successful server-side save.
+		cfg.ConfigRev++
+		return nil
 	})
+	if errors.Is(err, errConfigStale) {
+		return staleConfigResp(staleAt, *edit.IfRev, req.Host)
+	}
 	if err != nil {
 		code := proto.ErrConfig
 		if errors.Is(err, errConfigUsage) {
@@ -61,12 +85,31 @@ func (s *Server) handleConfigEdit(ctx context.Context, req proto.Request) proto.
 		}
 		return fail(code, err.Error(), req.Host)
 	}
+	rev := s.config().ConfigRev
+	// Tell every mux subscriber following the config topic that the catalogue
+	// moved: its cached rev (and any list it rendered) is now old.
+	s.bus.publish(wire.TopicConfig, map[string]any{
+		"type": "config_changed", "rev": rev, "summary": summary, "action": edit.Action,
+	})
 	return proto.Response{
 		OK:       true,
 		Host:     req.Host,
 		Approval: approval,
+		Rev:      &rev,
 		Config:   &proto.ConfigEditResult{Action: edit.Action, Summary: summary},
 	}
+}
+
+// errConfigStale is the writer's refusal when the rev moved before the write.
+var errConfigStale = errors.New("config edit is stale")
+
+// staleConfigResp is the config_stale reply: the error names both revisions
+// and the response carries the current one so the caller can reload and retry.
+func staleConfigResp(current, sent int64, host string) proto.Response {
+	resp := fail(proto.ErrConfigStale,
+		fmt.Sprintf("the catalogue is at rev %d, this edit was built from rev %d: reload and retry", current, sent), host)
+	resp.Rev = &current
+	return resp
 }
 
 // errConfigUsage marks a malformed edit (the caller's mistake) as opposed to a

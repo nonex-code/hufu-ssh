@@ -464,6 +464,11 @@ func (p *Policy) validate() error {
 type Config struct {
 	Defaults Defaults         `json:"defaults"`
 	Hosts    map[string]*Host `json:"hosts"`
+	// ConfigRev is the catalogue revision: absent (0) in an older vault, and
+	// moved by one on every successful server-side save. A client sends back
+	// the rev it read as if_rev with a config edit; a mismatch is refused
+	// with config_stale instead of silently overwriting the other writer.
+	ConfigRev int64 `json:"config_rev,omitempty"`
 	// Clusters are named sets of hosts (explicit members plus a selector),
 	// normalized in prepare() — see config/cluster.go.
 	Clusters map[string]Cluster `json:"clusters,omitempty"`
