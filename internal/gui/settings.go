@@ -61,6 +61,9 @@ func (a *App) settingsView(c *ui.Context) {
 		a.settingsSidebar(c, t)
 		ui.Box(c).Width(1).FillHeight().Background(t.Border)
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
+			// The segmented row splits this page into what belongs to this client
+			// and what belongs to the current server (settings_scope.go).
+			a.settingsScopeBar(c, t)
 			it := settingsItemFor(a.settingsTab)
 			ui.Row(c).Padding(24, 18).Gap(gapMid).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr(it.label)).FontSize(fontPage).Bold()
@@ -68,6 +71,12 @@ func (a *App) settingsView(c *ui.Context) {
 			})
 			ui.Divider(c)
 			ui.Scroll(c).Grow(1).Padding(24).Gap(gapWide).Children(func() {
+				// The server side is read-only until the server settings API
+				// exists: no form that cannot save (settings_scope.go).
+				if a.settingsScope == scopeServer {
+					a.serverSettings(c, t)
+					return
+				}
 				switch a.settingsTab {
 				case "language":
 					a.languageSettings(c, t)

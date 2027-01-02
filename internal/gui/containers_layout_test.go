@@ -48,13 +48,20 @@ func layoutProbes(t *testing.T, tt *ui.Tester) []layoutProbe {
 	t.Helper()
 	seen := map[string]bool{}
 	var out []layoutProbe
+	// The chrome above the pane is left out: the title bar, the tab row and the
+	// connection status band (views.go: tabStrip, statusBand). 120 is the title
+	// bar plus the tab row when no band is drawn.
+	cut := float32(120)
+	if r, ok := tt.Find(tr("连接状态带")); ok {
+		cut = r.Y + r.H + 1
+	}
 	for _, s := range tt.Texts() {
 		if seen[s] {
 			continue
 		}
 		seen[s] = true
 		r, ok := tt.Find(s)
-		if !ok || r.Y < 120 {
+		if !ok || r.Y < cut {
 			continue
 		}
 		out = append(out, layoutProbe{text: s, r: r})
