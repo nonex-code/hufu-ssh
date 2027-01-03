@@ -33,6 +33,10 @@ type Shell struct {
 	mu     sync.Mutex
 	closed bool
 	opened time.Time
+	// ownAudit is set when this shell writes its own audit rows (opened /
+	// closed): true on the in-process window path, false when the mux request
+	// that opened it is already audited once, with the device identity (W8-I2).
+	ownAudit bool
 }
 
 // OpenShell starts a login shell in a PTY on the remote host.
@@ -106,15 +110,16 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 	}
 
 	sh := &Shell{
-		srv:     s,
-		host:    h.Alias,
-		id:      newID()[:12],
-		client:  client,
-		jump:    append([]string(nil), jump...),
-		session: sess,
-		stdin:   stdin,
-		stdout:  stdout,
-		opened:  time.Now(),
+		srv:      s,
+		host:     h.Alias,
+		id:       newID()[:12],
+		client:   client,
+		jump:     append([]string(nil), jump...),
+		session:  sess,
+		stdin:    stdin,
+		stdout:   stdout,
+		opened:   time.Now(),
+		ownAudit: auditOwnRow(ctx),
 	}
 	rec, recErr := newCastRecorder(cols, rows, s.redact)
 	logRecordingFailure(s.log, recErr)
@@ -125,16 +130,20 @@ func (s *Server) OpenShell(ctx context.Context, alias string, cols, rows int) (*
 	s.startHealthSampler(sh)
 
 	// A session is the human's, so it is not gated by the approval policy, but
-	// it is recorded: opening a raw shell is a privileged act.
-	s.audit.write(humanAudit(auditEntry{
-		Time:      time.Now().UTC().Format(time.RFC3339Nano),
-		Op:        "session",
-		Host:      h.Alias,
-		JumpPath:  strings.Join(sh.jump, ","),
-		SessionID: sh.id,
-		Detail:    recPath(rec),
-		OK:        true,
-	}))
+	// it is recorded: opening a raw shell is a privileged act. A mux request
+	// already has its one row with the device identity (recordMux), so the
+	// shell only writes this one on the paths that have no such row (W8-I2).
+	if sh.ownAudit {
+		s.audit.write(humanAudit(auditEntry{
+			Time:      time.Now().UTC().Format(time.RFC3339Nano),
+			Op:        "session",
+			Host:      h.Alias,
+			JumpPath:  strings.Join(sh.jump, ","),
+			SessionID: sh.id,
+			Detail:    recPath(rec),
+			OK:        true,
+		}))
+	}
 	s.serverLogEvent(logInfo, "shell", "", "session opened",
 		"host", h.Alias, "session_id", sh.id, "recording", recPath(rec),
 		"jump_path", strings.Join(sh.jump, ">"))
@@ -304,16 +313,18 @@ func (sh *Shell) Close() error {
 		sh.rec.close()
 	}
 	if sh.srv != nil {
-		sh.srv.audit.write(humanAudit(auditEntry{
-			Time:       time.Now().UTC().Format(time.RFC3339Nano),
-			Op:         "session",
-			Host:       sh.host,
-			JumpPath:   strings.Join(sh.jump, ","),
-			SessionID:  sh.id,
-			Detail:     recPath(sh.rec),
-			OK:         true,
-			DurationMs: time.Since(sh.opened).Milliseconds(),
-		}))
+		if sh.ownAudit {
+			sh.srv.audit.write(humanAudit(auditEntry{
+				Time:       time.Now().UTC().Format(time.RFC3339Nano),
+				Op:         "session",
+				Host:       sh.host,
+				JumpPath:   strings.Join(sh.jump, ","),
+				SessionID:  sh.id,
+				Detail:     recPath(sh.rec),
+				OK:         true,
+				DurationMs: time.Since(sh.opened).Milliseconds(),
+			}))
+		}
 		sh.srv.serverLogEvent(logInfo, "shell", "", "session closed",
 			"host", sh.host, "session_id", sh.id, "recording", recPath(sh.rec),
 			"duration_ms", time.Since(sh.opened).Milliseconds())

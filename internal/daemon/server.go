@@ -901,6 +901,12 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		}
 	}()
 
+	// A model-facing request on the legacy/in-process path is held to the same
+	// capability table a paired ai/mcp device is held to (W8-B2).
+	if perr := legacyModelGate(ctx, req); perr != nil {
+		return proto.Response{Error: perr, Host: req.Host}
+	}
+
 	switch req.Op {
 	case proto.OpExec:
 		return s.handleExec(ctx, req)
@@ -937,7 +943,11 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		}()
 		return ok(req.Op, req.Host)
 	default:
-		return fail(proto.ErrUsage, fmt.Sprintf("unknown op %q", req.Op), req.Host)
+		// An op the daemon has no handler for — one the table lists but no code
+		// implements, or one nobody ever knew — is unsupported (exit 1), the
+		// same answer the mux path's gate gives; usage is for a malformed
+		// argument of an op that does exist (W8-B1).
+		return fail(proto.ErrUnsupported, fmt.Sprintf("unknown op %q", req.Op), req.Host)
 	}
 }
 

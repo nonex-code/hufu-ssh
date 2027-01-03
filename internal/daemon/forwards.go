@@ -10,6 +10,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -138,6 +139,24 @@ func (s *Server) closeAllForwards() {
 		stopped.State = forwardStopped
 		s.publishForward("forward.stopped", stopped, "")
 	}
+}
+
+// forwardAuditDetail is the audit Detail of a forward request: which tunnel
+// (id, host, rule) was started or stopped, so the row says what changed rather
+// than only that forward_start happened (W8-I6). A list, a refusal or a stop
+// of an unknown id has nothing to name and leaves Detail empty.
+func forwardAuditDetail(op string, resp proto.Response) string {
+	if !resp.OK || len(resp.Forwards) == 0 {
+		return ""
+	}
+	info := resp.Forwards[0]
+	switch op {
+	case "forward_start":
+		return fmt.Sprintf("forward %s started: %s %s → %s on %s", info.ID, info.Kind, info.Listen, info.Target, info.Host)
+	case "forward_stop":
+		return fmt.Sprintf("forward %s stopped: %s %s on %s", info.ID, info.Kind, info.Listen, info.Host)
+	}
+	return ""
 }
 
 // handleForwardOp answers forward_start, forward_stop and forward_list on the
