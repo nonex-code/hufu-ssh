@@ -182,6 +182,21 @@ func (a *Auth) SetPassword(pw string) {
 	a.rawPassword = ""
 }
 
+// SetPassphrase stores a literal key passphrase, dropping any env:/file:
+// reference the old value was written as, for the same reason SetPassword
+// exists: what the human just typed is what gets saved.
+func (a *Auth) SetPassphrase(pp string) {
+	a.Passphrase = pp
+	a.rawPassphrase = ""
+}
+
+// SetPassword stores a literal elevate password (the sudo/su one), dropping
+// any env:/file: reference the old value was written as.
+func (e *Elevate) SetPassword(pw string) {
+	e.Password = pw
+	e.rawPassword = ""
+}
+
 // PassphraseRef is the form the user wrote for the key passphrase.
 func (a Auth) PassphraseRef() string {
 	if a.rawPassphrase != "" {

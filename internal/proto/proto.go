@@ -65,6 +65,10 @@ const (
 	// OpAISessionSave stores one AI panel conversation (ai_session_list and
 	// ai_session_delete read and remove them).
 	OpAISessionSave = "ai_session_save"
+	// OpAIMemorySave writes the AI's long-term memory file (ai.memory.path of
+	// the vault config): the notes the model carries into every conversation,
+	// which config_get returns under ai_memory.
+	OpAIMemorySave = "ai_memory_save"
 	// OpUploadDir / OpDownloadDir copy a whole local/remote directory tree over
 	// the session's SFTP channel; OpWriteString writes one text file (the
 	// editor's save). They belong to the fs_* family: the same session argument
@@ -228,21 +232,27 @@ const (
 // Error codes. The client maps these onto process exit codes so an AI can
 // branch without parsing prose.
 const (
-	ErrUsage       = "usage"
-	ErrConfig      = "config"
-	ErrDaemonDown  = "daemon_unavailable"
-	ErrConnect     = "connect_failed"
-	ErrAuth        = "auth_failed"
-	ErrHostKey     = "host_key_mismatch"
-	ErrUnknownHost = "unknown_host"
-	ErrBlocked     = "blocked"
-	ErrRemote      = "remote_failed"
-	ErrTransfer    = "transfer_failed"
-	ErrTimeout     = "timeout"
-	ErrPathDenied  = "path_denied"
-	ErrUnsupported = "unsupported"
-	ErrElevation   = "elevation_failed"
-	ErrElevDenied  = "elevation_denied"
+	ErrUsage      = "usage"
+	ErrConfig     = "config"
+	ErrDaemonDown = "daemon_unavailable"
+	ErrConnect    = "connect_failed"
+	ErrAuth       = "auth_failed"
+	ErrHostKey    = "host_key_mismatch"
+	// ErrUnknownHostKey is a first meeting: the host presented a key that is
+	// not pinned anywhere yet. It is its own code — not host_key_mismatch —
+	// because nothing is wrong: a front end offers to trust the fingerprint
+	// (the Error.HostKey carries it), while a mismatch shows got vs want and
+	// asks the human to check.
+	ErrUnknownHostKey = "unknown_host_key"
+	ErrUnknownHost    = "unknown_host"
+	ErrBlocked        = "blocked"
+	ErrRemote         = "remote_failed"
+	ErrTransfer       = "transfer_failed"
+	ErrTimeout        = "timeout"
+	ErrPathDenied     = "path_denied"
+	ErrUnsupported    = "unsupported"
+	ErrElevation      = "elevation_failed"
+	ErrElevDenied     = "elevation_denied"
 	// ErrApprovalDenied: a human said no.
 	ErrApprovalDenied = "approval_denied"
 	// ErrApprovalTimeout: nobody answered in time.
@@ -268,6 +278,23 @@ type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Host    string `json:"host,omitempty"`
+	// HostKey carries the structured host-key facts when Code is
+	// ErrUnknownHostKey or ErrHostKey: a front end needs to know WHICH
+	// fingerprint to pin (HostKey.Fingerprint) or WHICH key was presented and
+	// which was pinned (HostKey.Got / HostKey.Want) to draw the trust dialog
+	// without parsing the message text.
+	HostKey *HostKeyInfo `json:"host_key,omitempty"`
+}
+
+// HostKeyInfo is the structured host-key detail of an unknown_host_key or
+// host_key_mismatch refusal. Fingerprint is set for a first meeting (the
+// fingerprint the host presented); Got and Want are set for a mismatch.
+// Host is the host:port the key belongs to.
+type HostKeyInfo struct {
+	Host        string `json:"host,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Got         string `json:"got,omitempty"`
+	Want        string `json:"want,omitempty"`
 }
 
 // Approval is a request for a human decision, pushed to attached front ends.
@@ -470,7 +497,7 @@ func (r Response) ExitCodeFor() int {
 		return ExitUsage
 	case ErrDaemonDown:
 		return ExitDaemon
-	case ErrLocked, ErrHostKey, ErrAuth, ErrConnect, ErrUnlockRequired:
+	case ErrLocked, ErrHostKey, ErrUnknownHostKey, ErrAuth, ErrConnect, ErrUnlockRequired:
 		return ExitConnect
 	case ErrBlocked, ErrPathDenied, ErrElevDenied,
 		ErrApprovalDenied, ErrApprovalUnavailable:

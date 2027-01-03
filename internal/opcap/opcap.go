@@ -228,7 +228,7 @@ func buildTable() map[string]rule {
 		// them is admin, never a machine kind (a paired ai/mcp device never
 		// holds admin).
 		"settings_set", "completer_abbr_add", "completer_abbr_delete", "completer_prefs", "completer_clear_host",
-		"ops_status_save",
+		"ops_status_save", "ai_memory_save",
 	)
 	add(adminHuman(), "unlock", "vault_lock", "vault_passwd", "monitor_purge", "device_list", "device_revoke")
 

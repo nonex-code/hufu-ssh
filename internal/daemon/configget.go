@@ -21,11 +21,17 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
 	"sort"
+	"strings"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
+
+// aiMemoryViewMax caps the memory text config_get returns (and ai_memory_save
+// accepts): the memory file is a handful of notes, not a dump.
+const aiMemoryViewMax = 1 << 20
 
 // handleConfigGet answers config_get: the sanitized catalogue and its rev.
 func (s *Server) handleConfigGet(req proto.Request) proto.Response {
@@ -87,6 +93,7 @@ func configView(cfg *config.Config) (json.RawMessage, error) {
 	} else {
 		out["ai"] = nil
 	}
+	out["ai_memory"] = aiMemoryView(cfg)
 
 	mcp := map[string]any{}
 	if err := roundTripJSON(cfg.MCP, &mcp); err != nil {
@@ -110,6 +117,30 @@ func configView(cfg *config.Config) (json.RawMessage, error) {
 
 	out["rev"] = cfg.ConfigRev
 	return json.Marshal(out)
+}
+
+// aiMemoryView is the AI long-term memory block config_get carries beside the
+// ai.* settings: whether it is on, the resolved path on the server machine,
+// and the text of the file itself (capped, "" when the file does not exist).
+// The memory file is plain notes for the model, not a secret.
+func aiMemoryView(cfg *config.Config) map[string]any {
+	v := map[string]any{"enabled": false, "path": "", "text": ""}
+	if cfg == nil || cfg.AI == nil {
+		return v
+	}
+	v["enabled"] = cfg.AI.Memory.Enabled
+	p := strings.TrimSpace(cfg.AI.Memory.Path)
+	v["path"] = p
+	if p == "" {
+		return v
+	}
+	if data, err := os.ReadFile(p); err == nil {
+		if len(data) > aiMemoryViewMax {
+			data = data[:aiMemoryViewMax]
+		}
+		v["text"] = string(data)
+	}
+	return v
 }
 
 // sanitizedHost renders one host the way it may leave the daemon: the vault's

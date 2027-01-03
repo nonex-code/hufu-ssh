@@ -65,7 +65,11 @@ func (s *Server) handleHostTest(ctx context.Context, req proto.Request) proto.Re
 		if code == "" || code == proto.ErrInternal {
 			code = proto.ErrConnect
 		}
-		return fail(code, msg, req.Host)
+		resp := fail(code, msg, req.Host)
+		if resp.Error != nil {
+			resp.Error.HostKey = hostKeyDetail(err)
+		}
+		return resp
 	}
 	return proto.Response{OK: true, Host: req.Host}
 }

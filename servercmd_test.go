@@ -62,3 +62,19 @@ func TestEmbeddedServerRefusesListen(t *testing.T) {
 		t.Fatalf("embedded flags: %v", err)
 	}
 }
+
+// --no-unlock starts the embedded server locked: it holds no vault key until a
+// local client sends unlock (create:true on a first run). It is a boolean flag
+// of the embedded form, and --listen stays refused beside it.
+func TestEmbeddedServerAcceptsNoUnlock(t *testing.T) {
+	f, err := parseFlags([]string{"--no-unlock", "--endpoint", "/tmp/x.sock", "--vault", "/tmp/v"}, embeddedFlags)
+	if err != nil {
+		t.Fatalf("--no-unlock must be accepted: %v", err)
+	}
+	if !f.bool("no-unlock") {
+		t.Fatal("--no-unlock parsed as false")
+	}
+	if _, err := parseFlags([]string{"--no-unlock", "--listen", "127.0.0.1:7443"}, embeddedFlags); err == nil {
+		t.Fatal("--listen must stay rejected with --no-unlock")
+	}
+}

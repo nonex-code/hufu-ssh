@@ -423,9 +423,14 @@ func (s *Server) handleSessionOp(ctx context.Context, mc *muxConn, req proto.Req
 		pty, err := s.openSessionPTY(ctx, a.Host, a.Cols, a.Rows)
 		if err != nil {
 			// Whatever went wrong opening the shell is passed through as it
-			// is: an unknown host is unknown_host, not connect_failed.
+			// is: an unknown host is unknown_host, not connect_failed; a host
+			// key meeting carries the structured HostKey detail.
 			code, msg := codeOf(err)
-			return fail(code, msg, a.Host), ""
+			resp := fail(code, msg, a.Host)
+			if resp.Error != nil {
+				resp.Error.HostKey = hostKeyDetail(err)
+			}
+			return resp, ""
 		}
 		se := &session{id: "s-" + newID()[:8], host: a.Host, pty: pty, srv: s,
 			writer: mc.id, writerLabel: deviceLabel(mc.dev), outs: map[string]*sessionOut{}}

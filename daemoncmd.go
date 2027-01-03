@@ -172,6 +172,9 @@ func cmdServer(args []string) int {
 var embeddedFlags = map[string]bool{
 	"vault": true, "endpoint": true,
 	"idle-lock": true, "no-idle-lock": false, "audit-log": true,
+	// --no-unlock starts the server locked: it holds no vault key until a
+	// local client sends unlock (with create:true on a first run).
+	"no-unlock": false,
 }
 
 func cmdServerEmbedded(args []string) int {
@@ -183,7 +186,75 @@ func cmdServerEmbedded(args []string) int {
 		fatalf("unexpected argument %q", f.pos[0])
 	}
 	lg := log.New(openAgentLog(), "hufu-ssh server embedded: ", log.LstdFlags)
+	if f.bool("no-unlock") {
+		return runEmbeddedLocked(f, lg)
+	}
 	return runAutoAgent(f, lg)
+}
+
+// runEmbeddedLocked is `server embedded --no-unlock`: the same local endpoint
+// and daemon, but the process does NOT open the vault. It starts locked, with
+// an empty catalogue, and serves only server_info / unlock / vault_lock until
+// a local client unlocks it — the window sending unlock with create:true on a
+// first run (the daemon seals the first vault with the passphrase it was
+// given), or the passphrase on a later one. No prompt here, so a headless or
+// service-started instance never blocks on a terminal.
+func runEmbeddedLocked(f *flags, lg *log.Logger) int {
+	ep, err := endpointFor(f)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	vp, err := agent.DefaultVaultPath(f.str("vault", ""))
+	if err != nil {
+		fatalf("%v", err)
+	}
+	var override time.Duration
+	if v := f.str("idle-lock", ""); v != "" {
+		d, perr := time.ParseDuration(v)
+		if perr != nil {
+			fatalf("--idle-lock: %v", perr)
+		}
+		override = d
+	}
+	plain, err := config.EmptyPayload()
+	if err != nil {
+		fatalf("%v", err)
+	}
+	cfg, err := config.Parse(plain, filepath.Dir(vp))
+	if err != nil {
+		fatalf("config: %v", err)
+	}
+	switch {
+	case f.bool("no-idle-lock"):
+		cfg.Defaults.IdleLock = -1
+	case override != 0:
+		cfg.Defaults.IdleLock = config.Duration(override)
+	}
+	srv, err := daemon.New(daemon.Options{
+		Config:      cfg,
+		Endpoint:    ep,
+		VaultPath:   vp,
+		Logger:      lg,
+		AuditPath:   f.str("audit-log", ""),
+		MFAPrompt:   prompt.MFA,
+		SessionInit: true,
+		OwnVault:    true,
+		VaultKey:    "",
+	})
+	if err != nil {
+		fatalf("%v", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	lg.Printf("vault %s locked (--no-unlock)", vp)
+	lg.Printf("endpoint %s", ep)
+	lg.Printf("waiting for a local client to unlock (unlock with create:true seals the first vault)")
+	if err := srv.Serve(ctx); err != nil {
+		lg.Printf("stopped: %v", err)
+		return 1
+	}
+	lg.Printf("stopped, keys dropped")
+	return 0
 }
 
 // openAgentLog opens ~/.hufu-ssh/agent.log for the embedded server. A failure
