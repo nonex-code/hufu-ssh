@@ -109,8 +109,7 @@ func (s *Server) handleExec(ctx context.Context, req proto.Request) proto.Respon
 
 	jumpPath, res, err := s.runWithReconnect(ctx, h, run)
 	if err != nil {
-		code, msg := codeOf(err)
-		resp := fail(code, msg, req.Host)
+		resp := failErr(err, req.Host)
 		resp.JumpPath = jumpPath
 		return resp
 	}

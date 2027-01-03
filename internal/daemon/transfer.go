@@ -92,8 +92,7 @@ func (s *Server) handleUploadOnce(ctx context.Context, req proto.Request, h *con
 
 	client, jumpPath, entry, err := s.acquire(ctx, h, false)
 	if err != nil {
-		code, msg := codeOf(err)
-		return fail(code, msg, req.Host)
+		return failErr(err, req.Host)
 	}
 	defer s.release(entry)
 
@@ -160,9 +159,20 @@ func (s *Server) handleUploadOnce(ctx context.Context, req proto.Request, h *con
 	}
 
 	sum := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(dst, sum), src)
+	// Progress frames go out on the mux connection that asked (nil on the
+	// legacy path: prog is nil and nothing is emitted).
+	prog := xferProgress(ctx, proto.OpUpload, local, remote, srcInfo.Size())
+	var reader io.Reader = src
+	if prog != nil {
+		prog(offset)
+		reader = &progressReader{r: src, done: offset, emit: prog}
+	}
+	written, copyErr := io.Copy(io.MultiWriter(dst, sum), reader)
 	written += offset
 	closeErr := dst.Close()
+	if prog != nil {
+		prog(written)
+	}
 	if copyErr != nil {
 		return fail(proto.ErrTransfer, "write remote: "+copyErr.Error(), req.Host)
 	}
@@ -249,8 +259,7 @@ func (s *Server) handleDownloadOnce(ctx context.Context, req proto.Request, h *c
 
 	client, jumpPath, entry, err := s.acquire(ctx, h, false)
 	if err != nil {
-		code, msg := codeOf(err)
-		return fail(code, msg, req.Host)
+		return failErr(err, req.Host)
 	}
 	defer s.release(entry)
 
@@ -300,9 +309,18 @@ func (s *Server) handleDownloadOnce(ctx context.Context, req proto.Request, h *c
 	}
 
 	sum := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(dst, sum), src)
+	prog := xferProgress(ctx, proto.OpDownload, local, remote, remoteInfo.Size())
+	var reader io.Reader = src
+	if prog != nil {
+		prog(offset)
+		reader = &progressReader{r: src, done: offset, emit: prog}
+	}
+	written, copyErr := io.Copy(io.MultiWriter(dst, sum), reader)
 	written += offset
 	closeErr := dst.Close()
+	if prog != nil {
+		prog(written)
+	}
 	if copyErr != nil {
 		return fail(proto.ErrTransfer, "write local: "+copyErr.Error(), req.Host)
 	}

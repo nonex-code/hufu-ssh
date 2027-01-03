@@ -124,6 +124,7 @@ func TestRequiredTable(t *testing.T) {
 		{"policy_save", []string{"admin"}, false},
 		{"policy_delete", []string{"admin"}, false},
 		{"ops_status_save", []string{"admin"}, false},
+		{"ai_memory_save", []string{"admin"}, false},
 		{"settings_get", []string{"read"}, true},
 		{"settings_set", []string{"admin"}, false},
 		{"completer_prefs", []string{"admin"}, false},
@@ -175,7 +176,7 @@ func TestGroupCounts(t *testing.T) {
 		"session+human": 20,
 		"forward":       1,
 		"forward+human": 2,
-		"admin":         23,
+		"admin":         24,
 		"admin+human":   6,
 	}
 	got := map[string]int{}

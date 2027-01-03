@@ -981,6 +981,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleOpsStatusOp(req)
 	case proto.OpAISessionSave, proto.OpAISessionRead:
 		return s.handleAISessionOp(req)
+	case proto.OpAIMemorySave:
+		return s.handleAIMemorySave(req)
 	case proto.OpPolicyList, proto.OpPolicySave, proto.OpPolicyDelete:
 		return s.handlePolicyOp(ctx, req)
 	case proto.OpDeviceList, proto.OpDeviceRevoke:
@@ -1136,8 +1138,9 @@ func (s *Server) handlePing(ctx context.Context, req proto.Request) proto.Respon
 	}
 	jumpPath, res, err := s.runWithReconnect(ctx, h, run)
 	if err != nil {
-		code, msg := codeOf(err)
-		return fail(code, msg, req.Host)
+		resp := failErr(err, req.Host)
+		resp.JumpPath = jumpPath
+		return resp
 	}
 	if res.timedOut {
 		return fail(proto.ErrTimeout, fmt.Sprintf("ping timed out after %s", s.config().Timeout(h)), req.Host)
