@@ -20,18 +20,18 @@ func cmdCheck(args []string) int {
 	spec := map[string]bool{"endpoint": true, "pack": true, "profile": true, "facts": true}
 	f, err := parseFlags(args, spec)
 	if err != nil {
-		return failResp(proto.OpExec, proto.ErrUsage, err.Error())
+		return failResp("check", proto.ErrUsage, err.Error())
 	}
 	if len(f.pos) > 1 {
-		return failResp(proto.OpExec, proto.ErrUsage, "usage: hufu-ssh check <host> --pack NAME [--facts FILE]")
+		return failResp("check", proto.ErrUsage, "usage: hufu-ssh check <host> --pack NAME [--facts FILE]")
 	}
 	packName, profileName := f.str("pack", ""), f.str("profile", "")
 	switch {
 	case packName == "" && profileName == "":
-		return failResp(proto.OpExec, proto.ErrUsage,
+		return failResp("check", proto.ErrUsage,
 			"one of --pack or --profile is required (usage: hufu-ssh check <host> --pack NAME [--facts FILE])")
 	case packName != "" && profileName != "":
-		return failResp(proto.OpExec, proto.ErrUsage, "--pack and --profile are mutually exclusive")
+		return failResp("check", proto.ErrUsage, "--pack and --profile are mutually exclusive")
 	}
 	host := ""
 	if len(f.pos) == 1 {
@@ -43,7 +43,7 @@ func cmdCheck(args []string) int {
 		// Offline: no dial, the snapshot file is the whole input.
 		loaded, err := facts.LoadFile(path)
 		if err != nil {
-			return failResp(proto.OpExec, proto.ErrConfig, err.Error())
+			return failResp("check", proto.ErrConfig, err.Error())
 		}
 		snap = loaded
 		if host == "" {
@@ -51,12 +51,12 @@ func cmdCheck(args []string) int {
 		}
 	} else {
 		if host == "" {
-			return failResp(proto.OpExec, proto.ErrUsage,
+			return failResp("check", proto.ErrUsage,
 				"usage: hufu-ssh check <host> --pack NAME [--facts FILE]")
 		}
 		ep, err := endpointFor(f)
 		if err != nil {
-			return failResp(proto.OpExec, proto.ErrConfig, err.Error())
+			return failResp("check", proto.ErrConfig, err.Error())
 		}
 		collected, resp, ok := collectFacts(context.Background(), ep, host, "check")
 		if !ok {
@@ -74,18 +74,18 @@ func cmdCheck(args []string) int {
 	if packName != "" {
 		p, err := checks.LoadPack(packName)
 		if err != nil {
-			return failResp(proto.OpExec, proto.ErrConfig, err.Error())
+			return failResp("check", proto.ErrConfig, err.Error())
 		}
 		findings = checks.RunPack(p, snap)
 		ran = append(ran, p.ID)
 	} else {
 		p, err := checks.LoadProfile(profileName)
 		if err != nil {
-			return failResp(proto.OpExec, proto.ErrConfig, err.Error())
+			return failResp("check", proto.ErrConfig, err.Error())
 		}
 		findings, err = checks.RunProfile(p, snap)
 		if err != nil {
-			return failResp(proto.OpExec, proto.ErrConfig, err.Error())
+			return failResp("check", proto.ErrConfig, err.Error())
 		}
 		ran = append(ran, p.Packs...)
 	}
@@ -97,6 +97,7 @@ func cmdCheck(args []string) int {
 	}
 	out := map[string]any{
 		"ok":                 true,
+		"action":             "check",
 		"host":               host,
 		"packs":              ran,
 		"verdict":            verdict,
