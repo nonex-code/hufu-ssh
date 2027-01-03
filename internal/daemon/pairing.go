@@ -102,6 +102,37 @@ func (l *DeviceLedger) Lookup(pub ed25519.PublicKey) (serverauth.Device, bool) {
 	return d, ok
 }
 
+// ByID resolves a device by its id. It re-reads server.json first, so a
+// revoke takes effect immediately, and it includes entries that hold no usable
+// public key — a browser device authenticated by a web token has none, and the
+// mTLS Lookup skips it. A revoked device is reported as not found.
+func (l *DeviceLedger) ByID(id string) (serverauth.Device, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return serverauth.Device{}, false
+	}
+	if l.dir != "" {
+		load, err := servconf.LoadServer(l.dir)
+		if err != nil {
+			return serverauth.Device{}, false
+		}
+		for _, d := range load.TrustedDevices() {
+			if d.ID == id && !d.Revoked {
+				return serverauth.Device{ID: d.ID, Name: d.Name, Kind: d.Kind, Caps: append([]string(nil), d.Caps...)}, true
+			}
+		}
+		return serverauth.Device{}, false
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	for _, d := range l.devices {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return serverauth.Device{}, false
+}
+
 // ParseDevicePubKey reads a device's Ed25519 public key from the string the
 // pairing protocol uses: "ed25519:<base64 of the raw 32 bytes>" (the form
 // `hufu-ssh connect` sends and server.json stores). A bare base64/hex key and
