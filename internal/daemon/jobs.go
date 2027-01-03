@@ -75,6 +75,9 @@ type job struct {
 	cancel   context.CancelFunc
 	// done is closed when the goroutine that runs the job has returned.
 	done chan struct{}
+	// onDone, when set before the job's goroutine starts, runs at the end of
+	// that goroutine before done is closed.
+	onDone func()
 }
 
 func jobTime(t time.Time) string {
@@ -107,15 +110,33 @@ func (j *job) setQueued(host string, pos int) {
 }
 
 // closeDone marks the job's goroutine finished (a no-op when called twice).
+// A hook registered with setOnDone runs first, in the job's own goroutine, so
+// a waiter on done also sees everything the hook recorded (the scheduler
+// records a scheduled run's outcome there).
 func (j *job) closeDone() {
 	if j.done == nil {
 		return
+	}
+	j.mu.Lock()
+	hook := j.onDone
+	j.onDone = nil
+	j.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
 	select {
 	case <-j.done:
 	default:
 		close(j.done)
 	}
+}
+
+// setOnDone registers fn to run when the job's goroutine is about to finish.
+// It must be called before the goroutine that runs the job starts.
+func (j *job) setOnDone(fn func()) {
+	j.mu.Lock()
+	j.onDone = fn
+	j.mu.Unlock()
 }
 
 // setRunning marks the moment the job is actually working: the first host of
@@ -929,6 +950,13 @@ func jobOutcome(ctx context.Context, ok bool, summary string) (string, string) {
 
 // startRunbookJob answers runbook_run: one host, one runbook, as a job.
 func (s *Server) startRunbookJob(ctx context.Context, req proto.Request, raw json.RawMessage) proto.Response {
+	return s.startRunbookJobHook(ctx, req, raw, nil)
+}
+
+// startRunbookJobHook is startRunbookJob with an optional hook that runs when
+// the job's goroutine is about to finish (the scheduler records the run's
+// outcome there, before the job's done channel closes).
+func (s *Server) startRunbookJobHook(ctx context.Context, req proto.Request, raw json.RawMessage, onDone func(*job)) proto.Response {
 	var a runbookJobArgs
 	if err := json.Unmarshal(opArgs(raw), &a); err != nil {
 		return fail(proto.ErrUsage, "runbook_run: the arguments are not a JSON object", req.Host)
@@ -945,6 +973,9 @@ func (s *Server) startRunbookJob(ctx context.Context, req proto.Request, raw jso
 	}
 	changing := !a.DryRun
 	j, jctx := s.newJob("runbook_run", a.Host, src, runID, []string{a.Host}, changing)
+	if onDone != nil {
+		j.setOnDone(func() { onDone(j) })
+	}
 	go s.runRunbookJob(jctx, j, a, runID, changing)
 	return proto.Response{OK: true, Host: req.Host, Job: j.id}
 }

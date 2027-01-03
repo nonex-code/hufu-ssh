@@ -416,10 +416,17 @@ func (s *Server) saveSchedule(req proto.Request, a scheduleArgs) proto.Response 
 		// reset. The one exception is the cadence itself — when every or at
 		// changes, the old slot means nothing and the cadence starts again.
 		sc.id = a.ID
-		sc.created = old.created
 		sc.lastRun, sc.lastJob, sc.state, sc.errMsg = old.lastRun, old.lastJob, old.state, old.errMsg
 		if old.every == sc.every && old.at == sc.at {
+			// Same cadence: the schedule keeps its anchor (its creation, or the
+			// last slot it was due at) and so its next slot.
+			sc.created = old.created
 			sc.lastPlanned = old.lastPlanned
+		} else {
+			// A new cadence restarts the count from this save. Keeping the old
+			// anchor (created or last_planned) would put next_at in the past and
+			// let the next tick report the edit itself as a missed slot (W6-B S2).
+			sc.created = s.scheduleNowTime()
 		}
 	}
 	s.schedules.add(sc)
@@ -517,9 +524,14 @@ func (s *Server) tickSchedule(id string, now time.Time) {
 	s.fireSchedule(sc, due, now)
 }
 
-// fireSchedule starts the scheduled run as a job and records what came of it.
+// fireSchedule starts the scheduled run as a job and records the slot. The
+// slot is announced as ok when the run got under way; the state that
+// schedule_list reports afterwards follows the job: the job's own completion
+// records its outcome on the schedule (recordScheduledOutcome, run before the
+// job's done channel closes), so "ok" never stands for a run that failed
+// (W6-B S1).
 func (s *Server) fireSchedule(sc schedule, due, now time.Time) {
-	jobID, err := s.startScheduledRun(sc)
+	j, err := s.startScheduledRun(sc)
 	if err != nil {
 		s.schedules.update(sc.id, func(s2 *schedule) {
 			s2.lastPlanned = due
@@ -532,55 +544,103 @@ func (s *Server) fireSchedule(sc schedule, due, now time.Time) {
 	s.schedules.update(sc.id, func(s2 *schedule) {
 		s2.lastPlanned = due
 		s2.lastRun = now
-		s2.lastJob = jobID
+		s2.lastJob = j.id
 		s2.state = proto.ScheduleOK
 		s2.errMsg = ""
 	})
 }
 
+// recordScheduledOutcome writes what a scheduled job came to on its schedule:
+// done leaves it ok, failed records the job's error text, cancelled says so. A
+// newer slot that fired while this job ran wins (the schedule no longer points
+// at this job), and a clean run whose ok is already recorded writes nothing.
+func (s *Server) recordScheduledOutcome(id string, j *job) {
+	info := j.info()
+	state := proto.ScheduleOK
+	errMsg := ""
+	switch info.State {
+	case jobDone:
+	case jobCancelled:
+		state, errMsg = proto.ScheduleFailed, "the scheduled run was cancelled"
+	default:
+		state = proto.ScheduleFailed
+		if info.Error != nil && info.Error.Code != "" {
+			errMsg = info.Error.Code
+			if info.Error.Message != "" {
+				errMsg += ": " + info.Error.Message
+			}
+		} else {
+			errMsg = info.Summary
+		}
+		if errMsg == "" {
+			errMsg = "the scheduled run failed (" + info.State + ")"
+		}
+	}
+	sc, ok := s.schedules.snapshot(id)
+	if !ok || sc.lastJob != j.id || (sc.state == state && sc.errMsg == errMsg) {
+		return
+	}
+	s.schedules.update(id, func(s2 *schedule) {
+		if s2.lastJob != j.id {
+			return
+		}
+		s2.state = state
+		s2.errMsg = errMsg
+	})
+}
+
 // startScheduledRun starts the job of one due slot. Both targets go through
 // the ordinary job path: the runbook one is the runbook_run job the mux op
-// starts, the health one is a job over the health op.
-func (s *Server) startScheduledRun(sc schedule) (string, error) {
+// starts, the health one is a job over the health op. The job is returned so
+// its outcome can be recorded on the schedule.
+func (s *Server) startScheduledRun(sc schedule) (*job, error) {
 	switch sc.target {
 	case proto.ScheduleTargetRunbook:
 		return s.startScheduledRunbook(sc)
 	case proto.ScheduleTargetHealth:
-		return s.startScheduledHealth(sc), nil
+		return s.startScheduledHealth(sc)
 	}
-	return "", fmt.Errorf("unknown schedule target %q", sc.target)
+	return nil, fmt.Errorf("unknown schedule target %q", sc.target)
 }
 
 // startScheduledRunbook starts the dry-run runbook job exactly as a client
 // would, with the server as its source. A read-only job takes no change lock.
-func (s *Server) startScheduledRunbook(sc schedule) (string, error) {
+func (s *Server) startScheduledRunbook(sc schedule) (*job, error) {
 	args, err := json.Marshal(map[string]any{
 		"host": sc.host, "runbook": sc.runbook, "dry_run": true,
 		"run_id": fmt.Sprintf("run-%s-%s", sc.runbook, sc.id),
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	ctx := withRequestSource(context.Background(), proto.SourceServer)
-	resp := s.startRunbookJob(ctx, proto.Request{
+	resp := s.startRunbookJobHook(ctx, proto.Request{
 		Op: "runbook_run", Host: sc.host, Source: proto.SourceServer, Tool: "schedule", SessionID: "schedule-" + sc.id,
-	}, args)
+	}, args, func(j *job) { s.recordScheduledOutcome(sc.id, j) })
 	if !resp.OK || resp.Job == "" {
 		if resp.Error != nil {
-			return "", fmt.Errorf("%s: %s", resp.Error.Code, resp.Error.Message)
+			return nil, fmt.Errorf("%s: %s", resp.Error.Code, resp.Error.Message)
 		}
-		return "", fmt.Errorf("the runbook job did not start")
+		return nil, fmt.Errorf("the runbook job did not start")
 	}
-	return resp.Job, nil
+	j := s.jobs.get(resp.Job)
+	if j == nil {
+		return nil, fmt.Errorf("the runbook job %s is not in the registry", resp.Job)
+	}
+	return j, nil
 }
 
 // startScheduledHealth starts one health sample as a job. The op is health,
 // which the daemon serves on the mux path too; the job records the outcome so
-// the jobs topic and job_get show scheduled runs like any other job.
-func (s *Server) startScheduledHealth(sc schedule) string {
+// the jobs topic and job_get show scheduled runs like any other job. Whether
+// the sample worked (an unknown host, a refused connection) is the job's
+// terminal state, not an error this function can refuse up front: the job's
+// completion records it on the schedule (recordScheduledOutcome).
+func (s *Server) startScheduledHealth(sc schedule) (*job, error) {
 	j, jctx := s.newJob("health", sc.host, proto.SourceServer, "schedule-"+sc.id, []string{sc.host}, false)
+	j.setOnDone(func() { s.recordScheduledOutcome(sc.id, j) })
 	go s.runHealthJob(jctx, j, sc.host)
-	return j.id
+	return j, nil
 }
 
 // runHealthJob runs the health op once for one host and finishes the job.

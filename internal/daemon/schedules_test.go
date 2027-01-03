@@ -431,3 +431,111 @@ func TestSchedulerLoopFiresAndStops(t *testing.T) {
 		t.Fatalf("jobs after Shutdown = %d, want 1 (the loop must have stopped)", got)
 	}
 }
+
+// A scheduled run that fails records the failure on the schedule: the state
+// follows the job's terminal state and carries the job's error text, so "ok"
+// never stands for a run that failed (W6-B S1).
+func TestFailedScheduledRunIsRecordedAsFailed(t *testing.T) {
+	// An empty catalogue: the health sample for this host fails with
+	// unknown_host inside the job.
+	s := newTestServer(t, nil, "correct-horse")
+	t.Cleanup(func() {
+		for _, j := range s.jobs.all() {
+			select {
+			case <-j.done:
+			case <-time.After(3 * time.Second):
+			}
+		}
+	})
+	save := scheduleSave(t, s, map[string]any{"target": "health", "host": "nope-host", "every": "1m"})
+	id := save.Schedules[0].ID
+	now := time.Now()
+	backdate(t, s, id, now.Add(-90*time.Second), time.Time{})
+	s.runDueSchedules(now)
+
+	waitFor(t, "the schedule to record the failed run", func() bool {
+		rows := scheduleList(t, s)
+		return len(rows) == 1 && rows[0].State == proto.ScheduleFailed
+	})
+	// The outcome is written to schedules.json as well: wait for that write so
+	// the test's temp dir is not removed under it.
+	waitFor(t, "the failed run to reach schedules.json", func() bool {
+		raw, err := os.ReadFile(s.schedules.path)
+		return err == nil && strings.Contains(string(raw), proto.ScheduleFailed)
+	})
+	rows := scheduleList(t, s)
+	if rows[0].Job == "" {
+		t.Fatalf("the failed run did not record its job: %+v", rows[0])
+	}
+	if !strings.Contains(rows[0].Error, proto.ErrUnknownHost) {
+		t.Fatalf("schedule error = %q, want the job's %s", rows[0].Error, proto.ErrUnknownHost)
+	}
+	info := jobInfoOf(t, s, rows[0].Job)
+	if info.State != proto.JobFailed {
+		t.Fatalf("job state = %q, want failed", info.State)
+	}
+}
+
+// A healthy run leaves the schedule ok once the job has ended, with no error.
+func TestSuccessfulScheduledRunStaysOK(t *testing.T) {
+	s, _, _ := scheduleTestServer(t)
+	save := scheduleSave(t, s, map[string]any{"target": "health", "host": "h1", "every": "1m"})
+	id := save.Schedules[0].ID
+	now := time.Now()
+	backdate(t, s, id, now.Add(-90*time.Second), time.Time{})
+	s.runDueSchedules(now)
+	rows := scheduleList(t, s)
+	if len(rows) != 1 || rows[0].Job == "" {
+		t.Fatalf("the due slot did not fire: %+v", rows)
+	}
+	j := s.jobs.get(rows[0].Job)
+	select {
+	case <-j.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the scheduled health job did not finish")
+	}
+	waitFor(t, "the schedule to record the successful run", func() bool {
+		rows := scheduleList(t, s)
+		return len(rows) == 1 && rows[0].State == proto.ScheduleOK && rows[0].Error == ""
+	})
+}
+
+// Changing a schedule's cadence restarts the count from the save: next_at is
+// in the future and the next tick does not report the edit itself as a missed
+// slot (W6-B S2).
+func TestCadenceChangeMovesNextAtIntoTheFuture(t *testing.T) {
+	s, _, _ := scheduleTestServer(t)
+	save := scheduleSave(t, s, map[string]any{"target": "health", "host": "h1", "every": "5m"})
+	id := save.Schedules[0].ID
+	now := time.Now()
+	// A schedule created two hours ago, last due five minutes ago.
+	backdate(t, s, id, now.Add(-2*time.Hour), now.Add(-5*time.Minute))
+
+	upd := scheduleSave(t, s, map[string]any{"id": id, "target": "health", "host": "h1", "every": "1h"})
+	if !upd.OK || len(upd.Schedules) != 1 {
+		t.Fatalf("schedule_save = %+v", upd)
+	}
+	next := parseJobTime(upd.Schedules[0].NextAt)
+	if !next.After(now) {
+		t.Fatalf("next_at after the cadence change = %q, want a slot in the future", upd.Schedules[0].NextAt)
+	}
+	// The next ticks neither call it a miss nor start a job.
+	s.runDueSchedules(now)
+	s.runDueSchedules(now.Add(2 * time.Second))
+	rows := scheduleList(t, s)
+	if rows[0].State == proto.ScheduleMissed || strings.Contains(rows[0].Error, "missed") {
+		t.Fatalf("a cadence change was reported as a missed slot: %+v", rows[0])
+	}
+	if got := len(s.jobs.list()); got != 0 {
+		t.Fatalf("a cadence change started %d job(s), want 0", got)
+	}
+
+	// A save that keeps the cadence keeps the anchor too: next_at does not move.
+	kept := scheduleSave(t, s, map[string]any{"id": id, "target": "health", "host": "h1", "every": "1h"})
+	if !kept.OK || len(kept.Schedules) != 1 {
+		t.Fatalf("schedule_save (same cadence) = %+v", kept)
+	}
+	if kept.Schedules[0].NextAt != upd.Schedules[0].NextAt {
+		t.Fatalf("a same-cadence save moved next_at: %q -> %q", upd.Schedules[0].NextAt, kept.Schedules[0].NextAt)
+	}
+}
