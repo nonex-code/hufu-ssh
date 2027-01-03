@@ -129,7 +129,7 @@ hufu-ssh version
 | 6 | agent 不可用 |
 | 124 | 超时 |
 
-较新的错误码沿用上表：`config_stale`、`session_gone`、`not_writer`、`approval_already_decided` 这类走默认的 **1**；`approval_timeout` 与 `timeout` 走 **124**；`approval_unavailable` 与 `approval_denied` 走 **5**。
+较新的错误码沿用上表：`config_stale`、`session_gone`、`not_writer`、`approval_already_decided` 走 **1**，**其它没有列出的错误码同样走默认的 1**；`unlock_required`（vault 锁着且没人能问主密码）走 **2**；`approval_timeout` 与 `timeout` 走 **124**；`approval_unavailable` 与 `approval_denied` 走 **5**。
 
 CLI/MCP 发现端点不存在时会自动拉起 `hufu-ssh agent --auto`，由它询问主密码。
 
@@ -241,9 +241,10 @@ AI Copilot 有两种形态、同一份对话：**主窗口的页面标签**（�
 
 **服务单元。** `hufu-ssh server --print-unit systemd|launchd|windows` 把 unit / plist / Windows 服务定义的文本打到 stdout（只打印、不落盘），重定向到哪个文件由你决定。
 
-**协议能力（客户端可见的部分）。** 网络路径是 NDJSON 的 `hello` + 多路复用帧，可订阅 8 个主题：`approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config`（每个主题还要对得上的权能）。其中 `jobs` 主题**目前没有事件**：作业注册表随执行面在后续版本落地。交互会话是协议能力：`session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close`——目前只有经客户端协议（后续客户端）可用，CLI 还没有对应命令。
+**协议能力（客户端可见的部分）。** 网络路径是 NDJSON 的 `hello` + 多路复用帧，可订阅 8 个主题：`approvals` / `audit` / `sessions` / `forwards` / `alerts` / `monitor` / `jobs` / `config`（每个主题还要对得上的权能）。今天真有事件的是 `approvals`、`sessions`、`forwards`、`jobs`、`config`，以及随告警与审计落地一起上线的 `alerts`、`audit`；`monitor` 主题是**保留**的——订阅它不报错，但目前没有发布者。交互会话是协议能力：`session_open` / `attach_session` / `session_input` / `session_resize` / `session_lease` / `session_close`——目前只有经客户端协议（后续客户端）可用，CLI 还没有对应命令。
 **只读查询与并发约定。** `audit_query` 读审计（`{since, until, host, actor, source, op, tool, session, result, device, format, limit, cursor}`，`format` 是 `json` / `jsonl` / `csv`，CSV 仍是 19 列）；`alerts_query` 读告警事件（`read` 权能，按 `host` / `severity` / `state` / `since` / `until` 过滤，默认 200 条、最多 1000）。写配置的 `config_edit` 可以带 `if_rev`：目录在上次读取之后被改过就回 `config_stale`（退出码 1，响应里带当前 `rev`，改动**没有**生效）；成功的读写响应都带 `rev`，目录一改就广播 `config_changed`。
 **监控与告警在服务端。** `monitor.mode` 决定什么时候采样：`while_session`（默认，和以前一样——有会话才采）、`always`（服务端常驻采样，谁都不必连着）、`off`（不采）。样本仍落在 `~/.hufu-ssh/monitor/`（`raw-<日>.<pid>.jsonl.gz`），`monitor.retain_days` 大于 0 时按天裁剪。告警的 Fresh / Cleared 各落一行 `alerts-YYYY-MM-DD.jsonl.gz`（与样本共用 `retain_days`）。外发 webhook 默认关：`notify.webhook{url, enabled, min_severity}`，`min_severity` 是 `warning`（默认）或 `critical`；4xx 不重试，5xx 退避重试 3 次后放弃并**只写一条审计**（`op=notify`、`tool=webhook`、`actor=system`）；URL 存在 vault 里，`config show` 显示为 `***`，`doctor` 不解锁 vault，所以这一项它永远只报 `webhook: unknown`（并提示去看配置里的 `notify.webhook`）。没有任何 op 或 AI 工具能改 webhook，只能在服务端机器上改配置。
+**服务端调度器。** `schedule_list` / `schedule_save` / `schedule_delete` 把「定时跑一次只读检查」放到服务端：目标只有两种——`health`（采一次健康快照）和 `runbook`（跑一个脚本库脚本的 dry-run），所以定时跑**永远不会改主机**。`schedule_list` 要 `read` 权能，存 / 删要 `admin`。节奏是 `every`（如 `5m`，从上一次计划时间或创建时算）或 `at`（服务器本地时区的 `HH:MM`），二者只能给一个。每条报 `state`（`pending` / `ok` / `failed` / `missed`）、起到的 `job`、`last_planned_at` / `last_run_at` / `next_at` 与 `error`；服务端停机期间**错过的槽位不补跑**（记 `missed`，下一次就是下一个槽位），改 `every` / `at` 不会把没跑的槽误报成 `missed`。调度表落在数据目录的 `schedules.json`，原子写。
 **备份与恢复。** `hufu-ssh server backup --out FILE [--data-dir DIR] [--no-ai-sessions] [--no-facts] [--monitor-days N]` 把服务端数据目录打成一个 tar.gz，`hufu-ssh server restore FILE --data-dir DIR [--force]` 恢复它。备份里有 vault（密文，所以打包不需要主密码）、`server.json`、审计日志与轮转档、`policies/`、`runbooks/`、`ops-status.json`、`scheduler/`、`ai-sessions/`、`facts/`、`monitor/`；**没有** `server-state.json`（可丢弃的运行态，恢复它会复活过期的锁）。恢复是严格的：每个文件先按 MANIFEST 里的 sha256 校验、schema 比本版本新就拒、目标非空要 `--force`、有服务端正在用的目录直接拒，解出来的树一律 0700 目录 / 0600 文件。**`server.key` 不在备份里**：恢复到一台没有 `server.key` 的机器（或空目录）时，新起的 `serve` 会自己生成新的服务器密钥，已 pin 过旧指纹的客户端需要重新配对；恢复不会删目标目录里已有的 `server.key`，所以原机就地覆盖恢复通常还留着原来的 pin。要保住原密钥就自己按 0600 单独备份它。恢复的输出 JSON 里带一个 `server_key` 字段说明这件事（备份的 MANIFEST 里对应 `not_carried: ["server.key"]`；`excluded` 仍然只列 `server-state.json`）。
 
 **会话上的 SFTP（`fs_*`）。** 会话打开后，列目录、看属性、改名、建目录、删文件都是服务端 op：`fs_list` / `fs_stat` / `fs_rename` / `fs_mkdir` / `fs_rm`，每个都带 `session`，走该会话自己的 SFTP 通道（`session` 权能、human-only）；`fs_mkdir` 有 `all`（连父目录一起建），`fs_rm` 有 `recursive`。写类各记一条带 device 的审计；会话不存在或已回收回 `session_gone`。
