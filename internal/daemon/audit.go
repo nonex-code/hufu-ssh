@@ -82,6 +82,10 @@ type auditLog struct {
 	retention time.Duration
 	now       func() time.Time
 	redact    func(string) string
+	// onWrite is told about every row that landed in the file, exactly as it
+	// was written (the audit subscription topic publishes it). Called without
+	// the trail's mutex held; nil means nobody follows the topic.
+	onWrite func(auditEntry)
 	// openedAt is when the active file was created. It cannot come from the
 	// file's mtime because every append refreshes that, so an active daemon
 	// would never reach the daily rotation threshold.
@@ -103,7 +107,8 @@ func newAuditLog(path string, lg *log.Logger) *auditLog {
 }
 
 // write appends one entry. A daemon built without an audit log (tests, mostly)
-// simply drops it.
+// simply drops it. A row that landed on disk is also handed to onWrite (the
+// audit subscription topic), outside the lock.
 func (a *auditLog) write(e auditEntry) {
 	if a == nil || a.path == "" {
 		return
@@ -114,13 +119,26 @@ func (a *auditLog) write(e auditEntry) {
 		return
 	}
 	line = append(line, '\n')
+	if !a.appendRow(line) {
+		return
+	}
+	// The subscription topic carries the very row that was just written. The
+	// publish happens after the mutex is released so a slow subscriber never
+	// holds up the trail.
+	if a.onWrite != nil {
+		a.onWrite(e)
+	}
+}
 
+// appendRow appends one encoded line to the trail and reports whether it
+// landed on disk.
+func (a *auditLog) appendRow(line []byte) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
 		a.warnOnce(err)
-		return
+		return false
 	}
 	now := a.nowTime()
 	a.rotateLocked(now, int64(len(line)))
@@ -130,16 +148,17 @@ func (a *auditLog) write(e auditEntry) {
 	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		a.warnOnce(err)
-		return
+		return false
 	}
 	defer f.Close()
 	if _, err := f.Write(line); err != nil {
 		a.warnOnce(err)
-		return
+		return false
 	}
 	if a.openedAt.IsZero() {
 		a.openedAt = now
 	}
+	return true
 }
 
 // redacted scrubs every free-text field. The response path and the log path do

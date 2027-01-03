@@ -91,3 +91,31 @@ func TestListenRefusesANonSocketAtTheEndpoint(t *testing.T) {
 		t.Fatalf("the file must be left alone: %v", err)
 	}
 }
+
+// The single-instance lock belongs to the endpoint, not to its directory: two
+// different sockets in one directory are two endpoints and must both be able
+// to listen (W8-J1). Before, a directory-level agent.lock refused the second.
+func TestTwoEndpointsInOneDirectoryBothListen(t *testing.T) {
+	dir := t.TempDir()
+	a := FromAddr(filepath.Join(dir, "a.sock"))
+	b := FromAddr(filepath.Join(dir, "b.sock"))
+	la, err := a.Listen()
+	if err != nil {
+		t.Fatalf("listen on a: %v", err)
+	}
+	defer la.Close()
+	lb, err := b.Listen()
+	if err != nil {
+		t.Fatalf("listen on b in the same directory as a: %v", err)
+	}
+	defer lb.Close()
+	for _, p := range []string{a.Addr + ".lock", b.Addr + ".lock"} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("lock file %s: %v", p, err)
+		}
+	}
+	// The same endpoint still refuses a second server.
+	if _, err := a.Listen(); err == nil || !errors.Is(err, ErrEndpointInUse) {
+		t.Fatalf("second listen on a = %v, want ErrEndpointInUse", err)
+	}
+}

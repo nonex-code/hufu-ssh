@@ -53,7 +53,11 @@ type Options struct {
 	// catalogue, re-seals the vault and swaps the live catalogue in — the very
 	// read-modify-write the window's editors use, serialised. A daemon without
 	// it (a test server, a credential-free front end) refuses the edit.
-	OnConfigWrite func(fn func(*config.Config) error) error
+	//
+	// note carries the extra fields of the config_changed event (summary,
+	// action); a writer that also publishes the event uses it, one that does
+	// not (the embedded agent, which has no bus of its own) ignores it.
+	OnConfigWrite func(fn func(*config.Config) error, note map[string]any) error
 	// OnListen runs once the endpoint is accepting connections.
 	OnListen func()
 	// RedactTokens also masks well-known token shapes (Bearer creds, AWS
@@ -135,9 +139,14 @@ type Server struct {
 	initCache     map[string]string
 	onListen      func()
 	pinHostKey    func(alias, fingerprint string) error
-	onConfigWrite func(fn func(*config.Config) error) error
-	mfaPrompt     MFAPrompt
-	pool          *connPool
+	onConfigWrite func(fn func(*config.Config) error, note map[string]any) error
+	// ownConfigWriter is true when onConfigWrite is this server's own writer
+	// (ownConfigWrite): that path bumps the revision and publishes
+	// config_changed itself. A writer handed in from outside (the embedded
+	// agent's UpdateConfig) is published after the fact by writeConfig.
+	ownConfigWriter bool
+	mfaPrompt       MFAPrompt
+	pool            *connPool
 
 	hostDialMu   sync.Mutex
 	hostDialSems map[string]chan struct{}
@@ -162,6 +171,13 @@ type Server struct {
 	// (monitor.save). Nil until the first such host opens a session.
 	monitorMu      sync.Mutex
 	monitorWriters map[string]*monitorWriter
+
+	// Monitor workers (monitor.mode "always"): watchCtx is the Serve context
+	// they run under (nil before Serve), watchCancels maps a host alias to its
+	// worker's cancel so SetConfig can start a new one and stop a stale one.
+	watchMu      sync.Mutex
+	watchCtx     context.Context
+	watchCancels map[string]context.CancelFunc
 
 	// Temporary connections the window opened without saving them. They are
 	// resolved by hostFor alongside the catalogue, and are never written to it.
@@ -299,6 +315,12 @@ func New(opts Options) (*Server, error) {
 	s.healthBySh = map[*Shell]*healthSampler{}
 	s.audit = newAuditLog(auditPath, s.log)
 	s.audit.redact = s.redact
+	// Every audit row that lands on disk goes out on the audit subscription
+	// topic as written (subscribing needs the audit capability: opcap
+	// TopicRequired).
+	s.audit.onWrite = func(e auditEntry) {
+		s.bus.publishValue(wire.TopicAudit, e)
+	}
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
 	s.hub.redact = s.redact
 	// Approvals also travel over the mux path: every subscriber of the
@@ -354,6 +376,7 @@ func New(opts Options) (*Server, error) {
 		// edit or a first-use host-key pin without the window process.
 		if s.onConfigWrite == nil {
 			s.onConfigWrite = s.ownConfigWrite
+			s.ownConfigWriter = true
 		}
 		if s.pinHostKey == nil {
 			s.pinHostKey = s.ownPinHostKey
@@ -473,6 +496,9 @@ func (s *Server) SetConfig(cfg *config.Config) {
 	if s.pool != nil {
 		s.pool.closeAll()
 	}
+	// A host that became monitor.mode "always" gets its background worker now,
+	// and one that stopped being always loses it (W8-H4).
+	s.syncMonitorWorkers()
 }
 
 // TestHost dials a host that is not (or not yet) in the catalogue, as the
@@ -644,6 +670,7 @@ func (s *Server) Shutdown() {
 		s.sessions.closeAll()
 		// So do the tunnels: a forward outlives a client, never the server.
 		s.closeAllForwards()
+		s.stopMonitorWorkers()
 		if s.logFile != nil {
 			_ = s.logFile.Close()
 		}

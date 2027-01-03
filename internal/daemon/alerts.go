@@ -27,6 +27,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/monitor"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
 // Alert store file names: alerts-YYYY-MM-DD.jsonl.gz (one gzip member per
@@ -149,6 +150,17 @@ func appendAlert(dir string, rec alertRecord) error {
 		return err
 	}
 	return f.Close()
+}
+
+// publishAlert tells the alerts subscription topic about one row that was just
+// written to the alerts store: the row itself (plus the seq and epoch the bus
+// adds), the same fields the file got. A daemon without a bus (a bare Server
+// in a unit test) says nothing.
+func (s *Server) publishAlert(rec alertRecord) {
+	if s.bus == nil {
+		return
+	}
+	s.bus.publishValue(wire.TopicAlerts, rec)
 }
 
 // readAlerts reads every alerts file of one host directory.

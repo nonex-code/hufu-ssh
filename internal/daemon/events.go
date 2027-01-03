@@ -34,6 +34,11 @@ type eventSub struct {
 	owner  string
 	topics map[string]bool
 	sink   eventSink
+	// deliverMu serialises the frames handed to this subscription's sink. A
+	// replay and a live publish must never interleave: subscribe takes it
+	// before the subscription becomes visible (so a live event waits for the
+	// replay to finish), publish takes it for the one frame it delivers.
+	deliverMu sync.Mutex
 }
 
 // eventBus is the server's publish/subscribe hub for the eight wire topics.
@@ -47,6 +52,14 @@ type eventBus struct {
 	ring   map[string][]eventRec
 	subs   map[string]*eventSub
 }
+
+// Which topics carry events: approvals (server.go), alerts (watch.go, one row
+// per Fresh alert), audit (audit.go, every row written), config (vault.go /
+// configedit.go), sessions (sessions.go), jobs (jobs.go) and forwards
+// (forwards.go). `monitor` is reserved: it is subscribable (a read capability)
+// and has an epoch like the rest, but this build publishes nothing on it.
+// A client must treat it as a quiet topic, not as a stream that is about to
+// speak.
 
 func newEventBus(epochs map[string]string) *eventBus {
 	return &eventBus{
@@ -76,26 +89,46 @@ func (b *eventBus) publish(topic string, event map[string]any) {
 		ring = ring[len(ring)-eventRingCap:]
 	}
 	b.ring[topic] = ring
-	type target struct {
-		id   string
-		sink eventSink
-	}
-	targets := make([]target, 0, len(b.subs))
+	targets := make([]*eventSub, 0, len(b.subs))
 	for _, sub := range b.subs {
 		if sub.topics[topic] {
-			targets = append(targets, target{id: sub.id, sink: sub.sink})
+			targets = append(targets, sub)
 		}
 	}
 	b.mu.Unlock()
 
-	for _, t := range targets {
-		ok := t.sink(&wire.Frame{Kind: wire.KindEvent, Event: &wire.Event{
-			Sub: t.id, Topic: topic, Event: raw,
+	for _, sub := range targets {
+		ok := sub.send(&wire.Frame{Kind: wire.KindEvent, Event: &wire.Event{
+			Sub: sub.id, Topic: topic, Event: raw,
 		}})
 		if !ok {
-			b.dropSub(t.id)
+			b.dropSub(sub.id)
 		}
 	}
+}
+
+// publishValue publishes one event given as a value rather than a map: the
+// audit and alert rows go out as the very struct written to disk. It is
+// turned into the JSON object it is on disk so the bus can add seq and epoch
+// like to any other event.
+func (b *eventBus) publishValue(topic string, value any) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return
+	}
+	b.publish(topic, payload)
+}
+
+// send hands one frame to the subscription's sink with its delivery lock held,
+// so frames of one subscription arrive in the order they were handed over.
+func (sub *eventSub) send(frame *wire.Frame) bool {
+	sub.deliverMu.Lock()
+	defer sub.deliverMu.Unlock()
+	return sub.sink(frame)
 }
 
 // hasSubscriber reports whether any live subscription follows topic. The
@@ -116,13 +149,17 @@ func (b *eventBus) hasSubscriber(topic string) bool {
 // subscribe registers a subscription and replays the retained events of each
 // topic whose `since` entry is present (an explicit 0 means "from the oldest
 // event still retained"; an omitted topic means "from now on").
+//
+// The replay is guaranteed to be written before any live event: the
+// subscription's delivery lock is held from before it becomes visible until
+// the last replayed frame is out, so a publish that lands in between waits
+// instead of overtaking it.
 func (b *eventBus) subscribe(subID, owner string, topics []string, since map[string]int64, sink eventSink) {
 	b.mu.Lock()
 	sub := &eventSub{id: subID, owner: owner, topics: map[string]bool{}, sink: sink}
 	for _, t := range topics {
 		sub.topics[t] = true
 	}
-	b.subs[subID] = sub
 	type replay struct {
 		topic string
 		raw   json.RawMessage
@@ -139,11 +176,17 @@ func (b *eventBus) subscribe(subID, owner string, topics []string, since map[str
 			}
 		}
 	}
+	sub.deliverMu.Lock()
+	b.subs[subID] = sub
 	b.mu.Unlock()
 
 	for _, f := range replayFrames {
-		sink(&wire.Frame{Kind: wire.KindEvent, Event: &wire.Event{Sub: subID, Topic: f.topic, Event: f.raw}})
+		if !sink(&wire.Frame{Kind: wire.KindEvent, Event: &wire.Event{Sub: subID, Topic: f.topic, Event: f.raw}}) {
+			b.dropSub(subID)
+			break
+		}
 	}
+	sub.deliverMu.Unlock()
 }
 
 // dropSub removes one subscription.
@@ -199,6 +242,10 @@ func parseSince(raw json.RawMessage) (map[string]int64, error) {
 
 // handleSubscribe creates the subscription whose id is the request id: events
 // and the closing frame are addressed by it (design #369).
+//
+// Every topic in wire.Topics is accepted when the device holds its capability
+// (opcap.TopicRequired), but `monitor` is reserved: nothing is published on it
+// in this build (see the note beside eventBus).
 func (s *Server) handleSubscribe(mc *muxConn, id string, raw json.RawMessage) proto.Response {
 	var body struct {
 		Topics []string        `json:"topics"`

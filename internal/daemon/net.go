@@ -107,6 +107,13 @@ func (s *Server) serverInfo(dev wire.DeviceIdentity) wire.ServerInfo {
 	return info
 }
 
+// lockedMessage is the ErrLocked text a caller sees. It used to tell the
+// operator to unlock on the server machine with `hufu-ssh serve`, which the
+// single-instance endpoint lock then refuses (a second serve on the same
+// endpoint is ErrEndpointInUse): the working ways are to restart serve and
+// enter the passphrase again, or the unlock op when remote unlock is on.
+const lockedMessage = "the vault is locked: restart `hufu-ssh serve` on the server machine (Ctrl-C, then enter the master passphrase there), or send `unlock` when remote unlock is enabled"
+
 // lockedRefuses reports whether a request must be refused because the vault
 // is locked. The three ops that keep working are exactly the ones that ask
 // about the server and the ones that can open it again.
@@ -271,7 +278,7 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 		return proto.Response{Error: perr, Host: req.Host}, ""
 	}
 	if s.lockedRefuses(req.Op) {
-		return fail(proto.ErrLocked, "the vault is locked: unlock it on the server machine with `hufu-ssh serve`, or over `unlock` when remote unlock is enabled", req.Host), ""
+		return fail(proto.ErrLocked, lockedMessage, req.Host), ""
 	}
 	switch req.Op {
 	case "subscribe":
@@ -371,9 +378,15 @@ func (s *Server) serveLegacy(conn net.Conn, bc *bufConn, raw json.RawMessage, ne
 		return
 	}
 	if s.lockedRefuses(req.Op) {
+		// A request refused because the vault is locked is still a request the
+		// front end made: it lands in the trail like any other refusal, the way
+		// the mux path's recordMux writes one (W8-A4).
+		resp := fail(proto.ErrLocked, lockedMessage, req.Host)
+		resp.Action = req.Op
+		s.record(context.Background(), req, resp, newID()[:12])
 		enc := json.NewEncoder(conn)
 		enc.SetEscapeHTML(false)
-		_ = enc.Encode(fail(proto.ErrLocked, "the vault is locked", req.Host))
+		_ = enc.Encode(resp)
 		return
 	}
 	release, err := s.acquireSlot(context.Background())
