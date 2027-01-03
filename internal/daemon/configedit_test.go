@@ -25,7 +25,7 @@ func configEditServer(t *testing.T, doc string) (*Server, func() *config.Config)
 		Config:    cfg,
 		VaultPath: dir + "/vault",
 		AuditPath: dir + "/audit.log",
-		OnConfigWrite: func(fn func(*config.Config) error) error {
+		OnConfigWrite: func(fn func(*config.Config) error, _ map[string]any) error {
 			data, err := cur.Marshal()
 			if err != nil {
 				return err

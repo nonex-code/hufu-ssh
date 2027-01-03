@@ -37,6 +37,10 @@ type ClientInfo struct {
 // ServerInfo is what a server is and what it can do. The hello answer is the
 // authoritative copy; the server_info request returns the same structure, so a
 // client that missed the answer (or a repeated read) sees identical fields.
+//
+// Epoch covers every topic in Topics. An epoch says "this topic's sequence
+// numbers start here", not "events are flowing": `monitor` is reserved and
+// publishes nothing in this build (see Topics).
 type ServerInfo struct {
 	Proto     int               `json:"proto"`
 	MinProto  int               `json:"min_proto"`

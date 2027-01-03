@@ -10,6 +10,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -123,9 +124,13 @@ func Open(opts Options) (*Agent, error) {
 		// A catalogue edit a model-facing front end asked for (OpConfigEdit:
 		// hosts, groups, forwards, clusters) is applied through the same
 		// serialised read-modify-write the window's editors use, so the vault
-		// is re-sealed by the only process that holds the key.
-		OnConfigWrite: a.UpdateConfig,
-		OnListen:      func() { a.readyOnce.Do(func() { close(a.ready) }) },
+		// is re-sealed by the only process that holds the key. The note (the
+		// config_changed fields) is ignored here: the daemon layer announces
+		// the revision after UpdateConfig returned.
+		OnConfigWrite: func(fn func(*config.Config) error, _ map[string]any) error {
+			return a.UpdateConfig(fn)
+		},
+		OnListen: func() { a.readyOnce.Do(func() { close(a.ready) }) },
 	})
 	if err != nil {
 		return nil, err
@@ -197,20 +202,38 @@ func (a *Agent) pinHostKey(alias, fingerprint string) error {
 			return nil
 		}
 		h.HostKey = fingerprint
-		// Pinning a key rewrites the vault: it is a catalogue revision too,
-		// the same way the serve form's ownPinHostKey bumps it.
-		cfg.ConfigRev++
 		return nil
 	})
 }
 
 // saveLocked is SaveConfig with the write lock already held.
+//
+// It is the one place a catalogue revision moves in the embedded form: every
+// edit the window makes goes through UpdateConfig and every host-key pin the
+// daemon makes on first use goes through pinHostKey, and both end here. One
+// write of changed content is one revision (cfg.ConfigRev++) — an edit that
+// changed nothing writes nothing and moves nothing. A daemon that only drives
+// the agent (no serve form) has no event bus to tell: the config subscription
+// topic is published by the daemon layer, not here.
 func (a *Agent) saveLocked(cfg *config.Config) error {
 	a.mu.Lock()
 	password, path := a.password, a.vaultPath
+	cur := a.cfg
 	a.mu.Unlock()
 
 	data, err := cfg.Marshal()
+	if err != nil {
+		return err
+	}
+	if cur != nil {
+		if curData, cerr := cur.Marshal(); cerr == nil && bytes.Equal(curData, data) {
+			// Nothing changed (a pin that decided nothing, a no-op edit): no
+			// write, no revision, no swap.
+			return nil
+		}
+	}
+	cfg.ConfigRev++
+	data, err = cfg.Marshal()
 	if err != nil {
 		return err
 	}

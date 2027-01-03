@@ -505,3 +505,44 @@ func TestHostLocksAreFIFO(t *testing.T) {
 		t.Fatalf("second granted = %q, want c", second)
 	}
 }
+
+// Cancelling a running job publishes exactly one job.done: job_cancel records
+// the terminal state and tells the topic once, and the runner's own finishJob
+// then finds the job already terminal and says nothing (W8-E1).
+func TestCancelRunningJobPublishesOneDone(t *testing.T) {
+	s, fake, sink := jobTestServer(t)
+	release := fake.hold("h1", cluster.ToolCommand)
+	id := startJobOp(t, s, "cluster_run", map[string]any{"hosts": []string{"h1"}, "cmd": "sleep 99"})
+	waitFor(t, "the job to reach the fake host", func() bool { return fake.countFor("h1") == 1 })
+
+	resp := s.handleJobOp(context.Background(), proto.Request{Op: "job_cancel", Job: id}, nil)
+	if !resp.OK || len(resp.Jobs) != 1 || resp.Jobs[0].State != jobCancelled {
+		t.Fatalf("job_cancel = %+v", resp)
+	}
+	release()
+	j := s.jobs.get(id)
+	select {
+	case <-j.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the cancelled job's goroutine never returned")
+	}
+	waitFor(t, "the job.done event", func() bool {
+		for _, ev := range sink.events(wire.TopicJobs) {
+			if ev["type"] == "job.done" && ev["job"] == id {
+				return true
+			}
+		}
+		return false
+	})
+	// Give a second, stale publish every chance to show up.
+	time.Sleep(50 * time.Millisecond)
+	dones := 0
+	for _, ev := range sink.events(wire.TopicJobs) {
+		if ev["type"] == "job.done" && ev["job"] == id {
+			dones++
+		}
+	}
+	if dones != 1 {
+		t.Fatalf("job.done events for a cancelled job = %d, want 1", dones)
+	}
+}

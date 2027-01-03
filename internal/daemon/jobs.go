@@ -179,12 +179,13 @@ func jobRowOf(r cluster.BatchResult) proto.JobRow {
 	}
 }
 
-// finish moves the job to a terminal state once; a second call is a no-op.
-func (j *job) finish(state, summary string, result json.RawMessage, errCode, errMsg string) {
+// finish moves the job to a terminal state once and reports whether this call
+// is the one that did it; a second call is a no-op that reports false.
+func (j *job) finish(state, summary string, result json.RawMessage, errCode, errMsg string) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if proto.JobTerminal(j.state) {
-		return
+		return false
 	}
 	if !j.queuedAt.IsZero() {
 		j.queuedMs += time.Since(j.queuedAt).Milliseconds()
@@ -198,6 +199,7 @@ func (j *job) finish(state, summary string, result json.RawMessage, errCode, err
 		j.result = result
 	}
 	j.errCode, j.errMsg = errCode, errMsg
+	return true
 }
 
 // cancelJob asks the job to stop and reports whether it was still running.
@@ -586,8 +588,14 @@ func (s *Server) newJob(op, label, src, session string, hosts []string, changing
 }
 
 // finishJob records the outcome, persists it and tells the jobs topic.
+//
+// Only the call that actually moved the job to a terminal state writes and
+// publishes: job_cancel may have recorded the cancellation first, and the
+// job.done event must go out once per job, not once per path that tried.
 func (s *Server) finishJob(j *job, state, summary string, result json.RawMessage, errCode, errMsg string) {
-	j.finish(state, summary, result, errCode, errMsg)
+	if !j.finish(state, summary, result, errCode, errMsg) {
+		return
+	}
 	s.jobs.save()
 	info := j.info()
 	s.publishJob(j, map[string]any{
@@ -741,9 +749,13 @@ func (s *Server) jobCancel(req proto.Request, raw json.RawMessage) proto.Respons
 	}
 	// The goroutine notices the cancelled context and records the terminal
 	// state; a queued job leaves the queue right away, so record it here too.
-	j.finish(jobCancelled, "cancelled by job_cancel", nil, "", "")
-	s.jobs.save()
-	go s.finishJobPublish(j)
+	// Whichever path moves the job to cancelled owns the one save and the one
+	// job.done event; the runner's finishJob then finds it already terminal and
+	// stays quiet.
+	if j.finish(jobCancelled, "cancelled by job_cancel", nil, "", "") {
+		s.jobs.save()
+		go s.finishJobPublish(j)
+	}
 	return proto.Response{OK: true, Host: req.Host, Job: j.id, Jobs: []proto.JobInfo{j.info()}}
 }
 

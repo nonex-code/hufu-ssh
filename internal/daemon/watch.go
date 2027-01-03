@@ -170,6 +170,11 @@ func (s *Server) recordWorkerAlerts(alias string, alerts []health.Alert, firstAt
 		if dir != "" {
 			if err := appendAlert(dir, rec); err != nil {
 				s.log.Printf("alerts: host %s: %v", alias, err)
+			} else {
+				// The alerts subscription topic carries the row that just
+				// landed on disk: a firing alert or its recovery, never a
+				// raw sample (see publishAlert).
+				s.publishAlert(rec)
 			}
 		}
 		s.deliverWebhook(alias, al, now)

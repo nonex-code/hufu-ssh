@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/vault"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
 // The vault in the server form ("hufu-ssh serve"): the daemon holds the master
@@ -73,7 +75,13 @@ func (s *Server) unlockVault(passphrase string) error {
 // itself (OwnVault): the same read-modify-write agent.saveLocked does in the
 // window process — round trip through the parser, re-seal, then swap the live
 // catalogue in.
-func (s *Server) ownConfigWrite(fn func(*config.Config) error) error {
+//
+// It is the one place the serve form's catalogue revision moves: one write of
+// changed content is one revision, and the config subscription topic is told
+// once, after the write landed (note carries the config_edit fields: summary,
+// action). A write whose content did not change (a pin that decided nothing)
+// rewrites nothing, moves nothing and announces nothing.
+func (s *Server) ownConfigWrite(fn func(*config.Config) error, note map[string]any) error {
 	s.vaultSaveMu.Lock()
 	defer s.vaultSaveMu.Unlock()
 	s.vaultMu.Lock()
@@ -94,6 +102,17 @@ func (s *Server) ownConfigWrite(fn func(*config.Config) error) error {
 	if err := fn(fresh); err != nil {
 		return err
 	}
+	next, err := fresh.Marshal()
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(next, data) {
+		// Nothing changed: no write, no revision, no event.
+		return nil
+	}
+	// The revision belongs to the write that landed, not to the editor: every
+	// caller of this path (config_edit, first-use pins) gets it exactly once.
+	fresh.ConfigRev++
 	out, err := fresh.Marshal()
 	if err != nil {
 		return err
@@ -110,11 +129,50 @@ func (s *Server) ownConfigWrite(fn func(*config.Config) error) error {
 		return err
 	}
 	s.SetConfig(clean)
+	s.publishConfigChanged(clean.ConfigRev, note)
 	return nil
 }
 
+// writeConfig runs one catalogue edit through whichever writer this daemon
+// has. The serve form's own writer bumps the revision and publishes
+// config_changed itself; a writer handed in from outside (the embedded agent's
+// UpdateConfig, which has no bus of its own) is announced here when the rev
+// moved, so the config topic is told exactly once per write either way.
+func (s *Server) writeConfig(fn func(*config.Config) error, note map[string]any) error {
+	if s.ownConfigWriter {
+		return s.ownConfigWrite(fn, note)
+	}
+	before := s.config().ConfigRev
+	if err := s.onConfigWrite(fn, note); err != nil {
+		return err
+	}
+	if rev := s.config().ConfigRev; rev != before {
+		s.publishConfigChanged(rev, note)
+	}
+	return nil
+}
+
+// publishConfigChanged tells every subscriber of the config topic that the
+// catalogue moved. note carries the config_edit fields (summary, action); a
+// pin has none. A daemon without a bus (a bare Server in a test) says nothing.
+func (s *Server) publishConfigChanged(rev int64, note map[string]any) {
+	if s.bus == nil {
+		return
+	}
+	ev := map[string]any{"type": "config_changed", "rev": rev}
+	for k, v := range note {
+		if k == "type" || k == "rev" {
+			continue
+		}
+		ev[k] = v
+	}
+	s.bus.publish(wire.TopicConfig, ev)
+}
+
 // ownPinHostKey persists a key trusted on first use into the vault, the same
-// decision the window's trust dialog records.
+// decision the window's trust dialog records. ownConfigWrite moves the
+// revision and announces the change: a pin rewrites the vault like any other
+// edit.
 func (s *Server) ownPinHostKey(alias, fingerprint string) error {
 	return s.ownConfigWrite(func(cfg *config.Config) error {
 		h := cfg.Hosts[alias]
@@ -122,10 +180,8 @@ func (s *Server) ownPinHostKey(alias, fingerprint string) error {
 			return nil
 		}
 		h.HostKey = fingerprint
-		// Pinning a key rewrites the vault: it is a catalogue revision too.
-		cfg.ConfigRev++
 		return nil
-	})
+	}, map[string]any{"summary": "pinned host key for " + alias})
 }
 
 // bumpLastUse is called on every request so the idle timer does not fire while
