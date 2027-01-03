@@ -125,8 +125,8 @@ func (st *scheduleStore) add(sc *schedule) {
 		st.order = append(st.order, sc.id)
 	}
 	st.items[sc.id] = sc
+	st.saveLocked()
 	st.mu.Unlock()
-	st.save()
 }
 
 func (st *scheduleStore) get(id string) *schedule {
@@ -145,10 +145,10 @@ func (st *scheduleStore) remove(id string) bool {
 			break
 		}
 	}
-	st.mu.Unlock()
 	if ok {
-		st.save()
+		st.saveLocked()
 	}
+	st.mu.Unlock()
 	return ok
 }
 
@@ -173,17 +173,18 @@ func (st *scheduleStore) ids() []string {
 }
 
 // update runs fn on the schedule under the store's lock and persists the
-// result. It reports false when the schedule is gone.
+// result — the change and the file that records it are one step, so two
+// writers racing cannot leave an older state on disk than in memory (W6-B
+// P1). It reports false when the schedule is gone.
 func (st *scheduleStore) update(id string, fn func(sc *schedule)) bool {
 	st.mu.Lock()
+	defer st.mu.Unlock()
 	sc := st.items[id]
 	if sc == nil {
-		st.mu.Unlock()
 		return false
 	}
 	fn(sc)
-	st.mu.Unlock()
-	st.save()
+	st.saveLocked()
 	return true
 }
 
@@ -198,20 +199,21 @@ func (st *scheduleStore) snapshot(id string) (schedule, bool) {
 	return *sc, true
 }
 
-// save writes the schedules to disk atomically (tmp + rename), the same shape
-// jobs.json uses: a crash must not leave half a file behind.
-func (st *scheduleStore) save() {
+// saveLocked writes the schedules to disk atomically (tmp + rename), the same
+// shape jobs.json uses: a crash must not leave half a file behind. The
+// store's lock is already held (add/remove/update), so the snapshot it writes
+// is the state those writers changed and no second writer can interleave its
+// tmp file or put an older snapshot back on disk.
+func (st *scheduleStore) saveLocked() {
 	if st == nil || st.path == "" {
 		return
 	}
-	st.mu.Lock()
 	rows := make([]proto.ScheduleInfo, 0, len(st.order))
 	for _, id := range st.order {
 		if sc := st.items[id]; sc != nil {
 			rows = append(rows, sc.info())
 		}
 	}
-	st.mu.Unlock()
 	raw, err := json.Marshal(rows)
 	if err != nil {
 		return
@@ -525,13 +527,14 @@ func (s *Server) tickSchedule(id string, now time.Time) {
 }
 
 // fireSchedule starts the scheduled run as a job and records the slot. The
-// slot is announced as ok when the run got under way; the state that
-// schedule_list reports afterwards follows the job: the job's own completion
-// records its outcome on the schedule (recordScheduledOutcome, run before the
-// job's done channel closes), so "ok" never stands for a run that failed
-// (W6-B S1).
+// slot (last_planned, last_run, last_job) is written on the schedule BEFORE
+// the job's goroutine starts, so a job can never finish before the schedule
+// points at it (W6-B P2). The state is announced as ok when the run got under
+// way; the job's own completion then records what it came to
+// (recordScheduledOutcome, run before the job's done channel closes), so "ok"
+// never stands for a run that failed (W6-B S1).
 func (s *Server) fireSchedule(sc schedule, due, now time.Time) {
-	j, err := s.startScheduledRun(sc)
+	j, start, err := s.startScheduledRun(sc)
 	if err != nil {
 		s.schedules.update(sc.id, func(s2 *schedule) {
 			s2.lastPlanned = due
@@ -548,6 +551,7 @@ func (s *Server) fireSchedule(sc schedule, due, now time.Time) {
 		s2.state = proto.ScheduleOK
 		s2.errMsg = ""
 	})
+	start()
 }
 
 // recordScheduledOutcome writes what a scheduled job came to on its schedule:
@@ -589,58 +593,58 @@ func (s *Server) recordScheduledOutcome(id string, j *job) {
 	})
 }
 
-// startScheduledRun starts the job of one due slot. Both targets go through
-// the ordinary job path: the runbook one is the runbook_run job the mux op
-// starts, the health one is a job over the health op. The job is returned so
-// its outcome can be recorded on the schedule.
-func (s *Server) startScheduledRun(sc schedule) (*job, error) {
+// startScheduledRun registers the job of one due slot and returns the
+// function that runs it. Both targets go through the ordinary job path: the
+// runbook one is the runbook_run job the mux op starts, the health one is a
+// job over the health op. Registering is separate from starting so the slot
+// can be recorded on the schedule before the job exists to finish (W6-B P2).
+func (s *Server) startScheduledRun(sc schedule) (*job, func(), error) {
 	switch sc.target {
 	case proto.ScheduleTargetRunbook:
 		return s.startScheduledRunbook(sc)
 	case proto.ScheduleTargetHealth:
 		return s.startScheduledHealth(sc)
 	}
-	return nil, fmt.Errorf("unknown schedule target %q", sc.target)
+	return nil, nil, fmt.Errorf("unknown schedule target %q", sc.target)
 }
 
-// startScheduledRunbook starts the dry-run runbook job exactly as a client
+// startScheduledRunbook registers the dry-run runbook job exactly as a client
 // would, with the server as its source. A read-only job takes no change lock.
-func (s *Server) startScheduledRunbook(sc schedule) (*job, error) {
+func (s *Server) startScheduledRunbook(sc schedule) (*job, func(), error) {
 	args, err := json.Marshal(map[string]any{
 		"host": sc.host, "runbook": sc.runbook, "dry_run": true,
 		"run_id": fmt.Sprintf("run-%s-%s", sc.runbook, sc.id),
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ctx := withRequestSource(context.Background(), proto.SourceServer)
-	resp := s.startRunbookJobHook(ctx, proto.Request{
+	resp, start := s.registerRunbookJob(ctx, proto.Request{
 		Op: "runbook_run", Host: sc.host, Source: proto.SourceServer, Tool: "schedule", SessionID: "schedule-" + sc.id,
 	}, args, func(j *job) { s.recordScheduledOutcome(sc.id, j) })
-	if !resp.OK || resp.Job == "" {
+	if !resp.OK || resp.Job == "" || start == nil {
 		if resp.Error != nil {
-			return nil, fmt.Errorf("%s: %s", resp.Error.Code, resp.Error.Message)
+			return nil, nil, fmt.Errorf("%s: %s", resp.Error.Code, resp.Error.Message)
 		}
-		return nil, fmt.Errorf("the runbook job did not start")
+		return nil, nil, fmt.Errorf("the runbook job did not start")
 	}
 	j := s.jobs.get(resp.Job)
 	if j == nil {
-		return nil, fmt.Errorf("the runbook job %s is not in the registry", resp.Job)
+		return nil, nil, fmt.Errorf("the runbook job %s is not in the registry", resp.Job)
 	}
-	return j, nil
+	return j, start, nil
 }
 
-// startScheduledHealth starts one health sample as a job. The op is health,
+// startScheduledHealth registers one health sample as a job. The op is health,
 // which the daemon serves on the mux path too; the job records the outcome so
 // the jobs topic and job_get show scheduled runs like any other job. Whether
 // the sample worked (an unknown host, a refused connection) is the job's
 // terminal state, not an error this function can refuse up front: the job's
 // completion records it on the schedule (recordScheduledOutcome).
-func (s *Server) startScheduledHealth(sc schedule) (*job, error) {
+func (s *Server) startScheduledHealth(sc schedule) (*job, func(), error) {
 	j, jctx := s.newJob("health", sc.host, proto.SourceServer, "schedule-"+sc.id, []string{sc.host}, false)
 	j.setOnDone(func() { s.recordScheduledOutcome(sc.id, j) })
-	go s.runHealthJob(jctx, j, sc.host)
-	return j, nil
+	return j, func() { go s.runHealthJob(jctx, j, sc.host) }, nil
 }
 
 // runHealthJob runs the health op once for one host and finishes the job.

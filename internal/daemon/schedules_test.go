@@ -539,3 +539,43 @@ func TestCadenceChangeMovesNextAtIntoTheFuture(t *testing.T) {
 		t.Fatalf("a same-cadence save moved next_at: %q -> %q", upd.Schedules[0].NextAt, kept.Schedules[0].NextAt)
 	}
 }
+
+// Changing a schedule and writing schedules.json are one step: concurrent
+// writers must never leave an older state on disk than in memory (W6-B P1).
+func TestScheduleStoreConcurrentUpdatesMatchDisk(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "schedules.json")
+	st := newScheduleStore(path)
+	st.add(&schedule{id: "sc-1", target: proto.ScheduleTargetHealth, host: "h1", every: time.Minute,
+		state: proto.SchedulePending, created: time.Now()})
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for n := 0; n < 100; n++ {
+				st.update("sc-1", func(sc *schedule) {
+					if (w+n)%2 == 0 {
+						sc.state, sc.errMsg = proto.ScheduleOK, ""
+					} else {
+						sc.state, sc.errMsg = proto.ScheduleFailed, "boom"
+					}
+				})
+			}
+		}(w)
+	}
+	wg.Wait()
+	want, ok := st.snapshot("sc-1")
+	if !ok {
+		t.Fatal("the schedule vanished")
+	}
+	reloaded := newScheduleStore(path)
+	got, ok := reloaded.snapshot("sc-1")
+	if !ok {
+		t.Fatal("schedules.json lost the schedule")
+	}
+	if got.state != want.state || got.errMsg != want.errMsg {
+		t.Fatalf("schedules.json says state=%q err=%q, the store says state=%q err=%q (a stale write won)",
+			got.state, got.errMsg, want.state, want.errMsg)
+	}
+}
