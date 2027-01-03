@@ -47,6 +47,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,6 +136,10 @@ type Handler struct {
 	// path without a file extension ("/hosts", "/sessions/3") serve
 	// index.html, so a client-side route survives a reload. A nil Static
 	// answers 404 for every static request.
+	//
+	// When the bundle's fs.FS also implements Encoding(name string) string
+	// (internal/webui.FS does), a non-empty answer for a served file is sent
+	// as Content-Encoding: the stored bytes are already encoded.
 	Static fs.FS
 
 	// Token verifies the bearer token of every mux upgrade. A nil Token
@@ -285,6 +290,17 @@ func (h *Handler) serveStatic(w http.ResponseWriter, r *http.Request) {
 	if ct := staticContentType(name); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
+	if enc := staticEncoding(h.Static, name); enc != "" {
+		// The bytes on disk are already encoded (internal/webui.FS keeps the
+		// wasm bundle and wasm_exec.js gzipped); the header tells the browser
+		// to decode them. ServeContent skips Content-Length whenever a
+		// Content-Encoding is set (it assumes a wrapping writer may change the
+		// byte count), so the length of the stored bytes is set here: HEAD
+		// reports it, and the client knows how many encoded bytes to read. A
+		// range request still overwrites it with the range's own length.
+		w.Header().Set("Content-Encoding", enc)
+		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	}
 	mod := info.ModTime()
 	if rs, ok := f.(io.ReadSeeker); ok {
 		http.ServeContent(w, r, name, mod, rs)
@@ -298,6 +314,23 @@ func (h *Handler) serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.ServeContent(w, r, name, mod, bytes.NewReader(data))
+}
+
+// staticEncoding asks the bundle how a file is encoded, when it knows: an
+// fs.FS may implement
+//
+//	Encoding(name string) string
+//
+// returning the Content-Encoding to send for name (internal/webui.FS does
+// this for the gzipped wasm bundle), or "" for a file stored as is. The
+// optional interface keeps webgate free of any dependency on the bundle
+// package. name is the file actually served, without a leading slash.
+func staticEncoding(fsys fs.FS, name string) string {
+	e, ok := fsys.(interface{ Encoding(string) string })
+	if !ok {
+		return ""
+	}
+	return e.Encoding(name)
 }
 
 // openStatic opens name in fsys; a directory opens its index.html.

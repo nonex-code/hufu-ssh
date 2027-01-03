@@ -3,6 +3,7 @@ package webgate
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -623,5 +625,148 @@ func TestStaticBundle(t *testing.T) {
 	empty.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("GET / with no Static = %d, want 404", rec.Code)
+	}
+}
+
+// encodingFS is a fake bundle that knows which of its files are stored
+// gzipped, like internal/webui.FS. Like webui it accepts the name with or
+// without a leading slash and records what it was asked.
+type encodingFS struct {
+	fstest.MapFS
+	gz    map[string]bool
+	asked []string
+}
+
+func (f *encodingFS) Encoding(name string) string {
+	f.asked = append(f.asked, name)
+	if f.gz[strings.TrimPrefix(name, "/")] {
+		return "gzip"
+	}
+	return ""
+}
+
+func gzipBytes(t *testing.T, s string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	zw := gzip.NewWriter(&b)
+	if _, err := zw.Write([]byte(s)); err != nil {
+		t.Fatalf("gzip write: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+	return b.Bytes()
+}
+
+// A bundle that knows a file is stored gzipped gets Content-Encoding for it
+// (GET and HEAD alike, Content-Length stays the stored byte count); a bundle
+// that does not know, and a 404, get no such header.
+func TestStaticBundleContentEncoding(t *testing.T) {
+	const wasmText = "this is the wasm module, gzipped on disk"
+	gzWasm := gzipBytes(t, wasmText)
+	gzExec := gzipBytes(t, "console.log('wasm_exec')")
+	bundle := &encodingFS{
+		MapFS: fstest.MapFS{
+			"index.html":    {Data: []byte("<html>shell</html>")},
+			"hufu-ssh.wasm": {Data: gzWasm},
+			"wasm_exec.js":  {Data: gzExec},
+		},
+		gz: map[string]bool{"hufu-ssh.wasm": true, "wasm_exec.js": true},
+	}
+	h := &Handler{Static: bundle}
+
+	// GET: the header is there, the body is the stored gzip and decodes back.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hufu-ssh.wasm", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /hufu-ssh.wasm = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", got)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/wasm" {
+		t.Fatalf("Content-Type = %q, want application/wasm", got)
+	}
+	if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(gzWasm)) {
+		t.Fatalf("GET Content-Length = %q, want %d (the stored gz bytes)", got, len(gzWasm))
+	}
+	if !bytes.Equal(rec.Body.Bytes(), gzWasm) {
+		t.Fatalf("body is not the stored gzipped bytes (%d served, %d stored)", rec.Body.Len(), len(gzWasm))
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	plain, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("gunzip: %v", err)
+	}
+	_ = zr.Close()
+	if string(plain) != wasmText {
+		t.Fatalf("gunzipped body = %q, want %q", plain, wasmText)
+	}
+
+	// HEAD: the same header, no body, Content-Length = the stored gz bytes.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/wasm_exec.js", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("HEAD /wasm_exec.js = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("HEAD Content-Encoding = %q, want gzip", got)
+	}
+	if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(gzExec)) {
+		t.Fatalf("HEAD Content-Length = %q, want %d (the stored gz bytes)", got, len(gzExec))
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("HEAD served %d body bytes, want 0", rec.Body.Len())
+	}
+
+	// A file the bundle says is stored as is: no header.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/index.html", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /index.html = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("GET /index.html Content-Encoding = %q, want none", got)
+	}
+
+	// 404: no header either.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hufu-ssh.wasm.map", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /hufu-ssh.wasm.map = %d, want 404", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("404 Content-Encoding = %q, want none", got)
+	}
+
+	// The name handed to Encoding is the served file's name, without a
+	// leading slash.
+	for _, want := range []string{"hufu-ssh.wasm", "wasm_exec.js", "index.html"} {
+		found := false
+		for _, n := range bundle.asked {
+			if n == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("Encoding was asked for %v, never %q", bundle.asked, want)
+		}
+	}
+
+	// A plain fs.FS with no Encoding method: no header, bytes untouched.
+	plainFS := &Handler{Static: fstest.MapFS{"hufu-ssh.wasm": {Data: gzWasm}}}
+	rec = httptest.NewRecorder()
+	plainFS.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hufu-ssh.wasm", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET with a plain FS = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("plain FS Content-Encoding = %q, want none", got)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), gzWasm) {
+		t.Fatal("plain FS body changed")
 	}
 }
