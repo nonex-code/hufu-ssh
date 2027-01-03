@@ -42,7 +42,7 @@ endif
 # release archives expect. -race is not used through make.
 export CGO_ENABLED := 0
 
-.PHONY: all build build-dev run gui package dist checksums test vet fmt icon native embed clean help
+.PHONY: all build build-dev wasm run gui package dist checksums test vet fmt icon native embed clean help
 
 all: build
 
@@ -101,6 +101,14 @@ verify:
 checksums:
 	@go run ./scripts/buildtool checksums -dir $(OUT)
 
+# The browser front end: the program compiled for js/wasm with Go's own
+# wasm_exec.js loader beside it, into the directory internal/webui embeds.
+# A build made after this one carries the page, so one binary answers a
+# desktop window and a browser (see internal/webui). It prints both sizes: what
+# the binary carries (raw) and what a browser downloads (gzip).
+wasm:
+	go run ./scripts/buildwasm -out internal/webui/dist -version $(VERSION)
+
 # Fetch libghostty-vt for the target platform (sha256 checked). It lands in
 # build/native/<goos>-<goarch>/.
 native:
@@ -137,6 +145,7 @@ clean:
 
 help:
 	@echo "make build              self-contained binary in build/"
+	@echo "make wasm               browser front end into internal/webui/dist (embedded)"
 	@echo "make build-dev          fast build without the embedded terminal library"
 	@echo "make run                build and run it (ARGS=...)"
 	@echo "make package VERSION=x.y.z one platform's release archive in build/"

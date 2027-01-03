@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>hufu-ssh</title>
+    <style>
+      :root { color-scheme: light dark; }
+      html, body { margin: 0; height: 100%; }
+      /* mygo's browser backend draws each window as an element it fills with a
+         canvas (and a textarea for typing) inside the element with the ID
+         "mygo", or else the page. The page owns the size; the window takes it. */
+      #mygo { position: fixed; inset: 0; }
+      #note {
+        margin: 0; height: 100%;
+        display: flex; align-items: center; justify-content: center;
+        font: 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        color: #8e8e93; text-align: center; padding: 0 2em;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="mygo"></div>
+    <p id="note">正在载入 hufu-ssh…</p>
+    <script src="wasm_exec.js"></script>
+    <script>
+      // The browser front end: the program built for js/wasm
+      // (`GOOS=js GOARCH=wasm`, `make wasm`) draws its window into #mygo
+      // through mygo's browser backend. wasm_exec.js is Go's own loader and
+      // must be the one that ships with the toolchain that built the binary.
+      const note = document.getElementById("note")
+      const say = (text) => {
+        note.textContent = text
+        note.style.display = ""
+      }
+      ;(async () => {
+        try {
+          if (typeof Go === "undefined") throw new Error("wasm_exec.js 没有载入")
+          const go = new Go()
+          // No arguments is the desktop's "open the window" path; the program
+          // reads os.Args[1:] and finds nothing to do but show the window.
+          go.argv = ["hufu-ssh"]
+          const res = await fetch("hufu-ssh.wasm")
+          if (!res.ok) {
+            throw new Error("hufu-ssh.wasm：HTTP " + res.status + "（这一份是不是没有用 make wasm 构建？）")
+          }
+          // arrayBuffer, not instantiateStreaming: a server that does not send
+          // application/wasm (a plain file server, an old proxy) would fail the
+          // streaming call, and the file is served from the same binary anyway.
+          const bytes = await res.arrayBuffer()
+          const { instance } = await WebAssembly.instantiate(bytes, go.importObject)
+          note.style.display = "none"
+          await go.run(instance)
+          say("hufu-ssh 已退出")
+        } catch (e) {
+          say("hufu-ssh 未能启动：" + (e && e.message ? e.message : String(e)))
+        }
+      })()
+    </script>
+  </body>
+</html>
