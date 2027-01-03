@@ -66,7 +66,7 @@ func monitorPurge(ctx context.Context, d Deps, name string, data []byte) Result 
 	if host == "" {
 		return Usage("host is required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -135,7 +135,7 @@ func fileMkdir(ctx context.Context, d Deps, name string, data []byte) Result {
 	if err != nil {
 		return Usage(err.Error())
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -172,7 +172,7 @@ func fileRename(ctx context.Context, d Deps, name string, data []byte) Result {
 	if from == to {
 		return Usage("from and to are the same path")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -211,7 +211,7 @@ func batchUpload(ctx context.Context, d Deps, name string, data []byte) Result {
 	if rerr != nil {
 		return Usage("remote: " + rerr.Error())
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}

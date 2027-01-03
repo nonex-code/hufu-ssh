@@ -160,7 +160,7 @@ func localDoneResult(name string, plan []string, extra map[string]any) Result {
 // completerAbbrAdd answers completer_abbr_add: add one abbreviation (key typed
 // at a token boundary expands to value). A key that already exists takes the
 // new value instead of leaving a duplicate row.
-func completerAbbrAdd(name string, data []byte) Result {
+func completerAbbrAdd(d Deps, name string, data []byte) Result {
 	var a struct {
 		Key     string `json:"key"`
 		Value   string `json:"value"`
@@ -178,7 +178,7 @@ func completerAbbrAdd(name string, data []byte) Result {
 	if val == "" {
 		return Usage("value is required（缩写展开后的内容不能为空）")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -218,7 +218,7 @@ func completerAbbrAdd(name string, data []byte) Result {
 }
 
 // completerAbbrDelete answers completer_abbr_delete: remove one abbreviation.
-func completerAbbrDelete(name string, data []byte) Result {
+func completerAbbrDelete(d Deps, name string, data []byte) Result {
 	var a struct {
 		Key     string `json:"key"`
 		Confirm bool   `json:"confirm"`
@@ -231,7 +231,7 @@ func completerAbbrDelete(name string, data []byte) Result {
 	if key == "" {
 		return Usage("key is required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -272,7 +272,7 @@ func completerAbbrDelete(name string, data []byte) Result {
 // completerPrefs answers completer_prefs: flip the completer's recording
 // switches and the retention policy. Only the fields the call carries change;
 // the abbreviation table and the pinned/hidden lists are left alone.
-func completerPrefs(name string, data []byte) Result {
+func completerPrefs(d Deps, name string, data []byte) Result {
 	var a struct {
 		Paused        *bool `json:"paused"`
 		Sanitize      *bool `json:"sanitize"`
@@ -289,7 +289,7 @@ func completerPrefs(name string, data []byte) Result {
 	if a.RetentionDays != nil && (*a.RetentionDays < 1 || *a.RetentionDays > 3650) {
 		return Usage(fmt.Sprintf("retention_days 必须在 1..3650 之间（给的是 %d）", *a.RetentionDays))
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -334,7 +334,7 @@ func completerPrefs(name string, data []byte) Result {
 // completerClearHost answers completer_clear_host: empty one host's recorded
 // completion history. It is irreversible, so the dry run counts what is there
 // and says exactly which file would be emptied.
-func completerClearHost(name string, data []byte) Result {
+func completerClearHost(d Deps, name string, data []byte) Result {
 	var a struct {
 		Host    string `json:"host"`
 		Confirm bool   `json:"confirm"`
@@ -347,7 +347,7 @@ func completerClearHost(name string, data []byte) Result {
 	if host == "" {
 		return Usage("host is required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -500,7 +500,7 @@ func settingsGet(name string, data []byte) Result {
 
 // settingsSet answers settings_set: change one or more of theme /
 // terminal_theme / language in gui.json. Every other key of the file is kept.
-func settingsSet(name string, data []byte) Result {
+func settingsSet(d Deps, name string, data []byte) Result {
 	var a struct {
 		Theme         *string `json:"theme"`
 		TerminalTheme *string `json:"terminal_theme"`
@@ -523,7 +523,7 @@ func settingsSet(name string, data []byte) Result {
 	if a.Language != nil && !oneOf(*a.Language, settingLangs) {
 		return Usage(fmt.Sprintf("unknown language %q (one of: %s)", *a.Language, strings.Join(settingLangs, ", ")))
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -702,7 +702,7 @@ func aiSessionList(name string, data []byte) Result {
 // aiSessionDelete answers ai_session_delete: delete one or many saved AI
 // conversations (their files and their index rows). Irreversible, so the dry
 // run names every session it would remove.
-func aiSessionDelete(name string, data []byte) Result {
+func aiSessionDelete(d Deps, name string, data []byte) Result {
 	var a struct {
 		IDs     []string `json:"ids"`
 		Confirm bool     `json:"confirm"`
@@ -727,7 +727,7 @@ func aiSessionDelete(name string, data []byte) Result {
 		seen[id] = true
 		ids = append(ids, id)
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -785,21 +785,21 @@ func aiSessionDelete(name string, data []byte) Result {
 func prefsOp(ctx context.Context, d Deps, name string, data []byte) Result {
 	switch name {
 	case "completer_abbr_add":
-		return completerAbbrAdd(name, data)
+		return completerAbbrAdd(d, name, data)
 	case "completer_abbr_delete":
-		return completerAbbrDelete(name, data)
+		return completerAbbrDelete(d, name, data)
 	case "completer_prefs":
-		return completerPrefs(name, data)
+		return completerPrefs(d, name, data)
 	case "completer_clear_host":
-		return completerClearHost(name, data)
+		return completerClearHost(d, name, data)
 	case "settings_get":
 		return settingsGet(name, data)
 	case "settings_set":
-		return settingsSet(name, data)
+		return settingsSet(d, name, data)
 	case "ai_session_list":
 		return aiSessionList(name, data)
 	case "ai_session_delete":
-		return aiSessionDelete(name, data)
+		return aiSessionDelete(d, name, data)
 	}
 	return Usage(fmt.Sprintf("unknown operation %q", name))
 }

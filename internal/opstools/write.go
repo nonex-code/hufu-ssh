@@ -188,10 +188,10 @@ func pickContainerBackend(ctx context.Context, d Deps, tool, host, want string) 
 // writeExecute combines the tool's confirm/dry_run arguments with the global
 // AI participation (AIParticipation). ok is false when the call is refused; the
 // Result is the refusal to hand back.
-func writeExecute(tool string, confirm bool, dryRun *bool) (execute bool, refusal Result, ok bool) {
+func writeExecute(d Deps, tool string, confirm bool, dryRun *bool) (execute bool, refusal Result, ok bool) {
 	dry := dryRun == nil || *dryRun
 	execute = confirm && !dry
-	dec := DecideWrite(AIParticipation(), execute, tool)
+	dec := DecideWrite(participationFor(d), execute, tool)
 	if !dec.Allowed {
 		return false, errorResult(dec.Code, dec.Message), false
 	}

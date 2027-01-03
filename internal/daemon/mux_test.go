@@ -66,26 +66,36 @@ func TestMuxGateCaps(t *testing.T) {
 	}
 }
 
-// unlock is refused while the switch is off, refused again once the limiter
-// has had enough attempts, and never puts the passphrase into the error text.
+// unlock from a network device is refused while the switch is off, refused
+// again once the limiter has had enough attempts, and never puts the
+// passphrase into the error text. A local IPC connection may always unlock
+// (rule a of the one-protocol round): its peer credentials are the
+// authentication, so no remote-unlock switch applies.
 func TestHandleUnlockGuards(t *testing.T) {
 	raw := json.RawMessage(`{"passphrase":"correct-horse"}`)
 	noNet := newTestServer(t, nil, "")
-	resp := noNet.handleUnlock(wire.DeviceIdentity{ID: "d1", Kind: wire.DeviceCLI}, raw)
+	resp := noNet.handleUnlock(wire.DeviceIdentity{ID: "d1", Kind: wire.DeviceCLI}, raw, false)
 	if resp.Error == nil || resp.Error.Code != proto.ErrBlocked {
-		t.Fatalf("unlock without a network switch must be blocked, got %+v", resp)
+		t.Fatalf("network unlock without the switch must be blocked, got %+v", resp)
+	}
+	// The same server, same request, on the local transport: allowed.
+	if loc := noNet.handleUnlock(localDevice(), raw, true); !loc.OK || loc.Error != nil {
+		t.Fatalf("local unlock without a network switch must succeed: %+v", loc.Error)
+	}
+	if noNet.vaultLocked() {
+		t.Fatal("vault must report unlocked after a local unlock")
 	}
 
 	netOn := newTestServer(t, &NetworkOptions{RemoteUnlock: true}, "")
 	dev := wire.DeviceIdentity{ID: "d1", Kind: wire.DeviceCLI}
-	ok := netOn.handleUnlock(dev, raw)
+	ok := netOn.handleUnlock(dev, raw, false)
 	if !ok.OK || ok.Error != nil {
 		t.Fatalf("unlock with the right passphrase should succeed: %+v", ok.Error)
 	}
 	if netOn.vaultLocked() {
 		t.Fatal("vault must report unlocked after a successful unlock")
 	}
-	wrong := netOn.handleUnlock(dev, json.RawMessage(`{"passphrase":"nope"}`))
+	wrong := netOn.handleUnlock(dev, json.RawMessage(`{"passphrase":"nope"}`), false)
 	if wrong.Error == nil || wrong.Error.Code != proto.ErrAuth {
 		t.Fatalf("wrong passphrase must be ErrAuth, got %+v", wrong)
 	}
@@ -95,12 +105,12 @@ func TestHandleUnlockGuards(t *testing.T) {
 	// The limiter allows five per minute; the sixth is refused without
 	// touching the vault.
 	for i := 0; i < 6; i++ {
-		resp = netOn.handleUnlock(dev, json.RawMessage(`{"passphrase":"nope"}`))
+		resp = netOn.handleUnlock(dev, json.RawMessage(`{"passphrase":"nope"}`), false)
 	}
 	if resp.Error == nil || resp.Error.Code != proto.ErrBlocked || !strings.Contains(resp.Error.Message, "too many") {
 		t.Fatalf("expected rate limiting, got %+v", resp.Error)
 	}
-	if missing := netOn.handleUnlock(dev, json.RawMessage(`{}`)); missing.Error == nil || missing.Error.Code != proto.ErrUsage {
+	if missing := netOn.handleUnlock(dev, json.RawMessage(`{}`), false); missing.Error == nil || missing.Error.Code != proto.ErrUsage {
 		t.Fatalf("an unlock without a passphrase must be a usage error, got %+v", missing)
 	}
 }

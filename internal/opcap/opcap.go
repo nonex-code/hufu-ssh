@@ -45,6 +45,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 )
 
@@ -151,6 +152,9 @@ func buildTable() map[string]rule {
 		"ssh_k8s_get", "ssh_k8s_logs", "ssh_k8s_describe",
 		"ssh_compose_ls", "ssh_compose_ps", "ssh_compose_logs",
 		"monitor_subscribe", "schedule_list", "policy_list",
+		// one protocol: the sanitized catalogue view and the ops workbench
+		// status are reads (secrets only ever come back as references).
+		"config_get", "ops_status_get",
 	)
 
 	// exec — anything that runs a command on a host or moves bytes.
@@ -185,13 +189,21 @@ func buildTable() map[string]rule {
 	add(approveCap(), "decide", "approval_list", "attach")
 
 	// audit — the audit trail and the AI transcripts behind it.
-	add(auditCap(), "audit_query", "ai_session_read", "ai_session_list", "ai_session_delete")
+	add(auditCap(), "audit_query", "ai_session_read", "ai_session_save", "ai_session_list", "ai_session_delete")
 
-	// session — an interactive shell and the file panel that rides on it.
+	// session — an interactive shell and the file panel that rides on it. The
+	// temporary connection table and the connection test are here too: they
+	// dial a host (or describe one to dial), which is the session capability's
+	// business and is refused to a machine kind — a model that could register
+	// a temporary host could reach a host the catalogue hides from it.
 	add(sessionCap(),
 		"session_open", "attach_session", "session_input", "session_resize",
 		"session_lease", "session_close",
 		"fs_list", "fs_stat", "fs_rename", "fs_mkdir", "fs_rm",
+		"upload_dir", "download_dir", "write_string",
+		"host_test",
+		"temp_host_save", "temp_host_get", "temp_host_forget",
+		"temp_host_set_password", "temp_host_trust",
 	)
 
 	// forward — listing a tunnel is reading; starting or stopping one is not.
@@ -211,19 +223,22 @@ func buildTable() map[string]rule {
 		"script_save", "script_delete", "script_import",
 		"cluster_save", "cluster_delete",
 		"policy_save", "policy_delete", "schedule_save", "schedule_delete",
+		// the window's own preferences and the ops workbench status are
+		// server-side state now that the window is a mux client: changing
+		// them is admin, never a machine kind (a paired ai/mcp device never
+		// holds admin).
+		"settings_set", "completer_abbr_add", "completer_abbr_delete", "completer_prefs", "completer_clear_host",
+		"ops_status_save",
 	)
-	add(adminHuman(), "unlock", "vault_lock", "monitor_purge", "device_list", "device_revoke")
+	add(adminHuman(), "unlock", "vault_lock", "vault_passwd", "monitor_purge", "device_list", "device_revoke")
 
 	// copilot_send drives the server-side Copilot loop with the server's model
 	// key, so a machine kind is kept out of it: an AI must not puppet the
 	// Copilot (that is how two model loops end up talking to each other).
-	add(readHuman(), "copilot_send")
+	// settings_get reads the window's own preferences on the server machine:
+	// a human reader's right, never a machine's.
+	add(readHuman(), "copilot_send", "settings_get")
 
-	// local — answered by the client, never sent to the server.
-	add(localOp(),
-		"settings_get", "settings_set",
-		"completer_abbr_add", "completer_abbr_delete", "completer_prefs", "completer_clear_host",
-	)
 	return t
 }
 
@@ -348,5 +363,30 @@ func SourceFor(kind string) string {
 		return "ai"
 	default:
 		return ""
+	}
+}
+
+// LocalClientGUI is the hello.client.name a desktop window's local mux client
+// declares so its requests are audited (and policy-checked) as source=gui —
+// the very source the in-process window has always reported. "hufu-gui" and
+// "hufu-gui/<anything>" are accepted for the same window.
+const LocalClientGUI = "gui"
+
+// SourceForLocal decides the source of a local IPC mux connection from the
+// client name its hello declared. Only a local transport may consult it: the
+// socket's permissions (0700/0600) or the pipe SDDL are the authentication,
+// so the machine's own user is on the other end either way.
+//
+// The choice can only be gui or cli — the two human sources, which follow the
+// same approval policy — so a local client cannot claim ai, mcp, server or
+// tls. A client that declares nothing (an older mux client, a script) is cli,
+// which is what the local socket has always been recorded as.
+func SourceForLocal(clientName string) string {
+	n := strings.ToLower(strings.TrimSpace(clientName))
+	switch {
+	case n == LocalClientGUI, n == "hufu-gui", strings.HasPrefix(n, "hufu-gui/"):
+		return proto.SourceGUI
+	default:
+		return proto.SourceCLI
 	}
 }

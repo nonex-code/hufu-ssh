@@ -56,6 +56,8 @@ func TestRequiredTable(t *testing.T) {
 		{"monitor_subscribe", []string{"read"}, false},
 		{"schedule_list", []string{"read"}, false},
 		{"policy_list", []string{"read"}, false},
+		{"config_get", []string{"read"}, false},
+		{"ops_status_get", []string{"read"}, false},
 		// exec
 		{"exec", []string{"exec"}, false},
 		{"upload", []string{"exec"}, false},
@@ -83,6 +85,7 @@ func TestRequiredTable(t *testing.T) {
 		{"ai_session_read", []string{"audit"}, true},
 		{"ai_session_list", []string{"audit"}, true},
 		{"ai_session_delete", []string{"audit"}, true},
+		{"ai_session_save", []string{"audit"}, true},
 		// session
 		{"session_open", []string{"session"}, true},
 		{"attach_session", []string{"session"}, true},
@@ -90,6 +93,15 @@ func TestRequiredTable(t *testing.T) {
 		{"session_resize", []string{"session"}, true},
 		{"session_lease", []string{"session"}, true},
 		{"session_close", []string{"session"}, true},
+		{"upload_dir", []string{"session"}, true},
+		{"download_dir", []string{"session"}, true},
+		{"write_string", []string{"session"}, true},
+		{"host_test", []string{"session"}, true},
+		{"temp_host_save", []string{"session"}, true},
+		{"temp_host_get", []string{"session"}, true},
+		{"temp_host_forget", []string{"session"}, true},
+		{"temp_host_set_password", []string{"session"}, true},
+		{"temp_host_trust", []string{"session"}, true},
 		{"fs_list", []string{"session"}, true},
 		{"fs_stat", []string{"session"}, true},
 		{"fs_rename", []string{"session"}, true},
@@ -111,6 +123,16 @@ func TestRequiredTable(t *testing.T) {
 		{"cluster_delete", []string{"admin"}, false},
 		{"policy_save", []string{"admin"}, false},
 		{"policy_delete", []string{"admin"}, false},
+		{"ops_status_save", []string{"admin"}, false},
+		{"settings_get", []string{"read"}, true},
+		{"settings_set", []string{"admin"}, false},
+		{"completer_prefs", []string{"admin"}, false},
+		{"completer_abbr_add", []string{"admin"}, false},
+		{"completer_abbr_delete", []string{"admin"}, false},
+		{"completer_clear_host", []string{"admin"}, false},
+		{"vault_passwd", []string{"admin"}, true},
+		{"device_list", []string{"admin"}, true},
+		{"device_revoke", []string{"admin"}, true},
 		{"schedule_save", []string{"admin"}, false},
 		{"schedule_delete", []string{"admin"}, false},
 		{"unlock", []string{"admin"}, true},
@@ -120,10 +142,8 @@ func TestRequiredTable(t *testing.T) {
 		{"device_revoke", []string{"admin"}, true},
 		// copilot
 		{"copilot_send", []string{"read"}, true},
-		// local
-		{"settings_get", nil, false},
-		{"settings_set", nil, false},
-		{"completer_clear_host", nil, false},
+		// the window's preference ops are no longer client-local: the daemon
+		// serves them now that the window is a mux client (one protocol).
 	}
 	for _, r := range rows {
 		caps, humanOnly, known := Required(r.op)
@@ -147,17 +167,16 @@ func TestRequiredTable(t *testing.T) {
 // row table above could miss when it names only a sample.
 func TestGroupCounts(t *testing.T) {
 	want := map[string]int{
-		"read":          34,
-		"read+human":    1,
+		"read":          36,
+		"read+human":    2,
 		"exec":          70,
 		"approve+human": 3,
-		"audit+human":   4,
-		"session+human": 11,
+		"audit+human":   5,
+		"session+human": 20,
 		"forward":       1,
 		"forward+human": 2,
-		"admin":         17,
-		"admin+human":   5,
-		"local":         6,
+		"admin":         23,
+		"admin+human":   6,
 	}
 	got := map[string]int{}
 	for _, op := range Names() {
@@ -311,17 +330,50 @@ func TestTopicRequired(t *testing.T) {
 }
 
 func TestLocalOps(t *testing.T) {
+	// There are no client-local operations left in the table: every op the
+	// window used to answer in-process (its preferences, the completer store,
+	// the settings whitelist) is served by the daemon now, so the desktop over
+	// local IPC and the browser over WebSocket read and write the same state.
 	for _, op := range []string{
 		"settings_get", "settings_set",
 		"completer_abbr_add", "completer_abbr_delete", "completer_prefs", "completer_clear_host",
 	} {
-		if !IsLocal(op) {
-			t.Errorf("%s is not marked local", op)
+		if IsLocal(op) {
+			t.Errorf("%s is marked local, want a server op", op)
+		}
+		if _, _, known := Required(op); !known {
+			t.Errorf("%s is missing from the table", op)
 		}
 	}
 	for _, op := range []string{"hosts", "exec", "audit_query", "vault_lock"} {
 		if IsLocal(op) {
 			t.Errorf("%s is marked local, want a server op", op)
+		}
+	}
+}
+
+// TestSourceForLocal pins the one place a client may declare its source: a
+// local IPC mux connection's hello.client.name, and only between the two human
+// sources (gui or cli).
+func TestSourceForLocal(t *testing.T) {
+	cases := map[string]string{
+		"gui":            proto.SourceGUI,
+		"GUI":            proto.SourceGUI,
+		"  gui  ":        proto.SourceGUI,
+		"hufu-gui":       proto.SourceGUI,
+		"hufu-gui/0.4.0": proto.SourceGUI,
+		"":               proto.SourceCLI,
+		"cli":            proto.SourceCLI,
+		"hufu-ssh":       proto.SourceCLI,
+		"ai":             proto.SourceCLI,
+		"mcp":            proto.SourceCLI,
+		"server":         proto.SourceCLI,
+		"tls":            proto.SourceCLI,
+		"desktop":        proto.SourceCLI,
+	}
+	for name, want := range cases {
+		if got := SourceForLocal(name); got != want {
+			t.Errorf("SourceForLocal(%q) = %q, want %q", name, got, want)
 		}
 	}
 }

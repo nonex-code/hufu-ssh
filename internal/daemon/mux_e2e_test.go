@@ -171,15 +171,24 @@ func TestVaultLockOverMuxKeepsConnection(t *testing.T) {
 	if resp := m2.do("c3", proto.Request{Op: proto.OpHosts}); resp.Error == nil || resp.Error.Code != proto.ErrLocked {
 		t.Fatalf("hosts while locked: %+v", resp)
 	}
-	// Remote unlock is off on a local-endpoint-only server: the passphrase is
-	// read from the raw line, and the switch refuses before it is ever tried.
+	// Local unlock is not gated by allow_remote_unlock (rule a of the
+	// one-protocol round): the switch only guards the TLS listener, while a
+	// local socket's own permissions are the authentication. This harness
+	// daemon holds no vault of its own (the agent's form: no key in the
+	// daemon), so the unlock reaches the vault check and is refused for that
+	// reason — never with the remote-unlock block.
 	line := `{"id":"c4","op":"unlock","passphrase":"whatever"}` + string(rune(10))
 	if _, err := m2.conn.Write([]byte(line)); err != nil {
 		t.Fatalf("write unlock: %v", err)
 	}
 	ur := m2.read()
-	if ur.Kind != wire.KindResponse || ur.Response == nil || ur.Response.Resp.Error == nil ||
-		ur.Response.Resp.Error.Code != proto.ErrBlocked {
-		t.Fatalf("unlock without the switch: %+v", ur)
+	if ur.Kind != wire.KindResponse || ur.Response == nil || ur.Response.Resp.Error == nil {
+		t.Fatalf("local unlock answer: %+v", ur)
+	}
+	if ur.Response.Resp.Error.Code == proto.ErrBlocked {
+		t.Fatalf("local unlock must not be refused with the remote-unlock block: %+v", ur.Response.Resp.Error)
+	}
+	if ur.Response.Resp.Error.Code != proto.ErrUnsupported {
+		t.Fatalf("a daemon holding no vault answers unsupported, got %+v", ur.Response.Resp.Error)
 	}
 }

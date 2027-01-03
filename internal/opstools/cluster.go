@@ -311,7 +311,7 @@ func clusterRun(ctx context.Context, d Deps, name string, data []byte) Result {
 	// command follows the global setting.
 	var (
 		rb   runbook.Runbook
-		mode = AIParticipation()
+		mode = participationFor(d)
 		what = "cluster_run"
 	)
 	if kind == cluster.KindRunbook {
@@ -320,7 +320,7 @@ func clusterRun(ctx context.Context, d Deps, name string, data []byte) Result {
 			return errorResult(proto.ErrConfig, err.Error())
 		}
 		rb = resolved
-		mode = runbook.AIMode(rb, AIParticipation())
+		mode = runbook.AIMode(rb, participationFor(d))
 		what = "cluster_run " + rb.ID
 	}
 	dec := DecideWrite(mode, execute, what)
@@ -331,7 +331,7 @@ func clusterRun(ctx context.Context, d Deps, name string, data []byte) Result {
 				"tool": name,
 				"ai": map[string]any{
 					"mode":    dec.Mode,
-					"global":  AIParticipation(),
+					"global":  participationFor(d),
 					"execute": execute,
 				},
 				"error": map[string]any{"code": dec.Code, "message": dec.Message},

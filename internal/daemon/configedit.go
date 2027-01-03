@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -140,6 +141,11 @@ func configEditTarget(e *proto.ConfigEdit) string {
 		return strings.TrimSpace(e.Name)
 	case proto.ConfigClusterSave, proto.ConfigClusterDelete:
 		return strings.TrimSpace(e.Name)
+	case proto.ConfigPolicySave, proto.ConfigPolicyDelete:
+		return "policy"
+	case proto.ConfigAISave, proto.ConfigMCPSave, proto.ConfigDefaultsSave,
+		proto.ConfigNotifySave, proto.ConfigMonitorSave:
+		return "settings"
 	}
 	return "catalogue"
 }
@@ -175,6 +181,20 @@ func configEditSummary(e *proto.ConfigEdit) string {
 		return "保存集群 " + strings.TrimSpace(e.Name)
 	case proto.ConfigClusterDelete:
 		return "删除集群 " + strings.TrimSpace(e.Name)
+	case proto.ConfigAISave:
+		return "保存 AI 设置"
+	case proto.ConfigMCPSave:
+		return "保存 MCP 设置"
+	case proto.ConfigDefaultsSave:
+		return "保存默认设置"
+	case proto.ConfigNotifySave:
+		return "保存通知设置（webhook）"
+	case proto.ConfigMonitorSave:
+		return "保存监控默认设置"
+	case proto.ConfigPolicySave:
+		return "保存命令策略"
+	case proto.ConfigPolicyDelete:
+		return "删除命令策略（恢复内置默认）"
 	}
 	return e.Action
 }
@@ -205,6 +225,20 @@ func applyConfigEdit(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 		return applyClusterSave(cfg, e)
 	case proto.ConfigClusterDelete:
 		return applyClusterDelete(cfg, e)
+	case proto.ConfigAISave:
+		return applyAISave(cfg, e)
+	case proto.ConfigMCPSave:
+		return applyMCPSave(cfg, e)
+	case proto.ConfigDefaultsSave:
+		return applyDefaultsSave(cfg, e)
+	case proto.ConfigNotifySave:
+		return applyNotifySave(cfg, e)
+	case proto.ConfigMonitorSave:
+		return applyMonitorSave(cfg, e)
+	case proto.ConfigPolicySave:
+		return applyPolicySave(cfg, e)
+	case proto.ConfigPolicyDelete:
+		return applyPolicyDelete(cfg, e)
 	}
 	return "", usageErr("unknown config edit action %q (one of %s)", e.Action, proto.ConfigActionsAll)
 }
@@ -464,4 +498,181 @@ func applyClusterDelete(cfg *config.Config, e *proto.ConfigEdit) (string, error)
 	}
 	delete(cfg.Clusters, name)
 	return "deleted cluster " + name, nil
+}
+
+// sectionPayload is the JSON payload a settings-block edit carries: the
+// object as it appears in the vault under that key (ConfigEdit.Data).
+func sectionPayload(e *proto.ConfigEdit, action string) (json.RawMessage, error) {
+	data := json.RawMessage(strings.TrimSpace(string(e.Data)))
+	if len(data) == 0 {
+		return nil, usageErr("%s needs data (the JSON object to save)", action)
+	}
+	if !json.Valid(data) {
+		return nil, usageErr("%s: data is not valid JSON", action)
+	}
+	return data, nil
+}
+
+// isNullJSON reports whether a payload is literally null.
+func isNullJSON(data json.RawMessage) bool {
+	return strings.TrimSpace(string(data)) == "null"
+}
+
+// sentKeys returns which keys a JSON object payload carries, so a merge can
+// tell "not sent" from "sent empty".
+func sentKeys(data json.RawMessage, action string) (map[string]json.RawMessage, error) {
+	if isNullJSON(data) {
+		return nil, nil
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return nil, usageErr("%s: data must be a JSON object", action)
+	}
+	return keys, nil
+}
+
+// applyAISave saves the ai.* block. The payload is merged onto the live block:
+// a key it omits keeps its current value, so a caller that read config_get
+// (where a literal api_key comes back as "" with api_key_set=true) can save
+// the other fields without clearing the key. Sending "api_key":"" clears it.
+//
+// The merge works on the JSON shape rather than on the struct because
+// AIConfig keeps the written api_key form (an env:NAME reference) beside the
+// resolved one and restores it when marshalled; a fresh AIConfig built from
+// the merged document makes the writer store the new written form.
+func applyAISave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	data, err := sectionPayload(e, proto.ConfigAISave)
+	if err != nil {
+		return "", err
+	}
+	if isNullJSON(data) {
+		return "", usageErr("ai_save: data must be a JSON object")
+	}
+	patch, err := sentKeys(data, proto.ConfigAISave)
+	if err != nil {
+		return "", err
+	}
+	merged := map[string]json.RawMessage{}
+	if cfg.AI != nil {
+		cur, merr := json.Marshal(cfg.AI)
+		if merr != nil {
+			return "", usageErr("ai_save: %v", merr)
+		}
+		if uerr := json.Unmarshal(cur, &merged); uerr != nil {
+			return "", usageErr("ai_save: %v", uerr)
+		}
+	}
+	for k, v := range patch {
+		merged[k] = v
+	}
+	out, merr := json.Marshal(merged)
+	if merr != nil {
+		return "", usageErr("ai_save: %v", merr)
+	}
+	var next config.AIConfig
+	if uerr := json.Unmarshal(out, &next); uerr != nil {
+		return "", usageErr("ai_save: %v", uerr)
+	}
+	cfg.AI = &next
+	return "saved ai settings", nil
+}
+
+// applyMCPSave saves the mcp.* block (servers, permissions, limits), merged
+// onto the live block the same way ai_save is.
+func applyMCPSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	data, err := sectionPayload(e, proto.ConfigMCPSave)
+	if err != nil {
+		return "", err
+	}
+	if isNullJSON(data) {
+		return "", usageErr("mcp_save: data must be a JSON object")
+	}
+	if err := json.Unmarshal(data, &cfg.MCP); err != nil {
+		return "", usageErr("mcp_save: %v", err)
+	}
+	return "saved mcp settings", nil
+}
+
+// applyDefaultsSave saves the defaults.* block, merged field by field onto the
+// live block.
+func applyDefaultsSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	data, err := sectionPayload(e, proto.ConfigDefaultsSave)
+	if err != nil {
+		return "", err
+	}
+	if isNullJSON(data) {
+		return "", usageErr("defaults_save: data must be a JSON object")
+	}
+	if err := json.Unmarshal(data, &cfg.Defaults); err != nil {
+		return "", usageErr("defaults_save: %v", err)
+	}
+	return "saved defaults", nil
+}
+
+// applyNotifySave saves the notify.* block (the outbound webhook policy).
+//
+//	"webhook":null removes it.
+func applyNotifySave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	data, err := sectionPayload(e, proto.ConfigNotifySave)
+	if err != nil {
+		return "", err
+	}
+	if isNullJSON(data) {
+		cfg.Notify = nil
+		return "removed notify settings", nil
+	}
+	if cfg.Notify == nil {
+		cfg.Notify = &config.NotifyConfig{}
+	}
+	if err := json.Unmarshal(data, cfg.Notify); err != nil {
+		return "", usageErr("notify_save: %v", err)
+	}
+	return "saved notify settings", nil
+}
+
+// applyMonitorSave saves the defaults.health.monitor block. A null payload
+// clears the block (back to the built-in defaults).
+func applyMonitorSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	data, err := sectionPayload(e, proto.ConfigMonitorSave)
+	if err != nil {
+		return "", err
+	}
+	if isNullJSON(data) {
+		cfg.Defaults.Health.Monitor = nil
+		return "cleared monitor defaults", nil
+	}
+	if cfg.Defaults.Health.Monitor == nil {
+		cfg.Defaults.Health.Monitor = &config.MonitorSettings{}
+	}
+	if err := json.Unmarshal(data, cfg.Defaults.Health.Monitor); err != nil {
+		return "", usageErr("monitor_save: %v", err)
+	}
+	return "saved monitor defaults", nil
+}
+
+// applyPolicySave saves the global command policy (defaults.policy): the
+// enabled built-in policy ids and the user-defined block/review rules.
+func applyPolicySave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	data, err := sectionPayload(e, proto.ConfigPolicySave)
+	if err != nil {
+		return "", err
+	}
+	if isNullJSON(data) {
+		return "", usageErr("policy_save: data must be a JSON object")
+	}
+	if cfg.Defaults.Policy == nil {
+		cfg.Defaults.Policy = &config.Policy{}
+	}
+	if err := json.Unmarshal(data, cfg.Defaults.Policy); err != nil {
+		return "", usageErr("policy_save: %v", err)
+	}
+	return "saved command policy", nil
+}
+
+// applyPolicyDelete removes the global command policy (back to the built-in
+// default set).
+func applyPolicyDelete(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	_ = e
+	cfg.Defaults.Policy = nil
+	return "deleted command policy (back to the built-in defaults)", nil
 }
