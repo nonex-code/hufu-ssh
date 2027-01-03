@@ -152,8 +152,13 @@ type Server struct {
 	// config_changed itself. A writer handed in from outside (the embedded
 	// agent's UpdateConfig) is published after the fact by writeConfig.
 	ownConfigWriter bool
-	mfaPrompt       MFAPrompt
-	pool            *connPool
+	// ownsVault is true when this daemon holds the vault itself (the `serve`
+	// form: OwnVault + VaultPath). An embedded agent's daemon has it false: it
+	// knows no vault path and no key, so unlock and vault_passwd belong to the
+	// window process that started it.
+	ownsVault bool
+	mfaPrompt MFAPrompt
+	pool      *connPool
 
 	hostDialMu   sync.Mutex
 	hostDialSems map[string]chan struct{}
@@ -433,6 +438,7 @@ func New(opts Options) (*Server, error) {
 		if s.pinHostKey == nil {
 			s.pinHostKey = s.ownPinHostKey
 		}
+		s.ownsVault = s.vaultPath != ""
 		s.locked.Store(opts.VaultKey == "")
 	}
 	return s, nil
@@ -849,7 +855,7 @@ func (s *Server) serveConn(conn net.Conn, transport string) {
 			Error: &proto.Error{Code: proto.ErrAuth, Message: derr.Error()}})
 		return
 	}
-	s.serveMux(conn, rest, frame, dev, &sync.Mutex{})
+	s.serveMux(conn, rest, frame, dev, &sync.Mutex{}, transport != ipcNetworkTLS())
 }
 
 // acquireSlot queues a request when the daemon is already at MaxConcurrent.
@@ -928,6 +934,14 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 	switch req.Op {
 	case proto.OpExec:
 		return s.handleExec(ctx, req)
+	case "script_list", "script_save", "script_delete", "script_import", "script_export",
+		"settings_get", "settings_set",
+		"completer_abbr_add", "completer_abbr_delete", "completer_prefs", "completer_clear_host",
+		"ai_session_list", "ai_session_delete":
+		if sharedOps[req.Op] {
+			return s.handleSharedOp(ctx, req)
+		}
+		return fail(proto.ErrUnsupported, fmt.Sprintf("unknown op %q", req.Op), req.Host)
 	case proto.OpUpload:
 		return s.handleUpload(ctx, req)
 	case proto.OpDownload:
@@ -954,6 +968,23 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleCopilotSend(ctx, req)
 	case proto.OpSample:
 		return s.handleSample(ctx, req)
+	case proto.OpConfigGet:
+		return s.handleConfigGet(req)
+	case proto.OpTempHostSave, proto.OpTempHostGet, proto.OpTempHostForget,
+		proto.OpTempHostSetPassword, proto.OpTempHostTrust:
+		return s.handleTempHostOp(req)
+	case proto.OpVaultPasswd:
+		return s.handleVaultPasswd(req)
+	case proto.OpHostTest:
+		return s.handleHostTest(ctx, req)
+	case proto.OpOpsStatusGet, proto.OpOpsStatusSave:
+		return s.handleOpsStatusOp(req)
+	case proto.OpAISessionSave, proto.OpAISessionRead:
+		return s.handleAISessionOp(req)
+	case proto.OpPolicyList, proto.OpPolicySave, proto.OpPolicyDelete:
+		return s.handlePolicyOp(ctx, req)
+	case proto.OpDeviceList, proto.OpDeviceRevoke:
+		return s.handleDeviceOp(ctx, req)
 	case proto.OpLock:
 		go func() {
 			time.Sleep(50 * time.Millisecond)

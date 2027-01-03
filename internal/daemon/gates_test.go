@@ -25,13 +25,22 @@ func TestUnknownOpIsUnsupportedAndUsageIsForArguments(t *testing.T) {
 	s := newTestServer(t, nil, "correct-horse")
 	ctx := withRequestSource(context.Background(), proto.SourceCLI)
 
-	for _, op := range []string{"device_list", "policy_list", "script_list", "host_save", "no_such_op"} {
+	for _, op := range []string{"ssh_safe_rm", "ssh_container_list", "host_save", "no_such_op"} {
 		resp := s.dispatch(ctx, proto.Request{Op: op})
 		if resp.Error == nil || resp.Error.Code != proto.ErrUnsupported {
 			t.Fatalf("%s: resp = %+v, want unsupported", op, resp.Error)
 		}
 		if got := resp.ExitCodeFor(); got != proto.ExitUsage {
 			t.Fatalf("%s: exit = %d, want %d (unsupported is usage-class)", op, got, proto.ExitUsage)
+		}
+	}
+
+	// The batch that used to answer unsupported on the daemon now has a
+	// handler: a usage error (or a real answer) proves it reached one.
+	for _, op := range []string{"device_list", "policy_list", "script_list", "settings_get"} {
+		resp := s.dispatch(ctx, proto.Request{Op: op})
+		if resp.Error != nil && resp.Error.Code == proto.ErrUnsupported {
+			t.Fatalf("%s: still unsupported on the daemon: %+v", op, resp.Error)
 		}
 	}
 

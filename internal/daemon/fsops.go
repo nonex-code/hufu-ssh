@@ -1,23 +1,36 @@
 package daemon
 
-// fs_* are the five file operations a session offers over its own SFTP
-// channel (design #117): the same connection the shell already has, so there
-// is no second login and no second credential.
+// fs_* are the file operations a session offers over its own SFTP channel
+// (design #117): the same connection the shell already has, so there is no
+// second login and no second credential.
 //
 // Every op names a session id, and a session that is gone (closed, reaped or
-// never there) answers session_gone like the other session ops. The
-// capability gate is the shared opcap table (the session capability, human
-// only), which muxGate applies before anything here runs. The reading ops
-// leave the ordinary request audit row; the three that change the remote
-// filesystem also say what they did, and to which device, in that row's
-// Detail. The SFTP channel is opened per request and closed with it.
+// never there) answers session_gone like the other session ops. The capability
+// gate is the shared opcap table (the session capability, human only), which
+// muxGate applies before anything here runs. The reading ops leave the ordinary
+// request audit row; the three that change the remote filesystem also say what
+// they did, and to which device, in that row's Detail. The SFTP channel is
+// opened per request and closed with it.
+//
+// # session, not host
+//
+// The file panel's ops all key on the session (the session or its id): the
+// SFTP channel rides the session's already-authenticated connection, so there
+// is no second login, no second credential, and the lease/ownership of the
+// session carries over to the files. The three ops the panel gained with the
+// one-protocol round keep the same key: upload_dir / download_dir copy a
+// whole directory tree (between Local and the session's Path) and write_string
+// is the editor's save of one text file. upload/download (host-keyed, exec
+// capability) stay the way a model moves a single file.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -25,15 +38,25 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/xfer"
 )
 
-// fsArgs are the arguments of the fs_* ops (Request.Args).
+// fsArgs are the arguments of the fs_* ops (Request.Args). The three ops the
+// file panel gained with the one-protocol round — upload_dir, download_dir,
+// write_string — take the same session argument and two more fields: Local is
+// the local path of a directory copy, Content the text of write_string.
 type fsArgs struct {
 	Session   string `json:"session"`
 	Path      string `json:"path"`
 	From      string `json:"from"`
 	To        string `json:"to"`
+	Local     string `json:"local"`
+	Content   string `json:"content"`
 	All       bool   `json:"all"`       // fs_mkdir: make the parents too
 	Recursive bool   `json:"recursive"` // fs_rm: remove a whole tree
 }
+
+// writeStringMax bounds one write_string payload. A mux frame line is at most
+// 8 MiB (wire.MaxLineBytes) and the content travels inside it as a JSON
+// string, so the cap sits below that with room for the escaping.
+const writeStringMax = 6 << 20
 
 // openSessionFS opens the SFTP channel of one session. It is a field on the
 // server so a test can hand in an os-backed remote instead of an SSH host.
@@ -198,6 +221,202 @@ func (s *Server) handleFSOp(ctx context.Context, mc *muxConn, req proto.Request,
 		}
 		return proto.Response{OK: true, Host: se.host},
 			fmt.Sprintf("session %s fs_rm (%s) %s; %s", se.id, what, p, dev)
+
+	case "upload_dir":
+		local, remote := strings.TrimSpace(a.Local), strings.TrimSpace(a.Path)
+		if local == "" || remote == "" {
+			return fail(proto.ErrUsage, "upload_dir needs local (a local directory) and path (the remote directory)", req.Host), ""
+		}
+		local, err := s.checkLocalPath(local, s.config().Defaults.UploadRoots, false)
+		if err != nil {
+			code, msg := codeOf(err)
+			return fail(code, msg, se.host), ""
+		}
+		info, serr := os.Stat(local)
+		if serr != nil {
+			return fail(proto.ErrPathDenied, "local directory "+local+": "+serr.Error(), se.host), ""
+		}
+		if !info.IsDir() {
+			return fail(proto.ErrUsage, "upload_dir needs a local directory (use upload for one file)", se.host), ""
+		}
+		remote = cleanRemotePath(remote)
+		n, bytes, uerr := uploadTree(ctx, fs, local, remote)
+		if uerr != nil {
+			code, msg := codeOf(uerr)
+			if code == "" || code == proto.ErrInternal {
+				code, msg = proto.ErrTransfer, uerr.Error()
+			}
+			return fail(code, msg, se.host), ""
+		}
+		data, _ := json.Marshal(map[string]any{"files": n, "bytes": bytes, "local": local, "remote": remote})
+		return proto.Response{OK: true, Host: se.host, Bytes: bytes, Data: data},
+			fmt.Sprintf("session %s upload_dir %s -> %s (%d files, %d bytes); %s", se.id, local, remote, n, bytes, dev)
+
+	case "download_dir":
+		remote, local := strings.TrimSpace(a.Path), strings.TrimSpace(a.Local)
+		if remote == "" || local == "" {
+			return fail(proto.ErrUsage, "download_dir needs path (the remote directory) and local (the local directory)", req.Host), ""
+		}
+		local, err := s.checkLocalPath(local, s.config().Defaults.DownloadRoots, false)
+		if err != nil {
+			code, msg := codeOf(err)
+			return fail(code, msg, se.host), ""
+		}
+		remote = cleanRemotePath(remote)
+		n, bytes, derr := downloadTree(ctx, fs, remote, local)
+		if derr != nil {
+			code, msg := codeOf(derr)
+			if code == "" || code == proto.ErrInternal {
+				code, msg = proto.ErrTransfer, derr.Error()
+			}
+			return fail(code, msg, se.host), ""
+		}
+		data, _ := json.Marshal(map[string]any{"files": n, "bytes": bytes, "local": local, "remote": remote})
+		return proto.Response{OK: true, Host: se.host, Bytes: bytes, Data: data},
+			fmt.Sprintf("session %s download_dir %s -> %s (%d files, %d bytes); %s", se.id, remote, local, n, bytes, dev)
+
+	case "write_string":
+		p := strings.TrimSpace(a.Path)
+		if p == "" {
+			return fail(proto.ErrUsage, "write_string needs path", req.Host), ""
+		}
+		if len(a.Content) > writeStringMax {
+			return fail(proto.ErrUsage, fmt.Sprintf("write_string: content is %d bytes, the most one op carries is %d (a mux frame is at most 8 MiB); upload the file instead", len(a.Content), writeStringMax), req.Host), ""
+		}
+		w, cerr := fs.Create(p, 0o644)
+		if cerr != nil {
+			return fsFail(cerr, se.host), ""
+		}
+		_, werr := io.WriteString(w, a.Content)
+		closeErr := w.Close()
+		if werr == nil {
+			werr = closeErr
+		}
+		if werr != nil {
+			return fsFail(werr, se.host), ""
+		}
+		data, _ := json.Marshal(map[string]any{"path": p, "bytes": len(a.Content)})
+		return proto.Response{OK: true, Host: se.host, Bytes: int64(len(a.Content)), Data: data},
+			fmt.Sprintf("session %s write_string %s (%d bytes); %s", se.id, p, len(a.Content), dev)
 	}
 	return fail(proto.ErrUnsupported, "unknown fs op", req.Host), ""
+}
+
+// uploadTree copies one local directory tree into remoteDir over the session's
+// SFTP channel, creating the remote directories as it goes. Only regular files
+// are copied: sockets, devices and symlinks are skipped (the same rule the
+// window's own UploadDir applies).
+func uploadTree(ctx context.Context, fs xfer.Remote, localDir, remoteDir string) (files, bytes int64, err error) {
+	root, err := filepath.Abs(localDir)
+	if err != nil {
+		return 0, 0, err
+	}
+	err = filepath.Walk(root, func(p string, info os.FileInfo, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			return rerr
+		}
+		target := path.Join(remoteDir, filepath.ToSlash(rel))
+		if info.IsDir() {
+			return fs.MkdirAll(target)
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		src, oerr := os.Open(p)
+		if oerr != nil {
+			return oerr
+		}
+		defer src.Close()
+		dst, cerr := fs.Create(target, info.Mode().Perm())
+		if cerr != nil {
+			return cerr
+		}
+		n, cpyErr := io.Copy(dst, src)
+		closeErr := dst.Close()
+		if cpyErr != nil {
+			return cpyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		files++
+		bytes += n
+		return nil
+	})
+	return files, bytes, err
+}
+
+// downloadTree copies one remote directory tree into localDir, creating the
+// local directories as it goes. Only regular files are copied.
+func downloadTree(ctx context.Context, fs xfer.Remote, remoteDir, localDir string) (files, bytes int64, err error) {
+	if err := os.MkdirAll(localDir, 0o755); err != nil {
+		return 0, 0, err
+	}
+	var walk func(rel string) error
+	walk = func(rel string) error {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		dir := remoteDir
+		if rel != "" {
+			dir = path.Join(remoteDir, rel)
+		}
+		entries, rerr := fs.ReadDir(dir)
+		if rerr != nil {
+			return rerr
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
+		for _, e := range entries {
+			childRel := path.Join(rel, e.Name)
+			localPath := filepath.Join(localDir, filepath.FromSlash(childRel))
+			if e.IsDir && !e.IsLink {
+				if merr := os.MkdirAll(localPath, 0o755); merr != nil {
+					return merr
+				}
+				if werr := walk(childRel); werr != nil {
+					return werr
+				}
+				continue
+			}
+			if !e.Mode.IsRegular() {
+				continue
+			}
+			src, oerr := fs.Open(path.Join(remoteDir, childRel))
+			if oerr != nil {
+				return oerr
+			}
+			if merr := os.MkdirAll(filepath.Dir(localPath), 0o755); merr != nil {
+				_ = src.Close()
+				return merr
+			}
+			dst, cerr := os.OpenFile(localPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, e.Mode.Perm())
+			if cerr != nil {
+				_ = src.Close()
+				return cerr
+			}
+			n, cpyErr := io.Copy(dst, src)
+			closeErr := dst.Close()
+			_ = src.Close()
+			if cpyErr != nil {
+				return cpyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			files++
+			bytes += n
+		}
+		return nil
+	}
+	if err := walk(""); err != nil {
+		return files, bytes, err
+	}
+	return files, bytes, nil
 }

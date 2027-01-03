@@ -141,12 +141,23 @@ type muxConn struct {
 	writeMu *sync.Mutex
 	dev     wire.DeviceIdentity
 	sink    eventSink
+	// local is true when the connection arrived on the local IPC transport
+	// (unix socket or named pipe) rather than on the TLS listener. The local
+	// transport is authenticated by the socket's own permissions, so the
+	// local-only rules turn on it: unlock without allow_remote_unlock, and the
+	// source a client declares in its hello (see source).
+	local bool
+	// source is the request source of this connection, settled once at hello
+	// from the authenticated device — or, on the local transport only, from the
+	// client name the hello declared (opcap.SourceForLocal). Never from a
+	// request field.
+	source string
 }
 
 // serveMux runs the mux path of a connection: the first frame must be a hello
 // (within helloDeadline on a network connection), then requests carry ids and
 // are answered with {id, done:true, resp}.
-func (s *Server) serveMux(conn net.Conn, body io.Reader, first *wire.Frame, dev wire.DeviceIdentity, writeMu *sync.Mutex) {
+func (s *Server) serveMux(conn net.Conn, body io.Reader, first *wire.Frame, dev wire.DeviceIdentity, writeMu *sync.Mutex, local bool) {
 	rd := wire.NewReader(body)
 	if first.Kind != wire.KindHello || first.Hello == nil {
 		_ = writeAck(conn, writeMu, &wire.HelloAck{Op: wire.OpHello, OK: false,
@@ -166,7 +177,17 @@ func (s *Server) serveMux(conn net.Conn, body io.Reader, first *wire.Frame, dev 
 	// stay open as long as the client likes.
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Hour))
 
-	mc := &muxConn{id: newID(), conn: conn, writeMu: writeMu, dev: dev}
+	// The source of the connection is settled here, once: the authenticated
+	// device kind decides the source, except on the local transport where the
+	// peer is the machine's own user and the hello may name the desktop window
+	// (gui) or a script (cli). A TLS device cannot talk its way into gui: its
+	// kind comes from the ledger and the client name is ignored there.
+	src := opcap.SourceFor(dev.Kind)
+	if local {
+		src = opcap.SourceForLocal(first.Hello.Client.Name)
+	}
+
+	mc := &muxConn{id: newID(), conn: conn, writeMu: writeMu, dev: dev, local: local, source: src}
 	mc.sink = func(f *wire.Frame) bool {
 		writeMu.Lock()
 		defer writeMu.Unlock()
@@ -223,9 +244,15 @@ func (s *Server) serveMuxRequest(ctx context.Context, mc *muxConn, id string, re
 
 	// The source of a network request is the authenticated device kind, never
 	// the "source" field the client wrote: a paired mcp device that claims to
-	// be a cli still follows the AI policy. A kind the table does not know
-	// gets no source and is refused (fail closed).
-	src := opcap.SourceFor(dev.Kind)
+	// be a cli still follows the AI policy. On the local transport the hello's
+	// client name chose between gui and cli when the connection opened (both
+	// are human sources); a kind that maps to no source at all is refused
+	// (fail closed). A muxConn built without serveMux (a unit test) has no
+	// settled source yet, so its device kind is read then.
+	src := mc.source
+	if src == "" {
+		src = opcap.SourceFor(dev.Kind)
+	}
 	if src == "" {
 		resp := fail(proto.ErrAuth, "this device kind has no request source; refusing the request", req.Host)
 		resp.Action = req.Op
@@ -289,7 +316,7 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 		return s.handleJobOp(ctx, req, raw), ""
 	case "session_open", "attach_session", "session_input", "session_resize", "session_lease", "session_close":
 		return s.handleSessionOp(ctx, mc, req, raw)
-	case "fs_list", "fs_stat", "fs_rename", "fs_mkdir", "fs_rm":
+	case "fs_list", "fs_stat", "fs_rename", "fs_mkdir", "fs_rm", "upload_dir", "download_dir", "write_string":
 		return s.handleFSOp(ctx, mc, req, raw)
 	case "forward_start", "forward_stop", "forward_list":
 		resp := s.handleForwardOp(ctx, mc, req, raw)
@@ -301,7 +328,7 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 	case "server_info":
 		return proto.Response{OK: true, Host: req.Host}, ""
 	case "unlock":
-		return s.handleUnlock(dev, raw), ""
+		return s.handleUnlock(dev, raw, mc.local), ""
 	case "vault_lock":
 		if err := s.lockVault(); err != nil {
 			return fail(proto.ErrInternal, err.Error(), req.Host), ""
@@ -332,19 +359,35 @@ func (s *Server) handleDecide(dev wire.DeviceIdentity, raw json.RawMessage) prot
 	return proto.Response{OK: true}
 }
 
-// handleUnlock opens the vault for a paired human device. The passphrase is
-// read from the raw request line ("passphrase") and is never logged, never
-// audited and never kept beyond the unlock.
-func (s *Server) handleUnlock(dev wire.DeviceIdentity, raw json.RawMessage) proto.Response {
+// handleUnlock opens the vault. Two callers may do it:
+//
+//   - a local IPC connection (local=true): the socket's permissions or the
+//     pipe SDDL are its authentication, so the machine's own user may unlock
+//     the vault the server is holding — no remote-unlock switch applies. This
+//     is the way the desktop window unlocks a `serve` daemon now that the
+//     window is a mux client.
+//   - a paired device on the TLS listener: only while the server's
+//     server.allow_remote_unlock switch is on (and the device is human with
+//     admin, which the capability gate checked).
+//
+// The passphrase is read from the raw request line ("passphrase") and is never
+// logged, never audited and never kept beyond the unlock.
+func (s *Server) handleUnlock(dev wire.DeviceIdentity, raw json.RawMessage, local bool) proto.Response {
 	var body struct {
 		Passphrase string `json:"passphrase"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil || body.Passphrase == "" {
 		return fail(proto.ErrUsage, "unlock needs a passphrase", "")
 	}
-	if s.net == nil || !s.net.RemoteUnlock {
-		return fail(proto.ErrBlocked,
-			"remote unlock is disabled on this server (allow_remote_unlock is off, or server.json is not trusted); unlock it on the server machine", "")
+	if !local {
+		if s.net == nil || !s.net.RemoteUnlock {
+			return fail(proto.ErrBlocked,
+				"remote unlock is disabled on this server (allow_remote_unlock is off, or server.json is not trusted); unlock it locally with the desktop window or on the server machine", "")
+		}
+	}
+	if !s.ownsVault {
+		return fail(proto.ErrUnsupported,
+			"this daemon holds no vault (a daemon started by the window's agent keeps the key in that process), so there is nothing to unlock here", "")
 	}
 	if s.unlockLimiter != nil && !s.unlockLimiter.Allow(dev.ID) {
 		return fail(proto.ErrBlocked,
