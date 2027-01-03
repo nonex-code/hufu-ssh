@@ -1089,15 +1089,18 @@ func jobRowStatus(state string) string {
 	return cluster.BatchFailed
 }
 
+// jobStoreFileName is the file the job metadata lives in, beside schedules.json.
+const jobStoreFileName = "jobs.json"
+
 // jobStorePath is where the job metadata lives: the server data directory
 // when there is one (the network form), else next to the audit trail, so a
 // local daemon keeps it too. Empty means "in memory only".
 func jobStorePath(opts Options, auditPath string) string {
 	if opts.Network != nil && opts.Network.DataDir != "" {
-		return filepath.Join(opts.Network.DataDir, "jobs.json")
+		return filepath.Join(opts.Network.DataDir, jobStoreFileName)
 	}
 	if auditPath != "" {
-		return filepath.Join(filepath.Dir(auditPath), "jobs.json")
+		return filepath.Join(filepath.Dir(auditPath), jobStoreFileName)
 	}
 	return ""
 }
