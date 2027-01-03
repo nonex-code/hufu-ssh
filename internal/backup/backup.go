@@ -3,8 +3,9 @@
 //
 // A backup carries the server's identity and device ledger (server.json), the
 // vault **as ciphertext** — so taking or moving a backup never needs the
-// master passphrase — the audit trail and its rotated archives, the policy
-// packs and user runbooks, the checkup status, the scheduler jobs and runs, the AI
+// master passphrase — the audit trail and its rotated archives, the job and
+// schedule metadata (jobs.json, schedules.json), the policy packs and user
+// runbooks, the checkup status, the scheduler jobs and runs, the AI
 // transcripts, the facts cache and the monitor store. It never carries
 // server-state.json: it is disposable runtime state (last-seen times, unlock
 // throttles) and restoring it would resurrect stale locks.
@@ -39,11 +40,16 @@ const SchemaVersion = 1
 
 // Names inside the data directory that the archive knows about.
 const (
-	ManifestName      = "MANIFEST.json"
-	stateFileName     = "server-state.json"
-	vaultName         = "vault"
-	auditLogName      = "audit.log"
-	opsStatusName     = "ops-status.json"
+	ManifestName  = "MANIFEST.json"
+	stateFileName = "server-state.json"
+	vaultName     = "vault"
+	auditLogName  = "audit.log"
+	opsStatusName = "ops-status.json"
+	// jobsFileName and schedulesFileName are the daemon's own job and schedule
+	// metadata: they sit at the top of the data directory, beside vault and
+	// server.json (daemon's jobStoreFileName / scheduleStoreFileName).
+	jobsFileName      = "jobs.json"
+	schedulesFileName = "schedules.json"
 	policiesDir       = "policies"
 	runbooksDir       = "runbooks"
 	aiSessionsDir     = "ai-sessions"
@@ -200,7 +206,7 @@ func collect(dir string, opts Options) (paths []string, m Manifest, err error) {
 		paths = append(paths, rel)
 	}
 	// fixed files, when present
-	for _, name := range []string{"server.json", vaultName, auditLogName, opsStatusName, schedulerJobsName} {
+	for _, name := range []string{"server.json", vaultName, auditLogName, opsStatusName, jobsFileName, schedulesFileName, schedulerJobsName} {
 		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
 			add(name)
 		}
