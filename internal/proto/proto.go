@@ -360,6 +360,9 @@ type Response struct {
 	// Alerts is the answer to alerts_query: recorded alert state changes
 	// (firing and cleared), oldest first.
 	Alerts []AlertEvent `json:"alerts,omitempty"`
+	// Schedules is the answer to schedule_list and schedule_save: the saved
+	// schedules with what their last slot came to (#522).
+	Schedules []ScheduleInfo `json:"schedules,omitempty"`
 	// Config is the answer to OpConfigEdit: the action applied and a one-line
 	// summary of what changed.
 	Config *ConfigEditResult `json:"config,omitempty"`
