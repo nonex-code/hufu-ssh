@@ -24,9 +24,11 @@
 // in the access_token (or token) query parameter — a browser WebSocket cannot
 // set headers, so the query parameter is the path a browser actually takes.
 // TokenVerifier turns the token into the device identity and its capabilities;
-// a nil verifier refuses every upgrade (fail closed). The static bundle is
-// served without a token: it is the shell that then connects to the mux
-// endpoint with one.
+// a nil verifier refuses every upgrade (fail closed). The identity is not lost
+// once the token is checked: the upstream dial receives it, on its context
+// (DeviceFromContext) and, for a Dialer that implements DeviceDialer, as an
+// explicit argument. The static bundle is served without a token: it is the
+// shell that then connects to the mux endpoint with one.
 //
 // # Not here (yet)
 //
@@ -98,6 +100,42 @@ type DialerFunc func(ctx context.Context) (net.Conn, error)
 
 // Dial implements Dialer.
 func (f DialerFunc) Dial(ctx context.Context) (net.Conn, error) { return f(ctx) }
+
+// DeviceDialer is a Dialer that also wants the verified device identity as an
+// argument. When Handler.Dial implements it, the gate calls DialDevice with
+// the identity TokenVerifier returned for this connection; otherwise it calls
+// Dial. Either way the context carries the same identity, readable with
+// DeviceFromContext, so a dialer does not have to implement this interface to
+// know who it dials for.
+//
+// This is how a browser connection stops being "local": a DeviceDialer can
+// open an upstream that authenticates as that device (a paired device's TLS
+// certificate, a daemon-side channel that takes the identity) instead of the
+// local endpoint, which is always the machine's own localDevice(). LocalDialer
+// deliberately implements only Dial.
+type DeviceDialer interface {
+	Dialer
+	DialDevice(ctx context.Context, dev wire.DeviceIdentity) (net.Conn, error)
+}
+
+// deviceContextKey is the context key the verified identity travels under.
+// It is an unexported struct type so no other package can collide with it.
+type deviceContextKey struct{}
+
+// DeviceFromContext returns the device identity the connection's bearer token
+// verified. It is present on the context passed to Dial / DialDevice (and any
+// context derived from it, such as the timeout one), so a dialer — and what
+// the dialer passes on — can act for that device. The bool is false on any
+// other context, including the request context of a refused upgrade.
+func DeviceFromContext(ctx context.Context) (wire.DeviceIdentity, bool) {
+	dev, ok := ctx.Value(deviceContextKey{}).(wire.DeviceIdentity)
+	return dev, ok
+}
+
+// withDevice returns a context carrying dev for the upstream dial.
+func withDevice(ctx context.Context, dev wire.DeviceIdentity) context.Context {
+	return context.WithValue(ctx, deviceContextKey{}, dev)
+}
 
 // EndpointDialer dials one ipc endpoint per WebSocket through
 // ipc.DialTransport: the bounded wait for a momentarily absent endpoint and
@@ -210,13 +248,20 @@ func (h *Handler) serveMux(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Dial before upgrading: an unreachable upstream is an HTTP 502, not a
-	// 101 followed by a close the browser has to interpret.
+	// 101 followed by a close the browser has to interpret. The dial context
+	// carries the verified device (DeviceFromContext), and a Dialer that
+	// implements DeviceDialer also gets it as an explicit argument.
 	dialer := h.Dial
 	if dialer == nil {
 		dialer = LocalDialer{}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
-	up, err := dialer.Dial(ctx)
+	ctx, cancel := context.WithTimeout(withDevice(context.Background(), dev), dialTimeout)
+	var up net.Conn
+	if dd, ok := dialer.(DeviceDialer); ok {
+		up, err = dd.DialDevice(ctx, dev)
+	} else {
+		up, err = dialer.Dial(ctx)
+	}
 	cancel()
 	if err != nil {
 		h.logf("webgate: mux upstream dial failed for device %s: %v", dev.ID, err)

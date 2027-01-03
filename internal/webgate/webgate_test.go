@@ -103,21 +103,32 @@ type testClient struct {
 
 // dialWS opens a WebSocket to srv at pathAndQuery with the given extra headers
 // and returns the client plus the handshake response. When the handshake
-// succeeds it checks Sec-WebSocket-Accept against the key it sent.
+// succeeds it checks Sec-WebSocket-Accept against the key it sent. It fails
+// the test on error; dialWSErr is the goroutine-safe form.
 func dialWS(t *testing.T, srv *httptest.Server, pathAndQuery string, hdr http.Header) (*testClient, *http.Response) {
 	t.Helper()
-	u, err := url.Parse(srv.URL)
+	c, resp, err := dialWSErr(t, srv.URL, pathAndQuery, hdr)
 	if err != nil {
-		t.Fatalf("parse server url: %v", err)
+		t.Fatal(err)
+	}
+	return c, resp
+}
+
+// dialWSErr is dialWS for a goroutine: it returns every failure as an error.
+func dialWSErr(t *testing.T, srvURL, pathAndQuery string, hdr http.Header) (*testClient, *http.Response, error) {
+	u, err := url.Parse(srvURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse server url: %w", err)
 	}
 	conn, err := net.Dial("tcp", u.Host)
 	if err != nil {
-		t.Fatalf("dial httptest server: %v", err)
+		return nil, nil, fmt.Errorf("dial httptest server: %w", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	var keyBytes [16]byte
 	if _, err := rand.Read(keyBytes[:]); err != nil {
-		t.Fatalf("key: %v", err)
+		_ = conn.Close()
+		return nil, nil, fmt.Errorf("key: %w", err)
 	}
 	key := base64.StdEncoding.EncodeToString(keyBytes[:])
 	var req strings.Builder
@@ -134,32 +145,43 @@ func dialWS(t *testing.T, srv *httptest.Server, pathAndQuery string, hdr http.He
 	}
 	req.WriteString("\r\n")
 	if _, err := conn.Write([]byte(req.String())); err != nil {
-		t.Fatalf("write handshake: %v", err)
+		_ = conn.Close()
+		return nil, nil, fmt.Errorf("write handshake: %w", err)
 	}
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
 	if err != nil {
-		t.Fatalf("read handshake response: %v", err)
+		_ = conn.Close()
+		return nil, nil, fmt.Errorf("read handshake response: %w", err)
 	}
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		if got, want := resp.Header.Get("Sec-WebSocket-Accept"), wsAccept(key); got != want {
-			t.Fatalf("Sec-WebSocket-Accept = %q, want %q", got, want)
+			_ = conn.Close()
+			return nil, nil, fmt.Errorf("Sec-WebSocket-Accept = %q, want %q", got, want)
 		}
 		if !strings.EqualFold(resp.Header.Get("Upgrade"), "websocket") {
-			t.Fatalf("Upgrade header = %q, want websocket", resp.Header.Get("Upgrade"))
+			_ = conn.Close()
+			return nil, nil, fmt.Errorf("Upgrade header = %q, want websocket", resp.Header.Get("Upgrade"))
 		}
 	}
-	return &testClient{t: t, conn: conn, br: br}, resp
+	return &testClient{t: t, conn: conn, br: br}, resp, nil
 }
 
-// writeFrame sends one masked client frame.
-func (c *testClient) writeFrame(fin bool, opcode byte, payload []byte) {
-	c.t.Helper()
+// sendFrame writes one masked client frame (RFC 6455 5.3). It returns an
+// error instead of failing the test, so it is safe in a goroutine.
+func (c *testClient) sendFrame(fin bool, opcode byte, payload []byte) error {
 	var mask [4]byte
 	if _, err := rand.Read(mask[:]); err != nil {
-		c.t.Fatalf("mask: %v", err)
+		return err
 	}
-	if _, err := c.conn.Write(clientFrame(fin, opcode, payload, mask)); err != nil {
+	_, err := c.conn.Write(clientFrame(fin, opcode, payload, mask))
+	return err
+}
+
+// writeFrame sends one masked client frame from the test goroutine.
+func (c *testClient) writeFrame(fin bool, opcode byte, payload []byte) {
+	c.t.Helper()
+	if err := c.sendFrame(fin, opcode, payload); err != nil {
 		c.t.Fatalf("write ws frame: %v", err)
 	}
 }
@@ -212,14 +234,24 @@ func (c *testClient) readFrame() (fin bool, opcode byte, payload []byte, err err
 // one).
 func (c *testClient) readLine(buf *bytes.Buffer) string {
 	c.t.Helper()
+	line, err := c.readLineBuf(buf)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return line
+}
+
+// readLineBuf is readLine returning an error instead of failing the test, so
+// it is safe to call from a goroutine.
+func (c *testClient) readLineBuf(buf *bytes.Buffer) (string, error) {
 	for {
 		if i := bytes.IndexByte(buf.Bytes(), '\n'); i >= 0 {
 			line := string(buf.Next(i + 1))
-			return strings.TrimRight(line, "\r\n")
+			return strings.TrimRight(line, "\r\n"), nil
 		}
 		_, op, payload, err := c.readFrame()
 		if err != nil {
-			c.t.Fatalf("read ws frame while waiting for a line (buffered %q): %v", buf.String(), err)
+			return "", fmt.Errorf("read ws frame while waiting for a line (buffered %q): %w", buf.String(), err)
 		}
 		switch op {
 		case wsOpBinary, wsOpText:
@@ -227,7 +259,7 @@ func (c *testClient) readLine(buf *bytes.Buffer) string {
 		case wsOpPong:
 			// Keep reading.
 		default:
-			c.t.Fatalf("unexpected frame opcode %#x while waiting for a line", op)
+			return "", fmt.Errorf("unexpected frame opcode %#x while waiting for a line", op)
 		}
 	}
 }
@@ -768,5 +800,223 @@ func TestStaticBundleContentEncoding(t *testing.T) {
 	}
 	if !bytes.Equal(rec.Body.Bytes(), gzWasm) {
 		t.Fatal("plain FS body changed")
+	}
+}
+
+// echoDeviceUpstream is the fake mux server behind a DialDevice pipe: it
+// answers the hello with a ServerInfo naming dev, so the browser sees exactly
+// which identity its own upstream connection was opened for.
+func echoDeviceUpstream(conn net.Conn, dev wire.DeviceIdentity) {
+	go func() {
+		defer conn.Close()
+		rd := wire.NewReader(conn)
+		for {
+			f, err := rd.Next()
+			if err != nil {
+				return
+			}
+			if f.Kind != wire.KindHello {
+				continue
+			}
+			info := &wire.ServerInfo{Proto: wire.Proto, MinProto: wire.MinProto, Device: dev}
+			if err := wire.Encode(conn, &wire.Frame{Kind: wire.KindHelloAck,
+				HelloAck: &wire.HelloAck{Op: wire.OpHello, OK: true, ServerInfo: info}}); err != nil {
+				return
+			}
+		}
+	}()
+}
+
+// deviceEchoDialer implements DeviceDialer, records every identity it was
+// handed (as the argument and on the context), and answers each hello on the
+// pipe with the device it was given. When arrived/release are set, the dials
+// wait in the dialer until the test releases them, so several connections can
+// be inside DialDevice at the same time.
+type deviceEchoDialer struct {
+	arrived chan struct{}
+	release chan struct{}
+
+	mu       sync.Mutex
+	arg      []wire.DeviceIdentity
+	ctxDev   []wire.DeviceIdentity
+	problems []string
+}
+
+// Dial satisfies Dialer only so the type can be assigned to Handler.Dial; the
+// gate must never reach it, because DialDevice is the method it implements.
+func (d *deviceEchoDialer) Dial(ctx context.Context) (net.Conn, error) {
+	return nil, errors.New("Dial called on a DeviceDialer: the gate must call DialDevice")
+}
+
+func (d *deviceEchoDialer) DialDevice(ctx context.Context, dev wire.DeviceIdentity) (net.Conn, error) {
+	if d.arrived != nil {
+		d.arrived <- struct{}{}
+		<-d.release
+	}
+	ctxDev, ok := DeviceFromContext(ctx)
+	d.mu.Lock()
+	d.arg = append(d.arg, dev)
+	d.ctxDev = append(d.ctxDev, ctxDev)
+	switch {
+	case !ok:
+		d.problems = append(d.problems, "the context of DialDevice carried no device")
+	case ctxDev.ID != dev.ID || ctxDev.Kind != dev.Kind || fmt.Sprint(ctxDev.Caps) != fmt.Sprint(dev.Caps):
+		d.problems = append(d.problems, fmt.Sprintf("DialDevice argument %+v differs from the device on its context %+v", dev, ctxDev))
+	}
+	d.mu.Unlock()
+	srv, cli := net.Pipe()
+	echoDeviceUpstream(srv, dev)
+	return cli, nil
+}
+
+func (d *deviceEchoDialer) snapshot() (arg, ctxDev []wire.DeviceIdentity, problems []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]wire.DeviceIdentity(nil), d.arg...),
+		append([]wire.DeviceIdentity(nil), d.ctxDev...),
+		append([]string(nil), d.problems...)
+}
+
+// Concurrent browser connections for devices of different privilege: every
+// upstream dial gets its own connection's device — as DialDevice's argument
+// and on the context — and the hello answer each browser sees names that
+// device, never the other one. The dialer holds all four DialDevice calls
+// until every one of them has arrived, so the four upgrades overlap.
+func TestDialDeviceGetsEachConnectionsDevice(t *testing.T) {
+	high := wire.DeviceIdentity{ID: "dev-high", Name: "admin-laptop", Kind: wire.DeviceDesktop,
+		Caps: []string{"read", "exec", "session", "forward", "approve", "audit", "admin"}}
+	low := wire.DeviceIdentity{ID: "dev-low", Name: "readonly-browser", Kind: wire.DeviceMCP, Caps: []string{"read"}}
+	verifier := &staticVerifier{tokens: map[string]wire.DeviceIdentity{
+		"tok-high": high,
+		"tok-low":  low,
+	}}
+	dialer := &deviceEchoDialer{arrived: make(chan struct{}, 4), release: make(chan struct{})}
+	srv := httptest.NewServer(&Handler{Token: verifier, Dial: dialer})
+	defer srv.Close()
+
+	type attempt struct {
+		token string
+		want  wire.DeviceIdentity
+	}
+	attempts := []attempt{{"tok-high", high}, {"tok-low", low}, {"tok-high", high}, {"tok-low", low}}
+	if len(attempts) != cap(dialer.arrived) {
+		t.Fatalf("the barrier expects %d dials", cap(dialer.arrived))
+	}
+	errs := make(chan error, len(attempts))
+	var wg sync.WaitGroup
+	for _, a := range attempts {
+		wg.Add(1)
+		go func(a attempt) {
+			defer wg.Done()
+			c, resp, err := dialWSErr(t, srv.URL, "/mux", http.Header{"Authorization": {"Bearer " + a.token}})
+			if err != nil {
+				errs <- err
+				return
+			}
+			_ = resp.Body.Close()
+			defer c.conn.Close()
+			if resp.StatusCode != http.StatusSwitchingProtocols {
+				errs <- fmt.Errorf("upgrade for %s: status = %d, want 101", a.token, resp.StatusCode)
+				return
+			}
+			if err := c.sendFrame(true, wsOpText, []byte(`{"op":"hello","proto":2}`+"\n")); err != nil {
+				errs <- err
+				return
+			}
+			var buf bytes.Buffer
+			line, err := c.readLineBuf(&buf)
+			if err != nil {
+				errs <- err
+				return
+			}
+			f, err := wire.DecodeLine([]byte(line))
+			if err != nil {
+				errs <- err
+				return
+			}
+			if f.Kind != wire.KindHelloAck || f.HelloAck == nil || f.HelloAck.ServerInfo == nil {
+				errs <- fmt.Errorf("hello answer = %+v", f)
+				return
+			}
+			got := f.HelloAck.ServerInfo.Device
+			if got.ID != a.want.ID || got.Kind != a.want.Kind || fmt.Sprint(got.Caps) != fmt.Sprint(a.want.Caps) {
+				errs <- fmt.Errorf("connection for %s got a hello answer naming %+v, want %+v", a.want.ID, got, a.want)
+			}
+		}(a)
+	}
+	// Let every DialDevice call arrive before any of them returns.
+	for i := 0; i < len(attempts); i++ {
+		select {
+		case <-dialer.arrived:
+		case <-time.After(5 * time.Second):
+			close(dialer.release)
+			t.Fatalf("only %d of %d DialDevice calls arrived", i, len(attempts))
+		}
+	}
+	close(dialer.release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+
+	arg, ctxDev, problems := dialer.snapshot()
+	for _, p := range problems {
+		t.Error(p)
+	}
+	if len(arg) != len(attempts) || len(ctxDev) != len(attempts) {
+		t.Fatalf("DialDevice called %d times (%d devices on contexts), want %d", len(arg), len(ctxDev), len(attempts))
+	}
+	counts := map[string]int{}
+	for _, d := range arg {
+		counts[d.ID]++
+	}
+	if len(counts) != 2 || counts["dev-high"] != 2 || counts["dev-low"] != 2 {
+		t.Fatalf("DialDevice got devices %v, want 2 dev-high and 2 dev-low", counts)
+	}
+}
+
+// A Dialer that does not implement DeviceDialer is called through Dial, with
+// the verified identity available on its context through DeviceFromContext.
+func TestDialFallbackCarriesDeviceInContext(t *testing.T) {
+	dev := wire.DeviceIdentity{ID: "dev-fallback", Name: "cli-in-browser", Kind: wire.DeviceCLI, Caps: []string{"read", "exec"}}
+	verifier := &staticVerifier{tokens: map[string]wire.DeviceIdentity{"tok": dev}}
+	var got wire.DeviceIdentity
+	var gotOK bool
+	checked := make(chan struct{})
+	dial := DialerFunc(func(ctx context.Context) (net.Conn, error) {
+		got, gotOK = DeviceFromContext(ctx)
+		close(checked)
+		srv, cli := net.Pipe()
+		echoDeviceUpstream(srv, got)
+		return cli, nil
+	})
+	srv := httptest.NewServer(&Handler{Token: verifier, Dial: dial})
+	defer srv.Close()
+
+	c, resp := dialWS(t, srv, "/mux", http.Header{"Authorization": {"Bearer tok"}})
+	defer c.conn.Close()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade status = %d, want 101", resp.StatusCode)
+	}
+	<-checked
+	if !gotOK || got.ID != dev.ID || got.Kind != dev.Kind || fmt.Sprint(got.Caps) != fmt.Sprint(dev.Caps) {
+		t.Fatalf("DeviceFromContext in Dial = %+v (ok=%v), want %+v", got, gotOK, dev)
+	}
+
+	// The hello answer coming back to the browser names the same device.
+	c.sendText(`{"op":"hello","proto":2}` + "\n")
+	var buf bytes.Buffer
+	f := decodeLine(t, c.readLine(&buf))
+	if f.Kind != wire.KindHelloAck || f.HelloAck == nil || f.HelloAck.ServerInfo == nil {
+		t.Fatalf("hello answer = %+v", f)
+	}
+	if d := f.HelloAck.ServerInfo.Device; d.ID != dev.ID || d.Kind != dev.Kind {
+		t.Fatalf("hello answer device = %+v, want %+v", d, dev)
+	}
+
+	// Any other context carries no device.
+	if _, ok := DeviceFromContext(context.Background()); ok {
+		t.Fatal("DeviceFromContext(context.Background()) reported a device")
 	}
 }
