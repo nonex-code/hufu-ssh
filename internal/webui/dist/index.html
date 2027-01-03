@@ -22,7 +22,10 @@
   <body>
     <div id="mygo"></div>
     <p id="note">正在载入 hufu-ssh…</p>
-    <script src="wasm_exec.js"></script>
+    <!-- Root-absolute, not relative: the server answers a client-side route that
+         has no file extension ("/sessions/3") with this page, and a relative
+         "wasm_exec.js" would then be asked for as "/sessions/wasm_exec.js". -->
+    <script src="/wasm_exec.js"></script>
     <script>
       // The browser front end: the program built for js/wasm
       // (`GOOS=js GOARCH=wasm`, `make wasm`) draws its window into #mygo
@@ -40,7 +43,7 @@
           // No arguments is the desktop's "open the window" path; the program
           // reads os.Args[1:] and finds nothing to do but show the window.
           go.argv = ["hufu-ssh"]
-          const res = await fetch("hufu-ssh.wasm")
+          const res = await fetch("/hufu-ssh.wasm")
           if (!res.ok) {
             throw new Error("hufu-ssh.wasm：HTTP " + res.status + "（这一份是不是没有用 make wasm 构建？）")
           }

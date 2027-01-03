@@ -79,6 +79,15 @@ func init() {
 // It is an fs.FS on purpose: the package imports no net/http, because the wasm
 // build of the program must not pay for it. Serve it with
 // http.FileServerFS(webui.FS()); "/" answers index.html.
+//
+// The value returned also implements
+//
+//	Encoding(name string) string
+//
+// which is the same answer as the package-level Encoding below: a server that
+// does not import this package (internal/webgate) asks the file system what it
+// is about to serve, by that optional interface, and sets Content-Encoding when
+// it is not "".
 func FS() fs.FS { return files }
 
 // Built reports whether FS holds the compiled front end. False means the
@@ -90,21 +99,29 @@ func Built() bool { return built }
 // "gzip" for the two compressed artifacts, "" for everything else — and ""
 // for them too in a tree where the front end was not built, where those names
 // are not in FS at all. name may be given as a URL path ("/hufu-ssh.wasm").
-func Encoding(name string) string {
+//
+// It is the answer FS() gives to the same question by the optional interface;
+// the two cannot disagree (one calls the other).
+func Encoding(name string) string { return projected{base}.Encoding(name) }
+
+// projected is the embedded directory as a page sees it: the gzipped files
+// carry the name a browser asks for, with the compressed bytes.
+type projected struct{ base fs.FS }
+
+// Encoding is the method a server that does not import this package asks by
+// type assertion: the Content-Encoding the bytes of name are in. It is what
+// the package-level Encoding answers, over this tree.
+func (p projected) Encoding(name string) string {
 	n := path.Clean("/" + name)[1:]
 	target, ok := gzipped[n]
 	if !ok {
 		return ""
 	}
-	if _, err := fs.Stat(base, target); err != nil {
+	if _, err := fs.Stat(p.base, target); err != nil {
 		return ""
 	}
 	return "gzip"
 }
-
-// projected is the embedded directory as a page sees it: the gzipped files
-// carry the name a browser asks for, with the compressed bytes.
-type projected struct{ base fs.FS }
 
 func (p projected) Open(name string) (fs.File, error) {
 	n := path.Clean("/" + name)[1:] // "" is the root, as the page sees it

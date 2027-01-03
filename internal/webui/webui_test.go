@@ -12,6 +12,17 @@ import (
 	"testing/fstest"
 )
 
+// The type FS() hands out must answer Encoding by the optional interface a
+// server that does not import this package asserts (internal/webgate does).
+// FS is declared as fs.FS, so this is checked on the concrete type at compile
+// time and on the value at run time (TestBuiltAndEncodingMatchWhatIsEmbedded): a value
+// that stopped implementing it would serve gzip bytes as if they were plain,
+// and the browser would fail on the wasm's magic word.
+var (
+	_ interface{ Encoding(string) string } = projected{}
+	_ fs.FS                                = projected{}
+)
+
 // The shell is always embedded, built front end or not: a binary that has not
 // run `make wasm` still answers a page that says so.
 func TestFSAlwaysHasTheShell(t *testing.T) {
@@ -33,8 +44,11 @@ func TestTheShellLoadsWhatTheBuildWrites(t *testing.T) {
 	}
 	shell := string(data)
 	for name := range gzipped {
-		if !strings.Contains(shell, name) {
-			t.Errorf("index.html does not mention %s", name)
+		// Root-absolute: the server answers a client-side route such as
+		// /sessions/3 with this page, where a relative name would be asked
+		// for under /sessions/.
+		if !strings.Contains(shell, `"`+"/"+name+`"`) {
+			t.Errorf("index.html does not load /%s by its root-absolute path", name)
 		}
 	}
 	// The window mygo's browser backend draws into (internal/web of mygo).
@@ -64,7 +78,17 @@ func TestBuiltAndEncodingMatchWhatIsEmbedded(t *testing.T) {
 	if Built() != (have == len(gzipped)) {
 		t.Errorf("Built() = %v but %d of %d artifacts are embedded", Built(), have, len(gzipped))
 	}
-	for _, name := range []string{"index.html", ".", "/", "nope"} {
+	// The package-level answer and the one FS() gives by interface are the same.
+	fsEnc, ok := FS().(interface{ Encoding(string) string })
+	if !ok {
+		t.Fatal("FS() does not implement Encoding(string) string")
+	}
+	for _, name := range []string{"hufu-ssh.wasm", "/hufu-ssh.wasm", "wasm_exec.js", "/wasm_exec.js", "index.html", "/", ".", "", "nope"} {
+		if got, want := fsEnc.Encoding(name), Encoding(name); got != want {
+			t.Errorf("FS().Encoding(%q) = %q but Encoding(%q) = %q", name, got, name, want)
+		}
+	}
+	for _, name := range []string{"index.html", ".", "/", "nope", ""} {
 		if got := Encoding(name); got != "" {
 			t.Errorf("Encoding(%q) = %q, want empty", name, got)
 		}
@@ -81,7 +105,7 @@ func fakeTree() fstest.MapFS {
 	}
 }
 
-const shellForFake = `<div id="mygo"></div><script src="wasm_exec.js"></script><script>fetch("hufu-ssh.wasm")</script>`
+const shellForFake = `<div id="mygo"></div><script src="/wasm_exec.js"></script><script>fetch("/hufu-ssh.wasm")</script>`
 
 // The page asks for hufu-ssh.wasm and gets the gzip bytes under that name.
 func TestProjectedNamesOverTheCompressedFiles(t *testing.T) {

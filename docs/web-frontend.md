@@ -189,10 +189,30 @@ daemon 正好在这些平台上；`docs/plugins/terminal.md:597`「A server's te
 
   约定：`FS()` 里 `hufu-ssh.wasm` / `wasm_exec.js` 这两个**名字**返回的是 gzip 字节，
   `Encoding(name)` 说要用哪个 `Content-Encoding`（浏览器自己解压，页面不用改：
-  `wasm_exec.js` 与 `fetch("hufu-ssh.wasm")` 都照常）。
+  `wasm_exec.js` 与 `fetch("/hufu-ssh.wasm")` 都照常）。
   `http.FileServerFS(webui.FS())` 直接可用：`/` 回 index.html，`/index.html` 301 到 `./`，
   `/nope` 404；Go 的 mime 内置表里 `.wasm → application/wasm`（`GOROOT/src/mime/type.go:116`）。
   包内**不 import net/http**（import 它会给 wasm 主程序多加约 2.3 MB，见 `docs/architecture.md`）。
+
+  **`FS()` 返回的值还实现了可选接口** `Encoding(name string) string`（包级函数 `Encoding` 就是
+  委托给它，两者不可能不一致）。这是给**不 import 本包**的服务器用的（`internal/webgate`
+  就用接口断言取，见 `webgate.go` 的 `staticEncoding`）：它对**实际要服务的那条路径**问一句，
+  非空就设 `Content-Encoding`。名字带不带前导 `/` 都接受（内部按 `path.Clean` 归一化）。
+  少了这个接口，浏览器拿到 gz 字节却没有 `Content-Encoding`，`WebAssembly.instantiate` 会
+  报 magic word 错（`1f 8b` 不是 `00 61 73 6d`）。
+
+- **外壳里对两个产物的引用是根绝对路径**：`<script src="/wasm_exec.js">`、`fetch("/hufu-ssh.wasm")`。
+  原因：`internal/webgate` 对**没有扩展名的路径**回落 index.html（SPA 深链，如 `/sessions/3`），
+  那一路开下去页面落在 `/sessions/3`，相对写法会被请求成 `/sessions/wasm_exec.js`（有扩展名，
+  不再回落）→ 404，页面直接死。根绝对路径在任何路由下都指向 `/wasm_exec.js`。
+  前提：webgate 的静态 handler 挂在站点根（它就是这样：`serveStatic` 按 `r.URL.Path` 取名字）。
+  若以后把它罩到前缀下（`http.StripPrefix`），外壳的这两处要跟着改成带前缀的绝对路径。
+
+- 与 wire 的 webgate@5859c48 做过端到端探针（临时 worktree，真的 wasm gz + 真的 shell）：
+  `GET /hufu-ssh.wasm` → 200 / `Content-Encoding: gzip` / `Content-Type: application/wasm` /
+  有 `Content-Length`，body  gunzip 后前四字节是 `00 61 73 6d`；`GET /wasm_exec.js` → 200 + gzip；
+  `GET /sessions/3` → 200 `text/html` 且外壳引用的是 `/wasm_exec.js` 与 `/hufu-ssh.wasm`；
+  `GET /` → 200 且带 `id="mygo"`；`GET /sessions/wasm_exec.js` → 404（这正是相对路径会踩的坑）。
 
 - 主程序在浏览器里还差两步（都会 panic/报错，已实测）：
 
