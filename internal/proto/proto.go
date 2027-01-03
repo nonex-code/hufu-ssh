@@ -27,6 +27,59 @@ const (
 	OpAlertsQuery = "alerts_query"
 )
 
+// Operations added when the desktop GUI became a mux client of the daemon
+// instead of running an agent in its own process (one protocol: the desktop
+// over local IPC, the browser over WebSocket and a paired device over TLS all
+// send the same frames and the same op names).
+//
+// The shared ops (script_*, settings_*, completer_*, ai_session_*,
+// policy_*, device_*) are not repeated here: they are named as strings by the
+// capability table (internal/opcap) and the shared implementation
+// (internal/opstools).
+const (
+	// OpConfigGet is the sanitized, read-only view of the vault catalogue:
+	// defaults, hosts (secrets only as references), ai.*, mcp.*, notify.*,
+	// monitor.*, and the catalogue revision. Needs read.
+	OpConfigGet = "config_get"
+	// OpTempHostSave / Get / Forget / SetPassword / Trust manage the temporary
+	// connections the window opened without saving them (daemon memory only).
+	OpTempHostSave        = "temp_host_save"
+	OpTempHostGet         = "temp_host_get"
+	OpTempHostForget      = "temp_host_forget"
+	OpTempHostSetPassword = "temp_host_set_password"
+	OpTempHostTrust       = "temp_host_trust"
+	// OpVaultPasswd re-seals the vault under a new master password (admin,
+	// human-only; neither password is ever logged or audited).
+	OpVaultPasswd = "vault_passwd"
+	// OpHostTest dials a host that is not (or not yet) in the catalogue — the
+	// connection form's test button. It is not `ping`: ping needs a saved alias
+	// and runs a command over a session channel, while host_test dials an
+	// unsaved draft host (TCP, host key, authentication) and returns the code of
+	// whatever failed.
+	OpHostTest = "host_test"
+	// OpOpsStatusGet / Save read and write the ops workbench status file
+	// (~/.hufu-ssh/ops-status.json: each host's last checkup conclusion and
+	// its history).
+	OpOpsStatusGet  = "ops_status_get"
+	OpOpsStatusSave = "ops_status_save"
+	// OpAISessionSave stores one AI panel conversation (ai_session_list and
+	// ai_session_delete read and remove them).
+	OpAISessionSave = "ai_session_save"
+	// OpUploadDir / OpDownloadDir copy a whole local/remote directory tree over
+	// the session's SFTP channel; OpWriteString writes one text file (the
+	// editor's save). They belong to the fs_* family: the same session argument
+	// and the same session capability.
+	OpUploadDir     = "upload_dir"
+	OpDownloadDir   = "download_dir"
+	OpWriteString   = "write_string"
+	OpAISessionRead = "ai_session_read"
+	OpPolicyList    = "policy_list"
+	OpPolicySave    = "policy_save"
+	OpPolicyDelete  = "policy_delete"
+	OpDeviceList    = "device_list"
+	OpDeviceRevoke  = "device_revoke"
+)
+
 // Request sources — the whole set is ai, cli, gui, mcp, server, tls.
 //
 // The daemon uses a source to pick an approval policy: AI traffic follows
@@ -145,9 +198,12 @@ type Request struct {
 	Limit    int    `json:"limit,omitempty"`
 
 	// Passphrase is the payload of the mux-path "unlock" op: the master
-	// passphrase that opens a locked vault, sent only over TLS by a paired
-	// admin device while server.allow_remote_unlock is on. It is never logged,
-	// audited or echoed back; the server also reads it from the raw line.
+	// passphrase that opens a locked vault. A local IPC connection (the
+	// desktop window as a mux client) may always send it — the socket's
+	// permissions are the authentication; a paired admin device on the TLS
+	// listener may only while server.allow_remote_unlock is on. It is never
+	// logged, audited or echoed back; the server also reads it from the raw
+	// line.
 	Passphrase string `json:"passphrase,omitempty"`
 }
 
@@ -375,6 +431,15 @@ type Response struct {
 	// (that one entry): the remote files a session's SFTP channel reported
 	// (design #117).
 	Files []FSFile `json:"files,omitempty"`
+	// Data is the JSON answer of the ops whose reply is one JSON document
+	// instead of a dedicated field: config_get (the sanitized catalogue),
+	// temp_host_get / temp_host_trust (the temporary host spec),
+	// ops_status_get (the ops-status.json document), ai_session_read (one saved
+	// conversation), policy_list (the command policy and the built-in set),
+	// device_list (the device ledger), ai_session_save and the shared ops
+	// (script_*, settings_*, completer_*), whose payload is the shared ops
+	// package's own JSON result. Nil for every other op.
+	Data json.RawMessage `json:"data,omitempty"`
 
 	DurationMs int64  `json:"duration_ms"`
 	Error      *Error `json:"error,omitempty"`

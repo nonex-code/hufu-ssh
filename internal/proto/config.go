@@ -1,5 +1,7 @@
 package proto
 
+import "encoding/json"
+
 // OpConfigEdit asks the agent to change its own catalogue: the hosts, groups,
 // clusters and forwards of the vault configuration. It is the only way a
 // model-facing front end (the MCP server, the in-app AI engine) can change the
@@ -24,7 +26,24 @@ const (
 	ConfigForwardDelete = "forward_delete"
 	ConfigClusterSave   = "cluster_save"
 	ConfigClusterDelete = "cluster_delete"
-	ConfigActionsAll    = "host_save|host_delete|group_save|group_delete|host_move_group|forward_save|forward_delete|cluster_save|cluster_delete"
+
+	// The settings blocks of the vault, saved whole by one action each. They
+	// exist so a desktop window that is a mux client of the daemon (or a
+	// browser over WebSocket) can change what the in-process window used to
+	// change through agent.UpdateConfig: the AI block, the MCP block, the
+	// defaults, the notification policy, the monitoring defaults and the
+	// global command policy. All of them are admin operations, pass the same
+	// approval gate as the catalogue edits and honour if_rev.
+	ConfigAISave       = "ai_save"
+	ConfigMCPSave      = "mcp_save"
+	ConfigDefaultsSave = "defaults_save"
+	ConfigNotifySave   = "notify_save"
+	ConfigMonitorSave  = "monitor_save"
+	ConfigPolicySave   = "policy_save"
+	ConfigPolicyDelete = "policy_delete"
+
+	ConfigActionsAll = "host_save|host_delete|group_save|group_delete|host_move_group|forward_save|forward_delete|cluster_save|cluster_delete|" +
+		"ai_save|mcp_save|defaults_save|notify_save|monitor_save|policy_save|policy_delete"
 )
 
 // ConfigEdit is one catalogue edit. An edit changes only what it names: a host
@@ -48,6 +67,16 @@ type ConfigEdit struct {
 	Host    *HostEdit    `json:"host,omitempty"`
 	Cluster *ClusterEdit `json:"cluster,omitempty"`
 	Forward *ForwardEdit `json:"forward,omitempty"`
+	// Data is the payload of the settings-block actions (ai_save, mcp_save,
+	// defaults_save, notify_save, monitor_save, policy_save): the JSON object
+	// exactly as it appears in the vault under that key (config.AIConfig,
+	// config.MCPConfig, config.Defaults, config.NotifyConfig,
+	// config.MonitorSettings, config.Policy). It is merged onto the live block
+	// — a key the payload omits keeps its current value, a key present with
+	// null or an empty value clears it — so a caller does not have to resend
+	// the whole block (and never has to resend a secret it did not read: see
+	// config_get, which returns a literal secret as "" with <key>_set=true).
+	Data json.RawMessage `json:"data,omitempty"`
 	// IfRev is the catalogue revision the caller read before building this
 	// edit (the rev field of the hosts / config_edit reply). When set and the
 	// catalogue has moved on, the edit is refused with config_stale and

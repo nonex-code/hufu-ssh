@@ -475,8 +475,9 @@ type Config struct {
 	AI       *AIConfig          `json:"ai,omitempty"`
 	MCP      MCPConfig          `json:"mcp,omitempty"`
 	// Notify is the outbound notification policy (the minimal webhook). It is
-	// human-only configuration: no op and no AI tool may write it, the same
-	// way the vault and the approval policy are off limits.
+	// admin configuration: only an admin operation (config_edit notify_save)
+	// may write it, which a paired ai/mcp device never holds, and the route is
+	// the approval gate and the audit trail like every other catalogue edit.
 	Notify *NotifyConfig `json:"notify,omitempty"`
 
 	// Derived, never marshalled.
