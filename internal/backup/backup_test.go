@@ -43,6 +43,8 @@ func fixtureDataDir(t *testing.T) string {
 	writeFile(t, dir, "policies/ssh-baseline.json", `{"id":"ssh-baseline"}`)
 	writeFile(t, dir, "runbooks/openssh-upgrade.json", `{"id":"openssh-upgrade"}`)
 	writeFile(t, dir, "ops-status.json", `{"version":3,"hosts":{}}`)
+	writeFile(t, dir, "jobs.json", `{"jobs":[]}`)
+	writeFile(t, dir, "schedules.json", `[{"id":"sc-1","host":"web1","every":"5m","state":"pending"}]`)
 	writeFile(t, dir, "scheduler/jobs.json", `{"jobs":[]}`)
 	writeFile(t, dir, "scheduler/runs/daily-2027-01-01.jsonl", `{"ok":true}`+"\n")
 	writeFile(t, dir, "ai-sessions/s-1.jsonl", `{"role":"user"}`+"\n")
@@ -176,6 +178,7 @@ func TestCreateManifestAndContents(t *testing.T) {
 	for _, want := range []string{
 		"server.json", "vault", "audit.log", "audit.log.20260101T000000.000000000",
 		"policies/ssh-baseline.json", "runbooks/openssh-upgrade.json", "ops-status.json", "scheduler/jobs.json",
+		"jobs.json", "schedules.json",
 		"scheduler/runs/daily-2027-01-01.jsonl", "ai-sessions/s-1.jsonl", "ai-sessions/s-2.jsonl",
 		"facts/web1.json", "monitor/web1/meta.json", "monitor/web1/runs.jsonl",
 		"monitor/web1/raw-2027-01-01.123.jsonl.gz",
