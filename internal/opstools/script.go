@@ -96,13 +96,13 @@ func scriptOp(ctx context.Context, d Deps, name string, data []byte) Result {
 	case "script_list":
 		return scriptList(data)
 	case "script_save":
-		return scriptSave(name, data)
+		return scriptSave(d, name, data)
 	case "script_import":
-		return scriptImport(name, data)
+		return scriptImport(d, name, data)
 	case "script_delete":
-		return scriptDelete(name, data)
+		return scriptDelete(d, name, data)
 	case "script_export":
-		return scriptExport(name, data)
+		return scriptExport(d, name, data)
 	}
 	return Usage(fmt.Sprintf("unknown operation %q", name))
 }
@@ -261,7 +261,7 @@ func appdirHome() string {
 // policy pack in the user directory. The document is validated exactly like
 // the window's editors validate it (runbook.Validate / checks.SavePack) and an
 // invalid document is refused before anything is written.
-func scriptSave(name string, data []byte) Result {
+func scriptSave(d Deps, name string, data []byte) Result {
 	var a struct {
 		Kind     string          `json:"kind"`
 		Document json.RawMessage `json:"document"`
@@ -280,7 +280,7 @@ func scriptSave(name string, data []byte) Result {
 	if kind == "" {
 		kind = scriptInferKind(doc)
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -393,7 +393,7 @@ func savePackDoc(name string, doc json.RawMessage, execute bool) Result {
 // scriptImport answers script_import: import one JSON document, deciding
 // between a runbook (a document with "steps") and a policy pack exactly like
 // the window's 导入 JSON does, and saving it into the user directory.
-func scriptImport(name string, data []byte) Result {
+func scriptImport(d Deps, name string, data []byte) Result {
 	var a struct {
 		Document json.RawMessage `json:"document"`
 		Content  string          `json:"content"`
@@ -407,7 +407,7 @@ func scriptImport(name string, data []byte) Result {
 	if err != nil {
 		return Usage(err.Error())
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -422,7 +422,7 @@ func scriptImport(name string, data []byte) Result {
 // scriptDelete answers script_delete: remove one custom runbook or policy pack
 // from the user directory. A built-in, project-level or directory-shaped
 // document is refused — exactly like the window's editors refuse it.
-func scriptDelete(name string, data []byte) Result {
+func scriptDelete(d Deps, name string, data []byte) Result {
 	var a struct {
 		Kind    string `json:"kind"`
 		ID      string `json:"id"`
@@ -440,7 +440,7 @@ func scriptDelete(name string, data []byte) Result {
 	if kind == "" {
 		kind = scriptInferKindOfID(id)
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -557,7 +557,7 @@ func scriptCustomPath(id, dir string) string {
 // ~/.hufu-ssh/exports (the same place the window's 导出 JSON writes) so it can
 // be shared or imported again. The dry run returns the document itself and the
 // path it would take, and writes nothing.
-func scriptExport(name string, data []byte) Result {
+func scriptExport(d Deps, name string, data []byte) Result {
 	var a struct {
 		Kind    string `json:"kind"`
 		ID      string `json:"id"`
@@ -571,7 +571,7 @@ func scriptExport(name string, data []byte) Result {
 	if id == "" {
 		return Usage("id is required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}

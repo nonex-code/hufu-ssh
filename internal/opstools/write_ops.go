@@ -43,7 +43,7 @@ func firewallWrite(ctx context.Context, d Deps, name string, data []byte) Result
 	// The whole call — probe included — is refused under deny/before a real
 	// run under ask. The plan itself is free of side effects, but the gate is
 	// checked here so nothing at all is sent when the AI is told to stay out.
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -121,7 +121,7 @@ func serviceWrite(ctx context.Context, d Deps, name string, data []byte) Result 
 	if err != nil {
 		return Usage(err.Error())
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -159,7 +159,7 @@ func timerWrite(ctx context.Context, d Deps, name string, data []byte) Result {
 	if err != nil {
 		return Usage(err.Error())
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -196,7 +196,7 @@ func crontabWrite(ctx context.Context, d Deps, name string, data []byte) Result 
 	if len(text) > CrontabWriteMaxBytes {
 		return Usage(fmt.Sprintf("crontab 共 %d 字节，超过上限 %d 字节", len(text), CrontabWriteMaxBytes))
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -265,7 +265,7 @@ func containerOpsWrite(ctx context.Context, d Deps, name, action string, data []
 	}
 	// The participation gate first: a denied tool sends nothing, not even the
 	// backend probe or a read-only guard.
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -438,7 +438,7 @@ func imageWrite(ctx context.Context, d Deps, name, action string, data []byte) R
 	}
 	// The participation gate comes first: a denied tool sends nothing at all,
 	// not even the backend probe.
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -520,7 +520,7 @@ func resourceWrite(ctx context.Context, d Deps, name, object, action string, dat
 	if object == "config" && action == "create" && strings.TrimSpace(a.Path) == "" {
 		return Usage("path is required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -588,7 +588,7 @@ func composeCreate(ctx context.Context, d Deps, name string, data []byte) Result
 	if strings.TrimSpace(a.Project) == "" || strings.TrimSpace(a.Dir) == "" || strings.TrimSpace(a.Content) == "" {
 		return Usage("project, dir and content are required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}

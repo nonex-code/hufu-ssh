@@ -111,7 +111,7 @@ func hostSave(ctx context.Context, d Deps, name string, data []byte) Result {
 	if strings.TrimSpace(a.PasswordRef) != "" && !looksLikeSecretRef(a.PasswordRef) {
 		return Usage("password_ref must be an env:NAME or file:PATH reference (a literal password is never stored by a tool)")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -185,7 +185,7 @@ func hostDelete(ctx context.Context, d Deps, name string, data []byte) Result {
 	if alias == "" {
 		return Usage("alias is required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -217,7 +217,7 @@ func groupSave(ctx context.Context, d Deps, name string, data []byte) Result {
 	if from == groupName {
 		return Usage("from and name are the same group")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -251,7 +251,7 @@ func groupDelete(ctx context.Context, d Deps, name string, data []byte) Result {
 	if groupName == "" {
 		return Usage("name is required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -280,7 +280,7 @@ func hostMoveGroup(ctx context.Context, d Deps, name string, data []byte) Result
 		return Usage("alias is required")
 	}
 	dst := strings.TrimSpace(a.Group)
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -334,7 +334,7 @@ func forwardSave(ctx context.Context, d Deps, name string, data []byte) Result {
 	if kind != "dynamic" && target == "" {
 		return Usage("target is required for a " + kind + " forward")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -369,7 +369,7 @@ func forwardDelete(ctx context.Context, d Deps, name string, data []byte) Result
 	if listen == "" {
 		return Usage("listen is required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -409,7 +409,7 @@ func clusterSave(ctx context.Context, d Deps, name string, data []byte) Result {
 		strings.TrimSpace(a.Group) == "" && strings.TrimSpace(a.Keyword) == "" {
 		return Usage("a cluster needs members or at least one selector (tags, group or keyword)")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}
@@ -444,7 +444,7 @@ func clusterDelete(ctx context.Context, d Deps, name string, data []byte) Result
 	if cname == "" {
 		return Usage("name is required")
 	}
-	execute, refusal, ok := writeExecute(name, a.Confirm, a.DryRun)
+	execute, refusal, ok := writeExecute(d, name, a.Confirm, a.DryRun)
 	if !ok {
 		return refusal
 	}

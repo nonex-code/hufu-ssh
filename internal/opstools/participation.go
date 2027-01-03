@@ -113,3 +113,19 @@ func DecideWrite(mode string, execute bool, what string) WriteDecision {
 	}
 	return d
 }
+
+// participationFor is the AI participation gate that applies to one call:
+// the installed global (ai.policy.participation) when a model is driving —
+// source ai or mcp, or a caller that named no source — and "allow" for a
+// human front end (gui, cli). The participation is the AI's limit, never the
+// human's: a window talking to the daemon over the mux path (source gui) or a
+// script (source cli) saves its own settings and scripts with
+// confirm=true/dry_run=false exactly as it always did in-process.
+func participationFor(d Deps) string {
+	switch d.Source {
+	case proto.SourceAI, proto.SourceMCP, "":
+		return AIParticipation()
+	default:
+		return checks.AIModeAllow
+	}
+}

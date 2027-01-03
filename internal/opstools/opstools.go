@@ -276,7 +276,7 @@ func RunbookRun(ctx context.Context, d Deps, host, runbookRef string, dryRun boo
 	// deny refuses the call outright, ask allows only the dry run, allow keeps
 	// the old behaviour — and every changing step still asks a human through
 	// RequireApproval below.
-	mode := runbook.AIMode(rb, AIParticipation())
+	mode := runbook.AIMode(rb, participationFor(d))
 	if dec := DecideWrite(mode, !dryRun, "runbook "+rb.ID); !dec.Allowed {
 		return Result{
 			Value: map[string]any{
@@ -285,7 +285,7 @@ func RunbookRun(ctx context.Context, d Deps, host, runbookRef string, dryRun boo
 				"ai": map[string]any{
 					"declared": rb.AI,
 					"mode":     dec.Mode,
-					"global":   AIParticipation(),
+					"global":   participationFor(d),
 					"execute":  !dryRun,
 				},
 				"error": map[string]any{"code": dec.Code, "message": dec.Message},
