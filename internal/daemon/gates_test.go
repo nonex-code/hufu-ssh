@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nonex-code/hufu-ssh/internal/opcap"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
@@ -197,5 +198,47 @@ func TestForwardOpsAuditDetailOnTheMuxPath(t *testing.T) {
 	listResp, listDetail := s.muxDispatch(ctx, mc, "r3", proto.Request{Op: "forward_list"}, nil)
 	if !listResp.OK || listDetail != "" {
 		t.Fatalf("forward_list = %+v detail=%q, want ok with no detail", listResp, listDetail)
+	}
+}
+
+// W8-B3: the subscription topic table and the wire's topic list name the same
+// eight topics, each with the capability it is documented to need. A topic the
+// wire knows but the table does not would fail closed for every subscriber; a
+// topic the table knows but the wire does not is dead weight.
+func TestTopicCapsAndWireTopicsAgree(t *testing.T) {
+	want := map[string]string{
+		"approvals": "approve",
+		"audit":     "audit",
+		"sessions":  "session",
+		"forwards":  "forward",
+		"alerts":    "read",
+		"monitor":   "read",
+		"jobs":      "read",
+		"config":    "read",
+	}
+	if len(wire.Topics) != len(want) {
+		t.Fatalf("wire.Topics has %d entries, the table has %d", len(wire.Topics), len(want))
+	}
+	seen := map[string]bool{}
+	for _, topic := range wire.Topics {
+		seen[topic] = true
+		need, known := opcap.TopicRequired(topic)
+		if !known {
+			t.Errorf("wire topic %q has no capability in opcap.TopicRequired", topic)
+			continue
+		}
+		if need != want[topic] {
+			t.Errorf("topic %q needs %q, want %q", topic, need, want[topic])
+		}
+	}
+	for topic := range want {
+		if !seen[topic] {
+			t.Errorf("topic %q is in the table but not in wire.Topics", topic)
+		}
+	}
+	for _, topic := range []string{"", "nope", "approval", "alerts2", "Approvals"} {
+		if _, known := opcap.TopicRequired(topic); known {
+			t.Errorf("unknown topic %q is accepted by TopicRequired (want fail closed)", topic)
+		}
 	}
 }

@@ -394,3 +394,36 @@ func TestAuditRotatesDailyAcrossRestarts(t *testing.T) {
 		t.Fatalf("active entries = %d, want 2 (second and third writes)", len(got))
 	}
 }
+
+// W8-I3: the audit session_id column falls back to what the response names:
+// the session a session_* / fs_* op acted on, the conversation copilot_send
+// answered, the snapshot health read. A session id the request already carried
+// wins, and nothing is invented when neither side names one.
+func TestAuditSessionIDFallsBackToTheResponse(t *testing.T) {
+	entry := auditFromRequest(proto.Request{Op: "session_close", Source: proto.SourceCLI},
+		proto.Response{OK: true, Session: "s-abc"}, nil)
+	if entry.SessionID != "s-abc" {
+		t.Fatalf("session_close session_id = %q, want the response's session", entry.SessionID)
+	}
+	entry = auditFromRequest(proto.Request{Op: proto.OpCopilotSend, Source: proto.SourceAI},
+		proto.Response{OK: true, Copilot: &proto.CopilotTurn{ConversationID: "conv-1"}}, nil)
+	if entry.SessionID != "conv-1" {
+		t.Fatalf("copilot_send session_id = %q, want the conversation", entry.SessionID)
+	}
+	entry = auditFromRequest(proto.Request{Op: proto.OpHealth},
+		proto.Response{OK: true, Health: &proto.HealthSnapshot{SessionID: "s-health"}}, nil)
+	if entry.SessionID != "s-health" {
+		t.Fatalf("health session_id = %q, want the snapshot's session", entry.SessionID)
+	}
+	// The request's own id wins over the response.
+	entry = auditFromRequest(proto.Request{Op: "fs_list", SessionID: "req-s"},
+		proto.Response{OK: true, Session: "resp-s"}, nil)
+	if entry.SessionID != "req-s" {
+		t.Fatalf("session_id = %q, want the request's %q", entry.SessionID, "req-s")
+	}
+	// Neither side names one: the column stays empty.
+	entry = auditFromRequest(proto.Request{Op: proto.OpHosts}, proto.Response{OK: true}, nil)
+	if entry.SessionID != "" {
+		t.Fatalf("hosts session_id = %q, want empty", entry.SessionID)
+	}
+}

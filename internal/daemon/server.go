@@ -355,6 +355,24 @@ func New(opts Options) (*Server, error) {
 	s.audit.onWrite = func(e auditEntry) {
 		s.bus.publishValue(wire.TopicAudit, e)
 	}
+	// The transcripts and the monitor history this server actually writes
+	// (W8-I4): the copilot sessions beside the audit trail, and the monitor
+	// directory the config resolves to (HUFU_MONITOR_DIR, a host's
+	// monitor.dir, or the per-user default) — not only the hardcoded
+	// ~/.hufu-ssh candidates the addStateDirs block above adds.
+	if dir := s.copilotSessionDir(); dir != "" {
+		s.protected = append(s.protected, dir)
+	}
+	monitorDirs := map[string]bool{}
+	monitorDirs[opts.Config.MonitorFor("").Dir] = true
+	for _, alias := range opts.Config.Aliases() {
+		monitorDirs[opts.Config.MonitorFor(alias).Dir] = true
+	}
+	for dir := range monitorDirs {
+		if strings.TrimSpace(dir) != "" {
+			s.protected = append(s.protected, dir)
+		}
+	}
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
 	s.hub.redact = s.redact
 	// Approvals also travel over the mux path: every subscriber of the

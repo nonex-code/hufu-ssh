@@ -158,3 +158,33 @@ func TestProtectedPathsCoverTheServersOwnStateFiles(t *testing.T) {
 		}
 	}
 }
+
+// W8-I4: the protected state directories follow the configuration the server
+// actually runs with: the copilot transcripts beside the audit trail and the
+// monitor directory the config resolves to (HUFU_MONITOR_DIR / monitor.dir),
+// not only the hardcoded ~/.hufu-ssh candidates.
+func TestProtectedPathsFollowConfiguredMonitorAndCopilotDirs(t *testing.T) {
+	dir := t.TempDir()
+	monDir := filepath.Join(dir, "custom-monitor")
+	t.Setenv("HUFU_MONITOR_DIR", monDir)
+	cfg, err := config.Parse([]byte(`{"hosts": {}}`), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{Config: cfg, VaultPath: filepath.Join(dir, "vault"),
+		AuditPath: filepath.Join(dir, "audit.log"), Logger: log.New(io.Discard, "", 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Shutdown)
+
+	for _, p := range []string{
+		filepath.Join(monDir, "web1", "raw-2027-01-02.1.jsonl.gz"),
+		filepath.Join(monDir, "web1", "alerts-2027-01-02.jsonl.gz"),
+		filepath.Join(dir, "ai-sessions", "conv-1.json"),
+	} {
+		if _, err := s.checkLocalPath(p, nil, false); err == nil {
+			t.Fatalf("%s must be protected (the configured state directory)", p)
+		}
+	}
+}

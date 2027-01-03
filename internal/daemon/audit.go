@@ -279,9 +279,18 @@ func auditFromRequest(req proto.Request, resp proto.Response, redact func(string
 	// ssh_health spends SessionID on choosing the sampler, so the AI conversation
 	// id never arrives with it. The snapshot names the session it actually read,
 	// which is the link an operator wants in the trail, so fall back to that.
+	// The session ops, fs_* and copilot_send name what they acted on in the
+	// response rather than the request: the session id, or the conversation
+	// (W8-I3).
 	sessionID := req.SessionID
+	if sessionID == "" && resp.Session != "" {
+		sessionID = resp.Session
+	}
 	if sessionID == "" && resp.Health != nil {
 		sessionID = resp.Health.SessionID
+	}
+	if sessionID == "" && resp.Copilot != nil {
+		sessionID = resp.Copilot.ConversationID
 	}
 	return auditEntry{
 		Time:       time.Now().UTC().Format(time.RFC3339Nano),
