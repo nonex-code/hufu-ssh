@@ -21,9 +21,17 @@ import (
 func startFakeMux(t *testing.T, info *wire.ServerInfo, handle func(c net.Conn, mu *sync.Mutex, f *wire.Frame)) Endpoint {
 	t.Helper()
 	ep := testEndpoint(t)
+	startFakeMuxOn(t, ep, info, handle)
+	return ep
+}
+
+// startFakeMuxOn is startFakeMux on a caller-chosen endpoint, so a test can
+// name the exact transport (unix socket or Windows named pipe) it proves.
+func startFakeMuxOn(t *testing.T, ep Endpoint, info *wire.ServerInfo, handle func(c net.Conn, mu *sync.Mutex, f *wire.Frame)) {
+	t.Helper()
 	ln, err := ep.Listen()
 	if err != nil {
-		t.Fatalf("listen: %v", err)
+		t.Fatalf("listen on %s: %v", ep, err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
@@ -52,7 +60,6 @@ func startFakeMux(t *testing.T, info *wire.ServerInfo, handle func(c net.Conn, m
 			}
 		}
 	}()
-	return ep
 }
 
 func baseInfo() *wire.ServerInfo {

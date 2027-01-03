@@ -132,6 +132,32 @@ func dialRetry(ctx context.Context, ep Endpoint) (net.Conn, error) {
 	}
 }
 
+// DialTransport opens a raw transport connection to ep without exchanging a
+// hello: the caller speaks the mux protocol on it itself. It is what
+// internal/webgate forwards a browser's mux frames over, and it is the one
+// dial path DialMux and RoundTrip build on. A failure wraps ErrNoDaemon unless
+// the transport already classified it (ErrAuthFailed for a refused TLS
+// handshake), so "nothing accepted the connection" is errors.Is-able on every
+// platform and every transport.
+func DialTransport(ctx context.Context, ep Endpoint) (net.Conn, error) {
+	conn, err := dialRetry(ctx, ep)
+	if err != nil {
+		return nil, dialError(err)
+	}
+	return conn, nil
+}
+
+// dialError keeps a transport's own classification and wraps anything else as
+// ErrNoDaemon: a local unix socket or named pipe dial failure is a plain
+// platform error otherwise, and a caller checking for "no daemon" (to start
+// one) would miss it.
+func dialError(err error) error {
+	if errors.Is(err, ErrNoDaemon) || errors.Is(err, ErrAuthFailed) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrNoDaemon, err)
+}
+
 // RoundTrip performs one stateless request/response exchange over a fresh
 // connection. Simple beats clever here: no session state to desynchronise.
 func RoundTrip(ctx context.Context, ep Endpoint, req proto.Request) (proto.Response, error) {
