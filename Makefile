@@ -102,12 +102,13 @@ checksums:
 	@go run ./scripts/buildtool checksums -dir $(OUT)
 
 # The browser front end: the program compiled for js/wasm with Go's own
-# wasm_exec.js loader beside it, into the directory internal/webui embeds.
-# A build made after this one carries the page, so one binary answers a
-# desktop window and a browser (see internal/webui). It prints both sizes: what
-# the binary carries (raw) and what a browser downloads (gzip).
+# wasm_exec.js loader beside it, gzipped into the directory internal/webui
+# embeds (45 MiB raw, 11 MiB gzipped). A build made after this one carries the
+# page, so one binary answers a desktop window and a browser (see
+# internal/webui). It prints both sizes: what the binary carries (gzip) and
+# what a browser downloads (the same).
 wasm:
-	go run ./scripts/buildwasm -out internal/webui/dist -version $(VERSION)
+	go run ./scripts/buildwasm -out internal/webui/dist -raw build/web -version $(VERSION)
 
 # Fetch libghostty-vt for the target platform (sha256 checked). It lands in
 # build/native/<goos>-<goarch>/.
@@ -145,7 +146,7 @@ clean:
 
 help:
 	@echo "make build              self-contained binary in build/"
-	@echo "make wasm               browser front end into internal/webui/dist (embedded)"
+	@echo "make wasm               browser front end (gzipped) into internal/webui/dist"
 	@echo "make build-dev          fast build without the embedded terminal library"
 	@echo "make run                build and run it (ARGS=...)"
 	@echo "make package VERSION=x.y.z one platform's release archive in build/"
