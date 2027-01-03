@@ -141,6 +141,49 @@ func connStateFromHello(info wire.ServerInfo) ConnState {
 	return ConnConnected
 }
 
+// remoteSubscribe is the one call that opens a topic subscription on the mux
+// session. It is a package variable so a test can answer without a server
+// (remoteDo and remoteDecide are the same seam).
+var remoteSubscribe = func(ctx context.Context, sess *ipc.MuxSession, topics []string) (*ipc.Subscription, error) {
+	return sess.Subscribe(ctx, topics, nil)
+}
+
+// subscribeApprovals opens the approvals topic and pulls the approvals already
+// waiting, so the inbox is complete the moment the server is (design #115).
+// Connect calls it after the hello, and a successful unlock calls it again: a
+// vault that was locked had no approval stream before (W8 A1).
+func (rc *remoteConn) subscribeApprovals(ctx context.Context, a *App) {
+	rc.mu.Lock()
+	sess := rc.sess
+	rc.mu.Unlock()
+	if sess == nil {
+		return
+	}
+	sub, err := remoteSubscribe(ctx, sess, []string{wire.TopicApprovals})
+	if err != nil {
+		// The connection is up; without the approvals topic the inbox simply
+		// gets no new rows.
+		rc.mu.Lock()
+		rc.reason = err.Error()
+		rc.mu.Unlock()
+		return
+	}
+	rc.mu.Lock()
+	rc.sub = sub
+	rc.mu.Unlock()
+	go rc.drain(a, sub)
+
+	if resp, derr := remoteDo(ctx, sess, proto.Request{Op: "approval_list"}); derr == nil && resp.OK {
+		for _, ap := range resp.Approvals {
+			ap := ap
+			rc.mu.Lock()
+			rc.asked[ap.ID] = true
+			rc.mu.Unlock()
+			a.onMain(func() { a.addPending(ap, rc.ownerID()) })
+		}
+	}
+}
+
 // Connect dials the server and performs the hello exchange, then subscribes to
 // the approvals topic. The hello's device capabilities and unlocked flag are
 // what the window turns into its state and its capability gates.
@@ -164,32 +207,7 @@ func (rc *remoteConn) Connect(ctx context.Context, a *App) error {
 	rc.mu.Unlock()
 	rc.set(connStateFromHello(info), "", caps, info.Server.Version, info.Unlocked)
 
-	sub, err := sess.Subscribe(ctx, []string{wire.TopicApprovals}, nil)
-	if err != nil {
-		// The connection is up (the state above stays true); without the
-		// approvals topic the inbox simply gets no new rows.
-		rc.mu.Lock()
-		rc.reason = err.Error()
-		rc.mu.Unlock()
-		return nil
-	}
-	rc.mu.Lock()
-	rc.sub = sub
-	rc.mu.Unlock()
-	go rc.drain(a, sub)
-
-	// The subscription only carries what happens from now on: the approvals
-	// already waiting come from approval_list, so the inbox is complete the
-	// moment the connection is (design #115).
-	if resp, derr := sess.Do(ctx, proto.Request{Op: "approval_list"}); derr == nil && resp.OK {
-		for _, ap := range resp.Approvals {
-			ap := ap
-			rc.mu.Lock()
-			rc.asked[ap.ID] = true
-			rc.mu.Unlock()
-			a.onMain(func() { a.addPending(ap, rc.ownerID()) })
-		}
-	}
+	rc.subscribeApprovals(ctx, a)
 	return nil
 }
 
@@ -442,6 +460,15 @@ func (a *App) remoteUnlock() {
 			a.unlockNote = ""
 			a.invalidate()
 		})
+		if err != nil {
+			return
+		}
+		// A locked vault had no approvals stream (the server could not read
+		// the catalogue, so nothing could ask). Unlocking opens it: subscribe
+		// and pull what is already waiting (W8 A1).
+		ctx, cancel := context.WithTimeout(context.Background(), remoteAnswerTimeout)
+		defer cancel()
+		rc.subscribeApprovals(ctx, a)
 	}()
 }
 

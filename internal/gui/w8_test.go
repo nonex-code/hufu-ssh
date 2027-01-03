@@ -9,6 +9,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
+	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
 // TestApprovalAnsweredOnTheServerItCameFrom (W8 UI-1): an approval is answered
@@ -97,5 +98,65 @@ func TestPageTitlesFollowTheDesign(t *testing.T) {
 	}
 	if got := pageTitle(pageActivity); got != "审计" {
 		t.Fatalf("pageTitle(activity) = %q, want 审计", got)
+	}
+}
+
+// TestUnlockResubscribesApprovals (W8 A1): a locked vault had no approvals
+// stream. Once the unlock succeeds the connection subscribes to the approvals
+// topic again and pulls what is already waiting, without a reconnect.
+func TestUnlockResubscribesApprovals(t *testing.T) {
+	a := readyApp(demoHosts...)
+	rc := newRemoteConn("10.0.0.5:7443")
+	rc.id = "tls:10.0.0.5:7443"
+	rc.set(ConnLocked, "", capStrings([]serverauth.Cap{capRead, capAdmin}), "0.4.0", false)
+	rc.sess = &ipc.MuxSession{}
+	a.servers = []serverEntry{{
+		ID: rc.id, Name: "10.0.0.5:7443", Addr: rc.addr, Kind: "tls",
+		conn: rc,
+	}}
+	a.curServer = rc.id
+
+	ch := make(chan ipc.Event)
+	var topics []string
+	var listed bool
+	prevUnlock, prevSub, prevDo := remoteUnlockCall, remoteSubscribe, remoteDo
+	remoteUnlockCall = func(ctx context.Context, sess *ipc.MuxSession, passphrase string) (proto.Response, error) {
+		return proto.Response{OK: true}, nil
+	}
+	remoteSubscribe = func(ctx context.Context, sess *ipc.MuxSession, ts []string) (*ipc.Subscription, error) {
+		topics = ts
+		return &ipc.Subscription{Events: ch}, nil
+	}
+	remoteDo = func(ctx context.Context, sess *ipc.MuxSession, req proto.Request) (proto.Response, error) {
+		if req.Op == "approval_list" {
+			listed = true
+			return proto.Response{OK: true, Approvals: []proto.Approval{{ID: "ap-w", Host: "web-1", Op: proto.OpExec}}}, nil
+		}
+		return proto.Response{OK: true}, nil
+	}
+	t.Cleanup(func() {
+		remoteUnlockCall, remoteSubscribe, remoteDo = prevUnlock, prevSub, prevDo
+		rc.mu.Lock()
+		rc.closed = true
+		rc.mu.Unlock()
+		close(ch)
+	})
+
+	a.unlockPrompt = true
+	a.unlockPass = "s3cret"
+	a.remoteUnlock()
+	waitUntil(t, "the approvals topic to be opened again", func() bool {
+		return len(topics) == 1 && topics[0] == wire.TopicApprovals && listed
+	})
+	waitUntil(t, "the waiting approval to land in the inbox", func() bool {
+		for _, ap := range a.pendingOfServer(rc.id) {
+			if ap.ID == "ap-w" {
+				return true
+			}
+		}
+		return false
+	})
+	if rc.State() != ConnConnected {
+		t.Fatalf("state after the unlock = %d, want ConnConnected", rc.State())
 	}
 }
