@@ -42,8 +42,19 @@ const (
 	ConfigPolicySave   = "policy_save"
 	ConfigPolicyDelete = "policy_delete"
 
+	// ConfigHostSetSecret stores one of a host's literal secrets (the login
+	// password, the key passphrase, the elevate password) without revealing
+	// it again. The value never appears in a log, an audit row, the approval
+	// summary or an error message: the edit's Data carries it, the summary
+	// says which field was set on which host.
+	ConfigHostSetSecret = "host_set_secret"
+	// ConfigHostImportSSHConfig imports the hosts of the server machine's
+	// ~/.ssh/config into the catalogue (existing aliases are left alone).
+	ConfigHostImportSSHConfig = "host_import_sshconfig"
+
 	ConfigActionsAll = "host_save|host_delete|group_save|group_delete|host_move_group|forward_save|forward_delete|cluster_save|cluster_delete|" +
-		"ai_save|mcp_save|defaults_save|notify_save|monitor_save|policy_save|policy_delete"
+		"ai_save|mcp_save|defaults_save|notify_save|monitor_save|policy_save|policy_delete|" +
+		"host_set_secret|host_import_sshconfig"
 )
 
 // ConfigEdit is one catalogue edit. An edit changes only what it names: a host
@@ -100,6 +111,17 @@ type HostEdit struct {
 	Notes       *string   `json:"notes,omitempty"`
 	Favorite    *bool     `json:"favorite,omitempty"`
 	Workdir     *string   `json:"workdir,omitempty"`
+	// HostKey pins (or changes) the host key: a SHA256 fingerprint, "tofu",
+	// "known_hosts" or "insecure". Set by the trust dialog (first use or a
+	// key that changed) and by the editor.
+	HostKey string `json:"host_key,omitempty"`
+	// AI is the per-host「允许 AI 操作」switch: "allow" or "deny" ("" = the
+	// default, allow); AIConfirm asks a human once per window before the AI
+	// may connect, and AIConfirmWindow ("15m", "0s" = inherit) overrides the
+	// global confirmation window.
+	AI              *string `json:"ai,omitempty"`
+	AIConfirm       *bool   `json:"ai_confirm,omitempty"`
+	AIConfirmWindow *string `json:"ai_confirm_window,omitempty"`
 }
 
 // ClusterEdit is the whole declaration of one cluster as cluster_save stores

@@ -12,9 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/opcap"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
+	"github.com/nonex-code/hufu-ssh/internal/vault"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
@@ -265,6 +267,7 @@ func (s *Server) serveMuxRequest(ctx context.Context, mc *muxConn, id string, re
 	}
 	ctx = withRequestSource(ctx, src)
 	ctx = withDevice(ctx, dev)
+	ctx = withMuxStream(ctx, &muxStreamer{mc: mc, id: id})
 	ctx, _ = withApproverSlot(ctx)
 
 	resp, detail := s.muxDispatch(ctx, mc, id, req, raw)
@@ -337,7 +340,15 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 	}
 	dctx, cancel := context.WithCancel(withDialSource(ctx, sourceFor(ctx, req)))
 	defer cancel()
-	return s.dispatch(dctx, req), ""
+	resp := s.dispatch(dctx, req)
+	// A catalogue edit names what it changed in the audit row's detail
+	// (action + one-line summary). The summary never carries a secret value:
+	// host_set_secret's summary names the field and the host only.
+	detail := ""
+	if req.Op == proto.OpConfigEdit && resp.Config != nil {
+		detail = resp.Config.Action + ": " + resp.Config.Summary
+	}
+	return resp, detail
 }
 
 // handleDecide answers one pending approval from a mux connection. The gate
@@ -372,14 +383,30 @@ func (s *Server) handleDecide(dev wire.DeviceIdentity, raw json.RawMessage) prot
 //
 // The passphrase is read from the raw request line ("passphrase") and is never
 // logged, never audited and never kept beyond the unlock.
+//
+// # create:true — the first vault
+//
+// A local connection may also send "create":true, which, when the vault file
+// does not exist yet, seals a fresh empty catalogue with the passphrase it was
+// given and unlocks it. That is how a daemon started without a vault
+// (`server embedded --no-unlock`, a web-first install) gets its first vault
+// from the window. create is honoured on the local transport only: a network
+// device may neither find out whether a vault exists nor choose its passphrase.
+// When the vault already exists create is ignored and the call is an ordinary
+// unlock.
 func (s *Server) handleUnlock(dev wire.DeviceIdentity, raw json.RawMessage, local bool) proto.Response {
 	var body struct {
 		Passphrase string `json:"passphrase"`
+		Create     bool   `json:"create"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil || body.Passphrase == "" {
 		return fail(proto.ErrUsage, "unlock needs a passphrase", "")
 	}
 	if !local {
+		if body.Create {
+			return fail(proto.ErrBlocked,
+				"create is only honoured on the local IPC connection: a network device may not create the vault or pick its passphrase", "")
+		}
 		if s.net == nil || !s.net.RemoteUnlock {
 			return fail(proto.ErrBlocked,
 				"remote unlock is disabled on this server (allow_remote_unlock is off, or server.json is not trusted); unlock it locally with the desktop window or on the server machine", "")
@@ -392,6 +419,21 @@ func (s *Server) handleUnlock(dev wire.DeviceIdentity, raw json.RawMessage, loca
 	if s.unlockLimiter != nil && !s.unlockLimiter.Allow(dev.ID) {
 		return fail(proto.ErrBlocked,
 			fmt.Sprintf("too many unlock attempts; retry in %s", s.unlockLimiter.RetryAfter(dev.ID).Round(time.Second)), "")
+	}
+	if body.Create {
+		if _, err := os.Stat(s.vaultPath); err != nil {
+			if !os.IsNotExist(err) {
+				return fail(proto.ErrInternal, "stat vault: "+err.Error(), "")
+			}
+			plain, perr := config.EmptyPayload()
+			if perr != nil {
+				return fail(proto.ErrInternal, "create vault: "+perr.Error(), "")
+			}
+			if serr := vault.Save(s.vaultPath, plain, body.Passphrase); serr != nil {
+				return fail(proto.ErrConfig, "create vault: "+serr.Error(), "")
+			}
+			s.serverLogEvent(logInfo, "daemon", "", "vault created by a local unlock", "path", s.vaultPath)
+		}
 	}
 	if err := s.unlockVault(body.Passphrase); err != nil {
 		return fail(proto.ErrAuth, "wrong master password (or the vault is corrupted)", "")

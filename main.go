@@ -358,7 +358,7 @@ func usage(w *os.File) {
         --allow-remote) but refused in this build: the network transport is not
         implemented yet, so only the local endpoint is served.
 
-  hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m]
+  hufu-ssh server embedded [--vault PATH] [--endpoint ADDR] [--idle-lock 30m] [--no-unlock]
         The single-machine form: the local server a desktop client starts for
         itself when nothing is listening. Same program as "agent --auto"; never
         listens on the network; diagnostics go to ~/.hufu-ssh/agent.log.

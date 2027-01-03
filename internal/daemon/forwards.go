@@ -190,7 +190,11 @@ func (s *Server) handleForwardOp(ctx context.Context, mc *muxConn, req proto.Req
 			s.publishForward("forward.error", proto.ForwardInfo{
 				Host: a.Host, Kind: a.Kind, Listen: a.Listen, Target: a.Target, State: "error",
 			}, msg)
-			return fail(code, msg, a.Host)
+			resp := fail(code, msg, a.Host)
+			if resp.Error != nil {
+				resp.Error.HostKey = hostKeyDetail(err)
+			}
+			return resp
 		}
 		id := "fw-" + newID()[:8]
 		owner := ""

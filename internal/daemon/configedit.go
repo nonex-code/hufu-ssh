@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/sshconfig"
 )
 
 // OpConfigEdit changes the vault catalogue (hosts, groups, clusters, forwards)
@@ -146,6 +148,8 @@ func configEditTarget(e *proto.ConfigEdit) string {
 	case proto.ConfigAISave, proto.ConfigMCPSave, proto.ConfigDefaultsSave,
 		proto.ConfigNotifySave, proto.ConfigMonitorSave:
 		return "settings"
+	case proto.ConfigHostSetSecret, proto.ConfigHostImportSSHConfig:
+		return strings.TrimSpace(e.Alias)
 	}
 	return "catalogue"
 }
@@ -195,6 +199,11 @@ func configEditSummary(e *proto.ConfigEdit) string {
 		return "保存命令策略"
 	case proto.ConfigPolicyDelete:
 		return "删除命令策略（恢复内置默认）"
+	case proto.ConfigHostSetSecret:
+		// No secret value may appear here: the approval dialog shows this line.
+		return "设置主机 " + strings.TrimSpace(e.Alias) + " 的连接口令"
+	case proto.ConfigHostImportSSHConfig:
+		return "从 ~/.ssh/config 导入主机"
 	}
 	return e.Action
 }
@@ -239,6 +248,10 @@ func applyConfigEdit(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 		return applyPolicySave(cfg, e)
 	case proto.ConfigPolicyDelete:
 		return applyPolicyDelete(cfg, e)
+	case proto.ConfigHostSetSecret:
+		return applyHostSetSecret(cfg, e)
+	case proto.ConfigHostImportSSHConfig:
+		return applyHostImportSSHConfig(cfg, e)
 	}
 	return "", usageErr("unknown config edit action %q (one of %s)", e.Action, proto.ConfigActionsAll)
 }
@@ -305,6 +318,27 @@ func applyHostSave(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
 		}
 		if ed.Workdir != nil {
 			h.Workdir = strings.TrimSpace(*ed.Workdir)
+		}
+		if key := strings.TrimSpace(ed.HostKey); key != "" {
+			h.HostKey = key
+		}
+		if ed.AI != nil {
+			h.AI = strings.TrimSpace(*ed.AI)
+		}
+		if ed.AIConfirm != nil {
+			h.AIConfirm = *ed.AIConfirm
+		}
+		if ed.AIConfirmWindow != nil {
+			w := strings.TrimSpace(*ed.AIConfirmWindow)
+			if w == "" {
+				h.AIConfirmWindow = 0
+			} else {
+				d, derr := time.ParseDuration(w)
+				if derr != nil {
+					return "", usageErr("ai_confirm_window %q: %v", w, derr)
+				}
+				h.AIConfirmWindow = config.Duration(d)
+			}
 		}
 	}
 	if from != "" && alias != from {
@@ -675,4 +709,108 @@ func applyPolicyDelete(cfg *config.Config, e *proto.ConfigEdit) (string, error) 
 	_ = e
 	cfg.Defaults.Policy = nil
 	return "deleted command policy (back to the built-in defaults)", nil
+}
+
+// applyHostSetSecret stores one of a host's literal secrets (the login
+// passphrase, the key passphrase, the elevate passphrase). The value arrives
+// in ConfigEdit.Data and never leaves this function: the summary — which is
+// also what the approval dialog shows and what the audit detail records —
+// names only the field and the host ("Password set for h1").
+//
+// A key that is absent keeps its current secret; a key sent as "" clears it.
+func applyHostSetSecret(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	alias := strings.TrimSpace(e.Alias)
+	if alias == "" {
+		return "", usageErr("alias is required")
+	}
+	h := cfg.Hosts[alias]
+	if h == nil {
+		return "", usageErr("unknown host %q", alias)
+	}
+	data, err := sectionPayload(e, proto.ConfigHostSetSecret)
+	if err != nil {
+		return "", err
+	}
+	keys, err := sentKeys(data, proto.ConfigHostSetSecret)
+	if err != nil {
+		return "", err
+	}
+	var fields []string
+	str := func(key string) (string, bool, error) {
+		raw, ok := keys[key]
+		if !ok {
+			return "", false, nil
+		}
+		var v string
+		if uerr := json.Unmarshal(raw, &v); uerr != nil {
+			return "", false, usageErr("%s: %s must be a string", proto.ConfigHostSetSecret, key)
+		}
+		return v, true, nil
+	}
+	if v, ok, serr := str("password"); serr != nil {
+		return "", serr
+	} else if ok {
+		h.Auth.SetPassword(v)
+		if v != "" {
+			// A new login passphrase replaces key authentication: the same
+			// thing "改密码" does in the window (setHostPassword).
+			h.Auth.Type = "password"
+		}
+		fields = append(fields, "password")
+	}
+	if v, ok, serr := str("passphrase"); serr != nil {
+		return "", serr
+	} else if ok {
+		h.Auth.SetPassphrase(v)
+		fields = append(fields, "passphrase")
+	}
+	if v, ok, serr := str("elevate_password"); serr != nil {
+		return "", serr
+	} else if ok {
+		if h.Elevate == nil {
+			return "", usageErr("host %q has no elevate block: set elevate.mode first", alias)
+		}
+		h.Elevate.SetPassword(v)
+		fields = append(fields, "elevate.password")
+	}
+	if len(fields) == 0 {
+		return "", usageErr("host_set_secret needs at least one of password, passphrase, elevate.password")
+	}
+	// The summary never carries a value.
+	return "set " + strings.Join(fields, ", ") + " for " + alias, nil
+}
+
+// applyHostImportSSHConfig adds the hosts of the server machine's OpenSSH
+// config (~/.ssh/config, HUFU_SSH_CONFIG overrides) to the catalogue. An alias
+// the catalogue already has is left alone, exactly like the window's import:
+// a config line never overwrites an edited entry.
+func applyHostImportSSHConfig(cfg *config.Config, e *proto.ConfigEdit) (string, error) {
+	_ = e
+	entries, err := sshconfig.Load(sshconfig.DefaultPath())
+	if err != nil {
+		return "", fmt.Errorf("read ssh config: %w", err)
+	}
+	added, skipped := 0, 0
+	for _, en := range entries {
+		if _, exists := cfg.Hosts[en.Alias]; exists {
+			skipped++
+			continue
+		}
+		key := en.IdentityFile
+		if key == "" {
+			key = "~/.ssh/id_ed25519"
+		}
+		cfg.Hosts[en.Alias] = &config.Host{
+			Addr:    en.Address(),
+			User:    en.User,
+			Auth:    config.Auth{Type: "key", Key: key},
+			HostKey: config.HostKeyKnownHosts,
+			Group:   "ssh-config",
+		}
+		added++
+	}
+	if added == 0 && skipped == 0 {
+		return "no hosts in ssh config", nil
+	}
+	return fmt.Sprintf("imported %d host(s) from ssh config (skipped %d existing)", added, skipped), nil
 }
