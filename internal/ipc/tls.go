@@ -132,8 +132,20 @@ var ErrVersionMismatch = errors.New("server refused this protocol version")
 
 // DialMux connects to ep and performs the hello exchange. It works on every
 // endpoint: the local IPC socket (unix socket or Windows named pipe) and the
-// tls:// network transport.
+// tls:// network transport. The hello declares no client program; DialMuxAs is
+// the same dial with a client name and version.
 func DialMux(ctx context.Context, ep Endpoint) (*MuxSession, error) {
+	return DialMuxAs(ctx, ep, wire.ClientInfo{})
+}
+
+// DialMuxAs is DialMux with the client program named in the hello frame:
+// client.Name and client.Version travel in hello's "client" (wire.ClientInfo).
+// A server that attributes a local connection by what the client declared
+// needs this: the daemon reads first.Hello.Client.Name (opcap.SourceForLocal),
+// where "hufu-gui" is what records the connection as the GUI rather than a
+// CLI. A caller with nothing to declare passes an empty ClientInfo, which is
+// what DialMux does.
+func DialMuxAs(ctx context.Context, ep Endpoint, client wire.ClientInfo) (*MuxSession, error) {
 	conn, err := DialTransport(ctx, ep)
 	if err != nil {
 		// The transport already says which kind of failure this is: ErrNoDaemon
@@ -150,6 +162,7 @@ func DialMux(ctx context.Context, ep Endpoint) (*MuxSession, error) {
 		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 	}
 	s := newMuxSession(conn, wire.NewReader(conn))
+	s.client = client
 	if err := s.hello(); err != nil {
 		conn.Close()
 		return nil, err
@@ -163,7 +176,7 @@ func DialMux(ctx context.Context, ep Endpoint) (*MuxSession, error) {
 }
 
 func (s *MuxSession) hello() error {
-	hello := &wire.Hello{Op: wire.OpHello, Proto: wire.Proto, ProtoCaps: wire.ProtoCaps}
+	hello := &wire.Hello{Op: wire.OpHello, Proto: wire.Proto, ProtoCaps: wire.ProtoCaps, Client: s.client}
 	if err := wire.Encode(s.conn, &wire.Frame{Kind: wire.KindHello, Hello: hello}); err != nil {
 		return fmt.Errorf("send hello: %w", err)
 	}
