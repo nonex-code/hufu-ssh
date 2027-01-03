@@ -80,6 +80,14 @@ var ErrNoDaemon = errors.New("hufu-ssh daemon is not running")
 // answers). The second server refuses to start instead of stealing it.
 var ErrEndpointInUse = errors.New("another hufu-ssh agent is already listening on this endpoint")
 
+// ErrNoLocalEndpoint says this platform has no local IPC endpoint at all. A
+// browser build (GOOS=js) has neither a unix socket nor a named pipe: there is
+// no daemon on the other side of a socket to talk to, and a browser reaches a
+// server over the web gateway instead (internal/webgate). Default, Listen and
+// Dial return it there rather than touching a syscall the runtime does not
+// have (os.Getuid panics in a browser).
+var ErrNoLocalEndpoint = errors.New("ipc: this platform has no local endpoint (a browser uses the web gateway)")
+
 // An endpoint can be absent for a moment while an agent is being handed over:
 // the desktop window takes over from an on-demand agent by asking it to stop
 // (the old pipe is closed) and then binding the same name, and a restarted
@@ -113,9 +121,10 @@ func dialRetry(ctx context.Context, ep Endpoint) (net.Conn, error) {
 		if err == nil {
 			return conn, nil
 		}
-		if errors.Is(err, ErrAuthFailed) {
-			// The server answered and refused us: retrying the same handshake
-			// cannot change its mind.
+		if errors.Is(err, ErrAuthFailed) || errors.Is(err, ErrNoLocalEndpoint) {
+			// The server answered and refused us (retrying the same handshake
+			// cannot change its mind), or this platform has no local endpoint
+			// to wait for: waiting would only delay the same answer.
 			return nil, err
 		}
 		if first == nil {
@@ -130,6 +139,32 @@ func dialRetry(ctx context.Context, ep Endpoint) (net.Conn, error) {
 		case <-time.After(dialBackoff):
 		}
 	}
+}
+
+// DialTransport opens a raw transport connection to ep without exchanging a
+// hello: the caller speaks the mux protocol on it itself. It is what
+// internal/webgate forwards a browser's mux frames over, and it is the one
+// dial path DialMux and RoundTrip build on. A failure wraps ErrNoDaemon unless
+// the transport already classified it (ErrAuthFailed for a refused TLS
+// handshake), so "nothing accepted the connection" is errors.Is-able on every
+// platform and every transport.
+func DialTransport(ctx context.Context, ep Endpoint) (net.Conn, error) {
+	conn, err := dialRetry(ctx, ep)
+	if err != nil {
+		return nil, dialError(err)
+	}
+	return conn, nil
+}
+
+// dialError keeps a transport's own classification and wraps anything else as
+// ErrNoDaemon: a local unix socket or named pipe dial failure is a plain
+// platform error otherwise, and a caller checking for "no daemon" (to start
+// one) would miss it.
+func dialError(err error) error {
+	if errors.Is(err, ErrNoDaemon) || errors.Is(err, ErrAuthFailed) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrNoDaemon, err)
 }
 
 // RoundTrip performs one stateless request/response exchange over a fresh

@@ -40,6 +40,13 @@ var ErrNoReleases = errors.New("no releases published yet")
 // and the previous one was restored. The next launch runs the old build.
 var ErrRolledBack = errors.New("update failed to start; previous version restored")
 
+// ErrUnsupported means this build has no updater: a browser build (GOOS=js)
+// has no executable to replace, so Check, Download, Install, Rollback and
+// StartupCheck refuse with it instead of looking for a binary or reaching the
+// network. It is defined on every platform so callers can match it without a
+// build tag.
+var ErrUnsupported = errors.New("hufu-ssh: updates are not available in a browser")
+
 // Release is the latest release, as far as this platform is concerned.
 type Release struct {
 	Version      string    `json:"version"`
@@ -79,8 +86,12 @@ func releasesURL() string {
 }
 
 // Check asks the release source for the latest release and picks this
-// platform's archive.
+// platform's archive. It returns ErrUnsupported on a platform without an
+// updater (a browser) before any request is made.
 func Check(ctx context.Context, current string) (*Release, error) {
+	if err := updateSupported(); err != nil {
+		return nil, err
+	}
 	url := releasesURL()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -195,8 +206,12 @@ func compare(a, b string) int {
 }
 
 // Download fetches the archive and verifies it against the release's
-// SHA256SUMS.txt when the release carries one.
+// SHA256SUMS.txt when the release carries one. It returns ErrUnsupported on a
+// platform without an updater before touching the disk or the network.
 func Download(ctx context.Context, rel *Release, dir string) (string, error) {
+	if err := updateSupported(); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -296,7 +311,11 @@ func findSum(r io.Reader, name string) string {
 // Install replaces the running executable with the one in archive. The caller
 // must restart the app afterwards. The previous binary is kept beside it as
 // .old until the next successful start, so a failed install can be rolled back.
+// It returns ErrUnsupported on a platform without an updater (a browser).
 func Install(archive string) error {
+	if err := updateSupported(); err != nil {
+		return err
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("find executable: %w", err)
@@ -371,8 +390,12 @@ func installToWith(archive, exe string, rename func(string, string) error) error
 
 // Rollback restores the previous executable kept as .old. It is the last
 // resort for a window that cannot start after an update; a normal install
-// already rolls back when the rename fails.
+// already rolls back when the rename fails. It returns ErrUnsupported on a
+// platform without an updater (a browser).
 func Rollback() error {
+	if err := updateSupported(); err != nil {
+		return err
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("find executable: %w", err)
@@ -411,7 +434,12 @@ const startupProbeEnv = "HUFU_STARTUP_PROBE"
 // (exe.old) and the current executable does not pass a quick self probe, the
 // backup is restored so a broken release cannot brick the installation.
 // probe is injectable for tests; nil uses "<exe> version".
+// It returns ErrUnsupported on a platform without an updater (a browser):
+// there is no executable that an update could have replaced.
 func StartupCheck(probe func(string) error) error {
+	if err := updateSupported(); err != nil {
+		return err
+	}
 	if os.Getenv(startupProbeEnv) != "" {
 		return nil // this process is the probe child; the parent owns rollback
 	}
@@ -458,8 +486,12 @@ func probeExecutable(exe string) error {
 
 // CleanupOld removes the previous executable after a successful update. The
 // next start calls this, which also means a crash-on-start can still be
-// recovered with Rollback while the old file exists.
+// recovered with Rollback while the old file exists. On a platform without an
+// updater (a browser) it is a no-op: there is nothing to clean up.
 func CleanupOld() {
+	if updateSupported() != nil {
+		return
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return

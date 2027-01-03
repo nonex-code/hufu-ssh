@@ -130,15 +130,18 @@ var ErrAuthFailed = errors.New("server refused this device")
 // matched the prefix keeps working.
 var ErrVersionMismatch = errors.New("server refused this protocol version")
 
-// DialMux connects to ep and performs the hello exchange.
+// DialMux connects to ep and performs the hello exchange. It works on every
+// endpoint: the local IPC socket (unix socket or Windows named pipe) and the
+// tls:// network transport.
 func DialMux(ctx context.Context, ep Endpoint) (*MuxSession, error) {
-	conn, err := dialRetry(ctx, ep)
+	conn, err := DialTransport(ctx, ep)
 	if err != nil {
 		// The transport already says which kind of failure this is: ErrNoDaemon
-		// when nothing accepted the connection, ErrAuthFailed when the server
-		// refused the device or its pin did not match. Passing it through
-		// unchanged keeps the two apart (and keeps "daemon is down" away from a
-		// pin mismatch, which must not trigger the local autostart).
+		// when nothing accepted the connection (a local dial failure is wrapped
+		// as one by DialTransport), ErrAuthFailed when the server refused the
+		// device or its pin did not match. Passing it through unchanged keeps
+		// the two apart (and keeps "daemon is down" away from a pin mismatch,
+		// which must not trigger the local autostart).
 		return nil, err
 	}
 	if d, ok := ctx.Deadline(); ok {

@@ -16,6 +16,13 @@ internal/vtlib/*.dll
 internal/vtlib/*.so
 internal/vtlib/*.dylib
 
+# browser front end embedded into the binary (built by `make wasm`): the program
+# and Go's loader, gzipped. The HTML shell beside them,
+# internal/webui/dist/index.html, is part of the tree.
+internal/webui/dist/*.gz
+internal/webui/dist/hufu-ssh.wasm
+internal/webui/dist/wasm_exec.js
+
 # editor / OS junk
 .DS_Store
 Thumbs.db
