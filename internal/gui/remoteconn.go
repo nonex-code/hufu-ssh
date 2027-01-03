@@ -24,6 +24,10 @@ const remoteDialTimeout = 15 * time.Second
 // in-process attach stream are unchanged.
 type remoteConn struct {
 	addr string
+	// id is the registry entry id this connection belongs to (set by
+	// loadServers); ownerID falls back to the address form when a test does not
+	// set it.
+	id string
 
 	mu       sync.Mutex
 	state    ConnState
@@ -183,7 +187,7 @@ func (rc *remoteConn) Connect(ctx context.Context, a *App) error {
 			rc.mu.Lock()
 			rc.asked[ap.ID] = true
 			rc.mu.Unlock()
-			a.onMain(func() { a.addPending(ap) })
+			a.onMain(func() { a.addPending(ap, rc.ownerID()) })
 		}
 	}
 	return nil
@@ -214,13 +218,16 @@ func (rc *remoteConn) drain(a *App, sub *ipc.Subscription) {
 			rc.mu.Lock()
 			rc.asked[ap.ID] = true
 			rc.mu.Unlock()
-			a.onMain(func() { a.addPending(ap) })
+			a.onMain(func() { a.addPending(ap, rc.ownerID()) })
 		case proto.EventApprovalClosed:
-			id := pe.ID
+			id, by, decision := pe.ID, pe.By, pe.Decision
 			rc.mu.Lock()
 			delete(rc.asked, id)
 			rc.mu.Unlock()
-			a.onMain(func() { a.dropPending(id) })
+			a.onMain(func() {
+				a.noteAnswered(by, decision)
+				a.dropPending(id)
+			})
 		}
 	}
 	// The channel closes when the session ends. A close the window asked for
@@ -472,4 +479,22 @@ func (a *App) remoteLockVault() {
 	}
 	a.unlockNote = ""
 	a.invalidate()
+}
+
+// ownerID is the server id an approval from this connection is filed under:
+// the registry entry it belongs to, or the address form a test builds.
+func (rc *remoteConn) ownerID() string {
+	if rc.id != "" {
+		return rc.id
+	}
+	return "tls:" + rc.addr
+}
+
+// newRemoteConnFor is newRemoteConn for a registry entry: the connection
+// remembers which entry it belongs to, so an approval it brings in is filed
+// under that server (W8 UI-1).
+func newRemoteConnFor(id, addr string) *remoteConn {
+	rc := newRemoteConn(addr)
+	rc.id = id
+	return rc
 }

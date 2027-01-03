@@ -28,6 +28,11 @@ func (a *App) inboxView(c *ui.Context, t *ui.Theme) {
 			if a.inboxNote != "" {
 				ui.Text(c, a.inboxNote).FontSize(fontSmall).TextColor(t.Warning)
 			}
+			if a.answeredNote != "" {
+				// Somebody answered it (this window or another client): the row is
+				// gone, the fact is not (design #132, W8 UI-6).
+				ui.Text(c, a.answeredNote).FontSize(fontSmall).TextColor(t.TextMuted)
+			}
 			if len(s.pending) == 0 {
 				ui.Text(c, tr("没有等待回答的审批。")).FontSize(fontBody).TextColor(t.TextMuted)
 				return

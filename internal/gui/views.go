@@ -611,7 +611,13 @@ func (a *App) newTabButton(c *ui.Context, t *ui.Theme, s uiState) {
 		m.Submenu(tr("页面"), func(sub *ui.Menu) {
 			for _, id := range a.pageMenuIDs() {
 				title := pageTitle(id)
-				if sub.Item(title).Chosen() {
+				// The key that opens it still works after the button left the
+				// menu row: show it beside the entry (W8 UI-8).
+				item := sub.Item(title)
+				if key := shortcutHint(pageShortcutID(id)); key != "" {
+					item = item.Trailing(key)
+				}
+				if item.Chosen() {
 					a.openPageByID(id)
 				}
 			}

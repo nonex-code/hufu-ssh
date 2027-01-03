@@ -179,17 +179,22 @@ func TestMissingReadCapHidesTheServerPages(t *testing.T) {
 	}
 }
 
-// TestMissingAuditCapNamesTheCapability: the audit log and the Copilot page
-// open without audit and say what is missing — not an empty list.
+// open without audit and say what is missing — not an empty list. The Copilot
+// page is this window's own engine and transcripts (W8 UI-3), so it is not
+// gated on the server's audit capability.
 func TestMissingAuditCapNamesTheCapability(t *testing.T) {
 	a := readyApp(demoHosts...)
 	withCurrentServer(a, pairedServer(capRead, capExec))
-	for _, id := range []string{pageActivity, pageCopilot} {
-		a.openPage(id)
-		tt := ui.NewTester(a.view, 1000, 700)
-		if !tt.HasText("本设备未授予 audit 权能：审计与对话记录读不了。") {
-			t.Fatalf("%s without audit: %v", id, tt.Texts())
-		}
+	a.openPage(pageActivity)
+	tt := ui.NewTester(a.view, 1000, 700)
+	if !tt.HasText("本设备未授予 audit 权能：审计记录读不了。") {
+		t.Fatalf("the audit page without audit: %v", tt.Texts())
+	}
+	// The Copilot page opens: it reads nothing from the server.
+	a.openPage(pageCopilot)
+	tt.Frame()
+	if tt.HasText("本设备未授予 audit 权能") {
+		t.Fatalf("the Copilot page was gated on the server audit capability: %v", tt.Texts())
 	}
 }
 

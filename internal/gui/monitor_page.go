@@ -23,6 +23,9 @@ func (a *App) monitorPageView(c *ui.Context, t *ui.Theme) {
 		ui.Scroll(c).Grow(1).Padding(20).Gap(gapTight).Children(func() {
 			ui.Text(c, tr("跨主机采样要服务端的常驻采集（尚未接入）：下表是这台服务端的主机，数值留空。")).
 				FontSize(fontSmall).TextColor(t.TextMuted)
+			if note := a.localDataNote(); note != "" {
+				ui.Text(c, note).FontSize(fontSmall).TextColor(t.Warning)
+			}
 			if len(s.hosts) == 0 {
 				ui.Text(c, tr("这台服务端还没有主机。")).FontSize(fontBody).TextColor(t.TextMuted)
 				return
