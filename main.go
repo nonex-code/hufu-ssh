@@ -538,9 +538,14 @@ func callOnce(ctx context.Context, ep ipc.Endpoint, req proto.Request) (proto.Re
 func daemonUnreachable(ep ipc.Endpoint, req proto.Request, err error) proto.Response {
 	// A server that answered and refused us (pin mismatch, revoked device, a
 	// hello refusal) is an auth failure — exit 2 — not "the daemon is down".
+	// A server that refused our protocol version is unsupported (exit 1), not
+	// daemon_unavailable (exit 6).
 	code := proto.ErrDaemonDown
-	if errors.Is(err, ipc.ErrAuthFailed) {
+	switch {
+	case errors.Is(err, ipc.ErrAuthFailed):
 		code = proto.ErrAuth
+	case errors.Is(err, ipc.ErrVersionMismatch):
+		code = proto.ErrUnsupported
 	}
 	return proto.Response{
 		OK:     false,

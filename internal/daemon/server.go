@@ -172,6 +172,13 @@ type Server struct {
 	monitorMu      sync.Mutex
 	monitorWriters map[string]*monitorWriter
 
+	// Monitor workers (monitor.mode "always"): watchCtx is the Serve context
+	// they run under (nil before Serve), watchCancels maps a host alias to its
+	// worker's cancel so SetConfig can start a new one and stop a stale one.
+	watchMu      sync.Mutex
+	watchCtx     context.Context
+	watchCancels map[string]context.CancelFunc
+
 	// Temporary connections the window opened without saving them. They are
 	// resolved by hostFor alongside the catalogue, and are never written to it.
 	temp tempHosts
@@ -489,6 +496,9 @@ func (s *Server) SetConfig(cfg *config.Config) {
 	if s.pool != nil {
 		s.pool.closeAll()
 	}
+	// A host that became monitor.mode "always" gets its background worker now,
+	// and one that stopped being always loses it (W8-H4).
+	s.syncMonitorWorkers()
 }
 
 // TestHost dials a host that is not (or not yet) in the catalogue, as the
@@ -660,6 +670,7 @@ func (s *Server) Shutdown() {
 		s.sessions.closeAll()
 		// So do the tunnels: a forward outlives a client, never the server.
 		s.closeAllForwards()
+		s.stopMonitorWorkers()
 		if s.logFile != nil {
 			_ = s.logFile.Close()
 		}

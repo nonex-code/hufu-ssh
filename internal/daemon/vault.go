@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/vault"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
@@ -27,6 +28,11 @@ func (s *Server) vaultLocked() bool { return s.locked.Load() }
 // connections, and leaves the process listening: the listener, TLS and device
 // authentication all keep working, so a locked server can still be asked about
 // itself and unlocked again.
+//
+// Every approval still waiting is closed here with proto.ErrLocked: while the
+// vault is locked, decide and approval_list sit behind the lock gate
+// (net.go lockedRefuses), so nobody could answer one and the request behind it
+// would hang until its approval timeout (W8-A2).
 func (s *Server) lockVault() error {
 	s.vaultSaveMu.Lock()
 	defer s.vaultSaveMu.Unlock()
@@ -34,6 +40,11 @@ func (s *Server) lockVault() error {
 	s.vaultKey = ""
 	s.vaultMu.Unlock()
 	s.locked.Store(true)
+	if s.hub != nil {
+		if n := s.hub.abortPending(proto.ErrLocked, "vault locked"); n > 0 {
+			s.serverLogEvent(logInfo, "daemon", "", "vault locked: pending approvals refused", "count", n)
+		}
+	}
 	empty, err := config.Parse([]byte(`{"hosts":{}}`), filepath.Dir(s.vaultPath))
 	if err != nil {
 		return fmt.Errorf("build an empty catalogue: %w", err)

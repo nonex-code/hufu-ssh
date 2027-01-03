@@ -22,18 +22,12 @@ func Call(ctx context.Context, ep ipc.Endpoint, req proto.Request) proto.Respons
 	}
 	resp, err := ipc.RoundTrip(ctx, ep, req)
 	if err != nil {
-		// A server that answered and refused us is not a missing daemon: pin
-		// mismatch, a revoked device or a hello refusal is an auth failure.
-		code := proto.ErrDaemonDown
-		if errors.Is(err, ipc.ErrAuthFailed) {
-			code = proto.ErrAuth
-		}
 		return proto.Response{
 			OK:     false,
 			Action: req.Op,
 			Host:   req.Host,
 			Error: &proto.Error{
-				Code:    code,
+				Code:    transportErrorCode(err),
 				Message: fmt.Sprintf("%v (endpoint %s)", err, ep),
 				Host:    req.Host,
 			},
@@ -46,6 +40,21 @@ func Call(ctx context.Context, ep ipc.Endpoint, req proto.Request) proto.Respons
 		resp.Host = req.Host
 	}
 	return resp
+}
+
+// transportErrorCode turns a transport failure into the protocol error code.
+// A server that answered and refused us is not a missing daemon: pin mismatch,
+// a revoked device or a hello refusal is an auth failure (exit 2), and a server
+// that refused our protocol version is unsupported (exit 1), not
+// daemon_unavailable (exit 6).
+func transportErrorCode(err error) string {
+	switch {
+	case errors.Is(err, ipc.ErrAuthFailed):
+		return proto.ErrAuth
+	case errors.Is(err, ipc.ErrVersionMismatch):
+		return proto.ErrUnsupported
+	}
+	return proto.ErrDaemonDown
 }
 
 // Print emits a single JSON line, unescaped, so logs containing <>& stay

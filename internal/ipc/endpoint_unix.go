@@ -48,9 +48,10 @@ func listen(e Endpoint) (net.Listener, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("secure runtime dir: %w", err)
 	}
-	// One live server per endpoint directory. The lock is taken before the
-	// socket is looked at, so two servers racing for the same endpoint cannot
-	// both conclude the other one is gone.
+	// One live server per endpoint (the lock file is named after the socket, so
+	// two sockets in the same directory do not refuse each other). The lock is
+	// taken before the socket is looked at, so two servers racing for the same
+	// endpoint cannot both conclude the other one is gone.
 	release, err := acquireEndpointLock(e.Addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", e.Addr, err)

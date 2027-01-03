@@ -121,6 +121,11 @@ func approvalRefusal(code, host string, wait time.Duration) (label string, resp 
 	case proto.ErrApprovalTimeout:
 		label = "timeout"
 		msg = fmt.Sprintf("nobody approved the action within %s", wait)
+	case proto.ErrLocked:
+		// The vault was locked while the approval waited; the hub closed it
+		// (lockVault / abortPending), nobody denied it.
+		label = "locked"
+		msg = "the vault was locked while this approval was pending; unlock it and try again"
 	}
 	r := fail(code, msg, host)
 	r.Approval = label

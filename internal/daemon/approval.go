@@ -35,10 +35,12 @@ type approvalHub struct {
 }
 
 // decisionMsg is what an answerer sends down the pending channel: the yes/no
-// and who said it.
+// and who said it. code is set when the hub itself closes the ask (the vault
+// was locked): the refusal carries that code instead of approval_denied.
 type decisionMsg struct {
 	allow bool
 	by    string
+	code  string
 }
 
 type approvalClient struct {
@@ -180,6 +182,9 @@ func (h *approvalHub) ask(ctx context.Context, ap proto.Approval) (allow bool, c
 		if d.allow {
 			return true, "", d.by
 		}
+		if d.code != "" {
+			return false, d.code, d.by
+		}
 		return false, proto.ErrApprovalDenied, d.by
 	case <-timer.C:
 		h.logEvent(logWarn, "approval", "approval timed out",
@@ -229,6 +234,28 @@ func (h *approvalHub) answer(d proto.Decision, by string) bool {
 	h.mu.Unlock()
 	p.ch <- decisionMsg{allow: d.Allow, by: by} // buffered (1): never blocks
 	return true
+}
+
+// abortPending refuses every approval still waiting, with code as the refusal
+// and who as the one who closed it (the closed event says so), and reports how
+// many it closed. Locking the vault does this (lockVault): decide and
+// approval_list sit behind the lock gate (net.go lockedRefuses), so a pending
+// approval could only hang until its timeout. The entry leaves the map under
+// the lock, so a decide racing this finds nothing and gets
+// approval_already_decided.
+func (h *approvalHub) abortPending(code, by string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for id, p := range h.pending {
+		select {
+		case p.ch <- decisionMsg{allow: false, by: by, code: code}: // buffered (1)
+			delete(h.pending, id)
+			n++
+		default:
+		}
+	}
+	return n
 }
 
 // audienceLocked returns the front ends that should see a new approval: every
