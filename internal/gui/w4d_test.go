@@ -21,7 +21,7 @@ func TestPagesOpenFromTheNewTabMenuNotTheMenuRow(t *testing.T) {
 	a := readyApp(demoHosts...)
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
-	for _, gone := range []string{"活动日志", "命令补全", "脚本库", "命令策略"} {
+	for _, gone := range []string{"审计", "命令补全", "脚本库", "命令策略"} {
 		for _, txt := range tt.Texts() {
 			if txt == gone {
 				t.Fatalf("%q is still a button on the menu row: %v", gone, tt.Texts())
@@ -31,7 +31,7 @@ func TestPagesOpenFromTheNewTabMenuNotTheMenuRow(t *testing.T) {
 	if err := tt.Click(tr("新建标签")); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem(tr("页面"), tr("活动日志")); err != nil {
+	if err := tt.ChooseMenuItem(tr("页面"), tr("审计")); err != nil {
 		t.Fatalf("choose 页面 → 活动日志: %v", err)
 	}
 	if a.activePage != pageActivity || !a.pageOpen(pageActivity) {
@@ -230,6 +230,24 @@ func TestUnlockSendsThePassphrase(t *testing.T) {
 		return proto.Response{OK: true}, nil
 	}
 	t.Cleanup(func() { remoteUnlockCall = prev })
+	// Unlocking subscribes the approvals topic again (W8 A1): the test gives
+	// the subscription a seam instead of the zero-value session, so nothing
+	// reaches the real MuxSession (whose maps a test never builds).
+	ch := make(chan ipc.Event)
+	prevSub, prevDo := remoteSubscribe, remoteDo
+	remoteSubscribe = func(ctx context.Context, sess *ipc.MuxSession, ts []string) (*ipc.Subscription, error) {
+		return &ipc.Subscription{Events: ch}, nil
+	}
+	remoteDo = func(ctx context.Context, sess *ipc.MuxSession, req proto.Request) (proto.Response, error) {
+		return proto.Response{OK: true}, nil
+	}
+	t.Cleanup(func() {
+		remoteSubscribe, remoteDo = prevSub, prevDo
+		rc.mu.Lock()
+		rc.closed = true
+		rc.mu.Unlock()
+		close(ch)
+	})
 
 	a.unlockPrompt = true
 	a.unlockPass = "s3cret"

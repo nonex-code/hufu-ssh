@@ -170,6 +170,14 @@ type App struct {
 	// unlockPass is what the human typed (cleared the moment it is sent).
 	unlockPrompt bool
 	unlockPass   string
+	// pendingOwner says which server each waiting approval came in on (its
+	// entry id; "" is the embedded one). The inbox, the popup and decide() all
+	// read it, so an approval of one server is never answered on another one's
+	// connection (W8 UI-1). Guarded by mu, like pending.
+	pendingOwner map[string]string
+	// answeredNote is the last "already answered by …" line the inbox shows
+	// (approval_closed carries who answered). Main thread only.
+	answeredNote string
 	// The 脚本库 page (issue #37). Main thread only: its state lives on the
 	// App, not on a session tab, because the page acts on the host its
 	// selector names.
@@ -533,7 +541,7 @@ func (a *App) snapshot() uiState {
 		auditPath:  a.auditPath,
 		serversErr: a.serversErr,
 		recent:     append([]recentConn(nil), a.recent...),
-		pending:    append([]proto.Approval(nil), a.pending...),
+		pending:    a.pendingOfServerLocked(a.curServerID()),
 	}
 }
 
@@ -866,11 +874,14 @@ func (a *App) readEvents(conn net.Conn, dec *json.Decoder) {
 		case proto.EventApprovalRequest:
 			if ev.Approval != nil {
 				ap := *ev.Approval
-				a.onMain(func() { a.addPending(ap) })
+				a.onMain(func() { a.addPending(ap, localServerID) })
 			}
 		case proto.EventApprovalClosed:
-			id := ev.ID
-			a.onMain(func() { a.dropPending(id) })
+			id, by, decision := ev.ID, ev.By, ev.Decision
+			a.onMain(func() {
+				a.noteAnswered(by, decision)
+				a.dropPending(id)
+			})
 		}
 	}
 }
@@ -888,9 +899,14 @@ func (a *App) sendOn(conn net.Conn) func(proto.Decision) {
 }
 
 // addPending puts one approval into the window's pending list — the one list
-// the popup, the approval inbox and the picker's count all read. Both the
-// embedded attach stream and a remote server's approvals topic feed it.
-func (a *App) addPending(ap proto.Approval) {
+// the popup, the approval inbox and the picker's count all read. owner is the
+// server entry id the approval came in on (localServerID for the embedded
+// server's attach stream), so it is answered on the right connection and shown
+// under the right server (W8 UI-1).
+func (a *App) addPending(ap proto.Approval, owner string) {
+	if owner == "" {
+		owner = localServerID
+	}
 	a.mu.Lock()
 	for _, p := range a.pending {
 		if p.ID == ap.ID {
@@ -899,32 +915,75 @@ func (a *App) addPending(ap proto.Approval) {
 		}
 	}
 	a.pending = append(a.pending, ap)
+	if a.pendingOwner == nil {
+		a.pendingOwner = map[string]string{}
+	}
+	a.pendingOwner[ap.ID] = owner
 	a.mu.Unlock()
 	a.syncApprovalWindow()
+}
+
+// ownerOfApproval is the server an approval came in on, or "" when it is gone.
+func (a *App) ownerOfApproval(id string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pendingOwner == nil {
+		return ""
+	}
+	return a.pendingOwner[id]
+}
+
+// pendingOfServer is the approvals waiting on one server, in arrival order.
+func (a *App) pendingOfServer(serverID string) []proto.Approval {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.pendingOfServerLocked(serverID)
+}
+
+func (a *App) pendingOfServerLocked(serverID string) []proto.Approval {
+	out := make([]proto.Approval, 0, len(a.pending))
+	for _, ap := range a.pending {
+		owner := a.pendingOwner[ap.ID]
+		if owner == "" {
+			owner = localServerID
+		}
+		if owner == serverID {
+			out = append(out, ap)
+		}
+	}
+	return out
+}
+
+// serverByID is the registry entry with that id, or nil.
+func (a *App) serverByID(id string) *serverEntry {
+	if i := a.serverIndex(id); i >= 0 {
+		return &a.servers[i]
+	}
+	return nil
 }
 
 // decide answers one approval. An approval that came in on a remote server's
 // connection is answered on that connection; the embedded server's answer goes
 // back on the local attach stream (a.decider).
 func (a *App) decide(id string, allow bool) {
-	if e := a.currentServer(); e != nil {
-		if ca, ok := e.conn.(approvalAnswerer); ok && ca.Owns(id) {
-			// The decision goes on the wire from a goroutine: a request must
-			// never block the frame that drew the inbox.
-			go func() {
-				err := ca.Answer(id, allow)
-				a.onMain(func() {
-					if err != nil {
-						a.inboxNote = tr("作答没有送到服务端：") + err.Error()
-						a.invalidate()
-						return
-					}
-					a.inboxNote = ""
-					a.dropPending(id)
-				})
-			}()
+	// The approval is answered on the connection it came in on, not on the one
+	// in front: switching servers between the request and the answer must not
+	// send the decision somewhere else (W8 UI-1).
+	if owner := a.ownerOfApproval(id); owner != "" && owner != localServerID {
+		e := a.serverByID(owner)
+		var ca approvalAnswerer
+		if e != nil {
+			ca, _ = e.conn.(approvalAnswerer)
+		}
+		if ca == nil || !ca.Owns(id) {
+			// The server that asked is gone from the window: say so and keep
+			// the approval rather than answering it on another connection.
+			a.inboxNote = tr("作答没有送到服务端：") + tr("发起审批的服务端已不在窗口里")
+			a.invalidate()
 			return
 		}
+		a.answerOnConn(ca, id, allow)
+		return
 	}
 	a.uiMu.Lock()
 	send := a.decider
@@ -933,6 +992,24 @@ func (a *App) decide(id string, allow bool) {
 		send(proto.Decision{Op: proto.OpDecide, ID: id, Allow: allow})
 	}
 	a.dropPending(id)
+}
+
+// answerOnConn sends one decision on a remote connection off the main thread
+// and lands the result back on it: success takes the approval off the list, a
+// refusal (another client won the race) says so and keeps it.
+func (a *App) answerOnConn(ca approvalAnswerer, id string, allow bool) {
+	go func() {
+		err := ca.Answer(id, allow)
+		a.onMain(func() {
+			if err != nil {
+				a.inboxNote = tr("作答没有送到服务端：") + err.Error()
+				a.invalidate()
+				return
+			}
+			a.inboxNote = ""
+			a.dropPending(id)
+		})
+	}()
 }
 
 func (a *App) dropPending(id string) {
@@ -944,6 +1021,9 @@ func (a *App) dropPending(id string) {
 		}
 	}
 	a.pending = out
+	if a.pendingOwner != nil {
+		delete(a.pendingOwner, id)
+	}
 	a.mu.Unlock()
 	a.syncApprovalWindow()
 	a.invalidate()
@@ -1005,4 +1085,19 @@ func humanError(err error) string {
 		return tr("新主密码不能与当前密码相同")
 	}
 	return err.Error()
+}
+
+// noteAnswered keeps the last "already answered by …" line for the inbox: an
+// approval that another client answered leaves the list, and without this it
+// would simply vanish (design #132, W8 UI-6).
+func (a *App) noteAnswered(by, decision string) {
+	if by == "" {
+		return
+	}
+	verb := tr("批准")
+	if decision == "deny" {
+		verb = tr("拒绝")
+	}
+	a.answeredNote = tr("已被 ") + by + " " + verb
+	a.invalidate()
 }
