@@ -1750,7 +1750,7 @@ hufu-ssh version</code></pre>
         <tr><td><code>MYGO_GHOSTTY_VT</code></td><td>指定 libghostty-vt 路径（覆盖内嵌库）</td></tr>
         <tr><td><code>MYGO_MIRROR</code></td><td><code>make native</code> 的终端库下载镜像前缀</td></tr>
         <tr><td><code>HUFU_LOG_LEVEL</code> / <code>HUFU_LOG_MAX_BYTES</code> / <code>HUFU_LOG_ROTATE_HOURS</code> / <code>HUFU_LOG_RETENTION_DAYS</code></td><td>服务端日志的级别下限（<code>debug</code> / <code>info</code> / <code>warn</code> / <code>error</code>）与轮转 / 保留（默认 16 MiB、24 小时、30 天）</td></tr>
-        <tr><td><code>HUFU_UPDATE_SOURCE</code></td><td>自更新的发布源：替换 <code>https://api.github.com/repos/&lt;Repo&gt;</code> 这一段，不设就是 GitHub</td></tr>
+        <tr><td><code>HUFU_UPDATE_SOURCE</code></td><td>自更新的发布源：替换 <code>https</code> 的 GitHub API 基址（默认为 api.github.com/repos/&lt;Repo&gt;），不设就是 GitHub</td></tr>
       </tbody>
     </table>
 
