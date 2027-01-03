@@ -82,6 +82,10 @@ type auditLog struct {
 	retention time.Duration
 	now       func() time.Time
 	redact    func(string) string
+	// onWrite is told about every row that landed in the file, exactly as it
+	// was written (the audit subscription topic publishes it). Called without
+	// the trail's mutex held; nil means nobody follows the topic.
+	onWrite func(auditEntry)
 	// openedAt is when the active file was created. It cannot come from the
 	// file's mtime because every append refreshes that, so an active daemon
 	// would never reach the daily rotation threshold.
@@ -89,18 +93,22 @@ type auditLog struct {
 }
 
 func newAuditLog(path string, lg *log.Logger) *auditLog {
+	// The knobs and their defaults live in auditPolicy (log.go), so the number
+	// the doctor prints is the number this trail is opened with.
+	rot := auditPolicy()
 	return &auditLog{
 		path:      path,
 		log:       lg,
-		maxBytes:  envInt64("HUFU_AUDIT_MAX_BYTES", defaultAuditMaxBytes),
-		rotate:    envDuration("HUFU_AUDIT_ROTATE_HOURS", defaultAuditRotate, time.Hour),
-		retention: envDuration("HUFU_AUDIT_RETENTION_DAYS", defaultAuditRetention, 24*time.Hour),
+		maxBytes:  rot.maxBytes,
+		rotate:    rot.period,
+		retention: rot.retention,
 		now:       time.Now,
 	}
 }
 
 // write appends one entry. A daemon built without an audit log (tests, mostly)
-// simply drops it.
+// simply drops it. A row that landed on disk is also handed to onWrite (the
+// audit subscription topic), outside the lock.
 func (a *auditLog) write(e auditEntry) {
 	if a == nil || a.path == "" {
 		return
@@ -111,13 +119,26 @@ func (a *auditLog) write(e auditEntry) {
 		return
 	}
 	line = append(line, '\n')
+	if !a.appendRow(line) {
+		return
+	}
+	// The subscription topic carries the very row that was just written. The
+	// publish happens after the mutex is released so a slow subscriber never
+	// holds up the trail.
+	if a.onWrite != nil {
+		a.onWrite(e)
+	}
+}
 
+// appendRow appends one encoded line to the trail and reports whether it
+// landed on disk.
+func (a *auditLog) appendRow(line []byte) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
 		a.warnOnce(err)
-		return
+		return false
 	}
 	now := a.nowTime()
 	a.rotateLocked(now, int64(len(line)))
@@ -127,16 +148,17 @@ func (a *auditLog) write(e auditEntry) {
 	f, err := os.OpenFile(a.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		a.warnOnce(err)
-		return
+		return false
 	}
 	defer f.Close()
 	if _, err := f.Write(line); err != nil {
 		a.warnOnce(err)
-		return
+		return false
 	}
 	if a.openedAt.IsZero() {
 		a.openedAt = now
 	}
+	return true
 }
 
 // redacted scrubs every free-text field. The response path and the log path do
@@ -176,64 +198,23 @@ func (a *auditLog) nowTime() time.Time {
 // rotateLocked renames the active file aside when the next append would exceed
 // maxBytes or when the file is older than the daily rotation interval.
 func (a *auditLog) rotateLocked(now time.Time, incoming int64) {
-	fi, err := os.Stat(a.path)
+	// The rotation itself is rotateIfNeeded (log.go): the operator log file
+	// rotates under the same rules, and one implementation is one thing to get
+	// right.
+	next, _, err := rotateIfNeeded(a.path, a.policy(), a.openedAt, now, incoming)
+	a.openedAt = next
 	if err != nil {
-		if os.IsNotExist(err) {
-			return
-		}
 		a.warnOnce(err)
-		return
 	}
-	if fi.Size() == 0 {
-		return
-	}
-	if a.openedAt.IsZero() {
-		// A daemon restarted with an existing trail has no in-memory start
-		// time; the last write is a safe lower bound for the file's age.
-		a.openedAt = fi.ModTime()
-	}
-	bySize := a.maxBytes > 0 && fi.Size()+incoming > a.maxBytes
-	// Compare calendar periods instead of elapsed time. An on-demand agent
-	// exits when idle, so the next process only has the file's mtime as a
-	// lower bound. Elapsed 24h would let a restart just before midnight push
-	// the next rotation a whole day out; truncating both times to the rotation
-	// period rotates at the day boundary regardless.
-	byAge := a.rotate > 0 && !a.openedAt.IsZero() &&
-		!now.UTC().Truncate(a.rotate).Equal(a.openedAt.UTC().Truncate(a.rotate))
-	if !bySize && !byAge {
-		return
-	}
-	stamp := now.UTC().Format("20060102T150405.000000000")
-	if err := os.Rename(a.path, a.path+"."+stamp); err != nil {
-		a.warnOnce(err)
-		return
-	}
-	a.openedAt = now
+}
+
+// policy is the rotation policy this trail carries.
+func (a *auditLog) policy() fileRotation {
+	return fileRotation{maxBytes: a.maxBytes, period: a.rotate, retention: a.retention}
 }
 
 func (a *auditLog) pruneLocked(now time.Time) {
-	if a.retention <= 0 {
-		return
-	}
-	cutoff := now.Add(-a.retention)
-	dir := filepath.Dir(a.path)
-	base := filepath.Base(a.path) + "."
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, de := range entries {
-		if de.IsDir() || !strings.HasPrefix(de.Name(), base) {
-			continue
-		}
-		info, err := de.Info()
-		if err != nil {
-			continue
-		}
-		if info.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join(dir, de.Name()))
-		}
-	}
+	pruneArchives(a.path, a.retention, now)
 }
 
 // humanAudit labels an entry written by the window's own in-process panes.

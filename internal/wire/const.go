@@ -72,6 +72,12 @@ const (
 // Topics is the closed list of subscription topics. A peer ignores a topic it
 // does not know (in a subscribe request) or was not subscribed to (in an event),
 // so adding one is backward compatible.
+//
+// Which topics carry events in this build: approvals, alerts, jobs, audit,
+// config, sessions and forwards. `monitor` is reserved: subscribing to it is
+// accepted (read capability) and it has an epoch like the others, but nothing
+// is published on it yet — a client must treat it as a quiet topic, not as a
+// stream that is about to speak.
 var Topics = []string{
 	TopicApprovals, TopicAlerts, TopicJobs, TopicAudit,
 	TopicConfig, TopicSessions, TopicMonitor, TopicForwards,

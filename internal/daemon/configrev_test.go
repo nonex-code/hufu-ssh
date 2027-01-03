@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"sync"
 	"testing"
 
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
@@ -157,5 +159,155 @@ func TestConfigChangedBroadcast(t *testing.T) {
 	defer mu.Unlock()
 	if len(got) != 1 {
 		t.Fatalf("a stale edit published an event: %+v", got)
+	}
+}
+
+// The serve form's own writer bumps the revision for a first-use pin too, and
+// a pin that decided nothing (the host is already pinned) is neither a write
+// nor a revision nor an event.
+func TestOwnPinHostKeyBumpsRevAndBroadcasts(t *testing.T) {
+	s := newTestServer(t, nil, "correct-horse")
+
+	var mu sync.Mutex
+	var revs []int64
+	var summaries []string
+	s.bus.subscribe("sub-pin", "conn-test", []string{wire.TopicConfig}, nil, func(f *wire.Frame) bool {
+		if f.Kind != wire.KindEvent || f.Event == nil || f.Event.Topic != wire.TopicConfig {
+			return true
+		}
+		var p struct {
+			Rev     int64  `json:"rev"`
+			Summary string `json:"summary"`
+		}
+		if err := json.Unmarshal(f.Event.Event, &p); err != nil {
+			return true
+		}
+		mu.Lock()
+		revs = append(revs, p.Rev)
+		summaries = append(summaries, p.Summary)
+		mu.Unlock()
+		return true
+	})
+
+	// One host in the catalogue (config_edit through the same own writer).
+	edit := s.handleConfigEdit(context.Background(), proto.Request{Op: proto.OpConfigEdit,
+		Config: &proto.ConfigEdit{Action: proto.ConfigHostSave, Alias: "tofu",
+			Host: &proto.HostEdit{Addr: "192.0.2.10", User: "deploy", AuthType: "key", Key: "/k"}}})
+	if edit.Error != nil {
+		t.Fatalf("host_save: %+v", edit.Error)
+	}
+	if rev := s.config().ConfigRev; rev != 1 {
+		t.Fatalf("rev after the host save = %d, want 1", rev)
+	}
+
+	const pin = "SHA256:Ux8n0n3Vq2kS9m1xYj5oZpQ0l5c4s1Ff2g7h8j9k0lm"
+	if err := s.ownPinHostKey("tofu", pin); err != nil {
+		t.Fatalf("ownPinHostKey: %v", err)
+	}
+	if rev := s.config().ConfigRev; rev != 2 {
+		t.Fatalf("rev after one pin = %d, want 2", rev)
+	}
+	// An explicit pin is not overwritten, and a pin that decided nothing is
+	// not a revision: neither the rev nor the topic moves.
+	if err := s.ownPinHostKey("tofu", "SHA256:other"); err != nil {
+		t.Fatalf("second ownPinHostKey: %v", err)
+	}
+	if err := s.ownPinHostKey("nope", pin); err != nil {
+		t.Fatalf("ownPinHostKey of a vanished host: %v", err)
+	}
+	if rev := s.config().ConfigRev; rev != 2 {
+		t.Fatalf("rev after no-op pins = %d, want 2", rev)
+	}
+	if got := s.config().Hosts["tofu"].HostKey; got != pin {
+		t.Fatalf("host key = %q, want the first pin %q", got, pin)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []int64{1, 2}
+	if len(revs) != len(want) {
+		t.Fatalf("config_changed events = %d (revs %v), want %v", len(revs), revs, want)
+	}
+	for i, r := range want {
+		if revs[i] != r {
+			t.Fatalf("config_changed revs = %v, want %v", revs, want)
+		}
+	}
+	if summaries[1] == "" {
+		t.Fatalf("the pin's config_changed carries no summary: %v", summaries)
+	}
+}
+
+// A daemon whose writer comes from outside (the embedded agent's
+// UpdateConfig, which has no bus of its own) still announces config_changed
+// once per write the revision moved for.
+func TestConfigChangedFromAForeignWriter(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := config.Parse([]byte(`{}`), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var srv *Server
+	s, err := New(Options{
+		Config: cfg, VaultPath: filepath.Join(dir, "vault"), AuditPath: filepath.Join(dir, "audit.log"),
+		OnConfigWrite: func(fn func(*config.Config) error, _ map[string]any) error {
+			data, err := srv.config().Marshal()
+			if err != nil {
+				return err
+			}
+			next, err := config.Parse(data, dir)
+			if err != nil {
+				return err
+			}
+			if err := fn(next); err != nil {
+				return err
+			}
+			next.ConfigRev++ // what agent.saveLocked does for a write
+			out, err := next.Marshal()
+			if err != nil {
+				return err
+			}
+			clean, err := config.Parse(out, dir)
+			if err != nil {
+				return err
+			}
+			srv.SetConfig(clean)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv = s
+	t.Cleanup(s.Shutdown)
+
+	var mu sync.Mutex
+	var got []int64
+	s.bus.subscribe("sub-foreign", "conn-test", []string{wire.TopicConfig}, nil, func(f *wire.Frame) bool {
+		if f.Kind != wire.KindEvent || f.Event == nil || f.Event.Topic != wire.TopicConfig {
+			return true
+		}
+		var p struct {
+			Type string `json:"type"`
+			Rev  int64  `json:"rev"`
+			Sum  string `json:"summary"`
+		}
+		if err := json.Unmarshal(f.Event.Event, &p); err == nil && p.Type == "config_changed" && p.Sum != "" {
+			mu.Lock()
+			got = append(got, p.Rev)
+			mu.Unlock()
+		}
+		return true
+	})
+
+	resp := s.handleConfigEdit(context.Background(), proto.Request{Op: proto.OpConfigEdit,
+		Config: &proto.ConfigEdit{Action: proto.ConfigGroupSave, Name: "g1"}})
+	if resp.Error != nil || resp.Rev == nil || *resp.Rev != 1 {
+		t.Fatalf("edit through a foreign writer = %+v", resp)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0] != 1 {
+		t.Fatalf("config_changed from a foreign writer = %v, want one event at rev 1", got)
 	}
 }

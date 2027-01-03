@@ -8,7 +8,6 @@ import (
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
-	"github.com/nonex-code/hufu-ssh/internal/wire"
 )
 
 // OpConfigEdit changes the vault catalogue (hosts, groups, clusters, forwards)
@@ -59,7 +58,11 @@ func (s *Server) handleConfigEdit(ctx context.Context, req proto.Request) proto.
 	}
 	var summary string
 	var staleAt int64
-	err := s.onConfigWrite(func(cfg *config.Config) error {
+	// note is what the config_changed event carries besides the rev; the
+	// writer publishes it once the save landed (ownConfigWrite for the serve
+	// form, writeConfig for a writer from outside).
+	note := map[string]any{"action": edit.Action}
+	err := s.writeConfig(func(cfg *config.Config) error {
 		// The check runs again against the copy being written: another save
 		// may have landed between the check above and this serialised write.
 		if edit.IfRev != nil && *edit.IfRev != cfg.ConfigRev {
@@ -71,10 +74,11 @@ func (s *Server) handleConfigEdit(ctx context.Context, req proto.Request) proto.
 		if e != nil {
 			return e
 		}
-		// The one place the revision moves: a successful server-side save.
-		cfg.ConfigRev++
+		// The revision itself moves in the writer, once per write that
+		// changed the catalogue: configedit does not touch it.
+		note["summary"] = summary
 		return nil
-	})
+	}, note)
 	if errors.Is(err, errConfigStale) {
 		return staleConfigResp(staleAt, *edit.IfRev, req.Host)
 	}
@@ -86,11 +90,6 @@ func (s *Server) handleConfigEdit(ctx context.Context, req proto.Request) proto.
 		return fail(code, err.Error(), req.Host)
 	}
 	rev := s.config().ConfigRev
-	// Tell every mux subscriber following the config topic that the catalogue
-	// moved: its cached rev (and any list it rendered) is now old.
-	s.bus.publish(wire.TopicConfig, map[string]any{
-		"type": "config_changed", "rev": rev, "summary": summary, "action": edit.Action,
-	})
 	return proto.Response{
 		OK:       true,
 		Host:     req.Host,

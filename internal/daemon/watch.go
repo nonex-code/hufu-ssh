@@ -36,20 +36,64 @@ var monitorWorkerTrigger = &proto.AlertTrigger{
 }
 
 // startMonitorWorkers launches one worker per host whose monitor.mode is
-// "always". It is called from Serve; the workers stop when ctx is cancelled
-// (Serve's ctx is cancelled by Shutdown).
+// "always". It is called from Serve; the workers' contexts derive from ctx
+// (Serve's ctx is cancelled by Shutdown), and syncMonitorWorkers keeps them in
+// step with the catalogue afterwards.
 func (s *Server) startMonitorWorkers(ctx context.Context) {
+	s.watchMu.Lock()
+	s.watchCtx = ctx
+	if s.watchCancels == nil {
+		s.watchCancels = map[string]context.CancelFunc{}
+	}
+	s.watchMu.Unlock()
+	s.syncMonitorWorkers()
+}
+
+// syncMonitorWorkers reconciles the background monitor workers with the live
+// catalogue: a host whose monitor.mode became "always" gets a worker, and a
+// worker whose host was removed or stopped being always is cancelled. Without
+// this a host switched to always by a config_edit at runtime had no worker
+// until the server was restarted (W8-H4). Before Serve starts (watchCtx nil)
+// there is nothing to reconcile: startMonitorWorkers does the first pass.
+func (s *Server) syncMonitorWorkers() {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	if s.watchCtx == nil || s.watchCtx.Err() != nil {
+		return
+	}
 	cfg := s.config()
+	for alias, cancel := range s.watchCancels {
+		h := cfg.Hosts[alias]
+		if h == nil || s.tempHost(alias) != nil || cfg.MonitorFor(alias).Mode != config.MonitorModeAlways {
+			cancel()
+			delete(s.watchCancels, alias)
+		}
+	}
 	for _, alias := range cfg.Aliases() {
+		if _, running := s.watchCancels[alias]; running {
+			continue
+		}
+		if cfg.Hosts[alias] == nil || s.tempHost(alias) != nil {
+			continue
+		}
 		if cfg.MonitorFor(alias).Mode != config.MonitorModeAlways {
 			continue
 		}
-		h := cfg.Hosts[alias]
-		if h == nil || s.tempHost(alias) != nil {
-			continue
-		}
-		go s.watchHost(ctx, alias)
+		wctx, cancel := context.WithCancel(s.watchCtx)
+		s.watchCancels[alias] = cancel
+		go s.watchHost(wctx, alias)
 	}
+}
+
+// stopMonitorWorkers cancels every worker (Shutdown).
+func (s *Server) stopMonitorWorkers() {
+	s.watchMu.Lock()
+	for alias, cancel := range s.watchCancels {
+		cancel()
+		delete(s.watchCancels, alias)
+	}
+	s.watchCtx = nil
+	s.watchMu.Unlock()
 }
 
 // watchHost samples one host forever (until ctx ends). The alerter lives for
@@ -170,6 +214,11 @@ func (s *Server) recordWorkerAlerts(alias string, alerts []health.Alert, firstAt
 		if dir != "" {
 			if err := appendAlert(dir, rec); err != nil {
 				s.log.Printf("alerts: host %s: %v", alias, err)
+			} else {
+				// The alerts subscription topic carries the row that just
+				// landed on disk: a firing alert or its recovery, never a
+				// raw sample (see publishAlert).
+				s.publishAlert(rec)
 			}
 		}
 		s.deliverWebhook(alias, al, now)

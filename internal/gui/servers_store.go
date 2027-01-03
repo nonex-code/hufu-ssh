@@ -77,7 +77,7 @@ func (a *App) loadServers() {
 					Addr: s.Addr,
 					Kind: "tls",
 					Caps: append([]string(nil), s.Caps...),
-					conn: newRemoteConn(s.Addr),
+					conn: newRemoteConnFor(serverKey(s), s.Addr),
 				})
 			}
 		}
@@ -144,22 +144,12 @@ func (a *App) selectServer(id string) {
 		a.saveWorkspace()
 	}
 	a.curServer = id
-	// A page the new server's capabilities do not allow leaves the strip: a
-	// tab for a page that can only show a refusal is not a tab.
-	kept := a.pages[:0]
-	for _, p := range a.pages {
-		if a.pageAllowed(p) {
-			kept = append(kept, p)
-			continue
-		}
-		if a.activePage == p {
-			a.activePage = ""
-		}
-	}
-	a.pages = kept
 	// To where this server was the last time; a server never visited starts on
-	// its first session tab, or its home page.
+	// its first session tab, or its home page. The page tabs it had come back
+	// with it; one it may not open here stays out while this server is in
+	// front and is not dropped from the window (W8 UI-5).
 	a.restoreWorkspace(id)
+	a.pages = a.allowedPages(a.pages)
 	// A paired remote server is dialed when it becomes the current one; the
 	// embedded server needs no dial (its local IPC path is the attach stream).
 	if e := a.currentServer(); e != nil {

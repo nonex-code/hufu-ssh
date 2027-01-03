@@ -104,9 +104,12 @@ func (a *App) pageAllowed(id string) bool {
 // after the connection-state gate.
 func (a *App) pageCapNote(id string) string {
 	switch id {
-	case pageActivity, pageCopilot:
+	case pageActivity:
+		// The audit trail is the server's (needs audit). The Copilot page is
+		// still this window's own engine and transcripts (W8 UI-3): it reads no
+		// server data, so it must not be gated on the server's audit capability.
 		if !a.hasCap(capAudit) {
-			return tr("本设备未授予 audit 权能：审计与对话记录读不了。")
+			return tr("本设备未授予 audit 权能：审计记录读不了。")
 		}
 	case pageInbox:
 		if !a.hasCap(capApprove) {

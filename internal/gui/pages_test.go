@@ -185,9 +185,9 @@ func TestAllSevenPagesOpenAsTabs(t *testing.T) {
 		marker string
 	}{
 		{pageSettings, func(a *App) { a.openSettings() }, "设置", "窗口外观"},
-		{pageServers, func(a *App) { a.openServers() }, "服务器", "服务器 · 2"},
+		{pageServers, func(a *App) { a.openServers() }, "资产", "服务器 · 2"},
 		{pageOps, func(a *App) { a.openOps() }, "脚本库", "脚本库"},
-		{pageActivity, func(a *App) { a.openActivity() }, "活动日志", "活动日志 · "},
+		{pageActivity, func(a *App) { a.openActivity() }, "审计", "活动日志 · "},
 		{pageCompleter, func(a *App) { a.openCompleterPanel() }, "命令补全", "最常用命令"},
 		{pageHelp, func(a *App) { a.openHelp() }, "帮助", "快速开始"},
 		// The copilot page with no engine behind it (this app has none) says

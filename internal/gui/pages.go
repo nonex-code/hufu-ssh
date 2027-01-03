@@ -53,13 +53,17 @@ func pageTitle(id string) string {
 	case pageSettings:
 		return tr("设置")
 	case pageServers:
-		return tr("服务器")
+		// The design (#116) calls this page 资产: it is the server's catalogue,
+		// not a list of local connections.
+		return tr("资产")
 	case pageOps:
 		return tr("脚本库")
 	case pagePolicy:
 		return tr("命令策略")
 	case pageActivity:
-		return tr("活动日志")
+		// 审计 (design #116): the page was the activity log, now it carries the
+		// audit trail.
+		return tr("审计")
 	case pageCompleter:
 		return tr("命令补全")
 	case pageHelp:
@@ -350,4 +354,24 @@ func (a *App) openPageByID(id string) {
 	default:
 		a.openPage(id)
 	}
+}
+
+// pageShortcutID is the shortcut action id a page tab is opened by, when it has
+// one (shortcuts.go registers these under the ids the old menu-row buttons had).
+func pageShortcutID(id string) string {
+	switch id {
+	case pageSettings:
+		return "strip:settings"
+	case pageServers:
+		return "strip:servers"
+	case pageActivity:
+		return "strip:audit"
+	case pageOps:
+		return "strip:ops"
+	case pageCompleter:
+		return "strip:complete"
+	case pageCopilot:
+		return "strip:copilot"
+	}
+	return ""
 }

@@ -9,6 +9,10 @@ type workspace struct {
 	activePage   string
 	overviewOpen string
 	inboxOpen    string
+	// pages is the page tabs this server had open: switching to a server whose
+	// capabilities hide a page must not delete it from the window for good
+	// (W8 UI-5).
+	pages []string
 }
 
 // curServerID is the id the tab stamping and the strip filter compare with: the
@@ -59,6 +63,7 @@ func (a *App) saveWorkspace() {
 		activePage:   a.activePage,
 		overviewOpen: a.overviewOpen,
 		inboxOpen:    a.inboxOpen,
+		pages:        append([]string(nil), a.pages...),
 	}
 }
 
@@ -78,6 +83,16 @@ func (a *App) restoreWorkspace(id string) {
 	a.activePage = w.activePage
 	a.overviewOpen = w.overviewOpen
 	a.inboxOpen = w.inboxOpen
+	if len(w.pages) > 0 {
+		// The page tabs come back with the server that had them (W8 UI-5).
+		restored := make([]string, 0, len(w.pages))
+		for _, p := range w.pages {
+			if a.pageAllowed(p) {
+				restored = append(restored, p)
+			}
+		}
+		a.pages = restored
+	}
 	// A tab that has gone (closed while another server was in front) must not
 	// leave activeTab pointing at it.
 	if a.activeTab < 0 || a.activeTab >= len(a.tabs) || !a.tabVisible(a.tabs[a.activeTab]) {
@@ -121,4 +136,17 @@ func (a *App) jumpToTab(i int) {
 	a.activePage = ""
 	a.askTerminalFocus()
 	a.invalidate()
+}
+
+// allowedPages is pages minus the ones the current server's capabilities do not
+// let the window open. It filters for the time this server is in front; the
+// page is not forgotten (W8 UI-5).
+func (a *App) allowedPages(pages []string) []string {
+	out := make([]string, 0, len(pages))
+	for _, p := range pages {
+		if a.pageAllowed(p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }

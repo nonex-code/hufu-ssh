@@ -20,7 +20,13 @@ func (a *App) syncApprovalWindow() {
 	}
 
 	a.mu.Lock()
-	n := len(a.pending)
+	// Only the approvals of the server in front pop, and only for a device
+	// that may answer them (design #132, W8 UI-2): the rest stay a count on
+	// the picker and rows in the inbox.
+	n := 0
+	if a.hasCap(capApprove) {
+		n = len(a.pendingOfServerLocked(a.curServerID()))
+	}
 	a.mu.Unlock()
 
 	if n == 0 {

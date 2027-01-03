@@ -108,6 +108,9 @@ func run(args []string) int {
 		if rc, handled := cmdServerPairDevice(rest); handled {
 			return rc
 		}
+		if rc, handled := cmdServerBackupRestore(rest); handled {
+			return rc
+		}
 		return cmdServer(rest)
 	case "connect":
 		return cmdConnect(rest)
@@ -183,6 +186,25 @@ func usage(w *os.File) {
   hufu-ssh server device list | revoke <id> [--data-dir DIR]
         (on the server machine) Show the pairing ledger (server.json) or
         revoke one device; a revoked device is refused at its next handshake.
+  hufu-ssh server backup --out FILE [--data-dir DIR] [--no-ai-sessions]
+                        [--no-facts] [--monitor-days N]
+        Archive one server data directory (server.json, the vault as ciphertext
+        — no master passphrase is needed —, audit.log and its archives,
+        policies/, runbooks/, ops-status.json, scheduler/, ai-sessions/, facts/, monitor/
+        and MANIFEST.json with every sha256). server-state.json is never carried.
+        --no-ai-sessions and --no-facts leave those directories out;
+        --monitor-days N keeps monitor files dated within N days (default 30,
+        0 = all).
+  hufu-ssh server restore FILE --data-dir DIR [--force]
+        Unpack a backup into a data directory. Refuses a directory a server is
+        using (the endpoint lock inside it, or a server answering on the endpoint
+        when the target already holds a vault or server.json — stop the server
+        first, or pass --force and read the warning) and a non-empty target
+        without --force; checks every file against
+        MANIFEST.json before writing; rebuilds 0700 directories and 0600 files;
+        never restores server-state.json; never starts a server (the vault is
+        unlocked by the next serve). Prints one JSON object with the counts and
+        a note that ai-sessions transcripts and monitor/ raw output are inside.
 
   hufu-ssh hosts [--endpoint ADDR]
         List configured aliases (no credentials).
@@ -345,9 +367,10 @@ func usage(w *os.File) {
         Alias of "hufu-ssh serve": run the server in the foreground yourself,
         for servers and debugging. Normally the CLI/MCP start it on demand.
 
-  hufu-ssh doctor [--vault PATH] [--endpoint ADDR] [--json]
+  hufu-ssh doctor [--vault PATH] [--endpoint ADDR] [--json] [--strict]
         Print version, vault/config paths, endpoint, audit log, log target and
         whether a daemon is answering. Alias: diag. Never unlocks the vault.
+        --strict exits 1 when a health check fails (the default always exits 0).
 
   hufu-ssh replay <recording.cast>
         Play a recorded shell session with asciinema (it must be installed).
@@ -515,9 +538,14 @@ func callOnce(ctx context.Context, ep ipc.Endpoint, req proto.Request) (proto.Re
 func daemonUnreachable(ep ipc.Endpoint, req proto.Request, err error) proto.Response {
 	// A server that answered and refused us (pin mismatch, revoked device, a
 	// hello refusal) is an auth failure — exit 2 — not "the daemon is down".
+	// A server that refused our protocol version is unsupported (exit 1), not
+	// daemon_unavailable (exit 6).
 	code := proto.ErrDaemonDown
-	if errors.Is(err, ipc.ErrAuthFailed) {
+	switch {
+	case errors.Is(err, ipc.ErrAuthFailed):
 		code = proto.ErrAuth
+	case errors.Is(err, ipc.ErrVersionMismatch):
+		code = proto.ErrUnsupported
 	}
 	return proto.Response{
 		OK:     false,

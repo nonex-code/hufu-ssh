@@ -24,6 +24,7 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
+	"github.com/nonex-code/hufu-ssh/internal/xfer"
 )
 
 // Options configures a daemon instance.
@@ -52,7 +53,11 @@ type Options struct {
 	// catalogue, re-seals the vault and swaps the live catalogue in — the very
 	// read-modify-write the window's editors use, serialised. A daemon without
 	// it (a test server, a credential-free front end) refuses the edit.
-	OnConfigWrite func(fn func(*config.Config) error) error
+	//
+	// note carries the extra fields of the config_changed event (summary,
+	// action); a writer that also publishes the event uses it, one that does
+	// not (the embedded agent, which has no bus of its own) ignores it.
+	OnConfigWrite func(fn func(*config.Config) error, note map[string]any) error
 	// OnListen runs once the endpoint is accepting connections.
 	OnListen func()
 	// RedactTokens also masks well-known token shapes (Bearer creds, AWS
@@ -87,7 +92,7 @@ type Server struct {
 	cfg     *config.Config
 	ep      ipc.Endpoint
 	log     *log.Logger
-	logFile *os.File
+	logFile io.Closer
 	ln      net.Listener
 	idle    time.Duration
 	// endpointGuard is the interval of the endpoint takeover check; <0 off.
@@ -113,6 +118,9 @@ type Server struct {
 	// forwardOpen opens one tunnel for forward_start; nil means the real
 	// StartForward. A test replaces it with a fake.
 	forwardOpen func(ctx context.Context, host, kind, listen, target string) (*Forward, error)
+	// fsOpen opens the SFTP channel behind the fs_* ops of a session; nil
+	// means the shell's own channel. A test hands in an os-backed remote.
+	fsOpen func(se *session) (xfer.Remote, error)
 	// jobs is the registry of server-side jobs (cluster_run, runbook_run) and
 	// locks the per-host change lock; jobDispatch is nil in production (the
 	// job's requests go through dispatch) and a fake transport in tests.
@@ -136,9 +144,14 @@ type Server struct {
 	initCache     map[string]string
 	onListen      func()
 	pinHostKey    func(alias, fingerprint string) error
-	onConfigWrite func(fn func(*config.Config) error) error
-	mfaPrompt     MFAPrompt
-	pool          *connPool
+	onConfigWrite func(fn func(*config.Config) error, note map[string]any) error
+	// ownConfigWriter is true when onConfigWrite is this server's own writer
+	// (ownConfigWrite): that path bumps the revision and publishes
+	// config_changed itself. A writer handed in from outside (the embedded
+	// agent's UpdateConfig) is published after the fact by writeConfig.
+	ownConfigWriter bool
+	mfaPrompt       MFAPrompt
+	pool            *connPool
 
 	hostDialMu   sync.Mutex
 	hostDialSems map[string]chan struct{}
@@ -163,6 +176,13 @@ type Server struct {
 	// (monitor.save). Nil until the first such host opens a session.
 	monitorMu      sync.Mutex
 	monitorWriters map[string]*monitorWriter
+
+	// Monitor workers (monitor.mode "always"): watchCtx is the Serve context
+	// they run under (nil before Serve), watchCancels maps a host alias to its
+	// worker's cancel so SetConfig can start a new one and stop a stale one.
+	watchMu      sync.Mutex
+	watchCtx     context.Context
+	watchCancels map[string]context.CancelFunc
 
 	// Temporary connections the window opened without saving them. They are
 	// resolved by hostFor alongside the catalogue, and are never written to it.
@@ -190,13 +210,15 @@ func New(opts Options) (*Server, error) {
 	// An operator-facing daemon can keep a log file as well as stderr. The
 	// doctor command reports this path, and structured records go to both
 	// destinations unchanged.
-	var logFile *os.File
+	// The file is written through logSink (log.go), which rotates it under the
+	// same policy as the audit trail (HUFU_LOG_MAX_BYTES /
+	// HUFU_LOG_ROTATE_HOURS), so a long-running server cannot fill the disk
+	// with its own log.
+	var logFile io.Closer
 	if path := strings.TrimSpace(os.Getenv("HUFU_LOG_FILE")); path != "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-			if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
-				logFile = f
-				opts.Logger.SetOutput(io.MultiWriter(os.Stderr, f))
-			}
+		if sink, err := newLogSink(path); err == nil {
+			logFile = sink
+			opts.Logger.SetOutput(io.MultiWriter(os.Stderr, sink))
 		}
 	}
 	max := opts.MaxConcurrent
@@ -301,6 +323,12 @@ func New(opts Options) (*Server, error) {
 	s.healthBySh = map[*Shell]*healthSampler{}
 	s.audit = newAuditLog(auditPath, s.log)
 	s.audit.redact = s.redact
+	// Every audit row that lands on disk goes out on the audit subscription
+	// topic as written (subscribing needs the audit capability: opcap
+	// TopicRequired).
+	s.audit.onWrite = func(e auditEntry) {
+		s.bus.publishValue(wire.TopicAudit, e)
+	}
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
 	s.hub.redact = s.redact
 	// Approvals also travel over the mux path: every subscriber of the
@@ -356,6 +384,7 @@ func New(opts Options) (*Server, error) {
 		// edit or a first-use host-key pin without the window process.
 		if s.onConfigWrite == nil {
 			s.onConfigWrite = s.ownConfigWrite
+			s.ownConfigWriter = true
 		}
 		if s.pinHostKey == nil {
 			s.pinHostKey = s.ownPinHostKey
@@ -475,6 +504,9 @@ func (s *Server) SetConfig(cfg *config.Config) {
 	if s.pool != nil {
 		s.pool.closeAll()
 	}
+	// A host that became monitor.mode "always" gets its background worker now,
+	// and one that stopped being always loses it (W8-H4).
+	s.syncMonitorWorkers()
 }
 
 // TestHost dials a host that is not (or not yet) in the catalogue, as the
@@ -649,6 +681,7 @@ func (s *Server) Shutdown() {
 		s.sessions.closeAll()
 		// So do the tunnels: a forward outlives a client, never the server.
 		s.closeAllForwards()
+		s.stopMonitorWorkers()
 		if s.logFile != nil {
 			_ = s.logFile.Close()
 		}
@@ -840,6 +873,8 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		return s.handleConfigEdit(ctx, req)
 	case proto.OpAuditQuery:
 		return s.handleAuditQuery(ctx, req)
+	case proto.OpCopilotSend:
+		return s.handleCopilotSend(ctx, req)
 	case proto.OpSample:
 		return s.handleSample(ctx, req)
 	case proto.OpLock:

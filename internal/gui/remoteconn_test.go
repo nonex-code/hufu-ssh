@@ -83,7 +83,7 @@ func TestRemoteCapsComeFromHelloAndGatePages(t *testing.T) {
 	// The audit page opens on the missing capability's sentence.
 	a.openPage(pageActivity)
 	tt := ui.NewTester(a.view, 1000, 700)
-	if !tt.HasText("本设备未授予 audit 权能：审计与对话记录读不了。") {
+	if !tt.HasText("本设备未授予 audit 权能：审计记录读不了。") {
 		t.Fatalf("the audit page did not name the missing capability: %v", tt.Texts())
 	}
 }
@@ -178,7 +178,7 @@ func remoteAnswerApp(t *testing.T, answer func(context.Context, *ipc.MuxSession,
 		conn: rc,
 	}}
 	a.curServer = a.servers[0].ID
-	a.addPending(proto.Approval{ID: "ap-9", Op: proto.OpExec, Host: "prod", Command: "uptime", Source: proto.SourceAI})
+	a.addPending(proto.Approval{ID: "ap-9", Op: proto.OpExec, Host: "prod", Command: "uptime", Source: proto.SourceAI}, rc.ownerID())
 	prev := remoteDecide
 	remoteDecide = answer
 	t.Cleanup(func() { remoteDecide = prev })
