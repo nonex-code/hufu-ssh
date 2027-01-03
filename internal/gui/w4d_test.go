@@ -230,6 +230,24 @@ func TestUnlockSendsThePassphrase(t *testing.T) {
 		return proto.Response{OK: true}, nil
 	}
 	t.Cleanup(func() { remoteUnlockCall = prev })
+	// Unlocking subscribes the approvals topic again (W8 A1): the test gives
+	// the subscription a seam instead of the zero-value session, so nothing
+	// reaches the real MuxSession (whose maps a test never builds).
+	ch := make(chan ipc.Event)
+	prevSub, prevDo := remoteSubscribe, remoteDo
+	remoteSubscribe = func(ctx context.Context, sess *ipc.MuxSession, ts []string) (*ipc.Subscription, error) {
+		return &ipc.Subscription{Events: ch}, nil
+	}
+	remoteDo = func(ctx context.Context, sess *ipc.MuxSession, req proto.Request) (proto.Response, error) {
+		return proto.Response{OK: true}, nil
+	}
+	t.Cleanup(func() {
+		remoteSubscribe, remoteDo = prevSub, prevDo
+		rc.mu.Lock()
+		rc.closed = true
+		rc.mu.Unlock()
+		close(ch)
+	})
 
 	a.unlockPrompt = true
 	a.unlockPass = "s3cret"
