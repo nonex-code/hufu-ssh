@@ -38,6 +38,10 @@ type Forward struct {
 
 	mu     sync.Mutex
 	closed bool
+	// ownAudit is set when this tunnel writes its own audit rows (started /
+	// stopped): true on the in-process window path, false when the mux request
+	// that opened it is already audited once, with the device identity (W8-I2).
+	ownAudit bool
 }
 
 // StartForward opens a tunnel. listen is host:port (the host defaults to
@@ -71,7 +75,7 @@ func (s *Server) StartForward(ctx context.Context, alias, kind, listen, target s
 	s.startConnKeepAlive(client, h.Alias, s.config().KeepAlive(h))
 
 	f := &Forward{srv: s, host: h.Alias, kind: kind, target: target, client: client,
-		jump: append([]string(nil), jump...)}
+		jump: append([]string(nil), jump...), ownAudit: auditOwnRow(ctx)}
 	runCtx, cancel := context.WithCancel(context.Background())
 	f.cancel = cancel
 
@@ -99,11 +103,16 @@ func (s *Server) StartForward(ctx context.Context, alias, kind, listen, target s
 	f.wg.Add(1)
 	go f.acceptLoop(runCtx)
 
-	s.audit.write(humanAudit(auditEntry{
-		Time: time.Now().UTC().Format(time.RFC3339Nano),
-		Op:   "forward", Host: h.Alias, Remote: kind + " " + f.listen + " → " + target,
-		JumpPath: strings.Join(f.jump, ","), OK: true,
-	}))
+	// A mux request is already audited once with the device identity, so the
+	// tunnel only writes its own started/stopped rows on the paths that have no
+	// such row (W8-I2).
+	if f.ownAudit {
+		s.audit.write(humanAudit(auditEntry{
+			Time: time.Now().UTC().Format(time.RFC3339Nano),
+			Op:   "forward", Host: h.Alias, Remote: kind + " " + f.listen + " → " + target,
+			JumpPath: strings.Join(f.jump, ","), OK: true,
+		}))
+	}
 	s.serverLogEvent(logInfo, "forward", "", "forward opened",
 		"host", h.Alias, "kind", kind, "listen", f.listen, "target", target)
 	return f, nil
@@ -270,7 +279,7 @@ func (f *Forward) Close() error {
 	}
 	f.wg.Wait()
 
-	if f.srv != nil {
+	if f.srv != nil && f.ownAudit {
 		f.srv.audit.write(humanAudit(auditEntry{
 			Time: time.Now().UTC().Format(time.RFC3339Nano),
 			Op:   "forward", Host: f.host, Remote: f.kind + " " + f.listen + " stopped",

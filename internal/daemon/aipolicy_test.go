@@ -39,7 +39,6 @@ func TestAIHostDeniedRefusesModelRequests(t *testing.T) {
 		{Op: proto.OpHealth, Host: "local"},
 		{Op: proto.OpSample, Host: "local"},
 		{Op: proto.OpMonitorHistory, Host: "local"},
-		{Op: proto.OpMonitorPurge, Host: "local"},
 	}
 	for _, source := range []string{proto.SourceAI, proto.SourceMCP} {
 		for _, base := range requests {
@@ -53,6 +52,12 @@ func TestAIHostDeniedRefusesModelRequests(t *testing.T) {
 			if resp.Error.Message != want {
 				t.Errorf("%s %s: message = %q, want %q", source, req.Op, resp.Error.Message, want)
 			}
+		}
+		// monitor_purge is admin and human-only: a model is refused by the
+		// capability table before any host policy is asked (W8-B2).
+		purge := h.call(t, proto.Request{Source: source, Op: proto.OpMonitorPurge, Host: "local"})
+		if purge.Error == nil || purge.Error.Code != proto.ErrBlocked || !strings.Contains(purge.Error.Message, "admin") {
+			t.Errorf("%s monitor_purge = %+v, want blocked for the missing admin capability", source, purge.Error)
 		}
 	}
 

@@ -440,6 +440,9 @@ func (s *Server) saveSchedule(req proto.Request, a scheduleArgs) proto.Response 
 	return fail(proto.ErrInternal, "schedule_save: the schedule did not land in the list", req.Host)
 }
 
+// scheduleStoreFileName is the file the schedules live in, beside jobs.json.
+const scheduleStoreFileName = "schedules.json"
+
 // scheduleStorePath puts schedules.json beside jobs.json (same directory, same
 // 0700/0600 rules), so a server keeps all of its own metadata in one place.
 func scheduleStorePath(opts Options, auditPath string) string {
@@ -447,7 +450,7 @@ func scheduleStorePath(opts Options, auditPath string) string {
 	if jobs == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(jobs), "schedules.json")
+	return filepath.Join(filepath.Dir(jobs), scheduleStoreFileName)
 }
 
 // startScheduler runs the scheduling loop until ctx ends or the server closes.

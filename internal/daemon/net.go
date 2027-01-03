@@ -292,7 +292,8 @@ func (s *Server) muxDispatch(ctx context.Context, mc *muxConn, id string, req pr
 	case "fs_list", "fs_stat", "fs_rename", "fs_mkdir", "fs_rm":
 		return s.handleFSOp(ctx, mc, req, raw)
 	case "forward_start", "forward_stop", "forward_list":
-		return s.handleForwardOp(ctx, mc, req, raw), ""
+		resp := s.handleForwardOp(ctx, mc, req, raw)
+		return resp, forwardAuditDetail(req.Op, resp)
 	case "approval_list":
 		return proto.Response{OK: true, Approvals: s.hub.pendingList()}, ""
 	case "decide":

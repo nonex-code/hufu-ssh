@@ -100,6 +100,19 @@ func withDevice(ctx context.Context, dev wire.DeviceIdentity) context.Context {
 	return context.WithValue(ctx, deviceKey{}, dev)
 }
 
+// auditOwnRow reports whether a harness step that audits itself (a shell
+// opened or closed, a forward started or stopped) should write its own row.
+//
+// On the mux path the connection's device is on the context and the request is
+// audited once by recordMux / record with that device identity, so a second,
+// device-less row from the harness would be two rows for one action (W8-I2).
+// The legacy and in-process (window) paths have no such row, so the harness
+// row is the only one and stays.
+func auditOwnRow(ctx context.Context) bool {
+	_, ok := deviceFrom(ctx)
+	return !ok
+}
+
 func deviceFrom(ctx context.Context) (wire.DeviceIdentity, bool) {
 	if ctx == nil {
 		return wire.DeviceIdentity{}, false

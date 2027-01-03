@@ -21,7 +21,9 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/ipc"
+	"github.com/nonex-code/hufu-ssh/internal/pairing"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
+	"github.com/nonex-code/hufu-ssh/internal/servconf"
 	"github.com/nonex-code/hufu-ssh/internal/serverauth"
 	"github.com/nonex-code/hufu-ssh/internal/wire"
 	"github.com/nonex-code/hufu-ssh/internal/xfer"
@@ -295,6 +297,30 @@ func New(opts Options) (*Server, error) {
 	if dir, derr := appdir.Dir(); derr == nil {
 		addStateDirs(dir)
 	}
+	// The daemon's own state files: the network identity and device ledger
+	// (server.json), the TLS key (server.key), the pairing invitations
+	// (pair-pending.json), the disposable runtime state (server-state.json)
+	// and the job and schedule metadata. A paired device with exec must not be
+	// able to read or overwrite any of them: a rewritten server.json could add
+	// a device or turn remote unlock on, and server.key is the server's
+	// identity (W8-I1). Only these files are denied, not the directory: the
+	// vault may live inside a project checkout.
+	stateDirs := make([]string, 0, 2)
+	if opts.Network != nil && opts.Network.DataDir != "" {
+		stateDirs = append(stateDirs, opts.Network.DataDir)
+	}
+	if opts.VaultPath != "" {
+		stateDirs = append(stateDirs, filepath.Dir(opts.VaultPath))
+	}
+	for _, dir := range stateDirs {
+		s.protected = append(s.protected, serverStateFiles(dir)...)
+	}
+	if jobs := jobStorePath(opts, auditPath); jobs != "" {
+		s.protected = append(s.protected, jobs, jobs+".tmp")
+	}
+	if scheds := scheduleStorePath(opts, auditPath); scheds != "" {
+		s.protected = append(s.protected, scheds, scheds+".tmp")
+	}
 	if home, err := os.UserHomeDir(); err == nil {
 		s.protected = append(s.protected, filepath.Join(home, ".ssh"))
 	}
@@ -328,6 +354,24 @@ func New(opts Options) (*Server, error) {
 	// TopicRequired).
 	s.audit.onWrite = func(e auditEntry) {
 		s.bus.publishValue(wire.TopicAudit, e)
+	}
+	// The transcripts and the monitor history this server actually writes
+	// (W8-I4): the copilot sessions beside the audit trail, and the monitor
+	// directory the config resolves to (HUFU_MONITOR_DIR, a host's
+	// monitor.dir, or the per-user default) — not only the hardcoded
+	// ~/.hufu-ssh candidates the addStateDirs block above adds.
+	if dir := s.copilotSessionDir(); dir != "" {
+		s.protected = append(s.protected, dir)
+	}
+	monitorDirs := map[string]bool{}
+	monitorDirs[opts.Config.MonitorFor("").Dir] = true
+	for _, alias := range opts.Config.Aliases() {
+		monitorDirs[opts.Config.MonitorFor(alias).Dir] = true
+	}
+	for dir := range monitorDirs {
+		if strings.TrimSpace(dir) != "" {
+			s.protected = append(s.protected, dir)
+		}
 	}
 	s.hub = newApprovalHub(opts.Config.ApprovalWait(), s.log)
 	s.hub.redact = s.redact
@@ -450,6 +494,33 @@ func (s *Server) drop(e *poolEntry) {
 	if s.pool != nil {
 		s.pool.drop(e)
 	}
+}
+
+// serverStateFiles are the files the server keeps for itself in its data
+// directory: the network identity and device ledger (server.json), the TLS
+// key (server.key), the pairing invitations (pair-pending.json) and the
+// disposable runtime state (server-state.json), each with the ".tmp" sibling
+// its atomic write goes through. A client — a paired device with exec — must
+// neither read nor overwrite them: a rewritten server.json could add a device
+// or turn remote unlock on, and server.key is the server's identity (W8-I1).
+//
+// The directory itself is not denied: an operator may keep the vault inside a
+// project checkout (see protectedPaths).
+func serverStateFiles(dir string) []string {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	files := []string{
+		servconf.ServerPath(dir),
+		servconf.KeyPath(dir),
+		servconf.StatePath(dir),
+		pairing.PendingPath(dir),
+	}
+	out := make([]string, 0, len(files)*2)
+	for _, f := range files {
+		out = append(out, f, f+".tmp")
+	}
+	return out
 }
 
 // protectedPaths is the deny-list for client supplied local paths. It is
@@ -848,6 +919,12 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		}
 	}()
 
+	// A model-facing request on the legacy/in-process path is held to the same
+	// capability table a paired ai/mcp device is held to (W8-B2).
+	if perr := legacyModelGate(ctx, req); perr != nil {
+		return proto.Response{Error: perr, Host: req.Host}
+	}
+
 	switch req.Op {
 	case proto.OpExec:
 		return s.handleExec(ctx, req)
@@ -884,7 +961,11 @@ func (s *Server) dispatch(ctx context.Context, req proto.Request) (resp proto.Re
 		}()
 		return ok(req.Op, req.Host)
 	default:
-		return fail(proto.ErrUsage, fmt.Sprintf("unknown op %q", req.Op), req.Host)
+		// An op the daemon has no handler for — one the table lists but no code
+		// implements, or one nobody ever knew — is unsupported (exit 1), the
+		// same answer the mux path's gate gives; usage is for a malformed
+		// argument of an op that does exist (W8-B1).
+		return fail(proto.ErrUnsupported, fmt.Sprintf("unknown op %q", req.Op), req.Host)
 	}
 }
 
