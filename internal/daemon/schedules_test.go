@@ -8,6 +8,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -577,5 +578,95 @@ func TestScheduleStoreConcurrentUpdatesMatchDisk(t *testing.T) {
 	if got.state != want.state || got.errMsg != want.errMsg {
 		t.Fatalf("schedules.json says state=%q err=%q, the store says state=%q err=%q (a stale write won)",
 			got.state, got.errMsg, want.state, want.errMsg)
+	}
+}
+
+// readMuxResponse reads frames from a mux connection until the response for id
+// arrives and hands back the line as it was on the wire.
+func readMuxResponse(t *testing.T, rd *wire.Reader, id string) (*wire.Frame, string) {
+	t.Helper()
+	for {
+		f, err := rd.Next()
+		if err != nil {
+			t.Fatalf("reading the response for %s: %v", id, err)
+		}
+		if f.Kind == wire.KindResponse && f.Response != nil && f.Response.ID == id {
+			return f, string(f.Raw)
+		}
+	}
+}
+
+// The mux path answers schedule_save and schedule_list with the schedules
+// array on the wire: the response frame carries resp.schedules[] with the
+// saved row, field for field. The test reads the frame over a real mux
+// connection (hello, then request/response), so the assembly
+// (serveMuxRequest -> wire.Response.Resp -> Encode) is covered and not only
+// the Go value muxDispatch returned. A probe that re-marshals a stale
+// proto.Response would hide the field; the daemon must send it (W8 follow-up).
+func TestMuxPathCarriesSchedules(t *testing.T) {
+	s, _, _ := scheduleTestServer(t)
+	client, server := net.Pipe()
+	go s.serveConn(server, "unix") // a local socket: every capability
+	defer client.Close()
+	rd := wire.NewReader(client)
+	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	if _, err := client.Write([]byte(`{"op":"hello","proto":2,"proto_caps":["mux","stream","subscribe"]}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	f, err := rd.Next()
+	if err != nil || f.Kind != wire.KindHelloAck || f.HelloAck == nil || !f.HelloAck.OK {
+		t.Fatalf("hello ack: %v %+v", err, f)
+	}
+
+	// schedule_save over the mux path.
+	if _, err := client.Write([]byte(`{"id":"s1","op":"schedule_save","args":{"target":"health","host":"h1","every":"5m"}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	saveFrame, saveLine := readMuxResponse(t, rd, "s1")
+	saved := saveFrame.Response.Resp
+	if !saved.OK || saved.Action != proto.OpScheduleSave || len(saved.Schedules) != 1 {
+		t.Fatalf("schedule_save over mux = %s", saveLine)
+	}
+	if !strings.Contains(saveLine, `"schedules":[`) {
+		t.Fatalf("schedule_save line on the wire lacks the schedules array: %s", saveLine)
+	}
+	sc := saved.Schedules[0]
+	if sc.ID == "" || sc.Target != proto.ScheduleTargetHealth || sc.Host != "h1" ||
+		sc.Every != "5m0s" || sc.State != proto.SchedulePending || sc.NextAt == "" {
+		t.Fatalf("schedule_save row over mux = %+v", sc)
+	}
+
+	// schedule_list over the mux path: the same row, deep-compared.
+	if _, err := client.Write([]byte(`{"id":"s2","op":"schedule_list"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	listFrame, listLine := readMuxResponse(t, rd, "s2")
+	listed := listFrame.Response.Resp
+	if !listed.OK || listed.Action != proto.OpScheduleList || len(listed.Schedules) != 1 {
+		t.Fatalf("schedule_list over mux = %s", listLine)
+	}
+	if !strings.Contains(listLine, `"schedules":[`) {
+		t.Fatalf("schedule_list line on the wire lacks the schedules array: %s", listLine)
+	}
+	if got := listed.Schedules[0]; got != sc {
+		t.Fatalf("schedule_list row over mux = %+v, want the saved row %+v", got, sc)
+	}
+
+	// An empty list keeps the response's convention (every list field is
+	// omitempty): delete the schedule and the key goes away, in both paths.
+	if _, err := client.Write([]byte(`{"id":"s3","op":"schedule_delete","args":{"id":"` + sc.ID + `"}}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	_, delLine := readMuxResponse(t, rd, "s3")
+	if strings.Contains(delLine, `"schedules":[`) {
+		t.Fatalf("schedule_delete line carries a schedules array: %s", delLine)
+	}
+	if _, err := client.Write([]byte(`{"id":"s4","op":"schedule_list"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	_, emptyLine := readMuxResponse(t, rd, "s4")
+	if !strings.Contains(emptyLine, `"ok":true`) {
+		t.Fatalf("empty schedule_list over mux = %s", emptyLine)
 	}
 }
