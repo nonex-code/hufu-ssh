@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/completer"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
@@ -52,9 +51,11 @@ type terminalTab struct {
 	serverID string
 	label    string // the tab's title: the host, or what the remote shell sets
 	status   tabStatus
-	shell    *agent.Session
-	term     *terminal.Terminal
-	err      string
+	// shell is the server-side session this tab shows (sessionclient.go):
+	// the PTY lives with the server, not in this process.
+	shell *sessionShell
+	term  *terminal.Terminal
+	err   string
 	// temp is the spec of a connection the human typed on the start page
 	// without saving it: the daemon holds the same record under tb.host. The
 	// tab carries it so the failure pane and the AI panel can say what the
@@ -126,8 +127,8 @@ func (a *App) openTerminalWith(alias string, temp *config.Host) {
 // terminal to it: a new tab and a split pane both start here. noteRecent stays
 // with openTerminalWith — a split does not open a host (issue #26).
 func (a *App) dialPane(tb *terminalTab) {
-	ag := a.agentRef()
-	if ag == nil {
+	rc := a.client()
+	if rc == nil {
 		tb.err = tr("agent 未就绪")
 		a.invalidate()
 		return
@@ -135,7 +136,7 @@ func (a *App) dialPane(tb *terminalTab) {
 
 	go func() {
 
-		shell, err := ag.OpenSession(context.Background(), tb.host, 80, 24)
+		shell, err := a.openSession(context.Background(), rc, tb.host, 80, 24)
 		if err != nil {
 			a.onMain(func() {
 				tb.status = tabFailed
@@ -246,13 +247,6 @@ func (a *App) refreshTerminalThemes() {
 			tb.term.SetTheme(look.Light, look.Dark)
 		}
 	}
-}
-
-// agentRef is the running agent, read under the lock.
-func (a *App) agentRef() *agent.Agent {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.ag
 }
 
 // maxRecent is how many connections the home page remembers.

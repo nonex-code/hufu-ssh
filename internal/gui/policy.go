@@ -1,12 +1,14 @@
 package gui
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nonex-code/hufu-ssh/internal/config"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // The 命令策略 page (#962): the global shell command policy. It used to be a
@@ -40,14 +42,36 @@ func (a *App) openPolicy() {
 
 // policyEdit applies one change to the stored policy and puts the outcome on
 // the page: a rule the config refuses (an empty one, say) must not look saved.
+// The change is computed on a copy of the catalogue snapshot and sent as one
+// config_edit (policy_save, or policy_delete when nothing is left to store):
+// the policy lives in the vault with the server now, not in this process.
 func (a *App) policyEdit(fn func(cfg *config.Config) error) {
-	ag := a.agentRef()
-	if ag == nil {
+	base := a.config()
+	if base == nil {
 		a.policyUI.err = tr("agent 未就绪")
 		a.invalidatePage(pagePolicy)
 		return
 	}
-	if err := ag.UpdateConfig(fn); err != nil {
+	work := &config.Config{Defaults: base.Defaults}
+	work.Defaults.Policy = clonePolicy(base.Defaults.Policy)
+	if err := fn(work); err != nil {
+		a.policyUI.err = tr("保存失败：") + err.Error()
+		a.invalidatePage(pagePolicy)
+		return
+	}
+	edit := proto.ConfigEdit{Action: proto.ConfigPolicySave}
+	if work.Defaults.Policy == nil {
+		edit.Action = proto.ConfigPolicyDelete
+	} else {
+		data, err := json.Marshal(work.Defaults.Policy)
+		if err != nil {
+			a.policyUI.err = tr("保存失败：") + err.Error()
+			a.invalidatePage(pagePolicy)
+			return
+		}
+		edit.Data = data
+	}
+	if err := a.configEdit(edit); err != nil {
 		a.policyUI.err = tr("保存失败：") + err.Error()
 		a.invalidatePage(pagePolicy)
 		return
@@ -56,13 +80,27 @@ func (a *App) policyEdit(fn func(cfg *config.Config) error) {
 	a.invalidatePage(pagePolicy)
 }
 
+// clonePolicy copies a policy so an edit computed on it never changes the
+// snapshot the pages are drawing from.
+func clonePolicy(p *config.Policy) *config.Policy {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.Enabled = append([]string(nil), p.Enabled...)
+	cp.Block = append([]config.PolicyRule(nil), p.Block...)
+	cp.Review = append([]config.PolicyRule(nil), p.Review...)
+	return &cp
+}
+
 // policyNow is the policy the page draws: nil when there is none, which is the
 // default set of built-in policies on and no rule of the user's.
 func (a *App) policyNow() *config.Policy {
-	if a.ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return nil
 	}
-	return a.ag.Config().Defaults.Policy
+	return cfg.Defaults.Policy
 }
 
 // policyOf is cfg.Defaults.Policy, created on first edit so a callback never
@@ -93,14 +131,14 @@ func policyEnabledList(set map[string]bool) []string {
 // explicit list and then changes the one box: flipping one check box must never
 // flip the others.
 func (a *App) setBuiltin(id string, on bool) {
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		a.policyUI.err = tr("agent 未就绪")
 		a.invalidatePage(pagePolicy)
 		return
 	}
 	set := map[string]bool{}
-	for _, v := range ag.Config().Defaults.Policy.EnabledPolicyIDs() {
+	for _, v := range cfg.Defaults.Policy.EnabledPolicyIDs() {
 		set[v] = true
 	}
 	set[id] = on
@@ -247,7 +285,7 @@ func (a *App) policyView(c *ui.Context) {
 // one check box per policy, its mode badge and the rule it fires on.
 func (a *App) policyBuiltinPane(c *ui.Context, t *ui.Theme) {
 	section(c, t, tr("内置策略"))
-	if a.ag == nil {
+	if a.config() == nil {
 		ui.Text(c, tr("请先解锁 vault")).FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
@@ -308,7 +346,7 @@ func (a *App) policyCustomPane(c *ui.Context, t *ui.Theme) {
 	section(c, t, tr("自定义规则"))
 	ui.Text(c, tr("你自己加的规则：阻止的直接拒绝，审阅的弹审批窗口让人确认。")).
 		FontSize(fontSmall).TextColor(t.TextMuted)
-	if a.ag == nil {
+	if a.config() == nil {
 		return
 	}
 	p := a.policyNow()

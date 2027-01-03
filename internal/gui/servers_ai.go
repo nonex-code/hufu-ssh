@@ -73,33 +73,20 @@ func (a *App) syncAIHostForm(form *aiHostForm, h proto.HostInfo) {
 }
 
 // updateHostAI applies one edit to a host's catalogue entry and refreshes the
-// manager. The write is the same one the editor and 删除 use: ag.UpdateConfig
-// re-encrypts the vault, and a refusal (an out-of-range window) is put in the
-// manager's error strip instead of passing silently.
+// manager. The write is the same one the editor and 删除 use: one config_edit
+// carrying the revision the snapshot was read at, and a refusal (an
+// out-of-range window) is put in the manager's error strip instead of passing
+// silently.
 func (a *App) updateHostAI(alias string, edit func(h *config.Host) error) {
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		a.setServersErr(tr("agent 未就绪"))
 		return
 	}
-	a.setServersErr("")
-	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			h := cfg.Hosts[alias]
-			if h == nil {
-				return fmt.Errorf(tr("连接 %s 已经不存在"), alias)
-			}
-			return edit(h)
-		})
-		a.onMain(func() {
-			if err != nil {
-				a.setServersErr(tr("保存失败：") + err.Error())
-				return
-			}
-			a.refreshHosts()
-			a.invalidateServers()
-		})
-	}()
+	// TODO(G3): host_save carries no ai / ai_confirm / ai_confirm_window on
+	// this tree (srv-ops' HostEdit is pending merge). Once it does, this
+	// becomes one host_save edit built from a copy of the snapshot with edit
+	// applied and the three fields set.
+	a.setServersErr(tr("保存失败：") + tr("服务端暂不支持保存主机的 AI 开关（host_save 尚无 ai 字段）"))
 }
 
 // setHostAIAllowed is 「允许 AI 操作」: unchecked stores "deny" (the AI and MCP

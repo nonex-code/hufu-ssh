@@ -121,11 +121,10 @@ func completerHostKey(tb *terminalTab) string {
 // caching the slice would keep a password saved a minute ago out of the scrub list
 // (plan §3 R2).
 func (a *App) completerSecrets() []string {
-	ag := a.agentRef()
-	if ag == nil {
-		return nil
-	}
-	cfg := ag.Config()
+	// TODO(batch 7): config_get is sanitized, so the window no longer knows
+	// the vault's literal secrets; the scrub list is empty until the server
+	// hands it over (masked).
+	cfg := a.config()
 	if cfg == nil {
 		return nil
 	}

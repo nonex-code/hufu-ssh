@@ -201,18 +201,19 @@ func (a *App) toggleFiles(tb *terminalTab) {
 		a.invalidate()
 		return
 	}
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		fp.remote.err = tr("agent 未就绪")
 		a.invalidate()
 		return
 	}
 
+	// The SFTP channel of the in-process agent is gone; the remote side is the
+	// fs_* family now (TODO(batch 5), see pending.go).
 	fp.busy = tr("连接中…")
 	a.invalidate()
 
 	go func() {
-		f, err := ag.OpenFiles(context.Background(), tb.host)
+		f, err := a.openFiles(context.Background(), tb.host)
 		a.onMain(func() {
 			fp.busy = ""
 			if err != nil {

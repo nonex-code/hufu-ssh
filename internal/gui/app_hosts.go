@@ -5,7 +5,6 @@ package gui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/hufu-ssh/internal/agent"
 	"github.com/nonex-code/hufu-ssh/internal/appdir"
 	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/config"
@@ -22,19 +20,21 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
-// bootstrapInfo asks the freshly started agent for its host list and works out
-// where its audit log lives.
-func (a *App) bootstrapInfo(ctx context.Context, ag *agent.Agent) ([]proto.HostInfo, string) {
-	select {
-	case <-ag.Ready():
-	case <-time.After(5 * time.Second):
-		return nil, ""
-	}
+// bootstrapInfo asks the freshly dialed server for its host list.
+//
+// TODO(batch 7): the audit path is still the local file the catalogue names;
+// audit_query replaces this.
+func (a *App) bootstrapInfo(ctx context.Context, rc *serverClient) ([]proto.HostInfo, string) {
 	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	resp := client.Call(pingCtx, a.opts.Endpoint, proto.Request{Op: proto.OpHosts, Source: proto.SourceGUI})
-
-	audit := ag.Config().Defaults.AuditLog
+	resp, err := rc.Do(pingCtx, proto.Request{Op: proto.OpHosts})
+	if err != nil {
+		return nil, ""
+	}
+	audit := ""
+	if cfg := rc.Config(); cfg != nil {
+		audit = cfg.Defaults.AuditLog
+	}
 	if audit == "" {
 		if p, err := appdir.AuditLogPath(); err == nil {
 			audit = p
@@ -509,11 +509,7 @@ func (a *App) uploadToHost(ctx context.Context, host, local, remote string, filt
 	if a.hostsUI.uploadFn != nil {
 		return a.hostsUI.uploadFn(ctx, host, local, remote, filter)
 	}
-	ag := a.agentRef()
-	if ag == nil {
-		return 0, errors.New(tr("agent 未就绪"))
-	}
-	f, err := ag.OpenFiles(ctx, host)
+	f, err := a.openFiles(ctx, host)
 	if err != nil {
 		return 0, err
 	}

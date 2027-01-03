@@ -49,11 +49,11 @@ func favoriteOrder(hosts []proto.HostInfo, order []string) []proto.HostInfo {
 
 // bookmarkOrder is the saved bar order.
 func (a *App) bookmarkOrder() []string {
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return nil
 	}
-	return ag.Config().Defaults.Bookmarks
+	return cfg.Defaults.Bookmarks
 }
 
 func osUser() string {
@@ -67,10 +67,16 @@ func osUser() string {
 }
 
 // importSSHConfig merges ~/.ssh/config into the catalogue. Existing aliases are
-// left alone.
+// left alone. The file is read on this machine and each new host becomes one
+// host_save.
+//
+// TODO(G2/G5): the server-side action host_import_sshconfig (one atomic edit,
+// reading the server's own ~/.ssh/config) is pending; on this tree the hosts
+// are saved one by one and their host_key (known_hosts) cannot travel in
+// host_save yet, so an imported host starts on TOFU.
 func (a *App) importSSHConfig() {
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		a.flash = tr("agent 未就绪")
 		a.flashStyle = flashWarning
 		a.invalidate()
@@ -95,12 +101,28 @@ func (a *App) importSSHConfig() {
 	a.flashStyle = flashInfo
 	a.invalidate()
 
+	work := &config.Config{Hosts: map[string]*config.Host{}}
+	for k, v := range cfg.Hosts {
+		work.Hosts[k] = v
+	}
+	added, skipped := mergeSSHConfig(work, entries)
+	var fresh []string
+	for alias := range work.Hosts {
+		if cfg.Hosts[alias] == nil {
+			fresh = append(fresh, alias)
+		}
+	}
+
 	go func() {
-		added, skipped := 0, 0
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			added, skipped = mergeSSHConfig(cfg, entries)
-			return nil
-		})
+		var err error
+		for _, alias := range fresh {
+			h := work.Hosts[alias]
+			if err = a.configEdit(proto.ConfigEdit{
+				Action: proto.ConfigHostSave, Alias: alias, Host: hostEditOf(h),
+			}); err != nil {
+				break
+			}
+		}
 		a.onMain(func() {
 			if err != nil {
 				a.flash = tr("导入失败：") + err.Error()

@@ -236,11 +236,7 @@ const serversDetailLabelW float32 = 76
 // count and each one, read from the config the manager already has, or a dash
 // for a host without any.
 func (a *App) hostForwardsText(alias string) string {
-	ag := a.agentRef()
-	if ag == nil {
-		return "—"
-	}
-	cfg := ag.Config()
+	cfg := a.config()
 	if cfg == nil {
 		return "—"
 	}
@@ -775,30 +771,24 @@ func (a *App) confirmDeleteHost(alias string) {
 	a.invalidateServers()
 }
 
-// deleteHostByAlias removes one connection. The read-modify-write is
-// serialised in the agent (UpdateConfig), so a delete cannot race a save from
-// the connection form and be silently lost; failures show in the manager.
+// deleteHostByAlias removes one connection (host_delete). A delete cannot race
+// a save from the connection form: both are one config_edit carrying the
+// revision the snapshot was read at, so the loser is refused with
+// config_stale instead of silently overwriting. Failures show in the manager.
 func (a *App) deleteHostByAlias(alias string) {
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		a.setServersErr(tr("agent 未就绪"))
 		return
 	}
 	a.setServersErr("")
 	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			if _, ok := cfg.Hosts[alias]; !ok {
-				return fmt.Errorf(tr("连接 %s 已经不存在"), alias)
-			}
-			delete(cfg.Hosts, alias)
-			return nil
-		})
+		err := a.configEdit(proto.ConfigEdit{Action: proto.ConfigHostDelete, Alias: alias})
 		a.onMain(func() {
 			if err != nil {
 				a.setServersErr(tr("删除失败：") + err.Error())
 				return
 			}
-			// Drop it from the list at once, then resync with the daemon.
+			// Drop it from the list at once, then resync with the server.
 			a.mu.Lock()
 			kept := make([]proto.HostInfo, 0, len(a.hosts))
 			for _, h := range a.hosts {

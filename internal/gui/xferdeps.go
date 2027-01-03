@@ -43,11 +43,9 @@ func (d *xferDeps) Remote() (xfer.Remote, error) {
 	if d.tb == nil || d.tb.shell == nil {
 		return nil, errors.New(tr("会话尚未就绪"))
 	}
-	sc, err := d.tb.shell.SFTP()
-	if err != nil {
-		return nil, err
-	}
-	return xfer.NewSFTPRemote(sc), nil
+	// TODO(batch 5): xup/xdn on a remote tab needs a byte-stream op; the
+	// mux has none (the fs_* family works on paths through a session).
+	return nil, errPendingBatch5("终端内文件传输")
 }
 
 func (d *xferDeps) session() (*termcmd.Session, error) {

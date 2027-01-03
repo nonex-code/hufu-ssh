@@ -2,18 +2,17 @@ package gui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/hufu-ssh/internal/client"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/daemon"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -59,8 +58,8 @@ type editorDraft struct {
 func (a *App) openEditor(alias string) {
 	draft := editorDraft{auth: "key", hostKey: config.HostKeyTOFU, elev: "none"}
 	if alias != "" {
-		if ag := a.agentRef(); ag != nil {
-			if h, ok := ag.Config().Hosts[alias]; ok && h != nil {
+		if cfg := a.config(); cfg != nil {
+			if h, ok := cfg.Hosts[alias]; ok && h != nil {
 				draft = draftOf(alias, h)
 			}
 		}
@@ -319,13 +318,13 @@ func applyDraft(cfg *config.Config, editAlias string, d editorDraft) (string, er
 // expanded and env:/file: references are read, so a test dials exactly what
 // saving would store.
 func (a *App) draftHost() (*config.Host, error) {
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return nil, errors.New(tr("agent 未就绪"))
 	}
 	var existing *config.Host
 	if a.editAlias != "" {
-		existing = ag.Config().Hosts[a.editAlias]
+		existing = cfg.Hosts[a.editAlias]
 	}
 	h, err := hostFromDraft(existing, a.draft)
 	if err != nil {
@@ -343,13 +342,14 @@ func (a *App) draftHost() (*config.Host, error) {
 	return parsed.Hosts["t"], nil
 }
 
-// testDraft dials the host the form describes, without saving it.
+// testDraft dials the host the form describes, without saving it: the
+// host_test op on the server dials the draft (TCP, host key, authentication)
+// and answers the code of whatever failed.
 func (a *App) testDraft() {
 	if a.testing || a.saving {
 		return
 	}
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		a.editErr = tr("agent 未就绪")
 		a.invalidate()
 		return
@@ -369,10 +369,9 @@ func (a *App) testDraft() {
 	a.testing, a.testMsg, a.testOK = true, tr("测试中…"), false
 	a.invalidate()
 
+	alias := strings.TrimSpace(a.draft.alias)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		err := ag.TestHost(ctx, h)
+		err := a.testHost(alias, h)
 		a.onMain(func() {
 			a.testing = false
 			var unk *daemon.UnknownHostKeyError
@@ -406,15 +405,15 @@ func (a *App) testDraft() {
 	}()
 }
 
-// saveEditor validates through the same parser the daemon uses, writes the
-// vault, and reloads the running agent. The read-modify-write runs through
-// UpdateConfig, so it cannot race another save (a delete in the manager, say).
+// saveEditor validates through the same parser the daemon uses and writes the
+// connection through config_edit (host_save, plus forward_save/delete for
+// the tunnel rows and host_set_secret for a literal secret).
 func (a *App) saveEditor() {
 	if a.saving {
 		return
 	}
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		a.editErr = tr("agent 未就绪")
 		a.invalidate()
 		return
@@ -424,7 +423,7 @@ func (a *App) saveEditor() {
 	// A live temporary connection holds its own alias in the daemon: saving a
 	// catalogue host under the same name would shadow it (temporary records are
 	// resolved first), and the human would be dialling the wrong machine.
-	if alias := strings.TrimSpace(d.alias); alias != "" && ag.TempHostSpec(alias) != nil {
+	if alias := strings.TrimSpace(d.alias); alias != "" && a.tempHostSpec(alias) != nil {
 		a.editErr = tr("名称 ") + alias + tr(" 正被一条临时连接占用：换一个名称，或先关掉那条临时连接")
 		a.invalidate()
 		return
@@ -433,13 +432,28 @@ func (a *App) saveEditor() {
 	a.editErr = ""
 	a.invalidate()
 
-	alias := ""
+	// The form is validated on a copy of the snapshot with the same rules the
+	// vault used to apply, so a bad tunnel row or an empty name is refused
+	// before anything goes on the wire.
+	work := &config.Config{Hosts: map[string]*config.Host{}}
+	for k, v := range cfg.Hosts {
+		work.Hosts[k] = v
+	}
+	alias, werr := applyDraft(work, editAlias, d)
+	if werr != nil {
+		a.saving = false
+		a.editErr = werr.Error()
+		var tunnelErr *tunnelFieldError
+		if errors.As(werr, &tunnelErr) {
+			a.draft.showTunnels = true
+		}
+		a.invalidate()
+		return
+	}
+	h := work.Hosts[alias]
+	existing := cfg.Hosts[editAlias]
 	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			var derr error
-			alias, derr = applyDraft(cfg, editAlias, d)
-			return derr
-		})
+		err := a.saveDraftHost(alias, editAlias, existing, d, h)
 		a.onMain(func() {
 			a.saving = false
 			if err != nil {
@@ -461,6 +475,159 @@ func (a *App) saveEditor() {
 	}()
 }
 
+// saveDraftHost writes the connection form through config_edit: one host_save,
+// one forward_save / forward_delete per tunnel row the form changed, and one
+// host_set_secret per literal secret the human typed.
+func (a *App) saveDraftHost(alias, editAlias string, existing *config.Host, d editorDraft, h *config.Host) error {
+	if err := draftUnsupported(existing, d); err != nil {
+		return err
+	}
+	edit := proto.ConfigEdit{Action: proto.ConfigHostSave, Alias: alias, From: editAlias, Host: hostEditOf(h)}
+	if err := a.configEdit(edit); err != nil {
+		return err
+	}
+	if err := a.saveDraftForwards(alias, existing, d); err != nil {
+		return err
+	}
+	return a.saveDraftSecrets(alias, d)
+}
+
+// draftUnsupported refuses the fields the host_save op cannot carry on this
+// tree instead of dropping the human's change silently.
+func draftUnsupported(existing *config.Host, d editorDraft) error {
+	// TODO(G2): HostEdit carries no host_key here; once it does, the value
+	// travels in hostEditOf and this guard goes away.
+	hk := strings.TrimSpace(d.hostKey)
+	curHK := ""
+	if existing != nil {
+		curHK = existing.HostKey
+	}
+	if hk != "" && hk != curHK && hk != config.HostKeyTOFU {
+		return errors.New(tr("服务端暂不支持从表单保存主机的固定指纹（host_save 尚无 host_key 字段），请用 hufu-ssh config edit"))
+	}
+	// TODO(G2): HostEdit carries no elevate block either.
+	curElev, curUser := "none", ""
+	if existing != nil && existing.Elevate != nil && existing.Elevate.Mode != "" {
+		curElev, curUser = existing.Elevate.Mode, existing.Elevate.User
+	}
+	if d.elev != curElev || strings.TrimSpace(d.elevUsr) != curUser {
+		return errors.New(tr("服务端暂不支持从表单保存提权设置（host_save 尚无 elevate 字段），请用 hufu-ssh config edit"))
+	}
+	return nil
+}
+
+// hostEditOf renders one host as the HostEdit a host_save carries: every field
+// the form shows, with the pointer fields set so clearing them travels too.
+func hostEditOf(h *config.Host) *proto.HostEdit {
+	group := h.Group
+	tags := append([]string(nil), h.Tags...)
+	notes := h.Notes
+	fav := h.Favorite
+	workdir := h.Workdir
+	ed := &proto.HostEdit{
+		Addr: h.Addr, Port: h.Port, User: h.User, AuthType: h.Auth.Type,
+		Group: &group, Tags: &tags, Notes: &notes, Favorite: &fav, Workdir: &workdir,
+	}
+	if h.Auth.Key != "" {
+		ed.Key = h.Auth.Key
+	}
+	// A reference (env:NAME / file:PATH) travels as written; a literal secret
+	// never goes into a host_save (see saveDraftSecrets).
+	if ref := strings.TrimSpace(h.Auth.PasswordRef()); ref != "" && config.IsSecretRef(ref) {
+		ed.PasswordRef = ref
+	}
+	return ed
+}
+
+// saveDraftForwards brings the host's tunnel rows to what the form shows: a
+// removed row is a forward_delete, a new or changed one a forward_save.
+func (a *App) saveDraftForwards(alias string, existing *config.Host, d editorDraft) error {
+	var have []config.Forward
+	if existing != nil {
+		have = existing.Forwards
+	}
+	want := make([]config.Forward, 0, len(d.forwards))
+	for _, fw := range d.forwards {
+		fw.Listen = strings.TrimSpace(fw.Listen)
+		fw.Target = strings.TrimSpace(fw.Target)
+		want = append(want, fw)
+	}
+	for _, old := range have {
+		kept := false
+		for _, fw := range want {
+			if fw.Kind == old.Kind && fw.Listen == old.Listen {
+				kept = true
+			}
+		}
+		if !kept {
+			if err := a.configEdit(proto.ConfigEdit{
+				Action: proto.ConfigForwardDelete, Alias: alias,
+				Forward: &proto.ForwardEdit{Kind: old.Kind, Listen: old.Listen},
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, fw := range want {
+		same := false
+		for _, old := range have {
+			if old.Kind == fw.Kind && old.Listen == fw.Listen && old.Target == fw.Target {
+				same = true
+			}
+		}
+		if same {
+			continue
+		}
+		if err := a.configEdit(proto.ConfigEdit{
+			Action: proto.ConfigForwardSave, Alias: alias,
+			Forward: &proto.ForwardEdit{Kind: fw.Kind, Listen: fw.Listen, Target: fw.Target},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// saveDraftSecrets sends the literal secrets the form carries: the password,
+// the key passphrase and the elevate password. A reference (env:/file:) is
+// not a secret to write — host_save carries the password reference already
+// and the other two stay as they are.
+func (a *App) saveDraftSecrets(alias string, d editorDraft) error {
+	// TODO(G1): the action name lives in proto.ConfigHostSetSecret once the
+	// server-side action is on main; until then the server refuses it with a
+	// clear "unknown config edit action" message.
+	const actSetSecret = "host_set_secret"
+	send := func(field, value string) error {
+		data, err := json.Marshal(map[string]any{field: value})
+		if err != nil {
+			return err
+		}
+		return a.configEdit(proto.ConfigEdit{Action: actSetSecret, Alias: alias, Data: data})
+	}
+	if d.auth == "password" {
+		secret := strings.TrimSpace(d.secret)
+		if secret != "" && !config.IsSecretRef(secret) {
+			if err := send("password", secret); err != nil {
+				return err
+			}
+		}
+	} else {
+		if pass := strings.TrimSpace(d.pass); pass != "" && !config.IsSecretRef(pass) {
+			if err := send("passphrase", pass); err != nil {
+				return err
+			}
+		}
+	}
+	if d.elev != "" && d.elev != "none" {
+		if pw := strings.TrimSpace(d.elevPwd); pw != "" && !config.IsSecretRef(pw) {
+			if err := send("elevate_password", pw); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // confirmDeleteFromEditor arms the deletion of the connection the form is
 // editing: the confirmation strip is drawn inside this form, above its buttons
 // (#513), and 确认 runs deleteHost.
@@ -480,26 +647,20 @@ func (a *App) redrawEditor() {
 	a.invalidate()
 }
 
+// deleteHost deletes the connection the form is editing (host_delete).
 func (a *App) deleteHost() {
 	alias := a.editAlias
 	if alias == "" || a.saving {
 		return
 	}
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		return
 	}
 	a.saving = true
 	a.editErr = ""
 	a.invalidate()
 	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			if _, ok := cfg.Hosts[alias]; !ok {
-				return fmt.Errorf(tr("连接 %s 已经不存在"), alias)
-			}
-			delete(cfg.Hosts, alias)
-			return nil
-		})
+		err := a.configEdit(proto.ConfigEdit{Action: proto.ConfigHostDelete, Alias: alias})
 		a.onMain(func() {
 			a.saving = false
 			if err != nil {
@@ -514,19 +675,22 @@ func (a *App) deleteHost() {
 	}()
 }
 
-// refreshHosts re-reads the catalogue through the daemon so the window shows
-// exactly what an AI call would see.
+// refreshHosts re-reads the host list through the connection so the window
+// shows exactly what an AI call would see (the hosts op).
 func (a *App) refreshHosts() {
-	ep := a.opts.Endpoint
+	rc := a.client()
+	if rc == nil {
+		return
+	}
 	go func() {
-		resp := client.Call(context.Background(), ep, proto.Request{Op: proto.OpHosts, Source: proto.SourceGUI})
-		if resp.Error != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), socketTimeout)
+		defer cancel()
+		resp, err := rc.Do(ctx, proto.Request{Op: proto.OpHosts})
+		if err != nil || resp.Error != nil {
 			return
 		}
 		a.onMain(func() {
-			a.mu.Lock()
-			a.hosts = resp.Hosts
-			a.mu.Unlock()
+			a.setHosts(resp.Hosts)
 			a.invalidate()
 		})
 	}()

@@ -480,9 +480,8 @@ func forwardErrHint(raw string) string {
 
 // startForward opens the tunnel described by the form.
 func (a *App) startForward(tb *terminalTab) {
-	ag := a.agentRef()
 	st := forwardStateOf(tb)
-	if ag == nil {
+	if a.client() == nil {
 		st.err = tr("agent 未就绪")
 		a.invalidate()
 		return
@@ -507,7 +506,7 @@ func (a *App) startForward(tb *terminalTab) {
 	a.invalidate()
 
 	go func() {
-		fwd, err := ag.StartForward(context.Background(), tb.host, kind, listen, target)
+		fwd, err := a.openForward(context.Background(), tb.host, kind, listen, target)
 		a.onMain(func() {
 			if err != nil {
 				st.err = err.Error()
@@ -544,11 +543,11 @@ func (a *App) stopForward(tb *terminalTab, i int) {
 // saved rule is live with the session. Each one is also kept in the pane's
 // config list so the row can say 来自配置 while it starts or if it fails.
 func (a *App) startConfiguredForwards(tb *terminalTab) {
-	ag := a.agentRef()
-	if ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		return
 	}
-	h, ok := ag.Config().Hosts[tb.host]
+	h, ok := cfg.Hosts[tb.host]
 	if !ok || h == nil || len(h.Forwards) == 0 {
 		return
 	}
@@ -558,7 +557,7 @@ func (a *App) startConfiguredForwards(tb *terminalTab) {
 		cfg := &configForward{kind: fw.Kind, listen: fw.Listen, target: fw.Target}
 		st.config = append(st.config, cfg)
 		go func() {
-			f, err := ag.StartForward(context.Background(), tb.host, fw.Kind, fw.Listen, fw.Target)
+			f, err := a.openForward(context.Background(), tb.host, fw.Kind, fw.Listen, fw.Target)
 			a.onMain(func() {
 				if err != nil {
 					cfg.err = err.Error()

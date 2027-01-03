@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/health"
 	"github.com/nonex-code/hufu-ssh/internal/monitor"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
@@ -40,14 +41,20 @@ func defaultSystemNotify(opts mygo.NotificationOptions) error {
 	return nil
 }
 
-// startHealthWatch polls the daemon-side sampler of a live session, so the
-// panel and the alert banner update without the window ever sampling on its
-// own. It stops with the tab (stopHealthWatch) and keeps nothing after it.
+// startHealthWatch refreshes the tab's health on the configured interval
+// (defaults.health.interval from the catalogue snapshot), asking the server
+// for its sampler's snapshot — the window never samples on its own. It stops
+// with the tab (stopHealthWatch) and keeps nothing after it.
 func (a *App) startHealthWatch(tb *terminalTab) {
 	if tb.shell == nil || tb.healthStop != nil {
 		return
 	}
-	interval := tb.shell.HealthInterval()
+	interval := config.DefaultHealthInterval
+	if cfg := a.config(); cfg != nil {
+		if h := cfg.HealthFor(tb.host); h.Interval > 0 {
+			interval = h.Interval
+		}
+	}
 	if interval < time.Second {
 		interval = time.Second
 	}
@@ -81,30 +88,63 @@ func (a *App) watchHealth(ctx context.Context, tb *terminalTab, interval time.Du
 	}
 }
 
-// refreshHealth reads the session's in-memory snapshot. It never touches the
-// network: the daemon sampler has already done that.
+// refreshHealth asks the server for the session's sampler snapshot (the health
+// op names the host and the session id). It runs off the main thread: the op
+// is one round trip on the connection.
 func (a *App) refreshHealth(tb *terminalTab) {
 	if tb == nil || tb.shell == nil || tb.closed {
 		return
 	}
-	snap := tb.shell.HealthSnapshot()
-	tb.health = &snap
-	tb.healthAt = time.Now()
-	tb.monitorPane.snap = &snap
-	tb.monitorPane.busy = false
-	a.presentHealthAlerts(tb, snap)
-	a.invalidate()
+	rc := a.client()
+	if rc == nil {
+		return
+	}
+	host, sid := tb.host, tb.shell.SessionID()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), socketTimeout)
+		defer cancel()
+		resp, err := rc.Do(ctx, proto.Request{Op: proto.OpHealth, Host: host, SessionID: sid})
+		if err != nil || resp.Error != nil || resp.Health == nil {
+			return
+		}
+		snap := *resp.Health
+		a.onMain(func() {
+			if tb.closed {
+				return
+			}
+			tb.health = &snap
+			tb.healthAt = time.Now()
+			tb.monitorPane.snap = &snap
+			tb.monitorPane.busy = false
+			a.presentHealthAlerts(tb, snap)
+			a.invalidate()
+		})
+	}()
 }
 
-// requestHealthSample asks the daemon sampler for a round now; the next
-// refresh shows it.
+// requestHealthSample asks the server for a round of samples now (the sample
+// op). The next refresh shows the result.
 func (a *App) requestHealthSample(tb *terminalTab) {
 	if tb.shell == nil {
 		return
 	}
-	tb.shell.SampleHealthNow()
+	rc := a.client()
+	if rc == nil {
+		return
+	}
 	tb.monitorPane.busy = true
 	a.invalidate()
+	host := tb.host
+	go func() {
+		// One collection: the op spaces its samples and runs over the
+		// connection, so it gets a longer bound than an ordinary request.
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		_, _ = rc.Do(ctx, proto.Request{Op: proto.OpSample, Host: host, Samples: 1, Interval: 1})
+		a.onMain(func() {
+			a.refreshHealth(tb)
+		})
+	}()
 }
 
 // presentHealthAlerts notifies only freshly fired alerts, once per incident.

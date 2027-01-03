@@ -190,11 +190,7 @@ func (a *App) aiTerminalHostGate(t *aiTerminalTarget) string {
 	if t == nil || t.name == "" {
 		return ""
 	}
-	ag := a.agentRef()
-	if ag == nil {
-		return ""
-	}
-	cfg := ag.Config()
+	cfg := a.config()
 	if cfg == nil {
 		return ""
 	}
@@ -240,11 +236,9 @@ func (a *App) aiTerminalModeNow() aiTerminalMode {
 	if a.aiTermMode != "" {
 		return a.aiTermMode
 	}
-	if a.ag != nil {
-		if cfg := a.ag.Config(); cfg != nil && cfg.AI != nil {
-			if m := aiTerminalMode(cfg.AI.Policy.Terminal); m != "" {
-				return m
-			}
+	if cfg := a.config(); cfg != nil && cfg.AI != nil {
+		if m := aiTerminalMode(cfg.AI.Policy.Terminal); m != "" {
+			return m
 		}
 	}
 	return aiTerminalFill

@@ -2,6 +2,7 @@ package gui
 
 import (
 	"errors"
+	"regexp"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,6 +20,10 @@ func codeOfErr(err error) string {
 	if err == nil {
 		return ""
 	}
+	var re *remoteOpError
+	if errors.As(err, &re) {
+		return re.code()
+	}
 	var ce *daemon.CodedError
 	if errors.As(err, &ce) {
 		return ce.Code
@@ -34,14 +39,46 @@ func codeOfErr(err error) string {
 	return ""
 }
 
+// hostKeyErrorFrom rebuilds the two host-key failures the fingerprint dialogs
+// take out of a server error reply: the code says it is a host-key failure and
+// the server's wording carries the host and the fingerprints
+// ("first connection to H: host key is not pinned yet (presented FP)" and
+// "host key mismatch for H: got GOT, want WANT", internal/daemon).
+//
+// TODO(G7): the wire error carries no structured host-key payload on this tree;
+// once proto.Error.HostKey{Host, Fingerprint, Got, Want} exists this reads it
+// instead of the message, which keeps the dialogs independent of the wording.
+func hostKeyErrorFrom(e *proto.Error) error {
+	if e == nil {
+		return nil
+	}
+	switch e.Code {
+	case proto.ErrHostKey, "unknown_host_key":
+	default:
+		return nil
+	}
+	if m := hostKeyFirstRe.FindStringSubmatch(e.Message); m != nil {
+		return &daemon.UnknownHostKeyError{Host: m[1], Fingerprint: m[2]}
+	}
+	if m := hostKeyMismatchRe.FindStringSubmatch(e.Message); m != nil {
+		return &daemon.HostKeyMismatchError{Host: m[1], Got: m[2], Want: m[3]}
+	}
+	return nil
+}
+
+var (
+	hostKeyFirstRe    = regexp.MustCompile(`^first connection to (.+): host key is not pinned yet \(presented (.+)\)$`)
+	hostKeyMismatchRe = regexp.MustCompile(`^host key mismatch for (.+): got (.+), want (.+)$`)
+)
+
 // hostConfig is the saved connection behind an alias: nil when it was deleted
 // while the tab was open, or when the tab is a local shell.
 func (a *App) hostConfig(alias string) *config.Host {
-	ag := a.agentRef()
-	if ag == nil || alias == "" {
+	cfg := a.config()
+	if cfg == nil || alias == "" {
 		return nil
 	}
-	return ag.Config().Hosts[alias]
+	return cfg.Hosts[alias]
 }
 
 // specOf is the host spec behind a tab: the temporary record the tab carries,

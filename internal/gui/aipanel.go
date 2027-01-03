@@ -587,13 +587,10 @@ func (a *App) aiInputRow(c *ui.Context, t *ui.Theme) {
 
 	var modelIDs []string
 	activeModel := ""
-	if a.ag != nil {
-		cfg := a.ag.Config()
-		if cfg.AI != nil {
-			activeModel = cfg.AI.ActiveModel
-			for _, m := range cfg.AI.Models {
-				modelIDs = append(modelIDs, m.ID)
-			}
+	if cfg := a.config(); cfg != nil && cfg.AI != nil {
+		activeModel = cfg.AI.ActiveModel
+		for _, m := range cfg.AI.Models {
+			modelIDs = append(modelIDs, m.ID)
 		}
 	}
 
@@ -791,7 +788,7 @@ func (a *App) aiStop() {
 
 // switchAIModel updates the active model and restarts the engine.
 func (a *App) switchAIModel(modelID string) {
-	if a.ag == nil || modelID == "" {
+	if modelID == "" || a.config() == nil {
 		return
 	}
 	a.aiStop()
@@ -1006,10 +1003,8 @@ func (a *App) aiContextTab(c *ui.Context, t *ui.Theme) {
 		section(c, t, tr("AI 配置"))
 		if a.aiEng != nil {
 			ui.Text(c, tr("已启用 · 模型由设置页配置")).FontSize(fontSmall).TextColor(t.TextMuted)
-			if a.ag != nil {
-				if cfg := a.ag.Config(); cfg.AI != nil && cfg.AI.Memory.Enabled {
-					ui.Text(c, tr("长期记忆：")+cfg.AI.Memory.Path).FontSize(fontMicro).TextColor(t.TextMuted)
-				}
+			if cfg := a.config(); cfg != nil && cfg.AI != nil && cfg.AI.Memory.Enabled {
+				ui.Text(c, tr("长期记忆：")+cfg.AI.Memory.Path).FontSize(fontMicro).TextColor(t.TextMuted)
 			}
 			section(c, t, tr("即将注入的上下文"))
 			ctx := a.aiContextText()

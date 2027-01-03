@@ -78,8 +78,7 @@ func (a *App) changePassword() {
 	case next == old:
 		msg = tr("新主密码不能与当前密码相同")
 	}
-	ag := a.agentRef()
-	if msg == "" && ag == nil {
+	if msg == "" && a.client() == nil {
 		msg = tr("agent 未就绪")
 	}
 	if msg != "" {
@@ -93,7 +92,7 @@ func (a *App) changePassword() {
 	a.invalidateSettings()
 
 	go func() {
-		err := ag.ChangePassword(old, next)
+		err := a.changeVaultPassword(old, next)
 		a.onMain(func() {
 			a.passwdSaving = false
 			if err != nil {

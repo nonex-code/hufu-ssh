@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
@@ -108,24 +107,13 @@ func (a *App) toggleGroup(name string) {
 // recorded in the saved order, so it stays in the manager even if it later
 // becomes empty.
 func (a *App) moveHostToGroup(alias, group string) {
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		a.setServersErr(tr("agent 未就绪"))
 		return
 	}
 	a.setServersErr("")
 	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			h := cfg.Hosts[alias]
-			if h == nil {
-				return fmt.Errorf(tr("连接 %s 已经不存在"), alias)
-			}
-			h.Group = group
-			if group != "" {
-				cfg.AddGroup(group)
-			}
-			return nil
-		})
+		err := a.configEdit(proto.ConfigEdit{Action: proto.ConfigHostMoveGroup, Alias: alias, Group: group})
 		a.onMain(func() {
 			if err != nil {
 				a.setServersErr(tr("移动分组失败：") + err.Error())
@@ -140,17 +128,13 @@ func (a *App) moveHostToGroup(alias, group string) {
 // deleteGroup forgets a group but keeps every server in it (they become
 // ungrouped).
 func (a *App) deleteGroup(name string) {
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		a.setServersErr(tr("agent 未就绪"))
 		return
 	}
 	a.setServersErr("")
 	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			cfg.DeleteGroup(name)
-			return nil
-		})
+		err := a.configEdit(proto.ConfigEdit{Action: proto.ConfigGroupDelete, Name: name})
 		a.onMain(func() {
 			delete(a.collapsedGroups, name)
 			if err != nil {
@@ -302,20 +286,20 @@ func (a *App) groupDialogView(c *ui.Context) {
 	})
 }
 
-// saveGroupDialog applies the dialog through UpdateConfig, so it is serialised
-// with every other catalogue edit.
+// saveGroupDialog applies the dialog through config_edit (group_save, and a
+// host_move_group when the dialog was opened from a host), the same path
+// every other catalogue edit takes.
 func (a *App) saveGroupDialog() {
 	d := &a.groupDlg
 	if d.saving {
 		return
 	}
 	name := strings.TrimSpace(d.value)
-	ag := a.agentRef()
 	d.err = ""
 	switch {
 	case name == "":
 		d.err = tr("分组名不能为空")
-	case ag == nil:
+	case a.client() == nil:
 		d.err = tr("agent 未就绪")
 	}
 	if d.err != "" {
@@ -331,27 +315,14 @@ func (a *App) saveGroupDialog() {
 	}
 	mode, from, alias, seq := d.mode, d.from, d.alias, d.seq
 	go func() {
-		err := ag.UpdateConfig(func(cfg *config.Config) error {
-			switch mode {
-			case "rename":
-				if err := cfg.RenameGroup(from, name); err != nil {
-					return err
-				}
-			default:
-				if cfg.GroupExists(name) {
-					return fmt.Errorf(tr("分组 %q 已经存在"), name)
-				}
-				cfg.AddGroup(name)
-			}
-			if alias != "" {
-				h := cfg.Hosts[alias]
-				if h == nil {
-					return fmt.Errorf(tr("连接 %s 已经不存在"), alias)
-				}
-				h.Group = name
-			}
-			return nil
-		})
+		edit := proto.ConfigEdit{Action: proto.ConfigGroupSave, Name: name}
+		if mode == "rename" {
+			edit.From = from
+		}
+		err := a.configEdit(edit)
+		if err == nil && alias != "" {
+			err = a.configEdit(proto.ConfigEdit{Action: proto.ConfigHostMoveGroup, Alias: alias, Group: name})
+		}
 		a.onMain(func() {
 			if a.groupDlg.seq != seq {
 				// The window was closed or reopened while saving: keep the

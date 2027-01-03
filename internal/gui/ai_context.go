@@ -27,15 +27,18 @@ func (a *App) aiContextText() string {
 }
 
 // aiContextSettings is the AI settings and secret literals the context is
-// built from. A test window has no agent to ask, so it swaps this out.
+// built from. A test window has no server connection to ask, so it swaps this
+// out.
+//
+// TODO(batch 7/8): config_get is sanitized, so cfg.Secrets() is empty on a
+// mux connection and the literal secrets of the vault are no longer known to
+// the window: the scrub below cannot remove them from the context text. The
+// server would have to hand the window the secret list (masked) for that.
 func (a *App) aiContextSettings() (*config.AIConfig, []string, bool) {
 	if a.aiConfigFn != nil {
 		return a.aiConfigFn()
 	}
-	if a.ag == nil {
-		return nil, nil, false
-	}
-	cfg := a.ag.Config()
+	cfg := a.config()
 	if cfg == nil || cfg.AI == nil {
 		return nil, nil, false
 	}

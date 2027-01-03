@@ -190,11 +190,7 @@ func (a *App) clusterInvalidate() {
 // members resolved against the catalogue. No agent or no clusters key is an
 // empty list, which the window shows as an empty state.
 func (a *App) clusterCatalogue() []clusterEntry {
-	ag := a.agentRef()
-	if ag == nil {
-		return nil
-	}
-	cfg := ag.Config()
+	cfg := a.config()
 	if cfg == nil || len(cfg.Clusters) == 0 {
 		return nil
 	}

@@ -1,8 +1,6 @@
 package gui
 
 import (
-	"fmt"
-
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -177,8 +175,7 @@ func (a *App) hostKeyFingerprint(c *ui.Context, t *ui.Theme, fingerprint string)
 
 // trustHostKey pins the fingerprint and opens a new session.
 func (a *App) trustHostKey(tb *terminalTab, fingerprint string) {
-	ag := a.agentRef()
-	if ag == nil {
+	if a.client() == nil {
 		return
 	}
 	go func() {
@@ -187,21 +184,9 @@ func (a *App) trustHostKey(tb *terminalTab, fingerprint string) {
 		if tb.temp != nil {
 			// A temporary connection has no catalogue entry: the pin lives in
 			// the daemon's memory for as long as the connection does.
-			err = ag.TrustTempHostKey(tb.host, fingerprint)
-			if err == nil {
-				// The daemon replaced the record: take the pinned one back so the
-				// tabs and a later promote see the fingerprint, not "tofu".
-				spec = ag.TempHostSpec(tb.host)
-			}
+			spec, err = a.trustTempHostKey(tb.host, fingerprint)
 		} else {
-			err = ag.UpdateConfig(func(cfg *config.Config) error {
-				h := cfg.Hosts[tb.host]
-				if h == nil {
-					return fmt.Errorf(tr("连接 %s 已经不存在"), tb.host)
-				}
-				h.HostKey = fingerprint
-				return nil
-			})
+			err = a.pinHostKey(tb.host, fingerprint)
 		}
 		if err != nil {
 			a.onMain(func() {

@@ -5,6 +5,7 @@ package gui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -16,15 +17,16 @@ import (
 	"github.com/nonex-code/hufu-ssh/internal/ai"
 	"github.com/nonex-code/hufu-ssh/internal/config"
 	"github.com/nonex-code/hufu-ssh/internal/opstools"
+	"github.com/nonex-code/hufu-ssh/internal/proto"
 )
 
 // aiSettings is the AI Copilot settings page.
 func (a *App) aiSettings(c *ui.Context, t *ui.Theme) {
-	if a.ag == nil {
+	cfg := a.config()
+	if cfg == nil {
 		ui.Text(c, tr("请先解锁 vault")).FontSize(fontSmall).TextColor(t.TextMuted)
 		return
 	}
-	cfg := a.ag.Config()
 	if cfg.AI == nil {
 		return
 	}
@@ -452,7 +454,7 @@ func (a *App) detectAndSaveModels() {
 			return
 		}
 
-		cfg := a.ag.Config()
+		cfg := a.config()
 		existing := map[string]config.AIModel{}
 		if cfg.AI != nil {
 			for _, m := range cfg.AI.Models {
@@ -530,66 +532,99 @@ type AIConfigUpdate struct {
 	ActiveModel string           // separate from Model for clarity
 }
 
+// updateAIConfig writes the AI block through config_edit (ai_save). The
+// payload is a patch: ai_save merges key by key onto the live block, so only
+// the keys this update names travel (a literal api_key config_get never
+// returned stays untouched), and a nested block (policy, context, memory) is
+// sent whole, built from the snapshot.
 func (a *App) updateAIConfig(fn func(*AIConfigUpdate)) {
-	if a.ag == nil {
+	base := a.config()
+	if base == nil || base.AI == nil {
 		return
 	}
 	upd := &AIConfigUpdate{}
 	fn(upd)
-	_ = a.ag.UpdateConfig(func(cfg *config.Config) error {
-		if cfg.AI == nil {
-			return nil
+	patch := map[string]any{}
+	if upd.Enabled != nil {
+		patch["enabled"] = *upd.Enabled
+	}
+	if upd.Endpoint != "" {
+		patch["endpoint"] = upd.Endpoint
+	}
+	if upd.APIKey != "" {
+		patch["api_key"] = upd.APIKey
+	}
+	if upd.Model != "" {
+		patch["active_model"] = upd.Model
+	}
+	if upd.ActiveModel != "" {
+		patch["active_model"] = upd.ActiveModel
+	}
+	if upd.Models != nil {
+		patch["models"] = upd.Models
+	}
+	policy := base.AI.Policy
+	policyChanged := false
+	if upd.Approval != "" {
+		policy.Approval = upd.Approval
+		policyChanged = true
+	}
+	if upd.Terminal != "" {
+		policy.Terminal = upd.Terminal
+		policyChanged = true
+	}
+	if upd.Participation != "" {
+		policy.Participation = upd.Participation
+		policyChanged = true
+	}
+	if upd.MaxConcurrent != nil {
+		policy.MaxConcurrent = *upd.MaxConcurrent
+		policyChanged = true
+	}
+	if policyChanged {
+		patch["policy"] = policy
+	}
+	ctxBlock := base.AI.Context
+	ctxChanged := false
+	if upd.IncludeServerInfo != nil {
+		ctxBlock.IncludeServerInfo = *upd.IncludeServerInfo
+		ctxChanged = true
+	}
+	if upd.IncludeHealth != nil {
+		ctxBlock.IncludeHealth = *upd.IncludeHealth
+		ctxChanged = true
+	}
+	if ctxChanged {
+		patch["context"] = ctxBlock
+	}
+	mem := base.AI.Memory
+	memChanged := false
+	if upd.MemoryEnabled != nil {
+		mem.Enabled = *upd.MemoryEnabled
+		memChanged = true
+	}
+	if upd.MemoryPath != "" {
+		mem.Path = upd.MemoryPath
+		memChanged = true
+	}
+	if memChanged {
+		patch["memory"] = mem
+	}
+	if len(patch) > 0 {
+		if data, err := json.Marshal(patch); err == nil {
+			if err := a.configEdit(proto.ConfigEdit{Action: proto.ConfigAISave, Data: data}); err != nil {
+				a.aiErr = err.Error()
+			}
 		}
-		aiCfg := cfg.AI
-		if upd.Enabled != nil {
-			aiCfg.Enabled = *upd.Enabled
-		}
-		if upd.Endpoint != "" {
-			aiCfg.Endpoint = upd.Endpoint
-		}
-		if upd.APIKey != "" {
-			aiCfg.APIKey = upd.APIKey
-		}
-		if upd.Model != "" {
-			aiCfg.ActiveModel = upd.Model
-		}
-		if upd.ActiveModel != "" {
-			aiCfg.ActiveModel = upd.ActiveModel
-		}
-		if upd.Approval != "" {
-			aiCfg.Policy.Approval = upd.Approval
-		}
-		if upd.Terminal != "" {
-			aiCfg.Policy.Terminal = upd.Terminal
-		}
-		if upd.Participation != "" {
-			aiCfg.Policy.Participation = upd.Participation
-		}
-		if upd.Models != nil {
-			aiCfg.Models = upd.Models
-		}
-		if upd.IncludeServerInfo != nil {
-			aiCfg.Context.IncludeServerInfo = *upd.IncludeServerInfo
-		}
-		if upd.IncludeHealth != nil {
-			aiCfg.Context.IncludeHealth = *upd.IncludeHealth
-		}
-		if upd.MemoryEnabled != nil {
-			aiCfg.Memory.Enabled = *upd.MemoryEnabled
-		}
-		if upd.MemoryPath != "" {
-			aiCfg.Memory.Path = upd.MemoryPath
-		}
-		if upd.MaxConcurrent != nil {
-			aiCfg.Policy.MaxConcurrent = *upd.MaxConcurrent
-		}
-		return nil
-	})
+	}
 
 	// Install the global AI participation for the shared ops gate and rebuild
 	// the scene catalogue, so the AI badges on the scene cards follow the new
 	// value even when the AI engine is off.
-	newCfg := a.ag.Config()
+	newCfg := a.config()
+	if newCfg == nil {
+		return
+	}
 	if newCfg.AI != nil {
 		_ = opstools.SetAIParticipation(newCfg.AI.Policy.Participation)
 	}
